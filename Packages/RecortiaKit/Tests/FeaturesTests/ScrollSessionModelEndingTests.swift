@@ -617,4 +617,70 @@ struct ScrollSessionModelEndingTests {
         await waitFor("frame 3 accepted") { h.model.acceptedFrames == 3 }
     }
 
+    @Test("cancelForSleep cancels active collection and preserves reviewing (SEC-07)")
+    func cancelForSleepBehavior() async {
+        let active = ScrollHarness(trusted: true, automaticPreference: true)
+        await active.startCollecting()
+        active.model.cancelForSleep()
+        #expect(active.model.state == .canceled)
+        #expect(active.frames.stopCount >= 1)
+        #expect(active.scroller.stopCount >= 1)
+
+        let reviewing = ScrollHarness()
+        await reviewing.startCollecting()
+        await Self.deliverFrames(reviewing, 1)
+        reviewing.model.stop()
+        #expect(reviewing.model.state == .reviewing)
+        reviewing.model.cancelForSleep()
+        #expect(reviewing.model.state == .reviewing)
+        reviewing.model.cancel()
+    }
+
+    @Test("pause stops autoScroller and turning off automaticScrollingEnabled stops stepping (SEC-12)")
+    func pauseAndPreferenceOffStopAutoScroll() async {
+        let h = ScrollHarness(trusted: true, automaticPreference: true)
+        defer { h.model.cancel() }
+        await h.startCollecting()
+        await Self.deliverFrames(h, 1)
+        let stopsBeforePause = h.scroller.stopCount
+        h.model.pause()
+        #expect(h.scroller.stopCount == stopsBeforePause + 1)
+
+        h.model.resume()
+        await waitFor("resumed automatic step") { h.scroller.stepCount >= 2 }
+        let stepsBeforeToggle = h.scroller.stepCount
+        let stopsBeforeToggle = h.scroller.stopCount
+        h.settings.update { $0.automaticScrollingEnabled = false }
+        h.clock.advance(bySeconds: Self.settleSeconds)
+        await drain()
+        #expect(h.model.mode == .manual)
+        #expect(h.scroller.stepCount == stepsBeforeToggle)
+        #expect(h.scroller.stopCount >= stopsBeforeToggle + 1)
+    }
+
+    @Test("Pausing and resuming while settleElapsed checks isAtEnd discards stale end result (SEC-12)")
+    func pauseAndResumeDuringSettleEndQueryDiscardsStaleAtEnd() async {
+        let h = ScrollHarness(trusted: true, automaticPreference: true)
+        defer { h.model.cancel() }
+        h.scroller.atEnd = true
+        await h.startCollecting()
+        h.frames.deliver()
+        await waitFor("first step, settle timer armed") { Self.settleArmed(h, steps: 1) }
+        for retry in 1..<Self.endThreshold {
+            h.clock.advance(bySeconds: Self.settleSeconds)
+            await waitFor("retry step \(retry)") { Self.settleArmed(h, steps: 1 + retry) }
+        }
+        h.scroller.holdEndQueries = true
+        h.clock.advance(bySeconds: Self.settleSeconds)
+        await waitFor("settleElapsed isAtEnd suspended") { h.scroller.pendingEndQueries.waiterCount == 1 }
+
+        h.model.pause()
+        h.model.resume()
+        #expect(h.model.state == .collecting)
+        #expect(h.scroller.pendingEndQueries.resolve(()))
+        await drain()
+        #expect(h.model.state == .collecting)
+        #expect(h.frames.stopCount == 0)
+    }
+
 }

@@ -454,6 +454,7 @@ private struct QuickActionsExpandedImage: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSImageView {
         let view = NSImageView()
+        view.allowsCutCopyPaste = false
         view.imageScaling = .scaleProportionallyDown
         view.setAccessibilityLabel(String(localized: "Capture Preview"))
         updateNSView(view, context: context)
@@ -493,6 +494,7 @@ final class QuickActionsThumbnailView: NSImageView {
 
     init() {
         super.init(frame: .zero)
+        allowsCutCopyPaste = false
         imageScaling = .scaleProportionallyUpOrDown
         setAccessibilityRole(.image)
         setAccessibilityLabel(String(localized: "Captured image. Drag it to export."))

@@ -484,7 +484,7 @@ public final class QuickActionsModel {
         resumeExportSlotWaiters()
     }
 
-    private func cancelTextCopy() {
+    public func cancelTextCopy() {
         guard textCopyRequest != nil else { return }
         textCopyRequest = nil
         // Keep the OCR slot until the canceled render or recognition has unwound.

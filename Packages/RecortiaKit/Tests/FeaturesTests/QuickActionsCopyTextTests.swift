@@ -147,6 +147,23 @@ struct QuickActionsCopyTextTests {
         #expect(h.textClipboard.writes == ["previous content", "English text"])
         #expect(h.model.isShown && !h.model.isActing)
     }
+
+    @Test("cancelTextCopy stops an in-flight Copy Text without writing to the clipboard (SEC-07)")
+    func cancelTextCopyForSleepOrLock() async {
+        let text = RecordingRecognition()
+        let delayed = Pending<Void>()
+        text.pending = delayed
+        let h = QuickActionsHarness(textRecognition: text)
+        await h.shown()
+        let task = Task { await h.model.copyText() }
+        await waitFor("OCR pending") { delayed.waiterCount == 1 }
+        h.model.cancelTextCopy()
+        #expect(!h.model.isActing)
+        delayed.resolve(())
+        let result = await task.value
+        #expect(result.outcome == .canceled)
+        #expect(h.textClipboard.writes.isEmpty)
+    }
 }
 
 @MainActor
