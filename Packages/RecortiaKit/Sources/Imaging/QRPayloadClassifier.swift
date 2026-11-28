@@ -35,7 +35,9 @@ package enum QRPayloadClassifier {
                 CharacterSet.whitespacesAndNewlines.contains($0) || CharacterSet.controlCharacters.contains($0)
             }),
             let url = URL(string: string), let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
-            let host = url.host(percentEncoded: true), !host.isEmpty, url.absoluteString == string,
+            let host = url.host(percentEncoded: true), !host.isEmpty,
+            host.unicodeScalars.allSatisfy({ $0.isASCII && $0 != "%" }),
+            url.absoluteString == string,
             url.user(percentEncoded: true) == nil, url.password(percentEncoded: true) == nil
         else { return nil }
         return url
