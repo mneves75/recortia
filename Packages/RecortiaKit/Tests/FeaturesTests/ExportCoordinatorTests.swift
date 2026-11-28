@@ -727,4 +727,71 @@ struct ExportCoordinatorTests {
         #expect(h.clipboard.writes.isEmpty)
     }
 
+    @Test("Multi-step automatic batch reuses identical immutable snapshots while rechecking staleness (H13)")
+    func automaticBatchReusesMatchingSnapshots() async throws {
+        let destination = GitHubDestination(owner: "synthetic", repository: "private-fixtures")
+        let folder = URL(fileURLWithPath: "/tmp/recortia-tests/folder-h13", isDirectory: true)
+
+        // PNG default: Copy, Save, and Upload all share identical ExportOptions -> 1 snapshot rendered.
+        let uploadPNG = RecordingUpload()
+        let png = ExportHarness(upload: uploadPNG)
+        png.folders.folder = folder
+        png.settings.update {
+            $0.autoCopy = true
+            $0.autoSave = true
+            $0.preferredSaveFolderBookmark = Data([1])
+            $0.githubUpload = GitHubUploadPreferences(destination: destination, automatic: true)
+        }
+        let pngOutcomes = await png.coordinator.runAutomaticExports(
+            png.coordinator.automaticExportPlan(), for: png.session, currentSession: { png.session })
+        #expect(pngOutcomes.count == 3)
+        #expect(png.exporter.snapshotCount == 1)
+        #expect(png.clipboard.writes.count == 1)
+        #expect(png.files.uniqueSaves.count == 1)
+        #expect(uploadPNG.requests == 1)
+
+        // JPEG preference: Copy renders PNG, Save renders JPEG, Upload reuses JPEG -> 2 snapshots.
+        let uploadJPEG = RecordingUpload()
+        let jpeg = ExportHarness(upload: uploadJPEG)
+        jpeg.folders.folder = folder
+        jpeg.settings.update {
+            $0.defaultExportFormat = .jpeg
+            $0.jpegQuality = 0.8
+            $0.autoCopy = true
+            $0.autoSave = true
+            $0.preferredSaveFolderBookmark = Data([1])
+            $0.githubUpload = GitHubUploadPreferences(destination: destination, automatic: true)
+        }
+        let jpegOutcomes = await jpeg.coordinator.runAutomaticExports(
+            jpeg.coordinator.automaticExportPlan(), for: jpeg.session, currentSession: { jpeg.session })
+        #expect(jpegOutcomes.count == 3)
+        #expect(jpeg.exporter.snapshotCount == 2)
+        #expect(jpeg.clipboard.writes.first?.format == .png)
+        #expect(jpeg.files.uniqueSaves.first?.snapshot.format == .jpeg(quality: 0.8))
+        #expect(uploadJPEG.requests == 1)
+
+        // Stale document between Copy and Save must still refuse Save even when cached snapshot exists.
+        let stale = ExportHarness()
+        stale.folders.folder = folder
+        stale.settings.update {
+            $0.autoCopy = true
+            $0.autoSave = true
+            $0.preferredSaveFolderBookmark = Data([1])
+        }
+        var current = stale.session
+        var reads = 0
+        let staleOutcomes = await stale.coordinator.runAutomaticExports(
+            stale.coordinator.automaticExportPlan(), for: stale.session,
+            currentSession: {
+                reads += 1
+                if reads == 2 {
+                    try? current.addSecureMask(covering: Rect(x: 0, y: 0, width: 4, height: 4))
+                }
+                return current
+            })
+        #expect(staleOutcomes == [.copied, .failed(.staleDocument)])
+        #expect(stale.exporter.snapshotCount == 1)
+        #expect(stale.files.uniqueSaves.isEmpty)
+    }
+
 }
