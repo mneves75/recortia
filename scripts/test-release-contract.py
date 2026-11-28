@@ -56,6 +56,15 @@ root = pathlib.Path(__file__).resolve().parent.parent
 args = sys.argv[1:]
 if args[:2] == ['rev-parse', 'HEAD']:
     print('a' * 40)
+elif args[:3] == ['rev-parse', '--verify', 'refs/remotes/origin/main']:
+    print('b' * 40)
+elif args[:3] == ['ls-remote', 'origin', 'refs/heads/main']:
+    sha = 'c' * 40 if (root / 'stale-origin-main').exists() else 'b' * 40
+    print(f'{sha}\\trefs/heads/main')
+elif args[:2] == ['cat-file', '-t']:
+    print('commit' if (root / 'lightweight-tag').exists() else 'tag')
+elif args[:2] == ['merge-base', '--is-ancestor']:
+    sys.exit(1 if (root / 'off-main').exists() else 0)
 elif args[0] == 'show':
     print('MARKETING_VERSION: 0.12.2\\nCURRENT_PROJECT_VERSION: 21')
 elif args[0] == 'describe':
@@ -366,6 +375,40 @@ class ReleaseContractTests(unittest.TestCase):
         check = 'python3 "$src/scripts/check-updater-plist.py" --app-plist "$app/Contents/Info.plist"'
         self.assertEqual(1, script.count(check), "release.sh must check the exported app's Info.plist")
         self.assertLess(script.index(check), notarize, "updater Info.plist check must precede notarization")
+
+    def test_release_requires_annotated_tag_and_fresh_origin_main_ancestry(self) -> None:
+        for flag, expected in (
+            ("lightweight-tag", "annotated tag"),
+            ("stale-origin-main", "refs/remotes/origin/main"),
+            ("off-main", "not an ancestor"),
+        ):
+            with self.subTest(flag=flag):
+                fixture = self.fixture()
+                (fixture.root / flag).write_text("")
+                result = fixture.run()
+                self.assertNotEqual(0, result.returncode)
+                self.assertIn(expected, result.stderr)
+                self.assertFalse((fixture.root / ".build").exists())
+
+    def test_release_verifies_source_binary_check_team_authority_and_dmg_signature(self) -> None:
+        script = RELEASE.read_text()
+        notarize_app = script.index("== notarize the app")
+        self.assertIn('"$src/scripts/check-release-binary.sh" "$app"', script)
+        self.assertNotRegex(script, r"(?m)^scripts/check-release-binary\.sh\b")
+        self.assertLess(script.index('"$src/scripts/check-release-binary.sh" "$app"'), notarize_app)
+        self.assertLess(script.index('TeamIdentifier=Q96FUTC5G8'), notarize_app)
+        self.assertLess(script.index('Authority=Developer ID Application:'), notarize_app)
+        dmg_sign = script.index('codesign --sign "Developer ID Application: Marcus Neves (Q96FUTC5G8)" --timestamp "$dmg"')
+        dmg_verify = script.index('codesign --verify --strict --verbose=2 "$dmg"')
+        notarize_dmg = script.index('echo "== notarize"')
+        self.assertLess(dmg_sign, dmg_verify)
+        self.assertLess(dmg_verify, notarize_dmg)
+
+    def test_check_and_e2e_lock_swiftpm_package_versions(self) -> None:
+        check_script = (ROOT / "scripts/check.sh").read_text()
+        self.assertIn("--force-resolved-versions", check_script)
+        e2e_script = (ROOT / "scripts/e2e.sh").read_text()
+        self.assertIn("-onlyUsePackageVersionsFromResolvedFile", e2e_script)
 
     def test_bundled_notice_matches_pinned_dependency(self) -> None:
         if not hasattr(self, "app"):

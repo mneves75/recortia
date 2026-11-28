@@ -99,16 +99,17 @@ enum ShortcutDefaults {
 /// drives both apps. Carbon reports neither macOS's shortcuts nor another app's ordinary hot keys
 /// as a registration failure, so a passing probe is not a guarantee; the Settings copy says so.
 final class KeyboardShortcutsRegistry: ShortcutRegistry {
-    private let takenBySystem: @MainActor (KeyboardShortcuts.Shortcut) -> Bool
+    private let customTakenBySystem: (@MainActor (KeyboardShortcuts.Shortcut) -> Bool)?
     private let probe: @MainActor (KeyboardShortcuts.Shortcut) -> Bool
+    private var cachedSystemSnapshot: SystemShortcuts.Snapshot?
 
     /// The E2E runner passes a fixed macOS list and a probe that never touches Carbon, so its
     /// results do not depend on the host and it never takes the host's keys.
     init(
-        takenBySystem: @escaping @MainActor (KeyboardShortcuts.Shortcut) -> Bool = SystemShortcuts.isTaken,
+        takenBySystem: (@MainActor (KeyboardShortcuts.Shortcut) -> Bool)? = nil,
         probe: @escaping @MainActor (KeyboardShortcuts.Shortcut) -> Bool = SystemShortcuts.canRegisterExclusively
     ) {
-        self.takenBySystem = takenBySystem
+        self.customTakenBySystem = takenBySystem
         self.probe = probe
     }
 
@@ -118,7 +119,20 @@ final class KeyboardShortcutsRegistry: ShortcutRegistry {
 
     func isTakenBySystem(shortcutNamed name: String) -> Bool {
         guard let shortcut = KeyboardShortcuts.getShortcut(for: KeyboardShortcuts.Name(name)) else { return false }
-        return takenBySystem(shortcut)
+        if let customTakenBySystem { return customTakenBySystem(shortcut) }
+        return currentSystemSnapshot().contains(shortcut)
+    }
+
+    private func currentSystemSnapshot() -> SystemShortcuts.Snapshot {
+        if let cachedSystemSnapshot { return cachedSystemSnapshot }
+        let snapshot = SystemShortcuts.current()
+        cachedSystemSnapshot = snapshot
+        // Expire on the next main-actor turn so one synchronous refreshAll()/refreshHeld() makes
+        // one CopySymbolicHotKeys IPC while subsequent refreshes observe fresh macOS state.
+        Task { @MainActor [weak self] in
+            self?.cachedSystemSnapshot = nil
+        }
+        return snapshot
     }
 
     func setRegistered(_ registered: Bool, shortcutNamed name: String) {
@@ -142,7 +156,7 @@ final class KeyboardShortcutsRegistry: ShortcutRegistry {
 /// The enabled macOS keyboard shortcuts (System Settings › Keyboard), read with Carbon's public
 /// `CopySymbolicHotKeys`, which asks the window server each time.
 enum SystemShortcuts {
-    private struct Keys: Hashable {
+    fileprivate struct Keys: Hashable {
         let code: Int
         let modifiers: Int
 
@@ -153,21 +167,43 @@ enum SystemShortcuts {
         }
     }
 
-    /// Fails closed: when macOS cannot list its shortcuts, every shortcut counts as taken, so a
-    /// default is held rather than risk both apps reacting to one press.
-    static func isTaken(_ shortcut: KeyboardShortcuts.Shortcut) -> Bool {
+    /// One WindowServer snapshot of enabled macOS symbolic hot keys; nil fails closed (every
+    /// shortcut counts as taken).
+    struct Snapshot {
+        private let enabledKeys: Set<Keys>?
+
+        fileprivate init(enabledKeys: Set<Keys>?) {
+            self.enabledKeys = enabledKeys
+        }
+
+        func contains(_ shortcut: KeyboardShortcuts.Shortcut) -> Bool {
+            guard let enabledKeys else { return true }
+            return enabledKeys.contains(Keys(code: shortcut.carbonKeyCode, modifiers: shortcut.carbonModifiers))
+        }
+    }
+
+    /// Reads the enabled macOS symbolic hot keys in one `CopySymbolicHotKeys` IPC.
+    static func current() -> Snapshot {
         var list: Unmanaged<CFArray>?
         guard CopySymbolicHotKeys(&list) == noErr, let entries = list?.takeRetainedValue() as? [[String: Any]] else {
-            return true
+            return Snapshot(enabledKeys: nil)
         }
-        let wanted = Keys(code: shortcut.carbonKeyCode, modifiers: shortcut.carbonModifiers)
-        return entries.contains { entry in
+        var enabled: Set<Keys> = []
+        enabled.reserveCapacity(entries.count)
+        for entry in entries {
             guard (entry[kHISymbolicHotKeyEnabled] as? Bool) == true,
                 let code = entry[kHISymbolicHotKeyCode] as? Int,
                 let modifiers = entry[kHISymbolicHotKeyModifiers] as? Int
-            else { return false }
-            return Keys(code: code, modifiers: modifiers) == wanted
+            else { continue }
+            enabled.insert(Keys(code: code, modifiers: modifiers))
         }
+        return Snapshot(enabledKeys: enabled)
+    }
+
+    /// Fails closed: when macOS cannot list its shortcuts, every shortcut counts as taken, so a
+    /// default is held rather than risk both apps reacting to one press.
+    static func isTaken(_ shortcut: KeyboardShortcuts.Shortcut) -> Bool {
+        current().contains(shortcut)
     }
 
     /// Asks Carbon for an exclusive hot key and releases it at once. It fails only when another app

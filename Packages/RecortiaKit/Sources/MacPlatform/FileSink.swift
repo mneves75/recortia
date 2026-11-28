@@ -186,6 +186,10 @@ struct VolumeTraits {
     var volumeTraits: (Int32) -> VolumeTraits = { VolumeTraits($0) }
     /// Runs once the folder's identity is read and its spelling resolved, before it is opened.
     var afterResolve: (URL) -> Void = { _ in }
+    /// Runs right after `mkdirat` creates the stage folder, before `openat` inspects it.
+    var afterStageCreate: (URL) -> Void = { _ in }
+    /// Runs once the stage folder is opened and checked empty, before `clearACL` and `changeMode`.
+    var beforeStageClearACL: (URL) -> Void = { _ in }
     /// Runs once the stage's bytes are on disk, while it is still owner-only and without an ACL.
     var afterSync: (URL) -> Void = { _ in }
     /// Runs before the destination is examined and the stage is published.
@@ -698,22 +702,26 @@ final class Stage {
         self.privateNamespace = privateNamespace
         folderName = ".recortia-\(UUID().uuidString)"
         guard unsafe mkdirat(directory, folderName, 0o700) == 0 else { throw FileSystemFailure(code: errno) }
+        let stageFolderURL = destination.appendingPathComponent(folderName, isDirectory: true)
+        fileSystem.afterStageCreate(stageFolderURL)
         let folder = unsafe openat(directory, folderName, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         // Not opened, or not the folder just made: leave whatever the name leads to.
         guard folder >= 0 else { throw FileSystemFailure(code: errno) }
         var status = stat()
         guard unsafe fstat(folder, &status) == 0, status.st_uid == geteuid(),
-            POSIXFileSystem.entry(folderName, in: directory, is: FileIdentity(status), type: S_IFDIR)
+            POSIXFileSystem.entry(folderName, in: directory, is: FileIdentity(status), type: S_IFDIR),
+            !privateNamespace || (status.st_mode & 0o0077) == 0,
+            Self.isEmpty(folder)
         else {
             close(folder)
             throw POSIXFileSystem.substitutedFailure
         }
         self.folder = folder
         folderIdentity = FileIdentity(status)
-        url = destination.appendingPathComponent(folderName, isDirectory: true)
-            .appendingPathComponent(POSIXFileSystem.stageName, isDirectory: false)
+        url = stageFolderURL.appendingPathComponent(POSIXFileSystem.stageName, isDirectory: false)
         // From here on `remove()` cleans up. The folder's inherited entries go first, so no entry
         // lets anyone else in; then the file is created inside it, owner-only.
+        fileSystem.beforeStageClearACL(stageFolderURL)
         var failure: Int32?
         do throws(FileSystemFailure) { try POSIXFileSystem.clearACL(folder) } catch { failure = error.code }
         if failure == nil {
@@ -723,6 +731,10 @@ final class Stage {
                 // Best effort on volumes that ignore ownership (exFAT, FAT32, some shares).
                 _ = fileSystem.changeMode(folder, 0o700)
             }
+        }
+        if failure == nil, !Self.isEmpty(folder) {
+            holdsForeignEntry = true
+            failure = POSIXFileSystem.substitutedFailure.code
         }
         var file: Int32 = -1
         if failure == nil {
@@ -838,9 +850,33 @@ final class Stage {
         close(folder)
         // Only an empty folder can be removed; one that something else entered stays.
         if leftover == nil, POSIXFileSystem.entry(folderName, in: directory, is: folderIdentity, type: S_IFDIR) {
-            unsafe unlinkat(directory, folderName, AT_REMOVEDIR)
+            if unsafe unlinkat(directory, folderName, AT_REMOVEDIR) != 0 && errno != ENOENT {
+                leftover = folderName
+            }
         }
         return leftover
+    }
+
+    /// True only when `descriptor` is an open directory containing nothing other than `.` and `..`.
+    /// Fails closed on any error.
+    private static func isEmpty(_ descriptor: Int32) -> Bool {
+        let copy = dup(descriptor)
+        guard copy >= 0 else { return false }
+        guard let dir = unsafe fdopendir(copy) else {
+            close(copy)
+            return false
+        }
+        defer { unsafe closedir(dir) }
+        unsafe rewinddir(dir)
+        while true {
+            errno = 0
+            guard let entry = unsafe readdir(dir) else { return errno == 0 }
+            let length = unsafe Int(entry.pointee.d_namlen)
+            let name = unsafe withUnsafeBytes(of: entry.pointee.d_name) { raw -> String in
+                unsafe String(decoding: raw.prefix(min(length, raw.count)), as: UTF8.self)
+            }
+            if name != "." && name != ".." { return false }
+        }
     }
 }
 

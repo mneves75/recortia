@@ -79,6 +79,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Logger(subsystem: "dev.mvneves.Recortia", category: "launch").notice(
                 "launch kind: \(String(describing: kind), privacy: .public)")
             model.launch(kind: kind)
+            model.settings.prewarmExportCapabilities()
         #endif
     }
 

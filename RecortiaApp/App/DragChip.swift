@@ -129,6 +129,7 @@ final class DragChipView: NSImageView, NSDraggingSource {
         self.onEnd = onEnd
         super.init(frame: NSRect(origin: .zero, size: Self.size))
         self.image = image
+        allowsCutCopyPaste = false
         imageScaling = .scaleProportionallyDown
         translatesAutoresizingMaskIntoConstraints = false
         widthAnchor.constraint(equalToConstant: Self.size.width).isActive = true

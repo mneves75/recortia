@@ -63,7 +63,7 @@ public final class DragOutProvider: NSObject, NSFilePromiseProviderDelegate {
             // Never replace a file the receiver already has at this URL. The lease claim orders the
             // write against revocation without holding its lock during disk I/O.
             let wrote: Void? = try lease.whileValid {
-                try snapshot.bytes.write(to: url, options: [.withoutOverwriting])
+                _ = try FileSink().save(snapshot, to: url, overwrite: false)
             }
             guard wrote != nil else {
                 onWriteFinished?(.revoked)

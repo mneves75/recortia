@@ -183,4 +183,26 @@ struct ExternalLinkPolicyTests {
     func refusesUserInfo(string: String) throws {
         #expect(!ExternalLinkPolicy.canOpen(try #require(URL(string: string))))
     }
+
+    @Test(
+        "Percent-encoded or non-ASCII hosts are refused (SEC-10)",
+        arguments: [
+            "https://trusted.com%40evil.com",
+            "https://evil.com%23.trusted.com",
+            "https://%D0%B0pple.com",
+            "https://ex%61mple.com",
+        ])
+    func refusesPercentEncodedOrNonASCIIHosts(string: String) throws {
+        let url = try #require(URL(string: string))
+        #expect(!ExternalLinkPolicy.canOpen(url))
+    }
+
+    @Test("URLs with raw whitespace or control characters in absoluteString are refused (SEC-10)")
+    func refusesRawWhitespaceOrControlCharacters() {
+        for raw in ["https://example.com/a b", "https://example.com/a\nb", "https://example.com/a\tb"] {
+            if let url = URL(string: raw, encodingInvalidCharacters: false) {
+                #expect(!ExternalLinkPolicy.canOpen(url))
+            }
+        }
+    }
 }

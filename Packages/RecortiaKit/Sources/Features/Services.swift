@@ -308,9 +308,15 @@ extension UserDefaults: PreferenceStorage {
 /// app's provisioned keychain access group, in production).
 @MainActor
 public protocol PreferenceIntegrityService: AnyObject {
+    /// True when this installation has an active seal secret that has already sealed preferences.
+    var hasActiveSeal: Bool { get }
     /// A seal for `data`, or nil when the secret is unavailable.
     func seal(_ data: Data) -> Data?
     func verify(_ data: Data, seal: Data) -> Bool
+}
+
+extension PreferenceIntegrityService {
+    public var hasActiveSeal: Bool { false }
 }
 
 /// Best-effort check whether a global shortcut can be registered with the system.

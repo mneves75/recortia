@@ -196,17 +196,44 @@ public final class ExportCoordinator {
             isAllowed: { .allowed })
     }
 
+    /// Reuses an immutable `ShareSnapshot` across steps of one automatic export batch when the
+    /// session identity (documentID, revision, privacyEpoch) and resolved `ExportOptions` match.
+    /// Every step still runs its own live freshness, preference, folder and consent checks.
+    @MainActor
+    private final class BatchSnapshotCache {
+        private var entries: [(options: ExportOptions, snapshot: ShareSnapshot)] = []
+
+        func snapshot(for session: DocumentSession, options: ExportOptions) -> ShareSnapshot? {
+            entries.first(where: {
+                $0.options == options && $0.snapshot.documentID == session.document.id
+                    && $0.snapshot.revision == session.revision && $0.snapshot.privacyEpoch == session.privacyEpoch
+            })?.snapshot
+        }
+
+        func store(_ snapshot: ShareSnapshot, for session: DocumentSession, options: ExportOptions) {
+            guard snapshot.documentID == session.document.id, snapshot.revision == session.revision,
+                snapshot.privacyEpoch == session.privacyEpoch
+            else { return }
+            entries.append((options, snapshot))
+        }
+    }
+
     /// The automatic path: `isAllowed` is the step's live check after its render, and an upload
     /// carries the consent identity its batch was planned with.
     private func export(
         _ request: Request, session: DocumentSession,
         currentSession: @escaping @MainActor @Sendable () -> DocumentSession?,
-        uploadConsentID: UUID?, isAllowed: @escaping @MainActor () -> AutomaticStepCheck
+        uploadConsentID: UUID?, isAllowed: @escaping @MainActor () -> AutomaticStepCheck,
+        batchCache: BatchSnapshotCache? = nil
     ) async -> ExportOutcome {
         let exporter = self.exporter
         return await run(
             request, documentID: session.document.id, uploadConsentID: uploadConsentID, isAllowed: isAllowed,
-            makeSnapshot: { options, date in try await exporter.makeSnapshot(of: session, options: options, date: date)
+            cachedSnapshot: { options in batchCache?.snapshot(for: session, options: options) },
+            makeSnapshot: { options, date in
+                let snapshot = try await exporter.makeSnapshot(of: session, options: options, date: date)
+                batchCache?.store(snapshot, for: session, options: options)
+                return snapshot
             },
             isCurrent: { snapshot in currentSession()?.accepts(snapshot) == true })
     }
@@ -230,13 +257,14 @@ public final class ExportCoordinator {
     private func run(
         _ request: Request, documentID: DocumentID, uploadConsentID: UUID?,
         isAllowed: @escaping @MainActor () -> AutomaticStepCheck = { .allowed }, fixedScale: Double? = nil,
+        cachedSnapshot: @escaping @MainActor (ExportOptions) -> ShareSnapshot? = { _ in nil },
         makeSnapshot: @escaping @MainActor (ExportOptions, Date) async throws -> ShareSnapshot,
         isCurrent: @escaping @MainActor @Sendable (ShareSnapshot) -> Bool
     ) async -> ExportOutcome {
         let started = clock.uptime()
         let outcome = await perform(
             request, documentID: documentID, uploadConsentID: uploadConsentID, isAllowed: isAllowed,
-            fixedScale: fixedScale, makeSnapshot: makeSnapshot, isCurrent: isCurrent)
+            fixedScale: fixedScale, cachedSnapshot: cachedSnapshot, makeSnapshot: makeSnapshot, isCurrent: isCurrent)
         recordDiagnostics(outcome, of: request, duration: clock.uptime() - started)
         return outcome
     }
@@ -276,6 +304,7 @@ public final class ExportCoordinator {
     private func perform(
         _ request: Request, documentID: DocumentID, uploadConsentID: UUID?,
         isAllowed: @escaping @MainActor () -> AutomaticStepCheck, fixedScale: Double?,
+        cachedSnapshot: @escaping @MainActor (ExportOptions) -> ShareSnapshot?,
         makeSnapshot: @escaping @MainActor (ExportOptions, Date) async throws -> ShareSnapshot,
         isCurrent: @escaping @MainActor @Sendable (ShareSnapshot) -> Bool
     ) async -> ExportOutcome {
@@ -297,18 +326,33 @@ public final class ExportCoordinator {
         // The export pipeline is the one admission point for these options.
         var options = options(for: request)
         if let fixedScale { options.scale = fixedScale }
-        let date = clock.now()
-        let task = Task<ShareSnapshot, any Error> { try await makeSnapshot(options, date) }
-        snapshotTask = task
-        let result = await task.result
-        if operation?.cancelRequested == true { return .canceled }
-
         let snapshot: ShareSnapshot
-        switch result {
-        case .success(let value):
-            snapshot = value
-        case .failure(let error):
-            return fail((error as? ExportServiceError)?.failure ?? .renderFailed)
+        if let reused = cachedSnapshot(options) {
+            if operation?.cancelRequested == true || Task.isCancelled {
+                if state != .canceled { apply(.cancel) }
+                return .canceled
+            }
+            snapshot = reused
+        } else {
+            let date = clock.now()
+            let task = Task<ShareSnapshot, any Error> { try await makeSnapshot(options, date) }
+            snapshotTask = task
+            let result = await withTaskCancellationHandler {
+                await task.result
+            } onCancel: {
+                task.cancel()
+            }
+            if operation?.cancelRequested == true || Task.isCancelled {
+                if state != .canceled { apply(.cancel) }
+                return .canceled
+            }
+
+            switch result {
+            case .success(let value):
+                snapshot = value
+            case .failure(let error):
+                return fail((error as? ExportServiceError)?.failure ?? .renderFailed)
+            }
         }
         apply(.encode)
 
@@ -570,12 +614,13 @@ public final class ExportCoordinator {
         // only if it is still allowed when it starts, and the same live check runs again after its
         // render.
         var outcomes: [ExportOutcome] = []
+        let batchCache = BatchSnapshotCache()
         let copyCheck = { @MainActor () -> AutomaticStepCheck in settings.preferences.autoCopy ? .allowed : .revoked }
         if plan.copy, copyCheck() == .allowed {
             outcomes.append(
                 await export(
                     .action(.copy), session: session, currentSession: currentSession, uploadConsentID: nil,
-                    isAllowed: copyCheck))
+                    isAllowed: copyCheck, batchCache: batchCache))
         }
         guard automaticBatch?.cancelRequested == false, !Task.isCancelled else { return outcomes }
         if let save = plan.save {
@@ -596,7 +641,7 @@ public final class ExportCoordinator {
                     outcomes.append(
                         await export(
                             .action(.saveToFolder(folder)), session: session, currentSession: currentSession,
-                            uploadConsentID: nil, isAllowed: saveCheck))
+                            uploadConsentID: nil, isAllowed: saveCheck, batchCache: batchCache))
                 }
             case .revoked: break
             case .failed(let failure): outcomes.append(.failed(failure))
@@ -609,7 +654,8 @@ public final class ExportCoordinator {
             outcomes.append(
                 await export(
                     .action(.upload(to: destination, intent: UUID())), session: session,
-                    currentSession: currentSession, uploadConsentID: plan.uploadConsentID, isAllowed: { .allowed }))
+                    currentSession: currentSession, uploadConsentID: plan.uploadConsentID, isAllowed: { .allowed },
+                    batchCache: batchCache))
         }
         return outcomes
     }

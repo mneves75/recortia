@@ -214,6 +214,7 @@ public final class ScrollSessionModel {
         guard state == .collecting, pendingFinish == nil else { return }
         collectPauseEpoch &+= 1
         settleTask?.cancel()
+        autoScroller?.stop()
         apply(.pause(.userPaused))
     }
 
@@ -266,6 +267,17 @@ public final class ScrollSessionModel {
         switch state {
         case .selecting, .armed, .collecting, .paused:
             fail(failure)
+        default:
+            break
+        }
+    }
+
+    /// Cancels a session that is selecting or capturing when the Mac sleeps, preserving `.reviewing`.
+    public func cancelForSleep() {
+        switch state {
+        case .selecting, .armed, .collecting, .paused:
+            tearDown()
+            apply(.cancel)
         default:
             break
         }
@@ -425,7 +437,12 @@ public final class ScrollSessionModel {
                     // Stationary frames are also what a stalled, lazy-loading page produces:
                     // complete only when the target confirms its scroll area is at its end.
                     let epoch = collectPauseEpoch
-                    let atEnd = await autoScroller?.isAtEnd(target, direction: direction)
+                    let atEnd: Bool? =
+                        if settings.preferences.automaticScrollingEnabled && accessibility.isTrusted {
+                            await autoScroller?.isAtEnd(target, direction: direction)
+                        } else {
+                            nil
+                        }
                     guard isCurrent(id), pendingFinish == nil else { return }
                     guard state == .collecting, mode == .automatic, collectPauseEpoch == epoch else { continue }
                     finishCollecting(partial: atEnd == true ? nil : .stoppedMoving)
@@ -444,6 +461,11 @@ public final class ScrollSessionModel {
     private func autoStep(_ target: CaptureTarget, id: UUID) async {
         guard isCurrent(id), state == .collecting, pendingFinish == nil, mode == .automatic, autoStepOwner != id
         else { return }
+        guard settings.preferences.automaticScrollingEnabled else {
+            mode = .manual
+            autoScroller?.stop()
+            return
+        }
         guard accessibility.isTrusted, let autoScroller else {
             mode = .manual
             notice = .accessibilityRevoked
@@ -474,8 +496,16 @@ public final class ScrollSessionModel {
         if unansweredSteps >= ScrollStitcher.endOfPageStationaryFrames, stitcher.acceptedFrameCount > 0 {
             // No frame is also what a stalled, lazy-loading page looks like: complete only when
             // the target confirms its scroll area is at its end.
-            let atEnd = await autoScroller?.isAtEnd(target, direction: direction)
-            guard isCurrent(id), state == .collecting, pendingFinish == nil, mode == .automatic else { return }
+            let epoch = collectPauseEpoch
+            let atEnd: Bool? =
+                if settings.preferences.automaticScrollingEnabled && accessibility.isTrusted {
+                    await autoScroller?.isAtEnd(target, direction: direction)
+                } else {
+                    nil
+                }
+            guard isCurrent(id), state == .collecting, pendingFinish == nil, mode == .automatic,
+                collectPauseEpoch == epoch
+            else { return }
             finishCollecting(partial: atEnd == true ? nil : .stoppedMoving)
             return
         }

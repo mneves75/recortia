@@ -76,4 +76,16 @@ struct PolicyTests {
         #expect(CaptureRequest.clampedDelay(4) == 4)
         #expect(CaptureRequest.clampedDelay(99) == 10)
     }
+
+    @Test("ImportLimits caps each side at 32,768 px while preserving tooManyPixels for oversized areas")
+    func importLimitsMaxSide() {
+        #expect(ImportLimits.maxSide == 32_768)
+        #expect(ImportLimits.check(pixelSize: PixelSize(width: 32_768, height: 1)) == nil)
+        #expect(ImportLimits.check(pixelSize: PixelSize(width: 1, height: 32_768)) == nil)
+        #expect(ImportLimits.check(pixelSize: PixelSize(width: 32_768, height: 1_024)) == nil)
+        #expect(ImportLimits.check(pixelSize: PixelSize(width: 32_769, height: 1)) == .invalidDimensions)
+        #expect(ImportLimits.check(pixelSize: PixelSize(width: 1, height: 32_769)) == .invalidDimensions)
+        #expect(ImportLimits.check(pixelSize: PixelSize(width: 40_000, height: 1)) == .invalidDimensions)
+        #expect(ImportLimits.check(pixelSize: PixelSize(width: 100_000, height: 100_000)) == .tooManyPixels)
+    }
 }

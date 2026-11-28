@@ -1,4 +1,6 @@
 import CoreGraphics
+import CoreVideo
+import Domain
 import Foundation
 import ScreenCaptureKit
 
@@ -25,10 +27,14 @@ struct LiveScreenCaptureBackend: ScreenCaptureBackend {
             })
     }
 
-    func captureImage(_ plan: CapturePlan) async throws -> BackendImage {
-        // Re-read content at capture time so a window or display that vanished since selection is
-        // reported as unavailable instead of capturing something else.
+    func captureImage(
+        using buildPlan: @Sendable (ShareableContentSnapshot) throws(CaptureError) -> CapturePlan
+    ) async throws -> BackendImage {
+        // One SCShareableContent IPC builds both the plan and the content filter against the same
+        // live window/display snapshot.
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        let snapshot = Self.snapshot(of: content)
+        let plan = try buildPlan(snapshot)
         let filter: SCContentFilter
         switch plan.source {
         case .display(let displayID, let excludedIDs):
@@ -53,6 +59,12 @@ struct LiveScreenCaptureBackend: ScreenCaptureBackend {
         let pointRect = plan.sourceRect ?? CGRect(origin: .zero, size: filter.contentRect.size)
         let size = try CapturePlan.pixelSize(for: pointRect, scale: scale)
 
+        let configuration = Self.makeConfiguration(for: plan, size: size)
+        let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
+        return BackendImage(image: image, pointPixelScale: scale, content: snapshot)
+    }
+
+    static func makeConfiguration(for plan: CapturePlan, size: PixelSize) -> SCStreamConfiguration {
         let configuration = SCStreamConfiguration()
         if let sourceRect = plan.sourceRect { configuration.sourceRect = sourceRect }
         configuration.width = size.width
@@ -60,10 +72,10 @@ struct LiveScreenCaptureBackend: ScreenCaptureBackend {
         configuration.scalesToFit = false
         configuration.showsCursor = plan.showsCursor
         configuration.captureResolution = .best
+        unsafe configuration.colorSpaceName = CGColorSpace.sRGB
+        configuration.pixelFormat = kCVPixelFormatType_32BGRA
         configuration.ignoreShadowsSingleWindow = !plan.includesShadow
         configuration.includeChildWindows = true
-
-        let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
-        return BackendImage(image: image, pointPixelScale: scale, content: Self.snapshot(of: content))
+        return configuration
     }
 }

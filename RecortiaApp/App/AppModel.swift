@@ -437,8 +437,13 @@ final class AppModel: AppActions {
             case .screenLocked:
                 features.capture.interrupt(because: .screenLocked)
                 features.scroll.interrupt(because: .screenLocked)
+                features.quickActions.cancelTextCopy()
+                self?.quickActionsUI?.dismiss()
+                features.export.cancel()
             case .sleeping:
                 features.capture.cancel()
+                features.scroll.cancelForSleep()
+                features.quickActions.cancelTextCopy()
             }
         }
         monitor.start()

@@ -81,7 +81,8 @@ if (( build )); then
   rm -f "$provenance"
   echo "== build Debug"
   if ! xcodebuild -project Recortia.xcodeproj -scheme RecortiaE2E -configuration Debug \
-    -destination 'platform=macOS' -derivedDataPath "$derived" "${sign_args[@]}" build >"$derived-e2e-build.log" 2>&1; then
+    -destination 'platform=macOS' -derivedDataPath "$derived" -onlyUsePackageVersionsFromResolvedFile \
+    "${sign_args[@]}" build >"$derived-e2e-build.log" 2>&1; then
     tail -30 "$derived-e2e-build.log" >&2
     echo "e2e: build failed (full log: $derived-e2e-build.log)" >&2
     exit 2

@@ -34,7 +34,7 @@ echo "== generated project is current (compared with git)"
 scripts/check-project-fresh.sh
 
 echo "== package tests"
-xcrun swift test --package-path Packages/RecortiaKit --parallel
+xcrun swift test --package-path Packages/RecortiaKit --force-resolved-versions --parallel
 
 echo "== app build"
 xcodebuild -project Recortia.xcodeproj -scheme Recortia -configuration Debug \
