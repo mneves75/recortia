@@ -1,6 +1,10 @@
 import Compression
 import Domain
 import Foundation
+// Only pure checksum and byte-scan functions; no file or process APIs enter Imaging.
+import func Darwin.memchr
+import func zlib.adler32_z
+import func zlib.crc32_z
 
 /// Container formats accepted in v1 (FR-03).
 /// The leading bytes that identify a PNG or JPEG file (FR-03): an import reads these first and
@@ -70,17 +74,15 @@ struct DecodeByteReader {
     }
 }
 
+/// CRC-32 as PNG uses it, from the system zlib's vectorized implementation.
 enum DecodeCRC32 {
-    private static let table: [UInt32] = (0..<256).map { n -> UInt32 in
-        var c = UInt32(n)
-        for _ in 0..<8 { c = (c & 1) != 0 ? 0xEDB8_8320 ^ (c >> 1) : c >> 1 }
-        return c
-    }
-
-    static func checksum<Bytes: Sequence>(_ bytes: Bytes) -> UInt32 where Bytes.Element == UInt8 {
-        var c: UInt32 = 0xFFFF_FFFF
-        for byte in bytes { c = table[Int((c ^ UInt32(byte)) & 0xFF)] ^ (c >> 8) }
-        return c ^ 0xFFFF_FFFF
+    static func checksum(_ bytes: Data) -> UInt32 {
+        unsafe bytes.withUnsafeBytes { raw in
+            // zlib reads exactly `raw.count` bytes of the buffer Data lends for this call; for an
+            // empty buffer it reads nothing and returns the initial value, 0.
+            let crc = unsafe crc32_z(0, raw.baseAddress?.assumingMemoryBound(to: UInt8.self), raw.count)
+            return UInt32(truncatingIfNeeded: crc)
+        }
     }
 }
 
@@ -281,15 +283,16 @@ enum DecodePNGStructure {
         let storedAdler = (0..<4).reduce(UInt32(0)) { $0 << 8 | UInt32(logicalByte(total - 4 + $1)) }
 
         var produced = 0
-        var adlerA: UInt32 = 1, adlerB: UInt32 = 0
+        var adler: UInt = 1
         do {
             let filter = try OutputFilter(.decompress, using: .zlib, bufferCapacity: 64 * 1024) { chunk in
-                guard let chunk else { return }
+                guard let chunk, !chunk.isEmpty else { return }
                 produced += chunk.count
                 if produced > maxInflated { throw InflationLimit() }
-                for byte in chunk {
-                    adlerA = (adlerA + UInt32(byte)) % 65521
-                    adlerB = (adlerB + adlerA) % 65521
+                adler = unsafe chunk.withUnsafeBytes { raw in
+                    // Non-empty, so the base address exists; zlib reads exactly `raw.count` bytes
+                    // of the buffer Data lends for this call. (A nil buffer would reset the sum.)
+                    unsafe adler32_z(adler, raw.baseAddress?.assumingMemoryBound(to: UInt8.self), raw.count)
                 }
             }
             // Feed the raw DEFLATE body: skip the 2-byte zlib header, hold back the Adler-32 trailer.
@@ -310,7 +313,7 @@ enum DecodePNGStructure {
         } catch {
             throw ImportError.corrupt
         }
-        guard (adlerB << 16 | adlerA) == storedAdler else { throw ImportError.corrupt }
+        guard UInt32(truncatingIfNeeded: adler) == storedAdler else { throw ImportError.corrupt }
         return produced
     }
 }
@@ -368,15 +371,21 @@ enum DecodeJPEGStructure {
     /// The offset of the first marker after entropy-coded data starting at `start`: an 0xFF not
     /// followed by a stuffed 0x00 or a restart marker. `reader.count` when the data ends first.
     private static func nextMarker(_ reader: DecodeByteReader, after start: Int) -> Int {
-        let bytes = reader.data.span
-        var index = start
-        while index + 1 < bytes.count {
-            if bytes[index] == 0xFF {
-                let next = bytes[index + 1]
-                if next != 0x00, next != 0xFF, !(0xD0...0xD7).contains(next) { return index }
+        let count = reader.count
+        guard start + 1 < count else { return count }
+        return unsafe reader.data.withUnsafeBytes { raw in
+            guard let base = raw.baseAddress else { return count }
+            var index = start
+            // Invariant: `index + 1 < count`, so `base + index` lies within `raw`, `memchr` stops
+            // at `count - 1`, and `hit + 1 < count` holds for every match.
+            while index + 1 < count {
+                guard let found = unsafe memchr(base + index, 0xFF, count - 1 - index) else { return count }
+                let hit = unsafe base.distance(to: found)
+                let next = unsafe raw[hit + 1]
+                if next != 0x00, next != 0xFF, !(0xD0...0xD7).contains(next) { return hit }
+                index = hit + (next == 0xFF ? 1 : 2)
             }
-            index += 1
+            return count
         }
-        return bytes.count
     }
 }

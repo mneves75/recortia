@@ -2,6 +2,8 @@ import CoreGraphics
 import Domain
 import Foundation
 import ImageIO
+// Only the pure byte-scan function; no file or process APIs enter Imaging.
+import func Darwin.memchr
 
 public enum ExportError: Error, Equatable, Sendable {
     case invalidOptions(ExportOptionsError)
@@ -349,18 +351,20 @@ enum ExportContainerFilter {
     private static func verifySingleScan(_ reader: DecodeByteReader, from start: Int) throws(ExportError) {
         guard reader.count >= start + 2, reader.byte(reader.count - 2) == 0xFF, reader.byte(reader.count - 1) == 0xD9
         else { throw ExportError.encodingFailed }
-        var i = start
         let last = reader.count - 2
-        while i < last {
-            if reader.byte(i) == 0xFF {
-                let next = reader.byte(i + 1)
-                guard next == 0x00 || next == 0xFF || (0xD0...0xD7).contains(next) else {
-                    throw ExportError.encodingFailed
-                }
-                i += next == 0xFF ? 1 : 2
-            } else {
-                i += 1
+        let valid = unsafe reader.data.withUnsafeBytes { raw in
+            guard let base = raw.baseAddress else { return start == last }
+            var i = start
+            // Invariant: `i < last == reader.count - 2`, so `hit + 1 <= last < reader.count`.
+            while i < last {
+                guard let found = unsafe memchr(base + i, 0xFF, last - i) else { return true }
+                let hit = unsafe base.distance(to: found)
+                let next = unsafe raw[hit + 1]
+                guard next == 0x00 || next == 0xFF || (0xD0...0xD7).contains(next) else { return false }
+                i = hit + (next == 0xFF ? 1 : 2)
             }
+            return true
         }
+        guard valid else { throw ExportError.encodingFailed }
     }
 }
