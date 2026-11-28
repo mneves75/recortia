@@ -275,12 +275,17 @@ struct FileSinkTests {
                     && rename(planted.path(percentEncoded: false), stage.path(percentEncoded: false)) == 0
             }))
         let url = folder.appendingPathComponent("shot.png")
-        #expect(throws: SinkError.accessDenied) {
+        do {
             if unique {
                 _ = try sink.saveUnique(snapshot, in: folder)
             } else {
                 _ = try sink.save(snapshot, to: url, overwrite: false)
             }
+            Issue.record("substituted stage was published")
+        } catch .leftover(let name) {
+            #expect(name.hasPrefix(".recortia-"))
+        } catch {
+            Issue.record("expected leftover for retained stage folder, got \(error)")
         }
         try #require(substituted, "control: the stage was never substituted")
         for name in TestSupport.directoryEntries(folder) where !name.hasPrefix(".recortia-") {
@@ -668,8 +673,13 @@ struct FileSinkTests {
                 Self.inode(temporary) == Self.inode(victim)
                 && Self.isSymbolicLink(temporary) == (swap == .symlink)
         }
-        #expect(throws: SinkError.accessDenied) {
-            try FileSink(fileSystem: fileSystem).save(snapshot, to: url, overwrite: true)
+        do {
+            _ = try FileSink(fileSystem: fileSystem).save(snapshot, to: url, overwrite: true)
+            Issue.record("swapped link stage was published")
+        } catch .leftover(let name) {
+            #expect(name.hasPrefix(".recortia-"))
+        } catch {
+            Issue.record("expected leftover for retained stage folder, got \(error)")
         }
         try #require(observed.swapResolvesToVictim, "control: the temporary name never pointed at the victim")
         #expect(!Self.isSymbolicLink(url), "the destination became a link")
@@ -877,8 +887,13 @@ struct FileSinkTests {
             observed.swapResolvesToVictim =
                 link(temporary.path(percentEncoded: false), second.path(percentEncoded: false)) == 0
         }
-        #expect(throws: SinkError.accessDenied) {
-            try FileSink(fileSystem: fileSystem).save(snapshot, to: url, overwrite: true)
+        do {
+            _ = try FileSink(fileSystem: fileSystem).save(snapshot, to: url, overwrite: true)
+            Issue.record("swapped link stage was published")
+        } catch .leftover(let name) {
+            #expect(name.hasPrefix(".recortia-"))
+        } catch {
+            Issue.record("expected leftover for retained stage folder, got \(error)")
         }
         try #require(observed.swapResolvesToVictim, "control: the second name was not created")
         #expect(try Data(contentsOf: url) == priorBytes)
@@ -1199,6 +1214,109 @@ struct FileSinkTests {
         #expect(throws: SinkError.volumeUnavailable) { try FileSink().saveUnique(snapshot, in: gone) }
         #expect(throws: SinkError.volumeUnavailable) {
             try FileSink().save(snapshot, to: gone.appendingPathComponent("x.png"), overwrite: false)
+        }
+    }
+
+    @Test("A non-empty user-owned directory swapped for the stage folder is refused untouched (SEC-04)")
+    func swappedNonEmptyStageFolderUntouched() throws {
+        let folder = try TestSupport.makeTemporaryDirectory()
+        defer {
+            Self.clearACLs(in: folder)
+            TestSupport.removeDirectory(folder)
+        }
+        let victim = folder.appendingPathComponent("victim", isDirectory: true)
+        try FileManager.default.createDirectory(at: victim, withIntermediateDirectories: false)
+        let keep = victim.appendingPathComponent("keep.txt")
+        try Data("important".utf8).write(to: keep)
+        #expect(chmod(victim.path(percentEncoded: false), 0o700) == 0)
+        try Self.addACL("everyone allow read", to: victim)
+        let aclBefore = Self.extendedACL(victim)
+        let modeBefore = Self.mode(victim)
+
+        var swappedStage: URL?
+        let sink = FileSink(
+            fileSystem: POSIXFileSystem(afterStageCreate: { stageFolder in
+                _ = rmdir(stageFolder.path(percentEncoded: false))
+                if rename(victim.path(percentEncoded: false), stageFolder.path(percentEncoded: false)) == 0 {
+                    swappedStage = stageFolder
+                }
+            }))
+        #expect(throws: SinkError.accessDenied) {
+            try sink.save(snapshot, to: folder.appendingPathComponent("shot.png"), overwrite: false)
+        }
+        let relocated = try #require(swappedStage)
+        #expect(Self.mode(relocated) == modeBefore)
+        #expect(Self.extendedACL(relocated) == aclBefore)
+        #expect(try Data(contentsOf: relocated.appendingPathComponent("keep.txt")) == Data("important".utf8))
+    }
+
+    @Test("An empty 0755 directory swapped for the stage folder is refused untouched (SEC-04)")
+    func swappedWideModeEmptyStageFolderUntouched() throws {
+        let folder = try TestSupport.makeTemporaryDirectory()
+        defer {
+            Self.clearACLs(in: folder)
+            TestSupport.removeDirectory(folder)
+        }
+        let victim = folder.appendingPathComponent("wide-empty", isDirectory: true)
+        try FileManager.default.createDirectory(at: victim, withIntermediateDirectories: false)
+        #expect(chmod(victim.path(percentEncoded: false), 0o755) == 0)
+        try Self.addACL("everyone allow read", to: victim)
+        let aclBefore = Self.extendedACL(victim)
+
+        var swappedStage: URL?
+        let sink = FileSink(
+            fileSystem: POSIXFileSystem(afterStageCreate: { stageFolder in
+                _ = rmdir(stageFolder.path(percentEncoded: false))
+                if rename(victim.path(percentEncoded: false), stageFolder.path(percentEncoded: false)) == 0 {
+                    swappedStage = stageFolder
+                }
+            }))
+        #expect(throws: SinkError.accessDenied) {
+            try sink.save(snapshot, to: folder.appendingPathComponent("shot.png"), overwrite: false)
+        }
+        let relocated = try #require(swappedStage)
+        #expect(Self.mode(relocated) == 0o755)
+        #expect(Self.extendedACL(relocated) == aclBefore)
+    }
+
+    @Test("A foreign file injected inside the stage folder before clearACL fails and reports leftover (SEC-04)")
+    func foreignEntryBeforeClearACLReportedAsLeftover() throws {
+        let folder = try TestSupport.makeTemporaryDirectory()
+        defer { TestSupport.removeDirectory(folder) }
+        var stageName: String?
+        let sink = FileSink(
+            fileSystem: POSIXFileSystem(beforeStageClearACL: { stageFolder in
+                stageName = stageFolder.lastPathComponent
+                try? Data("foreign".utf8).write(to: stageFolder.appendingPathComponent("foreign.bin"))
+            }))
+        do {
+            _ = try sink.save(snapshot, to: folder.appendingPathComponent("shot.png"), overwrite: false)
+            Issue.record("save succeeded despite foreign entry in stage folder")
+        } catch {
+            let expected = try #require(stageName)
+            #expect(error == .leftover(name: expected))
+            let kept = folder.appendingPathComponent(expected, isDirectory: true).appendingPathComponent("foreign.bin")
+            #expect(try Data(contentsOf: kept) == Data("foreign".utf8))
+        }
+    }
+
+    @Test("A foreign file appearing before Stage.remove() reports the stage folder as leftover (SEC-04)")
+    func foreignEntryBeforeStageRemoveReportedAsLeftover() throws {
+        let folder = try TestSupport.makeTemporaryDirectory()
+        defer { TestSupport.removeDirectory(folder) }
+        var stageName: String?
+        let sink = FileSink(
+            fileSystem: POSIXFileSystem(beforePublish: { stageFile in
+                let stageFolder = stageFile.deletingLastPathComponent()
+                stageName = stageFolder.lastPathComponent
+                try? Data("late-foreign".utf8).write(to: stageFolder.appendingPathComponent("late.bin"))
+            }))
+        do {
+            _ = try sink.save(snapshot, to: folder.appendingPathComponent("shot.png"), overwrite: false)
+            Issue.record("save succeeded despite unremovable stage folder")
+        } catch {
+            let expected = try #require(stageName)
+            #expect(error == .leftover(name: expected))
         }
     }
 
