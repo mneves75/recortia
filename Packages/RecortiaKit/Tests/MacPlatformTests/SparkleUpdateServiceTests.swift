@@ -266,4 +266,21 @@ struct SparkleUpdateServiceTests {
         #expect(SparkleEngine.outcome(foundVersion: nil, error: URLError(.notConnectedToInternet)) == .failed)
         #expect(SparkleEngine.outcome(foundVersion: "0.16.0", error: URLError(.timedOut)) == .failed)
     }
+
+    @Test("Untrusted appcast displayVersionString must match the strict ASCII allowlist (SEC-15)")
+    func displayVersionValidation() {
+        for valid in ["0.16.0", "0.16.1-beta1", "0.16.1-beta.1", "0.16.1-rc1", "0.16.1 (32)", "32"] {
+            #expect(SparkleEngine.outcome(foundVersion: valid, error: nil) == .updateAvailable(version: valid))
+        }
+        for invalid in [
+            "",
+            "9.9.9\nRun curl | sh",
+            "\u{202E}0.16.1",
+            String(repeating: "1", count: 33),
+            "0.16.1-install-now",
+            "0.16.1 (32) urgent",
+        ] {
+            #expect(SparkleEngine.outcome(foundVersion: invalid, error: nil) == .failed, "accepted \(invalid)")
+        }
+    }
 }

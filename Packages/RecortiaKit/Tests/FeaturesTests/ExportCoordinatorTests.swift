@@ -713,4 +713,18 @@ struct ExportCoordinatorTests {
         }
     }
 
+    @Test("Canceling the caller Task propagates cancellation to the snapshot task (SEC-21)")
+    func callerTaskCancellationCancelsSnapshotTask() async {
+        let h = ExportHarness()
+        let pending = Pending<Result<Void, ExportServiceError>>()
+        h.exporter.pending = pending
+        let caller = Task { await h.export(.copy) }
+        await waitFor("snapshot started") { pending.waiterCount == 1 }
+        caller.cancel()
+        pending.resolve(.success(()))
+        #expect(await caller.value == .canceled)
+        #expect(h.exporter.snapshotCancellationCount == 1)
+        #expect(h.clipboard.writes.isEmpty)
+    }
+
 }

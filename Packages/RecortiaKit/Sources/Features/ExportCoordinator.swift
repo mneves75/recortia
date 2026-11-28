@@ -300,8 +300,15 @@ public final class ExportCoordinator {
         let date = clock.now()
         let task = Task<ShareSnapshot, any Error> { try await makeSnapshot(options, date) }
         snapshotTask = task
-        let result = await task.result
-        if operation?.cancelRequested == true { return .canceled }
+        let result = await withTaskCancellationHandler {
+            await task.result
+        } onCancel: {
+            task.cancel()
+        }
+        if operation?.cancelRequested == true || Task.isCancelled {
+            if state != .canceled { apply(.cancel) }
+            return .canceled
+        }
 
         let snapshot: ShareSnapshot
         switch result {

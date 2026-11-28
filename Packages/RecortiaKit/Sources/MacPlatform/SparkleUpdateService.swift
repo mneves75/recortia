@@ -209,8 +209,22 @@ final class SparkleEngine: NSObject, UpdaterEngine, SPUUpdaterDelegate {
         controller.updater.checkForUpdates()
     }
 
+    private static let allowedDisplayVersion = /^[0-9]+(\.[0-9]+){0,2}(-(alpha|beta|rc)\.?[0-9]+)?( \([0-9]+\))?$/
+
+    static func validatedDisplayVersion(_ raw: String?) -> String? {
+        guard let raw, !raw.isEmpty, raw.count <= 32,
+            raw.unicodeScalars.allSatisfy(\.isASCII),
+            raw.wholeMatch(of: allowedDisplayVersion) != nil
+        else { return nil }
+        return raw
+    }
+
     static func outcome(foundVersion: String?, error: (any Error)?) -> UpdateCheckResult {
-        guard let error else { return foundVersion.map { .updateAvailable(version: $0) } ?? .noUpdate }
+        guard let error else {
+            guard let foundVersion else { return .noUpdate }
+            guard let valid = validatedDisplayVersion(foundVersion) else { return .failed }
+            return .updateAvailable(version: valid)
+        }
         let nsError = error as NSError
         let noUpdate = nsError.domain == "SUSparkleErrorDomain" && nsError.code == 1001
         return noUpdate && foundVersion == nil ? .noUpdate : .failed
