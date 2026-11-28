@@ -185,7 +185,7 @@ enum ExportContainerFilter {
     static let heicFileBoxes: Set<String> = ["ftyp", "meta", "mdat"]
     static let heicMetaBoxes: Set<String> = ["hdlr", "dinf", "pitm", "iinf", "iref", "iprp", "iloc", "idat"]
     static let heicPropertyBoxes: Set<String> = [
-        "hvcC", "ispe", "colr", "pixi", "irot", "imir", "clap", "clli", "mdcv", "auxC",
+        "hvcC", "ispe", "colr", "pixi", "irot", "imir", "clap", "clli", "mdcv",
     ]
     /// Image items only: no `Exif`, `mime` (XMP) or `uri ` item can carry metadata.
     static let heicItemTypes: Set<String> = ["hvc1", "grid"]
@@ -277,8 +277,9 @@ enum ExportContainerFilter {
         let version = reader.byte(iinf.lowerBound)
         let countSize = version == 0 ? 2 : 4
         guard iinf.count >= 4 + countSize else { throw ExportError.encodingFailed }
+        let declaredCount = itemID(reader, at: iinf.lowerBound + 4, size: countSize)
         let entries = try isoBoxes(reader, in: (iinf.lowerBound + 4 + countSize)..<iinf.upperBound)
-        guard !entries.isEmpty else { throw ExportError.encodingFailed }
+        guard !entries.isEmpty, entries.count == declaredCount else { throw ExportError.encodingFailed }
         var items: [Int: String] = [:]
         for entry in entries {
             guard entry.type == "infe", entry.body.count >= 12 else { throw ExportError.encodingFailed }
@@ -288,6 +289,11 @@ enum ExportContainerFilter {
             let idSize = entryVersion == 2 ? 2 : 4
             let typeOffset = entry.body.lowerBound + 4 + idSize + 2
             guard typeOffset + 4 <= entry.body.upperBound else { throw ExportError.encodingFailed }
+            let nameOffset = typeOffset + 4
+            let nameLength = entry.body.upperBound - nameOffset
+            guard nameLength == 0 || (nameLength == 1 && reader.byte(nameOffset) == 0) else {
+                throw ExportError.encodingFailed
+            }
             let type = String(decoding: reader.slice(typeOffset..<(typeOffset + 4)), as: UTF8.self)
             let id = itemID(reader, at: entry.body.lowerBound + 4, size: idSize)
             guard heicItemTypes.contains(type), items.updateValue(type, forKey: id) == nil else {
@@ -328,7 +334,9 @@ enum ExportContainerFilter {
 
     private static func keeps(marker: UInt8, payload: Data) -> Bool {
         switch marker {
-        case 0xE0: payload.starts(with: Array("JFIF\0".utf8))
+        case 0xE0:
+            payload.count == 14 && payload.starts(with: Array("JFIF\0".utf8))
+                && payload[payload.startIndex + 12] == 0 && payload[payload.startIndex + 13] == 0
         case 0xE2: payload.starts(with: Array("ICC_PROFILE\0".utf8))
         case 0xDB, 0xC4, 0xDD: true
         case 0xC0...0xCF: marker != 0xC8 && marker != 0xCC

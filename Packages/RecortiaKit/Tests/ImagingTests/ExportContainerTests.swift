@@ -56,6 +56,26 @@ struct ExportContainerTests {
         #expect(ContainerInspector.propertyKeys(snapshot.bytes).isDisjoint(with: Self.forbiddenPropertyKeys))
     }
 
+    @Test("JPEG filter drops JFIF APP0 segments carrying a thumbnail or trailing payload")
+    func jpegFilterDropsJFIFThumbnail() throws {
+        let jpeg = try ContainerCrafting.jpegData(try ChartFixture.geometryChart(width: 16, height: 16))
+        // Craft a JFIF APP0 with a 1x1 RGB thumbnail (14-byte header + 3 thumbnail bytes, x=1, y=1).
+        let thumbPayload: [UInt8] = Array("JFIF\0".utf8) + [1, 1, 0, 0, 1, 0, 1, 1, 1, 0xDE, 0xAD, 0xBE]
+        let thumbLength = thumbPayload.count + 2
+        let thumbSegment: [UInt8] =
+            [0xFF, 0xE0, UInt8(thumbLength >> 8), UInt8(thumbLength & 0xFF)] + thumbPayload
+        var bytes = [UInt8](jpeg)
+        bytes.insert(contentsOf: thumbSegment, at: 2)
+        let filtered = try ExportContainerFilter.jpeg(Data(bytes))
+        let (segments, endsWithEOI) = try ContainerInspector.jpegSegments(filtered)
+        #expect(endsWithEOI)
+        // Every surviving APP0 must be an exact 14-byte thumbnail-free JFIF header (length field == 16).
+        for segment in segments where segment.marker == 0xE0 {
+            #expect(segment.length == 16, "unexpected JFIF APP0 length: \(segment.length)")
+        }
+        #expect(filtered.range(of: Data([0xDE, 0xAD, 0xBE])) == nil, "thumbnail bytes survived JPEG filter")
+    }
+
     @Test("Control: ImageIO's own encoder output would fail the allowlists")
     func rawImageIOOutputIsCaught() throws {
         let image = try ChartFixture.geometryChart(width: 16, height: 16)

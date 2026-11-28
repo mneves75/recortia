@@ -225,4 +225,60 @@ struct HEICItemGraphTests {
             + Self.box("mdat", [])
         #expect(throws: ExportError.encodingFailed) { try ExportContainerFilter.heic(Data(file)) }
     }
+
+    @Test("The HEIC allowlist refuses auxC property boxes")
+    func refusesAuxiliaryPropertyBox() throws {
+        let image = try ChartFixture.geometryChart(width: 64, height: 48)
+        let plain = try ContainerCrafting.encode([image], type: "public.heic")
+        _ = try ExportContainerFilter.heic(plain)
+        let auxC = Self.box("auxC", [0, 0, 0, 0] + Array("urn:mpeg:hevc:2015:auxid:1\0".utf8))
+        // `iprp` and `ipco` are plain (non-full) boxes, so insert directly into `ipco`.
+        var bytes = [UInt8](plain)
+        func uint(_ offset: Int) -> Int { (0..<4).reduce(0) { $0 << 8 | Int(bytes[offset + $1]) } }
+        func find(_ name: String, in range: Range<Int>) throws -> Int {
+            var offset = range.lowerBound
+            while offset + 8 <= range.upperBound {
+                if String(decoding: bytes[(offset + 4)..<(offset + 8)], as: UTF8.self) == name { return offset }
+                offset += uint(offset)
+            }
+            throw FixtureError.invalidArgument
+        }
+        let metaAt = try find("meta", in: 0..<bytes.count)
+        let iprpAt = try find("iprp", in: (metaAt + 12)..<(metaAt + uint(metaAt)))
+        let ipcoAt = try find("ipco", in: (iprpAt + 8)..<(iprpAt + uint(iprpAt)))
+        let insertAt = ipcoAt + uint(ipcoAt)
+        bytes.insert(contentsOf: auxC, at: insertAt)
+        for at in [metaAt, iprpAt, ipcoAt] {
+            let size = uint(at) + auxC.count
+            bytes.replaceSubrange(at..<(at + 4), with: [24, 16, 8, 0].map { UInt8(truncatingIfNeeded: size >> $0) })
+        }
+        #expect(throws: ExportError.encodingFailed) { try ExportContainerFilter.heic(Data(bytes)) }
+    }
+
+    @Test("The HEIC allowlist cross-checks iinf entry_count and refuses non-empty infe item_name")
+    func checksIinfCountAndInfeItemName() throws {
+        func heicFile(iinfBody: [UInt8]) -> Data {
+            let meta = Self.box(
+                "meta",
+                [0, 0, 0, 0] + Self.box("iinf", iinfBody) + Self.box("pitm", [0, 0, 0, 0, 0, 1])
+                    + Self.box("iprp", Self.box("ipco", [])))
+            return Data(
+                Self.box("ftyp", Array("heic".utf8) + [0, 0, 0, 0] + Array("mif1heic".utf8)) + meta
+                    + Self.box("mdat", []))
+        }
+        let emptyNameInfe = Self.box("infe", [2, 0, 0, 0, 0, 1, 0, 0] + Array("hvc1".utf8) + [0])
+        // Control: entry_count == 1 and empty item_name passes.
+        _ = try ExportContainerFilter.heic(heicFile(iinfBody: [0, 0, 0, 0, 0, 1] + emptyNameInfe))
+
+        // Mismatched entry_count (declares 2, holds 1) must be refused.
+        #expect(throws: ExportError.encodingFailed) {
+            try ExportContainerFilter.heic(heicFile(iinfBody: [0, 0, 0, 0, 0, 2] + emptyNameInfe))
+        }
+
+        // Non-empty item_name must be refused.
+        let namedInfe = Self.box("infe", [2, 0, 0, 0, 0, 1, 0, 0] + Array("hvc1".utf8) + Array("secret\0".utf8))
+        #expect(throws: ExportError.encodingFailed) {
+            try ExportContainerFilter.heic(heicFile(iinfBody: [0, 0, 0, 0, 0, 1] + namedInfe))
+        }
+    }
 }
