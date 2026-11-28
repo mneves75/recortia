@@ -2,6 +2,7 @@ import CoreGraphics
 import Domain
 import Foundation
 import ScreenCaptureKit
+import Synchronization
 
 // MARK: - Seam over ScreenCaptureKit
 
@@ -75,7 +76,11 @@ struct BackendImage: Sendable {
 /// capture the real screen.
 protocol ScreenCaptureBackend: Sendable {
     func shareableContent() async throws -> ShareableContentSnapshot
-    func captureImage(_ plan: CapturePlan) async throws -> BackendImage
+    /// Reads shareable content once, builds the capture plan from that snapshot, and captures
+    /// against the same `SCShareableContent` (single WindowServer IPC per capture).
+    func captureImage(
+        using buildPlan: @Sendable (ShareableContentSnapshot) throws(CaptureError) -> CapturePlan
+    ) async throws -> BackendImage
 }
 
 // MARK: - Service
@@ -132,25 +137,28 @@ public actor ScreenCaptureService {
         isCapturing = true
         defer { isCapturing = false }
 
-        let content = try await fetchContent()
-        try Self.checkCancellation()
-        let prepared = try prepare(
-            request, content: content, showsCursor: showsCursor, includesShadow: includesShadow,
-            excludingWindowNumbers: excludingWindowNumbers)
-
+        let ownPID = ownProcessID
+        let planned = Mutex<Prepared?>(nil)
         let captured: BackendImage
         do {
-            captured = try await backend.captureImage(prepared.plan)
+            captured = try await backend.captureImage { content throws(CaptureError) in
+                try Self.checkCancellation()
+                let prepared = try Self.prepare(
+                    request, content: content, ownProcessID: ownPID, showsCursor: showsCursor,
+                    includesShadow: includesShadow, excludingWindowNumbers: excludingWindowNumbers)
+                planned.withLock { $0 = prepared }
+                return prepared.plan
+            }
         } catch {
             throw Self.map(error)
         }
         // SCK's completion-based API cannot be interrupted; a cancelled caller discards the image.
         try Self.checkCancellation()
+        guard let prepared = planned.withLock({ $0 }) else { throw .targetUnavailable }
 
-        // Geometry comes from the snapshot the backend filtered with, not from the planning read:
-        // a window can move between displays, or a display can be resized at an unchanged scale,
-        // between the two reads.
-        let (source, desktopBounds) = try Self.resolveGeometry(prepared, in: captured.content, ownPID: ownProcessID)
+        // Geometry comes from the snapshot the backend filtered with, not from a stale planning read:
+        // a window can move between displays, or a display can be resized at an unchanged scale.
+        let (source, desktopBounds) = try Self.resolveGeometry(prepared, in: captured.content, ownPID: ownPID)
 
         if let expectedScale = prepared.expectedScale,
             abs(expectedScale - captured.pointPixelScale) > Self.tolerance
@@ -193,13 +201,13 @@ public actor ScreenCaptureService {
         return (.window(id: id, displayID: displayID), desktopRect(window.frame))
     }
 
-    private func prepare(
-        _ request: CaptureTarget, content: ShareableContentSnapshot, showsCursor: Bool, includesShadow: Bool,
-        excludingWindowNumbers: [Int]
+    private static func prepare(
+        _ request: CaptureTarget, content: ShareableContentSnapshot, ownProcessID: pid_t, showsCursor: Bool,
+        includesShadow: Bool, excludingWindowNumbers: [Int]
     ) throws(CaptureError) -> Prepared {
         switch request {
         case .region(let rect, let display):
-            try Self.verify(display, in: content)
+            try verify(display, in: content)
             guard let local = DesktopGeometry.pixelAlignedLocalRect(rect, on: display) else {
                 throw .targetUnavailable
             }
@@ -207,9 +215,10 @@ public actor ScreenCaptureService {
                 for: CGRect(x: local.minX, y: local.minY, width: local.width, height: local.height),
                 scale: display.pointPixelScale)
             let plan = CapturePlan(
-                source: .display(display.id, excludedWindowIDs: excludedWindowIDs(excludingWindowNumbers, content)),
+                source: .display(
+                    display.id, excludedWindowIDs: excludedWindowIDs(excludingWindowNumbers, content, ownProcessID)),
                 sourceRect: CGRect(x: local.minX, y: local.minY, width: local.width, height: local.height),
-                expectedDisplayFrame: Self.cgRect(display.frame),
+                expectedDisplayFrame: cgRect(display.frame),
                 showsCursor: showsCursor, includesShadow: includesShadow)
             return Prepared(
                 plan: plan, source: .region(displayID: display.id),
@@ -217,13 +226,14 @@ public actor ScreenCaptureService {
                 expectedScale: display.pointPixelScale, expectedDisplay: display, windowID: nil)
 
         case .display(let display):
-            try Self.verify(display, in: content)
+            try verify(display, in: content)
             _ = try CapturePlan.pixelSize(
                 for: CGRect(x: 0, y: 0, width: display.frame.width, height: display.frame.height),
                 scale: display.pointPixelScale)
             let plan = CapturePlan(
-                source: .display(display.id, excludedWindowIDs: excludedWindowIDs(excludingWindowNumbers, content)),
-                sourceRect: nil, expectedDisplayFrame: Self.cgRect(display.frame), showsCursor: showsCursor,
+                source: .display(
+                    display.id, excludedWindowIDs: excludedWindowIDs(excludingWindowNumbers, content, ownProcessID)),
+                sourceRect: nil, expectedDisplayFrame: cgRect(display.frame), showsCursor: showsCursor,
                 includesShadow: includesShadow)
             return Prepared(
                 plan: plan, source: .display(id: display.id), desktopBounds: display.frame,
@@ -231,20 +241,22 @@ public actor ScreenCaptureService {
 
         case .window(let info):
             guard let window = content.windows.first(where: { $0.id == info.id }), window.ownerPID != ownProcessID,
-                let displayID = Self.bestDisplay(for: window.frame, in: content.displays)
+                let displayID = bestDisplay(for: window.frame, in: content.displays)
             else { throw .targetUnavailable }
             let plan = CapturePlan(
                 source: .window(window.id), sourceRect: nil, expectedDisplayFrame: nil, showsCursor: showsCursor,
                 includesShadow: includesShadow)
             return Prepared(
                 plan: plan, source: .window(id: window.id, displayID: displayID),
-                desktopBounds: Self.desktopRect(window.frame), expectedScale: nil, expectedDisplay: nil,
+                desktopBounds: desktopRect(window.frame), expectedScale: nil, expectedDisplay: nil,
                 windowID: window.id)
         }
     }
 
     /// The caller's window numbers plus every window Recortia itself owns, sorted and unique.
-    private func excludedWindowIDs(_ numbers: [Int], _ content: ShareableContentSnapshot) -> [CGWindowID] {
+    private static func excludedWindowIDs(
+        _ numbers: [Int], _ content: ShareableContentSnapshot, _ ownProcessID: pid_t
+    ) -> [CGWindowID] {
         var ids = Set(numbers.compactMap { CGWindowID(exactly: $0) })
         for window in content.windows where window.ownerPID == ownProcessID {
             ids.insert(window.id)
