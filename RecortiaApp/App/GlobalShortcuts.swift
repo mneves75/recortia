@@ -156,7 +156,7 @@ final class KeyboardShortcutsRegistry: ShortcutRegistry {
 /// The enabled macOS keyboard shortcuts (System Settings › Keyboard), read with Carbon's public
 /// `CopySymbolicHotKeys`, which asks the window server each time.
 enum SystemShortcuts {
-    private struct Keys: Hashable {
+    fileprivate struct Keys: Hashable {
         let code: Int
         let modifiers: Int
 
