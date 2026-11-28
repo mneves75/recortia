@@ -785,7 +785,7 @@ struct ExportCoordinatorTests {
             currentSession: {
                 reads += 1
                 if reads == 2 {
-                    try? current.addSecureMask(covering: Rect(x: 0, y: 0, width: 4, height: 4))
+                    _ = try? current.addSecureMask(covering: Rect(x: 0, y: 0, width: 4, height: 4))
                 }
                 return current
             })

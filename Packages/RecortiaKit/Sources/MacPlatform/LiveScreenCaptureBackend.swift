@@ -72,7 +72,7 @@ struct LiveScreenCaptureBackend: ScreenCaptureBackend {
         configuration.scalesToFit = false
         configuration.showsCursor = plan.showsCursor
         configuration.captureResolution = .best
-        configuration.colorSpaceName = CGColorSpace.sRGB
+        unsafe configuration.colorSpaceName = CGColorSpace.sRGB
         configuration.pixelFormat = kCVPixelFormatType_32BGRA
         configuration.ignoreShadowsSingleWindow = !plan.includesShadow
         configuration.includeChildWindows = true

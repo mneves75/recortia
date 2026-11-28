@@ -171,8 +171,8 @@ final class LiveAutoScroll: AutoScrollService {
     }
 
     /// The longest one Accessibility message may block; `isAtEndTotalBudget` bounds the whole walk.
-    private static let axMessagingTimeout: Float = 0.05
-    private static let isAtEndTotalBudget: Duration = .milliseconds(250)
+    private nonisolated static let axMessagingTimeout: Float = 0.05
+    private nonisolated static let isAtEndTotalBudget: Duration = .milliseconds(250)
 
     /// Reads the scroll bar for `direction` (vertical, or horizontal) of the scroll area under the
     /// capture region's center through Accessibility (granted for automatic mode). Runs off the
