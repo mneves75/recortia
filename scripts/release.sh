@@ -74,6 +74,20 @@ if (( ! dry_run )); then
     echo "release: HEAD must carry a reviewed tag v$version or v$version-betaN (found '${tag:-none}')" >&2
     exit 1
   fi
+  if [[ "$(git cat-file -t "$tag" 2>/dev/null || true)" != "tag" ]]; then
+    echo "release: tag '$tag' must be an annotated tag" >&2
+    exit 1
+  fi
+  origin_main=$(git rev-parse --verify refs/remotes/origin/main 2>/dev/null || true)
+  remote_main=$(git ls-remote origin refs/heads/main 2>/dev/null | awk '$2 == "refs/heads/main" { print $1 }')
+  if [[ -z "$origin_main" || -z "$remote_main" || "$origin_main" != "$remote_main" ]]; then
+    echo "release: fetch origin/main first; local refs/remotes/origin/main does not match origin refs/heads/main" >&2
+    exit 1
+  fi
+  if ! git merge-base --is-ancestor "$source_commit" refs/remotes/origin/main; then
+    echo "release: $source_commit is not an ancestor of refs/remotes/origin/main" >&2
+    exit 1
+  fi
   label=${tag#v}
 else
   label="$version-dev-$(date -u +%Y%m%dT%H%M%SZ)-$$"
@@ -146,7 +160,11 @@ if [[ "$signature" != *"flags=0x10000(runtime)"* ]]; then
   echo "release: Hardened Runtime is not enabled" >&2
   exit 1
 fi
-scripts/check-release-binary.sh "$app"
+if [[ "$signature" != *"TeamIdentifier=Q96FUTC5G8"* || "$signature" != *"Authority=Developer ID Application:"* ]]; then
+  echo "release: unexpected signing identity or team identifier" >&2
+  exit 1
+fi
+"$src/scripts/check-release-binary.sh" "$app"
 python3 "$src/scripts/check-updater-plist.py" --app-plist "$app/Contents/Info.plist"
 notice="$src/RecortiaApp/Resources/KeyboardShortcuts-LICENSE.txt"
 upstream_notice="$out/spm/checkouts/KeyboardShortcuts/license"
@@ -192,6 +210,7 @@ ln -s /Applications "$staging/Applications"
 dmg="$out/Recortia-$label.dmg"
 hdiutil create -volname "Recortia $label" -srcfolder "$staging" -fs HFS+ -format UDZO -ov "$dmg" >/dev/null
 codesign --sign "Developer ID Application: Marcus Neves (Q96FUTC5G8)" --timestamp "$dmg"
+codesign --verify --strict --verbose=2 "$dmg"
 
 if (( ! dry_run )); then
   echo "== notarize"
