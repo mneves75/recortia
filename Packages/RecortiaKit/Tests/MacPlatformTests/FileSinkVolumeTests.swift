@@ -321,7 +321,7 @@ struct FileSinkVolumeTests {
             do {
                 _ = try FileSink(fileSystem: fileSystem).save(snapshot, to: url, overwrite: true)
                 Issue.record("substituted temporary file was published")
-            } catch .leftover(let name) {
+            } catch SinkError.leftover(let name) {
                 #expect(name.hasPrefix(".recortia-"))
             } catch {
                 Issue.record("expected leftover for retained stage folder, got \(error)")
