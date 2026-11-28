@@ -381,7 +381,7 @@ enum RenderEngine {
         let magnifiedMap = magnify.concatenating(map)
             .concatenating(CGAffineTransform(translationX: -Double(area.x), y: -Double(area.y)))
         try composeBase(
-            into: &magnified, document, images: images, map: magnifiedMap, clip: document.canvasRect,
+            into: &magnified, document, images: images, map: magnifiedMap, clip: content,
             pixelClip: magnified.bounds)
         applyOutputMasks(&magnified, document, map: magnifiedMap, pixelClip: magnified.bounds)
         guard let image = magnified.makeImage() else { throw RenderError.allocationFailed }
