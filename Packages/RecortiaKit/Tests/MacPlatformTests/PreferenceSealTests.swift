@@ -77,10 +77,14 @@ struct PreferenceSealTests {
     func prepareCreatesOnce() throws {
         let store = MemoryStore()
         let seal = PreferenceSeal(store: store)
+        #expect(!seal.hasActiveSeal)
         seal.prepare()
         let first = try #require(store.secret)
         #expect(first.key.count == 32)
+        #expect(!seal.hasActiveSeal, "generation 0 has not sealed a blob yet")
         seal.prepare()
         #expect(store.secret == first)
+        _ = try #require(seal.seal(consentOn))
+        #expect(seal.hasActiveSeal)
     }
 }

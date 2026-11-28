@@ -484,7 +484,8 @@ extension Preferences {
     /// from preferences Recortia sealed itself (SettingsStore, THREAT_MODEL.md).
     public var grantsSideEffects: Bool {
         autoCopy || autoSave || automaticScrollingEnabled || preferredSaveFolderBookmark != nil
-            || githubUpload?.automatic == true || checksForUpdatesAutomatically
+            || githubUpload != nil || checksForUpdatesAutomatically
+            || snapsToInterfaceElements || writesDiagnosticsFile
     }
 
     public var withoutSideEffectConsent: Preferences {
@@ -493,8 +494,10 @@ extension Preferences {
         copy.autoSave = false
         copy.automaticScrollingEnabled = false
         copy.preferredSaveFolderBookmark = nil
-        copy.githubUpload?.automatic = false
+        copy.githubUpload = nil
         copy.checksForUpdatesAutomaticallyChoice = nil
+        copy.snapsToInterfaceElementsChoice = nil
+        copy.writesDiagnosticsFileChoice = nil
         return copy
     }
 }

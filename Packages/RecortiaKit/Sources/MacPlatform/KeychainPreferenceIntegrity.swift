@@ -36,6 +36,12 @@ public final class PreferenceSeal {
         self.store = store
     }
 
+    /// True once the store holds a 32-byte key that has sealed at least one preferences blob.
+    public var hasActiveSeal: Bool {
+        guard let secret = store.load(), secret.key.count == 32 else { return false }
+        return secret.generation > 0
+    }
+
     /// Creates the secret if it does not exist yet.
     public func prepare() {
         guard store.load() == nil else { return }
@@ -134,7 +140,10 @@ final class DataProtectionSealStore: SealSecretStore {
     }
 
     public func remove() {
-        SecItemDelete(base as CFDictionary)
+        let status = SecItemDelete(base as CFDictionary)
+        if status != errSecSuccess && status != errSecItemNotFound {
+            Self.log.error("preferences seal: delete failed, status \(status, privacy: .public)")
+        }
     }
 
     private static let log = Logger(subsystem: "dev.mvneves.Recortia", category: "preferences")
@@ -146,6 +155,8 @@ public final class KeychainPreferenceIntegrity {
     private let preferenceSeal = PreferenceSeal(store: DataProtectionSealStore())
 
     public init() {}
+
+    public var hasActiveSeal: Bool { preferenceSeal.hasActiveSeal }
 
     /// Creates the secret if needed and removes the 0.9.0-beta1/beta2 file-based keychain item,
     /// which another process could replace. Call it at a normal launch, never from E2E runs.

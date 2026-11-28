@@ -133,9 +133,12 @@ public final class SettingsStore {
         guard let decoded = try? JSONDecoder().decode(Preferences.self, from: data) else {
             return (Preferences(), .corrupted)
         }
-        let sealed = storage.preferenceData(forKey: sealKey).map { integrity.verify(data, seal: $0) } ?? false
-        guard !sealed, decoded.grantsSideEffects else { return (sanitized(decoded), nil) }
-        return (sanitized(decoded.withoutSideEffectConsent), .unverifiedConsent)
+        let storedSeal = storage.preferenceData(forKey: sealKey)
+        let sealed = storedSeal.map { integrity.verify(data, seal: $0) } ?? false
+        if !sealed && (decoded.grantsSideEffects || storedSeal != nil || integrity.hasActiveSeal) {
+            return (sanitized(decoded.withoutSideEffectConsent), .unverifiedConsent)
+        }
+        return (sanitized(decoded), nil)
     }
 
     private struct StoredSchema: Decodable {
