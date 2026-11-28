@@ -95,8 +95,10 @@ public final class EditorModel {
     var failedOutputKey: OutputKey?
     /// The document state the native canvas last failed to draw; nil once it draws (NEW-01).
     var failedCanvasDraw: OutputKey?
+    @ObservationIgnored var recognitionTask: Task<Void, Never>?
     @ObservationIgnored var recognitionRequest: UUID?
     @ObservationIgnored var recognizedResult: OCRResult?
+    @ObservationIgnored var qrTask: Task<Void, Never>?
     @ObservationIgnored var qrRequest: UUID?
     @ObservationIgnored var colorPickTask: Task<Void, Never>?
     @ObservationIgnored var colorPickRequest: UUID?
@@ -149,6 +151,8 @@ public final class EditorModel {
         for task in autoRedactionTasks + (textRedaction?.tasks ?? []) { task.cancel() }
         baseTask?.cancel()
         outputTask?.cancel()
+        recognitionTask?.cancel()
+        qrTask?.cancel()
         colorPickTask?.cancel()
         autoRedactionWaiters.resumeAll(returning: nil)
         exportSlotWaiters.resumeAll(returning: ())
