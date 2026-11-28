@@ -623,6 +623,7 @@ public final class ExportCoordinator {
         _ plan: AutomaticExportPlan, for session: DocumentSession,
         currentSession: @escaping @MainActor @Sendable () -> DocumentSession?
     ) async -> [ExportOutcome] {
+        guard !Task.isCancelled else { return [.canceled] }
         guard automaticBatch == nil, operation == nil else { return [.failed(.busy)] }
         automaticBatch = Operation(id: UUID(), documentID: session.document.id)
         defer { automaticBatch = nil }

@@ -117,6 +117,8 @@ final class AppModel: AppActions {
     @ObservationIgnored let chooseSaveFolder: @MainActor () -> URL?
     /// Automatic exports from scheduling until their results were reported.
     private var automaticExportsInFlight = 0
+    /// Tracked pending automatic-export tasks so screen lock cancels waiting batches (SEC-07).
+    @ObservationIgnored private var pendingAutomaticExports: [UUID: Task<Void, Never>] = [:]
     /// Open With requests from their start until their refusals were reported.
     private var openRequestsInFlight = 0
     /// Identifies the current quit-after-last-window decision; a newer close, accepted capture
@@ -439,6 +441,7 @@ final class AppModel: AppActions {
                 features.scroll.interrupt(because: .screenLocked)
                 features.quickActions.cancelTextCopy()
                 self?.quickActionsUI?.dismiss()
+                self?.cancelPendingAutomaticExports()
                 features.export.cancel()
             case .sleeping:
                 features.capture.cancel()
@@ -487,6 +490,14 @@ final class AppModel: AppActions {
         }
     }
 
+    /// Cancels every pending automatic-export task (including batches waiting on masking or an
+    /// export slot) so screen lock never allows a deferred write to start later (SEC-07).
+    private func cancelPendingAutomaticExports() {
+        let tasks = pendingAutomaticExports.values
+        pendingAutomaticExports.removeAll()
+        for task in tasks { task.cancel() }
+    }
+
     /// The thumbnail or pin shows after the automatic batch, on the same capture.
     private func presentCapture(
         _ session: DocumentSession, plan: AutomaticExportPlan,
@@ -494,12 +505,21 @@ final class AppModel: AppActions {
     ) {
         let presentation = features.quickActions.schedulePresentation(
             session, after: plan, pinningIfAllowedBy: permission)
+        let id = UUID()
         automaticExportsInFlight += 1
-        Task {
-            defer { automaticExportsInFlight -= 1 }
-            let outcome = await presentation.value
-            if outcome.permissionDenied { showMessage(.capture(.permissionDenied), .app) }
-            reportAutomaticExport(outcome.exports, from: nil)
+        pendingAutomaticExports[id] = Task { [weak self] in
+            defer {
+                self?.pendingAutomaticExports.removeValue(forKey: id)
+                self?.automaticExportsInFlight -= 1
+            }
+            let outcome = await withTaskCancellationHandler {
+                await presentation.value
+            } onCancel: {
+                presentation.cancel()
+            }
+            guard !Task.isCancelled else { return }
+            if outcome.permissionDenied { self?.showMessage(.capture(.permissionDenied), .app) }
+            self?.reportAutomaticExport(outcome.exports, from: nil)
         }
     }
 
@@ -512,11 +532,15 @@ final class AppModel: AppActions {
     ) {
         guard !plan.isEmpty else { return }
         let export = features.export
+        let id = UUID()
         // Counted until reported, so quitting after the last window waits for the save and shows
         // its failure first.
         automaticExportsInFlight += 1
-        Task {
-            defer { automaticExportsInFlight -= 1 }
+        pendingAutomaticExports[id] = Task { [weak self] in
+            defer {
+                self?.pendingAutomaticExports.removeValue(forKey: id)
+                self?.automaticExportsInFlight -= 1
+            }
             let outcomes: [ExportOutcome]
             if let editor {
                 outcomes = await editor.runAutomaticExports(plan)
@@ -526,7 +550,8 @@ final class AppModel: AppActions {
             } else {
                 outcomes = await export.runAutomaticExports(plan, for: session, currentSession: { session })
             }
-            reportAutomaticExport(outcomes, from: editor)
+            guard !Task.isCancelled else { return }
+            self?.reportAutomaticExport(outcomes, from: editor)
         }
     }
 
