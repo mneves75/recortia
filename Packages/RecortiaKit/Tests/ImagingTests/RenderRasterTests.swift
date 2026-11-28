@@ -174,4 +174,74 @@ struct RenderRasterTests {
         #expect(sparse.opaqueBounds(in: sparse.bounds) == PixelRect(x: 3, y: 2, width: 6, height: 4))
         #expect(sparse.opaqueBounds(in: PixelRect(x: 0, y: 0, width: 3, height: 7)) == nil)
     }
+
+    @Test("RenderEffects blur and pixelate match scalar exact-rounding oracle across narrow and wide rects")
+    func effectsMatchScalarOracle() throws {
+        func scalarBoxPass(_ pixels: inout [UInt8], width: Int, height: Int, radius: Int, horizontal: Bool) {
+            let lines = horizontal ? height : width
+            let length = horizontal ? width : height
+            let window = 2 * radius + 1
+            var line = [Int](repeating: 0, count: length * 4)
+            for l in 0..<lines {
+                func index(_ i: Int) -> Int { (horizontal ? l * width + i : i * width + l) * 4 }
+                for i in 0..<length {
+                    let p = index(i)
+                    for c in 0..<4 { line[i * 4 + c] = Int(pixels[p + c]) }
+                }
+                for c in 0..<4 {
+                    var sum = 0
+                    for k in -radius...radius { sum += line[min(max(k, 0), length - 1) * 4 + c] }
+                    for i in 0..<length {
+                        pixels[index(i) + c] = UInt8((sum + window / 2) / window)
+                        let leaving = min(max(i - radius, 0), length - 1)
+                        let entering = min(max(i + radius + 1, 0), length - 1)
+                        sum += line[entering * 4 + c] - line[leaving * 4 + c]
+                    }
+                }
+            }
+        }
+        // Test both wide (width > window) and narrow (width <= window) regions with deterministic noise.
+        for (w, h, radius) in [(37, 29, 3.0), (5, 3, 6.0), (19, 17, 1.5)] {
+            var rng: UInt64 = 0x1234_5678_9ABC_DEF0
+            var initial = [UInt8](repeating: 0, count: w * h * 4)
+            for i in initial.indices {
+                rng = rng &* 6364136223846793005 &+ 1442695040888963407
+                initial[i] = UInt8(truncatingIfNeeded: rng >> 33)
+            }
+            var fast = try RenderRaster(width: w, height: h)
+            fast.replace(fast.bounds, from: initial, regionRect: fast.bounds)
+            RenderEffects.blur(&fast, rect: fast.bounds, radius: radius)
+
+            var ref = initial
+            for r in RenderEffects.boxRadii(sigma: radius) where r > 0 {
+                scalarBoxPass(&ref, width: w, height: h, radius: r, horizontal: true)
+                scalarBoxPass(&ref, width: w, height: h, radius: r, horizontal: false)
+            }
+            #expect(fast.pixels(in: fast.bounds) == ref, "blur mismatch for \(w)x\(h) r=\(radius)")
+
+            var fastPix = try RenderRaster(width: w, height: h)
+            fastPix.replace(fastPix.bounds, from: initial, regionRect: fastPix.bounds)
+            RenderEffects.pixelate(&fastPix, rect: fastPix.bounds, blockSize: 5)
+            var refPix = initial
+            for by in stride(from: 0, to: h, by: 5) {
+                for bx in stride(from: 0, to: w, by: 5) {
+                    let x1 = min(bx + 5, w), y1 = min(by + 5, h)
+                    let count = (x1 - bx) * (y1 - by)
+                    var sums = [0, 0, 0, 0]
+                    for y in by..<y1 {
+                        for x in bx..<x1 {
+                            for c in 0..<4 { sums[c] += Int(refPix[(y * w + x) * 4 + c]) }
+                        }
+                    }
+                    let mean = sums.map { UInt8(($0 + count / 2) / count) }
+                    for y in by..<y1 {
+                        for x in bx..<x1 {
+                            for c in 0..<4 { refPix[(y * w + x) * 4 + c] = mean[c] }
+                        }
+                    }
+                }
+            }
+            #expect(fastPix.pixels(in: fastPix.bounds) == refPix, "pixelate mismatch for \(w)x\(h)")
+        }
+    }
 }
