@@ -1,9 +1,26 @@
+import Accelerate.vImage
 import CoreGraphics
 import Domain
 import Foundation
 import ImageIO
-// Only the pure byte-scan function; no file or process APIs enter Imaging.
+// Only pure byte-scan and in-memory zlib deflate/CRC functions; no file or process APIs enter Imaging.
 import func Darwin.memchr
+import func Darwin.memcpy
+import var zlib.Z_BUF_ERROR
+import var zlib.Z_DEFAULT_STRATEGY
+import var zlib.Z_DEFLATED
+import var zlib.Z_FILTERED
+import var zlib.Z_FINISH
+import var zlib.Z_HUFFMAN_ONLY
+import var zlib.Z_NO_FLUSH
+import var zlib.Z_OK
+import var zlib.Z_STREAM_END
+import func zlib.crc32_z
+import func zlib.deflate
+import func zlib.deflateEnd
+import func zlib.deflateInit2_
+import struct zlib.z_stream
+import func zlib.zlibVersion
 
 public enum ExportError: Error, Equatable, Sendable {
     case invalidOptions(ExportOptionsError)
@@ -53,6 +70,13 @@ enum ExportEncoder {
     ) throws(ExportError) -> Data {
         switch format {
         case .png:
+            if let opaque, let pixels = opaque.pixels,
+                let direct = DirectPNGEncoder.encodeOpaqueRGBX(
+                    pixels, width: opaque.image.width, height: opaque.image.height,
+                    bytesPerRow: opaque.image.bytesPerRow)
+            {
+                return direct
+            }
             let source = opaque?.image ?? image
             return try ExportContainerFilter.png(
                 try imageIO(source, type: "public.png", properties: pngProperties(source, pixels: opaque?.pixels)))
@@ -466,21 +490,30 @@ enum AlphaScan {
 }
 
 enum PNGRowFilter {
-    /// Whether a 32-bit RGBX buffer looks like interface content, sampled every eighth row: at
-    /// least 90% of pixels repeat their left neighbor and at most a quarter of the rest are smooth
-    /// steps (two levels or less, as in gradients and photos). False for a buffer smaller than the
-    /// rows it describes.
-    static func prefersUnfiltered(_ bytes: Data, width: Int, height: Int, bytesPerRow: Int) -> Bool {
+    enum Profile: Equatable {
+        /// Mostly flat runs (UI, text, code): unfiltered rows compress fastest and smallest.
+        case interface
+        /// Low horizontal and vertical pixel repetition (photos): Up filter + Huffman-only deflate.
+        case photographic
+        /// Gradients or mixed UI/photo content: Up filter + filtered LZ77 deflate.
+        case mixed
+    }
+
+    /// Classifies a 32-bit RGBX buffer sampled every eighth row. Falls back to `.mixed` for a
+    /// buffer smaller than the rows it describes.
+    static func classify(_ bytes: Data, width: Int, height: Int, bytesPerRow: Int) -> Profile {
         let span = bytes.span
         let (rowBytes, rowOverflow) = width.multipliedReportingOverflow(by: 4)
         guard width > 1, height > 0, !rowOverflow, bytesPerRow >= rowBytes,
             case let (start, o1) = (height - 1).multipliedReportingOverflow(by: bytesPerRow), !o1,
             case let (needed, o2) = start.addingReportingOverflow(rowBytes), !o2, span.count >= needed
-        else { return false }
+        else { return .mixed }
         func step(_ a: UInt8, _ b: UInt8) -> UInt8 { a > b ? a - b : b - a }
-        var same = 0
+        var sameLeft = 0
+        var sameUp = 0
         var smooth = 0
-        var total = 0
+        var totalLeft = 0
+        var totalUp = 0
         var row = 0
         while row < height {
             let base = row * bytesPerRow
@@ -488,12 +521,341 @@ enum PNGRowFilter {
             while i < base + rowBytes {
                 let largest = max(
                     step(span[i], span[i - 4]), step(span[i + 1], span[i - 3]), step(span[i + 2], span[i - 2]))
-                if largest == 0 { same += 1 } else if largest <= 2 { smooth += 1 }
+                if largest == 0 { sameLeft += 1 } else if largest <= 2 { smooth += 1 }
                 i += 4
             }
-            total += width - 1
+            totalLeft += width - 1
+            if row > 0 {
+                let prev = (row - 1) * bytesPerRow
+                var x = 0
+                while x < rowBytes {
+                    if span[base + x] == span[prev + x], span[base + x + 1] == span[prev + x + 1],
+                        span[base + x + 2] == span[prev + x + 2]
+                    {
+                        sameUp += 1
+                    }
+                    x += 4
+                }
+                totalUp += width
+            }
             row += 8
         }
-        return same * 10 >= total * 9 && smooth * 4 <= total - same
+        if sameLeft * 10 >= totalLeft * 9 && smooth * 4 <= totalLeft - sameLeft { return .interface }
+        if totalUp > 0, sameLeft * 10 < totalLeft, sameUp * 10 < totalUp { return .photographic }
+        return .mixed
+    }
+
+    /// Whether a 32-bit RGBX buffer looks like interface content. False for a short buffer.
+    static func prefersUnfiltered(_ bytes: Data, width: Int, height: Int, bytesPerRow: Int) -> Bool {
+        classify(bytes, width: width, height: height, bytesPerRow: bytesPerRow) == .interface
+    }
+}
+
+/// Direct lossless PNG encoder for opaque canonical 8-bit sRGB RGBX rasters. Streams 64-row strips
+/// through `vImage` + SIMD row filtering + `zlib` `deflate` (~2.5 MB scratch on 5K) and writes only
+/// allowlisted chunks (`IHDR`, `sRGB`, optional `PLTE`, `IDAT`, `IEND`), bypassing ImageIO's PNG
+/// writer and subsequent container re-parse/re-CRC. Returns nil to fall back to ImageIO when the
+/// buffer is not tightly packed or any zlib/vImage limit is exceeded.
+enum DirectPNGEncoder {
+    /// Minimum pixel count for indexed color-type-3 palette PNG to amortize `PLTE` overhead.
+    static let minimumPalettePixels = 512
+    private static let stripRows = 64
+
+    static func encodeOpaqueRGBX(_ bytes: Data, width: Int, height: Int, bytesPerRow: Int) -> Data? {
+        let (rowBytes4, r4Overflow) = width.multipliedReportingOverflow(by: 4)
+        let (pixelCount, pOverflow) = width.multipliedReportingOverflow(by: height)
+        let (expectedBytes, eOverflow) = pixelCount.multipliedReportingOverflow(by: 4)
+        guard width > 0, height > 0, width <= 0x7FFF_FFFF, height <= 0x7FFF_FFFF,
+            !r4Overflow, !pOverflow, !eOverflow,
+            bytesPerRow == rowBytes4, bytes.count == expectedBytes
+        else { return nil }
+
+        let profile = PNGRowFilter.classify(bytes, width: width, height: height, bytesPerRow: bytesPerRow)
+        if profile == .interface, pixelCount >= minimumPalettePixels,
+            let palette = tryPaletteEncode(bytes, width: width, height: height)
+        {
+            return palette
+        }
+        return encodeRGB24(bytes, width: width, height: height, profile: profile)
+    }
+
+    /// Encodes as color-type-3 indexed PNG when the raster uses at most 256 distinct opaque colors.
+    /// First checks cardinality with zero image-sized allocation, aborting on the 257th color.
+    private static func tryPaletteEncode(_ rgba: Data, width: Int, height: Int) -> Data? {
+        var tableRGB = [UInt32](repeating: 0xFFFF_FFFF, count: 512)
+        var tableIdx = [UInt8](repeating: 0, count: 512)
+        var palette: [UInt8] = []
+        palette.reserveCapacity(256 * 3)
+        var colorCount = 0
+        var overflowed = false
+
+        unsafe rgba.withUnsafeBytes { src in
+            var lastRGB: UInt32 = 0xFFFF_FFFF
+            // Invariant: `rgba.count == width * height * 4`.
+            for offset in stride(from: 0, to: width * height * 4, by: 4) {
+                let rgb = unsafe src.loadUnaligned(fromByteOffset: offset, as: UInt32.self).littleEndian & 0x00FF_FFFF
+                if rgb == lastRGB { continue }
+                lastRGB = rgb
+                var slot = Int(((rgb &* 0x9E37_79B1) >> 23) & 511)
+                while true {
+                    let entry = tableRGB[slot]
+                    if entry == rgb { break }
+                    if entry == 0xFFFF_FFFF {
+                        if colorCount == 256 {
+                            overflowed = true
+                            return
+                        }
+                        let idx = UInt8(colorCount)
+                        colorCount += 1
+                        tableRGB[slot] = rgb
+                        tableIdx[slot] = idx
+                        palette.append(UInt8(rgb & 0xFF))
+                        palette.append(UInt8((rgb >> 8) & 0xFF))
+                        palette.append(UInt8((rgb >> 16) & 0xFF))
+                        break
+                    }
+                    slot = (slot + 1) & 511
+                }
+            }
+        }
+        guard !overflowed, colorCount > 0 else { return nil }
+
+        let stride = width + 1
+        let maxStrip = min(stripRows, height)
+        guard let stripBytes = maxStrip.multipliedReportingOverflow(by: stride).overflow ? nil : maxStrip * stride
+        else { return nil }
+        var strip = [UInt8](repeating: 0, count: stripBytes)
+
+        guard
+            let idat = unsafe deflateStreaming(
+                level: 3, strategy: Z_DEFAULT_STRATEGY,
+                feed: { write in
+                    unsafe rgba.withUnsafeBytes { src -> Bool in
+                        strip.withUnsafeMutableBufferPointer { dst -> Bool in
+                            guard let dstBase = dst.baseAddress else { return false }
+                            var lastRGB: UInt32 = 0xFFFF_FFFF
+                            var lastIdx: UInt8 = 0
+                            var y0 = 0
+                            while y0 < height {
+                                let y1 = min(y0 + stripRows, height)
+                                let rows = y1 - y0
+                                for r in 0..<rows {
+                                    let rowOffset = (y0 + r) * width * 4
+                                    let dstRow = unsafe dstBase + r * stride
+                                    unsafe dstRow[0] = 0
+                                    for x in 0..<width {
+                                        let rgb =
+                                            unsafe src.loadUnaligned(
+                                                fromByteOffset: rowOffset + x * 4, as: UInt32.self
+                                            )
+                                            .littleEndian & 0x00FF_FFFF
+                                        if rgb == lastRGB {
+                                            unsafe dstRow[1 + x] = lastIdx
+                                            continue
+                                        }
+                                        var slot = Int(((rgb &* 0x9E37_79B1) >> 23) & 511)
+                                        while tableRGB[slot] != rgb { slot = (slot + 1) & 511 }
+                                        lastRGB = rgb
+                                        lastIdx = tableIdx[slot]
+                                        unsafe dstRow[1 + x] = lastIdx
+                                    }
+                                }
+                                let flush = y1 == height ? Z_FINISH : Z_NO_FLUSH
+                                guard unsafe write(dstBase, rows * stride, flush) else { return false }
+                                y0 = y1
+                            }
+                            return true
+                        }
+                    }
+                })
+        else { return nil }
+        return assemblePNG(width: width, height: height, colorType: 3, palette: palette, idat: idat)
+    }
+
+    private static func encodeRGB24(_ rgba: Data, width: Int, height: Int, profile: PNGRowFilter.Profile) -> Data? {
+        let (rowBytes3, r3Overflow) = width.multipliedReportingOverflow(by: 3)
+        let dstStride = rowBytes3 + 1
+        let maxStrip = min(stripRows, height)
+        let (rgbStripBytes, rgbOverflow) = maxStrip.multipliedReportingOverflow(by: rowBytes3)
+        let (filtStripBytes, filtOverflow) = maxStrip.multipliedReportingOverflow(by: dstStride)
+        guard !r3Overflow, !rgbOverflow, !filtOverflow else { return nil }
+
+        let level: Int32
+        let strategy: Int32
+        switch profile {
+        case .interface:
+            level = 3
+            strategy = Z_DEFAULT_STRATEGY
+        case .photographic:
+            level = 1
+            strategy = Z_HUFFMAN_ONLY
+        case .mixed:
+            level = 3
+            strategy = Z_FILTERED
+        }
+
+        let useUp = profile != .interface
+        var rgbStrip = [UInt8](repeating: 0, count: rgbStripBytes)
+        var filteredStrip = [UInt8](repeating: 0, count: filtStripBytes)
+        var prevRow = [UInt8](repeating: 0, count: useUp ? rowBytes3 : 1)
+
+        guard
+            let idat = unsafe deflateStreaming(
+                level: level, strategy: strategy,
+                feed: { write in
+                    unsafe rgba.withUnsafeBytes { srcRaw -> Bool in
+                        rgbStrip.withUnsafeMutableBufferPointer { rgbBuf -> Bool in
+                            filteredStrip.withUnsafeMutableBufferPointer { filtBuf -> Bool in
+                                prevRow.withUnsafeMutableBufferPointer { prevBuf -> Bool in
+                                    guard let srcBase = srcRaw.baseAddress, let rgbBase = rgbBuf.baseAddress,
+                                        let filtBase = filtBuf.baseAddress, let prevBase = prevBuf.baseAddress
+                                    else { return false }
+                                    var y0 = 0
+                                    while y0 < height {
+                                        let y1 = min(y0 + stripRows, height)
+                                        let rows = y1 - y0
+                                        // `vImageConvert_RGBA8888toRGB888` reads `src` without mutating it.
+                                        var src = unsafe vImage_Buffer(
+                                            data: UnsafeMutableRawPointer(mutating: srcBase + y0 * width * 4),
+                                            height: vImagePixelCount(rows), width: vImagePixelCount(width),
+                                            rowBytes: width * 4)
+                                        var dst = unsafe vImage_Buffer(
+                                            data: rgbBase, height: vImagePixelCount(rows),
+                                            width: vImagePixelCount(width), rowBytes: rowBytes3)
+                                        let err = unsafe vImageConvert_RGBA8888toRGB888(
+                                            &src, &dst, vImage_Flags(kvImageNoFlags))
+                                        guard err == kvImageNoError else { return false }
+
+                                        for r in 0..<rows {
+                                            let y = y0 + r
+                                            let sRow = unsafe rgbBase + r * rowBytes3
+                                            let dRow = unsafe filtBase + r * dstStride
+                                            if !useUp {
+                                                unsafe dRow[0] = 0
+                                                _ = unsafe memcpy(dRow + 1, sRow, rowBytes3)
+                                            } else if y == 0 {
+                                                unsafe dRow[0] = 2
+                                                _ = unsafe memcpy(dRow + 1, sRow, rowBytes3)
+                                            } else {
+                                                unsafe dRow[0] = 2
+                                                let pRow = unsafe (r == 0 ? prevBase : rgbBase + (r - 1) * rowBytes3)
+                                                var x = 0
+                                                while x + 16 <= rowBytes3 {
+                                                    let cur = unsafe UnsafeRawPointer(sRow + x)
+                                                        .loadUnaligned(as: SIMD16<UInt8>.self)
+                                                    let up = unsafe UnsafeRawPointer(pRow + x)
+                                                        .loadUnaligned(as: SIMD16<UInt8>.self)
+                                                    let diff = cur &- up
+                                                    withUnsafeBytes(of: diff) { raw in
+                                                        if let base = raw.baseAddress {
+                                                            _ = unsafe memcpy(dRow + 1 + x, base, 16)
+                                                        }
+                                                    }
+                                                    x += 16
+                                                }
+                                                while x < rowBytes3 {
+                                                    unsafe dRow[1 + x] = unsafe sRow[x] &- pRow[x]
+                                                    x += 1
+                                                }
+                                            }
+                                        }
+                                        if useUp, y1 < height {
+                                            _ = unsafe memcpy(prevBase, rgbBase + (rows - 1) * rowBytes3, rowBytes3)
+                                        }
+                                        let flush = y1 == height ? Z_FINISH : Z_NO_FLUSH
+                                        guard unsafe write(filtBase, rows * dstStride, flush) else { return false }
+                                        y0 = y1
+                                    }
+                                    return true
+                                }
+                            }
+                        }
+                    }
+                })
+        else { return nil }
+        return assemblePNG(width: width, height: height, colorType: 2, palette: nil, idat: idat)
+    }
+
+    /// Runs streaming zlib deflate with a single stable stack-resident `z_stream` address (zlib's
+    /// `deflateStateCheck` requires `state->strm == &stream`, so `z_stream` must never move).
+    private static func deflateStreaming(
+        level: Int32, strategy: Int32,
+        feed: ((UnsafePointer<UInt8>, Int, Int32) -> Bool) -> Bool
+    ) -> Data? {
+        var stream = unsafe z_stream()
+        let initStatus = unsafe deflateInit2_(
+            &stream, level, Z_DEFLATED, 15, 8, strategy, zlibVersion(), Int32(MemoryLayout<z_stream>.size))
+        guard initStatus == Z_OK else { return nil }
+        defer { _ = unsafe deflateEnd(&stream) }
+
+        let chunkSize = 256 * 1024
+        var chunk = [UInt8](repeating: 0, count: chunkSize)
+        var output = Data(capacity: chunkSize)
+        let ok = unsafe feed { input, count, flush in
+            guard count <= Int(UInt32.max) else { return false }
+            // `deflate` reads at most `avail_in` bytes from `next_in` without mutating it.
+            unsafe stream.next_in = UnsafeMutablePointer(mutating: input)
+            unsafe stream.avail_in = UInt32(count)
+            return chunk.withUnsafeMutableBufferPointer { dst in
+                guard let dstBase = dst.baseAddress else { return false }
+                while true {
+                    unsafe stream.next_out = dstBase
+                    unsafe stream.avail_out = UInt32(chunkSize)
+                    let status = unsafe deflate(&stream, flush)
+                    guard status == Z_OK || status == Z_STREAM_END || status == Z_BUF_ERROR else { return false }
+                    let produced = chunkSize - Int(unsafe stream.avail_out)
+                    if produced > 0 { unsafe output.append(dstBase, count: produced) }
+                    if flush == Z_FINISH {
+                        if status == Z_STREAM_END { return true }
+                        if produced == 0 { return false }
+                    } else if unsafe (stream.avail_in == 0 && stream.avail_out > 0) {
+                        return true
+                    }
+                }
+            }
+        }
+        return ok && !output.isEmpty ? output : nil
+    }
+
+    private static func assemblePNG(
+        width: Int, height: Int, colorType: UInt8, palette: [UInt8]?, idat: Data
+    ) -> Data {
+        let paletteBytes = palette.map { 12 + $0.count } ?? 0
+        var png = Data(capacity: 8 + 25 + 13 + paletteBytes + 12 + idat.count + 12)
+        png.append(contentsOf: DecodeFormat.pngSignature)
+        var ihdr = Data(capacity: 13)
+        appendBigEndian32(UInt32(width), to: &ihdr)
+        appendBigEndian32(UInt32(height), to: &ihdr)
+        ihdr.append(contentsOf: [8, colorType, 0, 0, 0])
+        appendChunk("IHDR", payload: ihdr, to: &png)
+        appendChunk("sRGB", payload: Data([0]), to: &png)
+        if let palette { appendChunk("PLTE", payload: Data(palette), to: &png) }
+        appendChunk("IDAT", payload: idat, to: &png)
+        appendChunk("IEND", payload: Data(), to: &png)
+        return png
+    }
+
+    private static func appendChunk(_ type: String, payload: Data, to output: inout Data) {
+        let typeBytes = Array(type.utf8)
+        appendBigEndian32(UInt32(payload.count), to: &output)
+        output.append(contentsOf: typeBytes)
+        output.append(payload)
+        let crc = typeBytes.withUnsafeBufferPointer { t in
+            var c = unsafe crc32_z(0, t.baseAddress, t.count)
+            c = unsafe payload.withUnsafeBytes { p in
+                unsafe crc32_z(c, p.baseAddress?.assumingMemoryBound(to: UInt8.self), p.count)
+            }
+            return UInt32(truncatingIfNeeded: c)
+        }
+        appendBigEndian32(crc, to: &output)
+    }
+
+    private static func appendBigEndian32(_ value: UInt32, to data: inout Data) {
+        data.append(contentsOf: [
+            UInt8(truncatingIfNeeded: value >> 24),
+            UInt8(truncatingIfNeeded: value >> 16),
+            UInt8(truncatingIfNeeded: value >> 8),
+            UInt8(truncatingIfNeeded: value),
+        ])
     }
 }

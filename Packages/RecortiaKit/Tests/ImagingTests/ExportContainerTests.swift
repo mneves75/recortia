@@ -160,6 +160,49 @@ struct ExportContainerTests {
         }
     }
 
+    @Test("Direct PNG encoder produces bit-exact palette and RGB PNGs accepted by DecodePNGStructure")
+    func directPNGEncoderIsBitExactAndAllowlisted() async throws {
+        // 1) Low-color UI raster (>= 512 pixels, <= 256 unique colors) encodes as color-type-3 palette PNG.
+        let chart = try ChartFixture.colorChart(cell: 8)  // 32x16 = 512 pixels, 8 unique colors
+        let harness = ImagingHarness()
+        let chartAsset = try await harness.add(chart)
+        let paletteSnap = try await harness.export(DocumentSession(document: Document(asset: chartAsset)))
+        #expect(paletteSnap.bytes[paletteSnap.bytes.startIndex + 25] == 3, "expected indexed color type 3")
+        let paletteChunks = try ContainerInspector.pngChunkTypes(paletteSnap.bytes)
+        #expect(Set(paletteChunks).isSubset(of: Self.allowedPNGChunks))
+        #expect(paletteChunks.contains("PLTE") && paletteChunks.contains("sRGB"))
+        let paletteLayout = try DecodePNGStructure.layout(paletteSnap.bytes)
+        try DecodePNGStructure.verifyImageData(paletteSnap.bytes, layout: paletteLayout)
+        #expect(try ContainerInspector.decodePixels(paletteSnap.bytes) == (try ContainerInspector.pixels(of: chart)))
+
+        // 2) Photographic raster (>256 colors) encodes as color-type-2 RGB PNG with bit-exact pixels.
+        let photo = try ChartFixture.photographic(width: 64, height: 48)
+        let photoAsset = try await harness.add(photo)
+        let photoSnap = try await harness.export(DocumentSession(document: Document(asset: photoAsset)))
+        #expect(photoSnap.bytes[photoSnap.bytes.startIndex + 25] == 2, "expected RGB color type 2")
+        let photoChunks = try ContainerInspector.pngChunkTypes(photoSnap.bytes)
+        #expect(Set(photoChunks).isSubset(of: Self.allowedPNGChunks))
+        #expect(photoChunks.contains("sRGB"))
+        let photoLayout = try DecodePNGStructure.layout(photoSnap.bytes)
+        try DecodePNGStructure.verifyImageData(photoSnap.bytes, layout: photoLayout)
+        #expect(try ContainerInspector.decodePixels(photoSnap.bytes) == (try ContainerInspector.pixels(of: photo)))
+
+        // 3) Smooth horizontal gradient classifies as .mixed (not .photographic) and stays bit-exact.
+        var gradientBytes: [UInt8] = []
+        gradientBytes.reserveCapacity(64 * 32 * 4)
+        for _ in 0..<32 {
+            for x in 0..<64 {
+                gradientBytes += [UInt8(x * 4), UInt8(255 - x * 4), UInt8(x * 2), 255]
+            }
+        }
+        #expect(PNGRowFilter.classify(Data(gradientBytes), width: 64, height: 32, bytesPerRow: 256) == .mixed)
+        let gradient = try ChartFixture.image(width: 64, height: 32, premultipliedRGBA: gradientBytes)
+        let gradientAsset = try await harness.add(gradient)
+        let gradientSnap = try await harness.export(DocumentSession(document: Document(asset: gradientAsset)))
+        #expect(
+            try ContainerInspector.decodePixels(gradientSnap.bytes) == (try ContainerInspector.pixels(of: gradient)))
+    }
+
     @Test(
         "Imported EXIF, GPS, TIFF, IPTC, and comment metadata never survive export",
         arguments: [
