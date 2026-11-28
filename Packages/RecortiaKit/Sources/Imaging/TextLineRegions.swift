@@ -50,10 +50,12 @@ extension SensitiveTextScanner {
             for: size, pixelsPerPoint: density, fineTileSide: fineTileSide,
             layouts: Self.lineLayouts(for: size, pixelsPerPoint: density, fineTileSide: fineTileSide))
         let recognizer = self.recognizer
+        _ = try recognizer.resolveLanguages(languages)
+        let cropIsOpaqueCanonical = Self.isCanonicalOpaqueSRGB(crop)
         let found = try await Self.scanTiles(jobs, concurrency: Self.concurrentTiles) { job in
             try await Self.scanLines(
                 of: crop, sourceRect: job.rect, scale: job.layout.scale, languages: languages,
-                recognizer: recognizer)
+                recognizer: recognizer, imageIsOpaqueCanonical: cropIsOpaqueCanonical)
         }
         let offset = found.map { $0.offsetBy(dx: read.minX, dy: read.minY) }
         return try Self.finalLineRegions(offset, read: read, target: target)
@@ -92,10 +94,17 @@ extension SensitiveTextScanner {
     /// readable or not; neighbouring fragments of one line are joined into it (`fragmentRuns`).
     private static func scanLines(
         of image: CGImage, sourceRect: CGRect, scale: CGFloat, languages: [Locale.Language],
-        recognizer: TextRecognizer
+        recognizer: TextRecognizer, imageIsOpaqueCanonical: Bool
     ) async throws -> [CGRect] {
         try Task.checkCancellation()
-        let tile = try renderTile(of: image, sourceRect: sourceRect, scale: scale)
+        let width = Int((sourceRect.width * scale).rounded())
+        let height = Int((sourceRect.height * scale).rounded())
+        guard width > 0, height > 0 else { throw SensitiveTextError.tileUnavailable }
+        let uniformCheck = isUniformCanonicalTile(of: image, in: sourceRect, knownOpaque: imageIsOpaqueCanonical)
+        if uniformCheck == true { return [] }
+        let tile = try renderTile(
+            of: image, sourceRect: sourceRect, scale: scale, knownOpaqueCanonical: imageIsOpaqueCanonical)
+        if uniformCheck == nil, isUniformCanonicalImage(tile) { return [] }
         let observations = try await recognizer.recognizedObservations(tile, languages: languages).observations
         guard observations.count <= maximumObservationsPerTile else { throw SensitiveTextError.tooManyMatches }
         try Task.checkCancellation()
