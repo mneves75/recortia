@@ -190,4 +190,71 @@ struct DecodeImportTests {
         #expect(isCanonical(canonical.image))
         #expect(try pixels(canonical.image).pixel(x: 1, y: 1).distance(to: color(51, 102, 153)) <= 2)
     }
+
+    @Test("canonicalize fast paths preserve exact pixels for sRGB RGBA, BGRA, BGRX, RGBX, and sub-crops")
+    func canonicalizeFastPathsAndCropIndependence() throws {
+        let srgb = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+        // 1) sRGB BGRA premultipliedFirst|order32Little (ScreenCaptureKit sRGB output) with translucent pixel.
+        let bgraBytes: [UInt8] = [
+            150, 100, 50, 255,  // R=50, G=100, B=150, A=255
+            60, 40, 20, 128,  // R=20, G=40, B=60, A=128 (premultiplied)
+            10, 20, 30, 255,  // R=30, G=20, B=10, A=255
+            0, 0, 0, 0,  // transparent
+        ]
+        let bgraProvider = try #require(CGDataProvider(data: Data(bgraBytes) as CFData))
+        let bgra = try #require(
+            CGImage(
+                width: 2, height: 2, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 8, space: srgb,
+                bitmapInfo: CGBitmapInfo(
+                    rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue),
+                provider: bgraProvider, decode: nil, shouldInterpolate: false, intent: .defaultIntent))
+        let canonicalBGRA = try ImageDecoder.canonicalize(bgra)
+        #expect(isCanonical(canonicalBGRA.image))
+        let bgraPixels = try pixels(canonicalBGRA.image)
+        #expect(bgraPixels.pixel(x: 0, y: 0) == color(50, 100, 150, 255))
+        #expect(bgraPixels.pixel(x: 1, y: 0) == color(20, 40, 60, 128))
+        #expect(bgraPixels.pixel(x: 0, y: 1) == color(30, 20, 10, 255))
+        #expect(bgraPixels.pixel(x: 1, y: 1) == color(0, 0, 0, 0))
+
+        // 2) sRGB BGRX (noneSkipFirst|order32Little) and RGBX (noneSkipLast|order32Big) with non-255 junk X byte.
+        let bgrxBytes: [UInt8] = [200, 100, 40, 7]
+        let bgrxProvider = try #require(CGDataProvider(data: Data(bgrxBytes) as CFData))
+        let bgrx = try #require(
+            CGImage(
+                width: 1, height: 1, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 4, space: srgb,
+                bitmapInfo: CGBitmapInfo(
+                    rawValue: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue),
+                provider: bgrxProvider, decode: nil, shouldInterpolate: false, intent: .defaultIntent))
+        let canonicalBGRX = try ImageDecoder.canonicalize(bgrx)
+        #expect(isCanonical(canonicalBGRX.image))
+        #expect(try pixels(canonicalBGRX.image).pixel(x: 0, y: 0) == color(40, 100, 200, 255))
+
+        let rgbxBytes: [UInt8] = [40, 100, 200, 13]
+        let rgbxProvider = try #require(CGDataProvider(data: Data(rgbxBytes) as CFData))
+        let rgbx = try #require(
+            CGImage(
+                width: 1, height: 1, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 4, space: srgb,
+                bitmapInfo: CGBitmapInfo(
+                    rawValue: CGImageAlphaInfo.noneSkipLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue),
+                provider: rgbxProvider, decode: nil, shouldInterpolate: false, intent: .defaultIntent))
+        let canonicalRGBX = try ImageDecoder.canonicalize(rgbx)
+        #expect(isCanonical(canonicalRGBX.image))
+        #expect(try pixels(canonicalRGBX.image).pixel(x: 0, y: 0) == color(40, 100, 200, 255))
+
+        // 3) Sub-crops (horizontal, vertical, interior) must copy only the cropped rect and release the parent.
+        let chart = try ChartFixture.geometryChart(width: 16, height: 16)
+        let quadrants = ChartFixture.quadrantColors
+        let rightHalf = try #require(chart.cropping(to: CGRect(x: 8, y: 0, width: 8, height: 16)))
+        let canonicalRight = try ImageDecoder.canonicalize(rightHalf)
+        #expect(canonicalRight.pixelSize == PixelSize(width: 8, height: 16))
+        #expect((canonicalRight.image.dataProvider?.data as Data?)?.count == 8 * 16 * 4)
+        let rightPixels = try pixels(canonicalRight.image)
+        #expect(rightPixels.pixel(x: 2, y: 2) == quadrants[1])
+        #expect(rightPixels.pixel(x: 2, y: 12) == quadrants[3])
+
+        let bottomRight = try #require(chart.cropping(to: CGRect(x: 8, y: 8, width: 8, height: 8)))
+        let canonicalBR = try ImageDecoder.canonicalize(bottomRight)
+        #expect((canonicalBR.image.dataProvider?.data as Data?)?.count == 8 * 8 * 4)
+        #expect(try pixels(canonicalBR.image).pixel(x: 2, y: 2) == quadrants[3])
+    }
 }
