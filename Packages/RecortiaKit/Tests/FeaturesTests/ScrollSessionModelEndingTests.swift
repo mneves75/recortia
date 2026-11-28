@@ -647,13 +647,14 @@ struct ScrollSessionModelEndingTests {
         #expect(h.scroller.stopCount == stopsBeforePause + 1)
 
         h.model.resume()
-        await waitFor("resumed automatic step") { h.scroller.stepCount >= 2 }
+        await waitFor("resumed automatic step and settle timer armed") {
+            h.scroller.stepCount >= 2 && h.clock.pendingSleepCount == 2
+        }
         let stepsBeforeToggle = h.scroller.stepCount
         let stopsBeforeToggle = h.scroller.stopCount
         h.settings.update { $0.automaticScrollingEnabled = false }
         h.clock.advance(bySeconds: Self.settleSeconds)
-        await drain()
-        #expect(h.model.mode == .manual)
+        await waitFor("switched to manual") { h.model.mode == .manual }
         #expect(h.scroller.stepCount == stepsBeforeToggle)
         #expect(h.scroller.stopCount >= stopsBeforeToggle + 1)
     }
