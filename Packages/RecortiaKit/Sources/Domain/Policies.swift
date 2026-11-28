@@ -12,6 +12,7 @@ public enum ImportLimitViolation: Error, Hashable, Sendable {
 public enum ImportLimits {
     public static let maxCompressedBytes = 64 * 1024 * 1024
     public static let maxPixelArea = 40_000_000
+    public static let maxSide = 32_768
     /// Decoded pixels one Open With, Dock-icon drop or `open -a` request may hold over all its
     /// files: two images at the per-image limit, about 305 MiB as 8-bit RGBA. Without it ten
     /// 40 MP files keep about 1.49 GiB of source rasters (T1 security 4B).
@@ -23,7 +24,9 @@ public enum ImportLimits {
 
     public static func check(pixelSize: PixelSize) -> ImportLimitViolation? {
         guard !pixelSize.isEmpty, let area = pixelSize.checkedArea else { return .invalidDimensions }
-        return area > maxPixelArea ? .tooManyPixels : nil
+        if area > maxPixelArea { return .tooManyPixels }
+        if pixelSize.width > maxSide || pixelSize.height > maxSide { return .invalidDimensions }
+        return nil
     }
 }
 
