@@ -88,19 +88,20 @@ guard scenario == "github_upload_payload_8m" else {
 }
 let iterations = args.count > 2 ? Int(args[2])! : 5
 
-// Produce a deterministic ~7.5 MiB JPEG ShareSnapshot (strictly <= 8 MiB GitHubUploader limit)
+// Produce a deterministic ~7-8 MiB JPEG ShareSnapshot (strictly <= 8 MiB GitHubUploader limit)
 // using JPEG q=1.0 so input bytes stay 100% identical across PNG codec optimizations.
 let store = ImageStore()
 let pipeline = ExportPipeline(renderer: PrivacyRenderer(store: store))
-let photo = try ChartFixture.photographic(width: 4000, height: 2800)
+let photo = try ChartFixture.photographic(width: 2400, height: 1620)
 let asset = await store.insert(try ImageDecoder.canonicalize(photo), origin: .imported)
 let session = DocumentSession(document: Document(asset: asset))
 let snapshot = try await pipeline.snapshot(
     of: session, options: ExportOptions(format: .jpeg(quality: 1.0)),
     date: Date(timeIntervalSince1970: 1_790_000_000))
-precondition(
-    snapshot.bytes.count >= 5_000_000 && snapshot.bytes.count <= GitHubUploader.maximumImageBytes,
-    "unexpected snapshot size: \(snapshot.bytes.count)")
+guard snapshot.bytes.count >= 5_000_000 && snapshot.bytes.count <= GitHubUploader.maximumImageBytes else {
+    fputs("unexpected snapshot size: \(snapshot.bytes.count) (limit \(GitHubUploader.maximumImageBytes))\n", stderr)
+    exit(1)
+}
 
 let blobSHA = GitHubUploader.blobSHA(snapshot.bytes)
 let transport = MockGitHubTransport(expectedBlobSHA: blobSHA)
