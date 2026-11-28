@@ -83,10 +83,51 @@ enum RenderEngine {
         try checkBudget(
             document, sources: sources, outputSize: size, map: map, presented: false, drawsCallouts: false)
 
+        if let fast = try fastSingleIdentityRenderBase(document, sources: sources, size: size, scale: scale, map: map) {
+            return fast
+        }
+
         let images = try sanitizedLayerImages(document, sources: sources)
         var raster = try RenderRaster(width: size.width, height: size.height)
         try composeBase(
             into: &raster, document, images: images, map: map, clip: document.canvasRect, pixelClip: raster.bounds)
+        applyOutputMasks(&raster, document, map: map, pixelClip: raster.bounds)
+        raster.normalizeTransparentPixels()
+        guard let image = raster.makeImage() else { throw RenderError.allocationFailed }
+        return image
+    }
+
+    /// Fast path for 1:1 uncropped single-layer `renderBase` without cosmetic effects:
+    /// avoids allocating redundant full-canvas rasters while preserving exact RED-01/RED-02 output.
+    private static func fastSingleIdentityRenderBase(
+        _ document: Document, sources: [AssetID: CGImage], size: PixelSize, scale: Double, map: CGAffineTransform
+    ) throws(RenderError) -> CGImage? {
+        guard scale == 1, document.obfuscations.isEmpty, document.layers.count == 1,
+            let layer = document.layers.first,
+            layer.opacity == 1, layer.placement == LayerPlacement(),
+            let raw = sources[layer.assetID],
+            raw.width == size.width, raw.height == size.height
+        else { return nil }
+        let full = PixelRect(x: 0, y: 0, width: raw.width, height: raw.height)
+        guard layer.sourceCrop == nil || layer.sourceCrop == full else { return nil }
+        if document.masks.isEmpty {
+            return RenderRaster.isNormalizedCanonical(raw) ? raw : nil
+        }
+        // Single raster copy with source-bound + under-layer + output-space masks applied in place.
+        let underMasks: [(fill: RGBA, regions: [AssetID: [PixelRect]])]
+        do {
+            underMasks = try document.masks.map { ($0.fill, try document.sourceRegions(for: $0.outputRect)) }
+        } catch {
+            throw RenderError.invalidGeometry
+        }
+        if Task.isCancelled { throw RenderError.canceled }
+        var raster = try RenderRaster(image: raw)
+        for mask in document.masks {
+            for region in mask.sourceRegions[layer.assetID] ?? [] { raster.fill(region, with: mask.fill) }
+        }
+        for mask in underMasks {
+            for region in mask.regions[layer.assetID] ?? [] { raster.fill(region, with: mask.fill) }
+        }
         applyOutputMasks(&raster, document, map: map, pixelClip: raster.bounds)
         raster.normalizeTransparentPixels()
         guard let image = raster.makeImage() else { throw RenderError.allocationFailed }
@@ -245,10 +286,14 @@ enum RenderEngine {
         // (a layer added or moved there after the mask was drawn has no stored source regions), so
         // those pixels are filled before any resampling can blend them into the mask's edge.
         let underMasks: [(fill: RGBA, regions: [AssetID: [PixelRect]])]
-        do {
-            underMasks = try document.masks.map { ($0.fill, try document.sourceRegions(for: $0.outputRect)) }
-        } catch {
-            throw RenderError.invalidGeometry
+        if document.masks.isEmpty {
+            underMasks = []
+        } else {
+            do {
+                underMasks = try document.masks.map { ($0.fill, try document.sourceRegions(for: $0.outputRect)) }
+            } catch {
+                throw RenderError.invalidGeometry
+            }
         }
         for layer in document.layers {
             if Task.isCancelled { throw RenderError.canceled }
@@ -257,16 +302,21 @@ enum RenderEngine {
                 sanitized = cached
             } else {
                 guard let raw = sources[layer.assetID] else { throw RenderError.missingPixels }
-                var raster = try RenderRaster(image: raw)
-                for mask in document.masks {
-                    for region in mask.sourceRegions[layer.assetID] ?? [] { raster.fill(region, with: mask.fill) }
+                if document.masks.isEmpty {
+                    perAsset[layer.assetID] = raw
+                    sanitized = raw
+                } else {
+                    var raster = try RenderRaster(image: raw)
+                    for mask in document.masks {
+                        for region in mask.sourceRegions[layer.assetID] ?? [] { raster.fill(region, with: mask.fill) }
+                    }
+                    for mask in underMasks {
+                        for region in mask.regions[layer.assetID] ?? [] { raster.fill(region, with: mask.fill) }
+                    }
+                    guard let image = raster.makeImage() else { throw RenderError.allocationFailed }
+                    perAsset[layer.assetID] = image
+                    sanitized = image
                 }
-                for mask in underMasks {
-                    for region in mask.regions[layer.assetID] ?? [] { raster.fill(region, with: mask.fill) }
-                }
-                guard let image = raster.makeImage() else { throw RenderError.allocationFailed }
-                perAsset[layer.assetID] = image
-                sanitized = image
             }
             let full = PixelRect(x: 0, y: 0, width: sanitized.width, height: sanitized.height)
             guard let crop = layer.sourceCrop, crop != full else {
@@ -293,13 +343,21 @@ enum RenderEngine {
         into raster: inout RenderRaster, _ document: Document, images: [CGImage], map: CGAffineTransform,
         clip: Rect<DocumentSpace>, pixelClip: PixelRect
     ) throws(RenderError) {
-        for (layer, image) in zip(document.layers, images) {
+        for (index, (layer, image)) in zip(document.layers, images).enumerated() {
             if Task.isCancelled { throw RenderError.canceled }
             guard let asset = document.assets[layer.assetID] else { throw RenderError.unknownAsset }
             let visible = layer.visibleSourceRect(assetSize: asset.pixelSize)
             let imageToDocument = AffineMap<SourcePixelSpace, SourcePixelSpace>
                 .translation(dx: Double(visible.x), dy: Double(visible.y))
                 .then(layer.sourceToDocument(assetSize: asset.pixelSize))
+            let totalTransform = imageToDocument.cg.concatenating(map)
+            if index == 0, layer.opacity == 1, totalTransform == .identity,
+                image.width == raster.width, image.height == raster.height,
+                clip.cg.applying(map).contains(CGRect(x: 0, y: 0, width: raster.width, height: raster.height)),
+                raster.copyCanonicalPixels(from: image)
+            {
+                continue
+            }
             try raster.withTopLeftContext { context in
                 context.concatenate(map)
                 context.clip(to: clip.cg)

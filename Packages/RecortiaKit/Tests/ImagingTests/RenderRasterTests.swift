@@ -134,4 +134,44 @@ struct RenderRasterTests {
                 == seedPixels([(1, 1), (2, 1), (1, 2), (2, 2)]))
         #expect(raster.pixels(in: raster.bounds) == Self.seed)
     }
+
+    @Test("normalizeTransparentPixels scrubs hidden RGB under alpha 0 and reports opacity on odd and wide rasters")
+    func normalizeAndOpaqueMatchOracle() throws {
+        // 5x3 = 15 pixels (odd pixel count exercises both 32-byte, 8-byte, and trailing 4-byte paths).
+        var raster = try RenderRaster(width: 5, height: 3)
+        raster.fill(raster.bounds, with: RGBA(r: 10, g: 20, b: 30, a: 255))
+        #expect(raster.isOpaque)
+        let opaqueResult = raster.normalizeTransparentPixels()
+        #expect(opaqueResult)
+        #expect(raster.opaqueBounds(in: raster.bounds) == raster.bounds)
+
+        // Plant non-zero RGB under alpha 0 at pixel 0, pixel 7, and trailing pixel 14.
+        var pixels = raster.pixels(in: raster.bounds)
+        for index in [0, 7, 14] {
+            pixels[index * 4] = 99
+            pixels[index * 4 + 1] = 88
+            pixels[index * 4 + 2] = 77
+            pixels[index * 4 + 3] = 0
+        }
+        raster.replace(raster.bounds, from: pixels, regionRect: raster.bounds)
+        #expect(!raster.isOpaque)
+        let dirtyImage = try #require(raster.makeImage())
+        #expect(!RenderRaster.isNormalizedCanonical(dirtyImage))
+        let translucentResult = raster.normalizeTransparentPixels()
+        #expect(!translucentResult)
+        let cleaned = raster.pixels(in: raster.bounds)
+        for index in [0, 7, 14] {
+            #expect(Array(cleaned[(index * 4)..<(index * 4 + 4)]) == [0, 0, 0, 0])
+        }
+        let cleanImage = try #require(raster.makeImage())
+        #expect(RenderRaster.isNormalizedCanonical(cleanImage))
+
+        // opaqueBounds on sparse opaque pixels matches exact bounding box.
+        var sparse = try RenderRaster(width: 11, height: 7)
+        sparse.fill(PixelRect(x: 3, y: 2, width: 1, height: 1), with: RGBA(r: 1, g: 2, b: 3, a: 255))
+        sparse.fill(PixelRect(x: 8, y: 5, width: 1, height: 1), with: RGBA(r: 4, g: 5, b: 6, a: 255))
+        sparse.fill(PixelRect(x: 1, y: 1, width: 1, height: 1), with: RGBA(r: 7, g: 8, b: 9, a: 254))
+        #expect(sparse.opaqueBounds(in: sparse.bounds) == PixelRect(x: 3, y: 2, width: 6, height: 4))
+        #expect(sparse.opaqueBounds(in: PixelRect(x: 0, y: 0, width: 3, height: 7)) == nil)
+    }
 }
