@@ -141,4 +141,38 @@ struct PixelSamplerTests {
         #expect(darkest == sampled)
     }
 
+    @Test("Canonical noneSkipLast images ignore junk alpha bytes and padded row strides match exact pixels")
+    func canonicalNoneSkipLastAndPaddedStride() async throws {
+        let space = try #require(ChartFixture.sRGB)
+        let width = 4, height = 3, bytesPerRow = 24  // 8 bytes of row padding
+        var raw = [UInt8](repeating: 0xAA, count: height * bytesPerRow)
+        for y in 0..<height {
+            for x in 0..<width {
+                let offset = y * bytesPerRow + x * 4
+                raw[offset] = UInt8(20 + x * 40)
+                raw[offset + 1] = UInt8(30 + y * 50)
+                raw[offset + 2] = UInt8(10 + (x + y) * 20)
+                raw[offset + 3] = 0  // Junk 0 in unused alpha lane; must still read as alpha 255.
+            }
+        }
+        let provider = try #require(CGDataProvider(data: Data(raw) as CFData))
+        let image = try #require(
+            CGImage(
+                width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: bytesPerRow,
+                space: space,
+                bitmapInfo: CGBitmapInfo(
+                    rawValue: CGImageAlphaInfo.noneSkipLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue),
+                provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent))
+        for y in 0..<height {
+            for x in 0..<width {
+                let expected = RGBA(
+                    r: UInt8(20 + x * 40), g: UInt8(30 + y * 50), b: UInt8(10 + (x + y) * 20), a: 255)
+                #expect(PixelSampler.color(atX: x, y: y, in: image) == expected)
+            }
+        }
+        #expect(
+            await PixelSampler.darkestColor(centerX: 0, y: 0, in: image, side: 5)
+                == RGBA(r: 20, g: 30, b: 10, a: 255))
+    }
+
 }
