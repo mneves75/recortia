@@ -19,6 +19,20 @@ protocol GitHubTransport: Sendable {
     /// having sent nothing.
     func send(_ request: URLRequest, mayStart: @escaping @MainActor @Sendable () -> Bool) async throws
         -> GitHubResponse
+
+    /// Runs one multi-request upload with a scoped transport so an ephemeral session can be reused
+    /// across its sequential requests and torn down unconditionally when `body` ends.
+    func withUploadSession<T: Sendable, E: Error>(
+        _ body: @Sendable (any GitHubTransport) async throws(E) -> T
+    ) async throws(E) -> T
+}
+
+extension GitHubTransport {
+    func withUploadSession<T: Sendable, E: Error>(
+        _ body: @Sendable (any GitHubTransport) async throws(E) -> T
+    ) async throws(E) -> T {
+        try await body(self)
+    }
 }
 
 /// A session that creates request tasks; the app uses an ephemeral URLSession, tests a recorder.
@@ -71,16 +85,34 @@ struct GitHubURLTransport: GitHubTransport {
         return URLSession(configuration: configuration, delegate: NoGitHubRedirects(), delegateQueue: nil)
     }
 
+    func withUploadSession<T: Sendable, E: Error>(
+        _ body: @Sendable (any GitHubTransport) async throws(E) -> T
+    ) async throws(E) -> T {
+        let scoped = ScopedGitHubURLTransport(makeSession: makeSession)
+        defer { scoped.finish() }
+        return try await body(scoped)
+    }
+
     @concurrent
     public func send(_ request: URLRequest, mayStart: @escaping @MainActor @Sendable () -> Bool) async throws
         -> GitHubResponse
     {
+        try await Self.perform(request, mayStart: mayStart) {
+            let session = makeSession()
+            return (session, { session.finish() })
+        }
+    }
+
+    fileprivate static func perform(
+        _ request: URLRequest, mayStart: @escaping @MainActor @Sendable () -> Bool,
+        acquireSession: () -> (session: any GitHubSession, release: () -> Void)
+    ) async throws -> GitHubResponse {
         guard request.url?.scheme == "https", request.url?.host == "api.github.com",
             request.url?.user == nil, request.url?.password == nil, request.url?.port == nil
         else { throw GitHubUploadFailure.invalidDestination }
         try Task.checkCancellation()
-        let session = makeSession()
-        defer { session.finish() }
+        let (session, release) = acquireSession()
+        defer { release() }
         let collector = GitHubResponseCollector(limit: GitHubUploader.maximumResponseBytes)
         // NET-01's boundary is the request handed to URLSession. The consent check (which also
         // marks a PUT committed) and the creation and start of the task are one main-actor step:
@@ -100,6 +132,40 @@ struct GitHubURLTransport: GitHubTransport {
         } onCancel: {
             task.cancel()
         }
+    }
+}
+
+/// Holds one lazily created ephemeral `GitHubSession` across the sequential requests of a single
+/// upload call, preserving TLS/HTTP2 connection reuse while tearing down unconditionally on exit.
+private final class ScopedGitHubURLTransport: GitHubTransport, Sendable {
+    private let makeSession: @Sendable () -> any GitHubSession
+    private let session = Mutex<(any GitHubSession)?>(nil)
+
+    init(makeSession: @escaping @Sendable () -> any GitHubSession) {
+        self.makeSession = makeSession
+    }
+
+    @concurrent
+    func send(_ request: URLRequest, mayStart: @escaping @MainActor @Sendable () -> Bool) async throws
+        -> GitHubResponse
+    {
+        try await GitHubURLTransport.perform(request, mayStart: mayStart) {
+            let active = session.withLock { current -> any GitHubSession in
+                if let current { return current }
+                let created = makeSession()
+                current = created
+                return created
+            }
+            return (active, {})
+        }
+    }
+
+    func finish() {
+        let active = session.withLock { current -> (any GitHubSession)? in
+            defer { current = nil }
+            return current
+        }
+        active?.finish()
     }
 }
 
@@ -230,47 +296,61 @@ public struct GitHubUploader: Sendable {
         guard destination.isValid else { throw .invalidDestination }
         guard !snapshot.bytes.isEmpty, snapshot.bytes.count <= Self.maximumImageBytes else { throw .tooLarge }
         guard !Task.isCancelled else { throw .canceled }
-        let base = "https://api.github.com/repos/\(destination.owner)/\(destination.repository)"
-        // No authenticated request, lookups included, once the consent behind it is gone: the
-        // transport checks `isLive` (and `isCurrent` for the image) just before sending.
-        let repoResponse = try await send(try request(base, token: token), mayStart: isLive)
-        try checkStatus(repoResponse, expected: [200])
-        let repository: Repository = try decode(repoResponse.body)
-        guard repository.full_name.lowercased() == "\(destination.owner)/\(destination.repository)".lowercased(),
-            !repository.archived
-        else { throw .invalidResponse }
-        guard repository.private else { throw .publicRepository }
-        guard let visibility = repository.visibility else { throw .invalidResponse }
-        guard visibility == "private" else { throw .publicRepository }
-        let path = "screenshots/\(intent.uuidString.lowercased()).\(snapshot.format.fileExtension)"
-        let contentsURL = "\(base)/contents/\(path)"
-        var lookup = try request(contentsURL, token: token)
-        lookup.setValue("application/vnd.github.object+json", forHTTPHeaderField: "Accept")
-        guard !Task.isCancelled else { throw .canceled }
-        let existing = try await send(lookup, mayStart: isLive)
-        let sha = Self.blobSHA(snapshot.bytes)
-        if existing.statusCode == 200 {
-            let file: File = try decode(existing.body)
-            guard file.type == "file", file.sha == sha else { throw .conflict }
+        return try await transport.withUploadSession { scopedTransport throws(GitHubUploadFailure) in
+            let base = "https://api.github.com/repos/\(destination.owner)/\(destination.repository)"
+            // No authenticated request, lookups included, once the consent behind it is gone: the
+            // transport checks `isLive` (and `isCurrent` for the image) just before sending.
+            let repoResponse = try await send(try request(base, token: token), via: scopedTransport, mayStart: isLive)
+            try checkStatus(repoResponse, expected: [200])
+            let repository: Repository = try decode(repoResponse.body)
+            guard repository.full_name.lowercased() == "\(destination.owner)/\(destination.repository)".lowercased(),
+                !repository.archived
+            else { throw .invalidResponse }
+            guard repository.private else { throw .publicRepository }
+            guard let visibility = repository.visibility else { throw .invalidResponse }
+            guard visibility == "private" else { throw .publicRepository }
+            let path = "screenshots/\(intent.uuidString.lowercased()).\(snapshot.format.fileExtension)"
+            let contentsURL = "\(base)/contents/\(path)"
+            var lookup = try request(contentsURL, token: token)
+            lookup.setValue("application/vnd.github.object+json", forHTTPHeaderField: "Accept")
             guard !Task.isCancelled else { throw .canceled }
-            guard await isCurrent() else { throw .staleDocument }
-            return try link(to: destination, path: path)
+            let existing = try await send(lookup, via: scopedTransport, mayStart: isLive)
+            let sha = Self.blobSHA(snapshot.bytes)
+            if existing.statusCode == 200 {
+                let file: File = try decode(existing.body)
+                guard file.type == "file", file.sha == sha else { throw .conflict }
+                guard !Task.isCancelled else { throw .canceled }
+                guard await isCurrent() else { throw .staleDocument }
+                return try link(to: destination, path: path)
+            }
+            try checkStatus(existing, expected: [404])
+            var put = try request(contentsURL, token: token)
+            put.httpMethod = "PUT"
+            put.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            put.httpBody = Self.uploadPayload(for: snapshot.bytes)
+            // All encoding and preparatory awaits precede the final consent/freshness check.
+            guard !Task.isCancelled else { throw .canceled }
+            let response = try await send(put, via: scopedTransport, committing: true, mayStart: isCurrent)
+            try checkStatus(response, expected: [201], committing: true)
+            let result: Created = try decode(response.body, committing: true)
+            guard result.content.sha == sha else { throw .completionUnknown }
+            do { return try link(to: destination, path: path) } catch { throw .completionUnknown }
         }
-        try checkStatus(existing, expected: [404])
-        var put = try request(contentsURL, token: token)
-        put.httpMethod = "PUT"
-        put.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        do {
-            put.httpBody = try JSONEncoder().encode(
-                Payload(message: "Recortia screenshot", content: snapshot.bytes.base64EncodedString()))
-        } catch { throw .invalidResponse }
-        // All encoding and preparatory awaits precede the final consent/freshness check.
-        guard !Task.isCancelled else { throw .canceled }
-        let response = try await send(put, committing: true, mayStart: isCurrent)
-        try checkStatus(response, expected: [201], committing: true)
-        let result: Created = try decode(response.body, committing: true)
-        guard result.content.sha == sha else { throw .completionUnknown }
-        do { return try link(to: destination, path: path) } catch { throw .completionUnknown }
+    }
+
+    /// Builds `{"message":"Recortia screenshot","content":"<base64>"}` in one pre-sized buffer.
+    /// Standard Base64 uses only `[A-Za-z0-9+/=]`, none of which need JSON escaping (RFC 8259),
+    /// eliminating `JSONEncoder`'s `\/` escape bloat and intermediate `String` copies.
+    static func uploadPayload(for bytes: Data) -> Data {
+        let prefix = Data(#"{"message":"Recortia screenshot","content":""#.utf8)
+        let suffix = Data(#""}"#.utf8)
+        let encoded = bytes.base64EncodedData()
+        var body = Data()
+        body.reserveCapacity(prefix.count + encoded.count + suffix.count)
+        body.append(prefix)
+        body.append(encoded)
+        body.append(suffix)
+        return body
     }
 
     /// Git's blob identifier, not an authentication or integrity security primitive.
@@ -293,7 +373,8 @@ public struct GitHubUploader: Sendable {
     }
 
     private func send(
-        _ request: URLRequest, committing: Bool = false, mayStart: @escaping @MainActor @Sendable () -> Bool
+        _ request: URLRequest, via transport: any GitHubTransport, committing: Bool = false,
+        mayStart: @escaping @MainActor @Sendable () -> Bool
     ) async throws(GitHubUploadFailure) -> GitHubResponse {
         do {
             let response = try await transport.send(request, mayStart: mayStart)
@@ -357,5 +438,4 @@ public struct GitHubUploader: Sendable {
     /// The response's own links are not decoded; see `link(to:path:)`.
     private struct File: Decodable { let sha: String; let type: String? }
     private struct Created: Decodable { let content: File }
-    private struct Payload: Encodable { let message: String; let content: String }
 }

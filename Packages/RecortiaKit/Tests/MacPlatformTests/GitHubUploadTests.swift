@@ -462,6 +462,64 @@ struct GitHubUploadTests {
             #expect(request == nil)
         }
     }
+
+    @Test("Upload payload frames Base64 directly without JSON slash escaping (H15)")
+    func directBase64PayloadAvoidsSlashEscaping() throws {
+        // 0xFF bytes base64-encode to "////" which JSONEncoder escapes as "\/\/\/\/".
+        let bytes = Data(repeating: 0xFF, count: 96)
+        let payload = GitHubUploader.uploadPayload(for: bytes)
+        let text = try #require(String(data: payload, encoding: .utf8))
+        #expect(!text.contains(#"\/"#))
+        let decoded = try #require(try JSONSerialization.jsonObject(with: payload) as? [String: String])
+        #expect(decoded["message"] == "Recortia screenshot")
+        #expect(decoded["content"] == bytes.base64EncodedString())
+    }
+
+    @Test("A three-request upload reuses one ephemeral session and finishes it once on exit (H15)")
+    func uploadReusesOneEphemeralSession() async throws {
+        final class ScriptedSession: GitHubSession, Sendable {
+            private let state: Mutex<([GitHubResponse], Int)>
+            init(_ replies: [GitHubResponse]) { state = Mutex((replies, 0)) }
+            var finishCount: Int { state.withLock { $0.1 } }
+            func task(for request: URLRequest, collector: GitHubResponseCollector) -> any GitHubSessionTask {
+                let reply = state.withLock { $0.0.removeFirst() }
+                return ImmediateTask(reply: reply, collector: collector)
+            }
+            func finish() { state.withLock { $0.1 += 1 } }
+        }
+        final class ImmediateTask: GitHubSessionTask, Sendable {
+            private let reply: GitHubResponse
+            private let collector: GitHubResponseCollector
+            init(reply: GitHubResponse, collector: GitHubResponseCollector) {
+                self.reply = reply
+                self.collector = collector
+            }
+            func resume() {
+                if let url = URL(string: "https://api.github.com"),
+                    let response = HTTPURLResponse(
+                        url: url, statusCode: reply.statusCode, httpVersion: nil, headerFields: nil)
+                {
+                    collector.receive(response: response)
+                }
+                collector.receive(data: reply.body, cancel: {})
+                collector.complete(error: nil)
+            }
+            func cancel() {}
+        }
+
+        let snapshot = TestSupport.snapshot()
+        let session = ScriptedSession([privateRepo, reply(404, "{}"), file(snapshot, wrapped: true)])
+        let sessionCreations = Mutex(0)
+        let transport = GitHubURLTransport(makeSession: {
+            sessionCreations.withLock { $0 += 1 }
+            return session
+        })
+        let url = try await GitHubUploader(transport: transport).upload(
+            snapshot, to: destination, token: try Self.token(), intent: intent, isLive: { true }, isCurrent: { true })
+        #expect(url.host == "github.com")
+        #expect(sessionCreations.withLock { $0 } == 1, "one ephemeral session across GET repo + GET contents + PUT")
+        #expect(session.finishCount == 1, "session torn down unconditionally once on exit")
+    }
 }
 
 /// A session that records when tasks are created, started and canceled, and whether creation and
