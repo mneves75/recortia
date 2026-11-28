@@ -81,8 +81,14 @@ if (( ! dry_run )); then
     echo "release: $tag is a lightweight tag; tag the release with git tag -a" >&2
     exit 1
   fi
-  if ! git fetch --quiet origin "+refs/heads/main:refs/remotes/origin/main" ||
-    ! git merge-base --is-ancestor "$source_commit" refs/remotes/origin/main; then
+  # The remote must advertise refs/heads/main itself: when it is absent, fetch can fall back to
+  # another advertised name. Ancestry is checked against that exact advertised commit, which the
+  # refreshed tracking ref must also hold, so main moving in between refuses rather than races.
+  main_commit=$(git ls-remote origin refs/heads/main | awk '$2 == "refs/heads/main" { print $1 }')
+  if [[ ! "$main_commit" =~ '^[0-9a-f]{40}$' ]] ||
+    ! git fetch --quiet origin "+refs/heads/main:refs/remotes/origin/main" ||
+    [[ "$(git rev-parse --verify --quiet 'refs/remotes/origin/main^{commit}')" != "$main_commit" ]] ||
+    ! git merge-base --is-ancestor "$source_commit" "$main_commit"; then
     echo "release: $tag is not on origin/main; merge the reviewed change before releasing it" >&2
     exit 1
   fi

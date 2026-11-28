@@ -56,6 +56,16 @@ root = pathlib.Path(__file__).resolve().parent.parent
 args = sys.argv[1:]
 if args[:2] == ['rev-parse', 'HEAD']:
     print('a' * 40)
+elif args[0] == 'ls-remote':
+    # A pattern matches any ref ending in it; without refs/heads/main only a lookalike answers.
+    ref = 'refs/remotes/x/refs/heads/main' if (root / 'no-remote-main').exists() else 'refs/heads/main'
+    print('c' * 40 + '\t' + ref)
+elif args[:2] == ['rev-parse', '--verify']:
+    # The tracking ref the fetch wrote; main moving after ls-remote leaves another commit there.
+    if (root / 'fetched-main').exists():
+        print(('d' if (root / 'moved-main').exists() else 'c') * 40)
+    else:
+        sys.exit(1)
 elif args[0] == 'show':
     print('MARKETING_VERSION: 0.12.2\\nCURRENT_PROJECT_VERSION: 21')
 elif args[0] == 'describe':
@@ -63,12 +73,14 @@ elif args[0] == 'describe':
 elif args[0] == 'cat-file':
     print((root / 'tag-type').read_text().strip() if (root / 'tag-type').exists() else 'tag')
 elif args[0] == 'fetch':
-    # Only an explicit refspec refreshes the fully qualified tracking ref the gate reads.
+    # Only an explicit refspec refreshes the fully qualified tracking ref the gate reads. Git's
+    # fetch falls back to another advertised name when refs/heads/main is absent (DP-07), so it
+    # succeeds in the no-remote-main fixture too.
     if args[-1] == '+refs/heads/main:refs/remotes/origin/main':
         (root / 'fetched-main').touch()
 elif args[0] == 'merge-base':
     # A shorthand such as origin/main can resolve to a local tag or branch, or a stale tracking ref.
-    exact = args[-1] == 'refs/remotes/origin/main' and (root / 'fetched-main').exists()
+    exact = args[-1] == 'c' * 40 or (args[-1] == 'refs/remotes/origin/main' and (root / 'fetched-main').exists())
     sys.exit(1 if (root / 'off-main').exists() or not exact else 0)
 elif args[:2] == ['worktree', 'add']:
     target = pathlib.Path(args[-2])
@@ -134,6 +146,8 @@ class ReleaseContractTests(unittest.TestCase):
         for marker, content, message in (
             ("tag-type", "commit", "lightweight tag"),
             ("off-main", "", "not on origin/main"),
+            ("no-remote-main", "", "not on origin/main"),
+            ("moved-main", "", "not on origin/main"),
         ):
             with self.subTest(marker):
                 fixture = self.fixture()
