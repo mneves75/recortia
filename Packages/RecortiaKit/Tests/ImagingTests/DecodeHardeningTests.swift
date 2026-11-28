@@ -70,6 +70,94 @@ struct DecodeHardeningTests {
         #expect(throws: ImportError.corrupt) { try ImageDecoder.decode(overLimit) }
     }
 
+    @Test("Compressed and plain ancillary metadata chunks are withheld before ImageIO sees them")
+    func ancillaryMetadataChunksAreWithheld() throws {
+        let stream = try ContainerCrafting.zlibStream(Self.rawRows())
+        let control = try ImageDecoder.decode(Self.png(idat: [Array(stream)]))
+        // A zTXt payload that inflates to 2 MiB of text if ImageIO ever expands it.
+        let ztxtPayload =
+            Array("Comment".utf8) + [0, 0] + (try ContainerCrafting.zlibStream(Data(repeating: 0x41, count: 2 << 20)))
+        let itxtPayload =
+            Array("Description".utf8) + [0, 1, 0, 0, 0]
+            + (try ContainerCrafting.zlibStream(Data(repeating: 0x42, count: 64 * 1024)))
+        let textPayload = Array("Author\0Example".utf8)
+        let physPayload = ContainerCrafting.bigEndian32(2835) + ContainerCrafting.bigEndian32(2835) + [1]
+        let timePayload: [UInt8] = [0x07, 0xEA, 11, 28, 12, 0, 0]
+        let extra = [
+            ContainerCrafting.pngChunk("zTXt", ztxtPayload),
+            ContainerCrafting.pngChunk("iTXt", itxtPayload),
+            ContainerCrafting.pngChunk("tEXt", textPayload),
+            ContainerCrafting.pngChunk("pHYs", physPayload),
+            ContainerCrafting.pngChunk("tIME", timePayload),
+        ]
+        let crafted = Self.png(extra: extra, idat: [Array(stream)])
+        let layout = try DecodePNGStructure.layout(crafted)
+        let decodable = DecodePNGStructure.decodableBytes(crafted, layout: layout)
+        for type in ["zTXt", "iTXt", "tEXt", "pHYs", "tIME"] {
+            #expect(decodable.range(of: Data(type.utf8)) == nil, "\(type) reached ImageIO")
+        }
+        let decoded = try ImageDecoder.decode(crafted)
+        #expect(decoded.pixelSize == control.pixelSize)
+        #expect(decoded.image.dataProvider?.data as Data? == control.image.dataProvider?.data as Data?)
+    }
+
+    @Test("Valid small iCCP is preserved; malformed or >4 MiB iCCP is rejected before ImageIO")
+    func iccpIsValidatedAndBounded() throws {
+        let stream = try ContainerCrafting.zlibStream(Self.rawRows())
+        let p3Data = try #require(CGColorSpace(name: CGColorSpace.displayP3)?.copyICCData() as Data?)
+        let validICCP = Array("Display P3".utf8) + [0, 0] + (try ContainerCrafting.zlibStream(p3Data))
+        let withICCP = Self.png(extra: [ContainerCrafting.pngChunk("iCCP", validICCP)], idat: [Array(stream)])
+        let layout = try DecodePNGStructure.layout(withICCP)
+        let decodable = DecodePNGStructure.decodableBytes(withICCP, layout: layout)
+        #expect(decodable.range(of: Data("iCCP".utf8)) != nil, "valid iCCP must be preserved")
+        #expect(try ImageDecoder.decode(withICCP).pixelSize == PixelSize(width: 4, height: 4))
+
+        // Over 4 MiB inflated iCCP is rejected before ImageIO.
+        let bombProfile = try ContainerCrafting.zlibStream(Data(count: 4 * 1024 * 1024 + 1))
+        let oversizedICCP = Array("Bomb".utf8) + [0, 0] + bombProfile
+        let withBomb = Self.png(extra: [ContainerCrafting.pngChunk("iCCP", oversizedICCP)], idat: [Array(stream)])
+        #expect(throws: ImportError.corrupt) { try DecodePNGStructure.layout(withBomb) }
+        #expect(throws: ImportError.corrupt) { try ImageDecoder.decode(withBomb) }
+
+        // Malformed iCCP cases: empty name, compression method != 0, bad Adler-32, duplicate iCCP.
+        var badAdler = validICCP
+        badAdler[badAdler.count - 1] ^= 0xFF
+        let malformed: [[UInt8]] = [
+            [0, 0] + (try ContainerCrafting.zlibStream(p3Data)),
+            Array("Display P3".utf8) + [0, 1] + (try ContainerCrafting.zlibStream(p3Data)),
+            badAdler,
+        ]
+        for payload in malformed {
+            let png = Self.png(extra: [ContainerCrafting.pngChunk("iCCP", payload)], idat: [Array(stream)])
+            #expect(throws: ImportError.corrupt) { try DecodePNGStructure.layout(png) }
+        }
+        let duplicateICCP = Self.png(
+            extra: [ContainerCrafting.pngChunk("iCCP", validICCP), ContainerCrafting.pngChunk("iCCP", validICCP)],
+            idat: [Array(stream)])
+        #expect(throws: ImportError.corrupt) { try DecodePNGStructure.layout(duplicateICCP) }
+    }
+
+    @Test("Unknown critical PNG chunks are rejected as corrupt")
+    func unknownCriticalChunkIsRejected() throws {
+        let stream = try ContainerCrafting.zlibStream(Self.rawRows())
+        let crafted = Self.png(extra: [ContainerCrafting.pngChunk("XyzZ", [1, 2, 3, 4])], idat: [Array(stream)])
+        #expect(throws: ImportError.corrupt) { try DecodePNGStructure.layout(crafted) }
+        #expect(throws: ImportError.corrupt) { try ImageDecoder.decode(crafted) }
+    }
+
+    @Test("Non-IDAT chunk count is capped at 1,024 while IDAT cap stays 65,536")
+    func nonImageDataChunkCountIsCapped() throws {
+        let stream = try ContainerCrafting.zlibStream(Self.rawRows())
+        let limit = DecodePNGStructure.maxNonImageDataChunks
+        #expect(limit == 1_024)
+        let textChunk = ContainerCrafting.pngChunk("tEXt", Array("k\0v".utf8))
+        let atLimit = Self.png(extra: Array(repeating: textChunk, count: limit), idat: [Array(stream)])
+        #expect(try DecodePNGStructure.layout(atLimit).withheldChunks.count == limit)
+        let overLimit = Self.png(extra: Array(repeating: textChunk, count: limit + 1), idat: [Array(stream)])
+        #expect(throws: ImportError.corrupt) { try DecodePNGStructure.layout(overLimit) }
+        #expect(throws: ImportError.corrupt) { try ImageDecoder.decode(overLimit) }
+    }
+
     /// Inserts a copy of the first SOFn segment right after it.
     private static func duplicatingFirstSOF(_ jpeg: Data) throws -> Data {
         let bytes = [UInt8](jpeg)
