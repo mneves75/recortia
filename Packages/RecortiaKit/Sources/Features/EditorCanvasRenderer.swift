@@ -60,12 +60,13 @@ public enum EditorCanvasRenderer {
             case .magnifier(let source, let destination):
                 guard source.width > 0, source.height > 0 else { continue }
                 if let base {
-                    // The magnifier shows the sanitized base only, never annotations or itself.
+                    // The magnifier shows the sanitized base within the content rect only, never annotations or itself.
                     context.saveGState()
                     context.clip(to: destination.cg.intersection(content))
                     context.translateBy(x: destination.minX, y: destination.minY)
                     context.scaleBy(x: destination.width / source.width, y: destination.height / source.height)
                     context.translateBy(x: -source.minX, y: -source.minY)
+                    context.clip(to: content)
                     context.interpolationQuality = .none
                     DrawingPrimitives.drawUpright(base, in: document.canvasRect.cg, context)
                     context.restoreGState()

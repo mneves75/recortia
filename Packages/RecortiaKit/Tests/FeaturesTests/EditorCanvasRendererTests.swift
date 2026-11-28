@@ -165,4 +165,36 @@ struct EditorCanvasRendererTests {
         #expect(pixels.pixel(x: 3, y: 3).a == 255)
         #expect(pixels.pixel(x: 12, y: 12).a == 0)
     }
+
+    @Test("A magnifier preview clips its magnified source to the content rect when cropped (SEC-19)")
+    func magnifierClipsSourceToContent() async throws {
+        let store = ImageStore()
+        let decoded = try ImageDecoder.canonicalize(try ChartFixture.geometryChart(width: 64, height: 64))
+        let info = await store.insert(decoded, origin: .imported)
+        var session = DocumentSession(document: Document(asset: info))
+        try session.perform("Crop and magnify across crop edge") { document in
+            // Quadrant 0 (x < 32, y < 32) is cropped out; quadrant 1 (x >= 32, y < 32) and
+            // quadrant 3 (x >= 32, y >= 32) stay inside content.
+            document.crop = Rect(x: 32, y: 0, width: 32, height: 64)
+            document.callouts = [
+                Callout(
+                    kind: .magnifier(
+                        source: Rect(x: 24, y: 8, width: 16, height: 16),
+                        destination: Rect(x: 32, y: 32, width: 32, height: 32)))
+            ]
+        }
+        let renderer = PrivacyRenderer(store: store)
+        let base = try await renderer.renderBase(session.document, scale: 1)
+        let context = try Self.context(width: 64, height: 64)
+        try EditorCanvasRenderer.draw(session.document, base: base, calloutBase: base, in: context)
+        let canvas = try #require(context.makeImage())
+        let pixels = try ContainerInspector.pixels(of: canvas)
+
+        // Right half of destination maps to in-crop quadrant 1; left half maps to cropped-out
+        // quadrant 0 and must not pull quadrant 0 pixels into the magnifier.
+        let inCrop = pixels.pixel(x: 56, y: 48)
+        let croppedOut = pixels.pixel(x: 40, y: 48)
+        #expect(ChartFixture.Color(inCrop.r, inCrop.g, inCrop.b) == ChartFixture.quadrantColors[1])
+        #expect(ChartFixture.Color(croppedOut.r, croppedOut.g, croppedOut.b) != ChartFixture.quadrantColors[0])
+    }
 }
