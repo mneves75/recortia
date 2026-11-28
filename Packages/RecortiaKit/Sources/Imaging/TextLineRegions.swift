@@ -40,14 +40,15 @@ extension SensitiveTextScanner {
         let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
         let target = CGRect(x: area.x, y: area.y, width: area.width, height: area.height)
         guard !area.isEmpty, bounds.contains(target) else { throw SensitiveTextError.regionOutsideImage }
-        let margin = (Self.lineContextPoints * max(pixelsPerPoint, 1)).rounded(.up)
+        let density = pixelsPerPoint.isFinite && pixelsPerPoint > 1 ? pixelsPerPoint : 1
+        let margin = (Self.lineContextPoints * density).rounded(.up)
         let read = target.insetBy(dx: -margin, dy: -margin).intersection(bounds)
         guard let cropped = image.cropping(to: read) else { throw SensitiveTextError.tileUnavailable }
         let crop = try Self.filling(hidden, in: cropped, readFrom: read)
         let size = CGSize(width: crop.width, height: crop.height)
         let jobs = try Self.tileJobs(
-            for: size, pixelsPerPoint: pixelsPerPoint, fineTileSide: fineTileSide,
-            layouts: Self.lineLayouts(for: size, pixelsPerPoint: pixelsPerPoint, fineTileSide: fineTileSide))
+            for: size, pixelsPerPoint: density, fineTileSide: fineTileSide,
+            layouts: Self.lineLayouts(for: size, pixelsPerPoint: density, fineTileSide: fineTileSide))
         let recognizer = self.recognizer
         let found = try await Self.scanTiles(jobs, concurrency: Self.concurrentTiles) { job in
             try await Self.scanLines(

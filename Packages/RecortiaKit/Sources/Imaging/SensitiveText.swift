@@ -865,7 +865,7 @@ struct TileLayout: Equatable, Sendable {
     ///
     /// A match found by several sweeps or tiles is merged into one region (`mergeRegions`).
     static func standard(pixelsPerPoint: Double, fineTileSide: CGFloat = 1024) -> [TileLayout] {
-        let density = max(CGFloat(pixelsPerPoint), 1)
+        let density = CGFloat(pixelsPerPoint.isFinite && pixelsPerPoint > 1 ? pixelsPerPoint : 1)
         return [
             TileLayout(
                 scale: 2 / density, tileSide: fineTileSide, horizontalOverlap: fineTileSide / 2, verticalOverlap: 192),

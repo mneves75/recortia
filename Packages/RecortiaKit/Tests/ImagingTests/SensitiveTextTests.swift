@@ -709,6 +709,29 @@ struct SensitiveTextCoverageTests {
         }
         #expect(elapsed < .milliseconds(500), "took \(elapsed)")
     }
+
+    @Test(
+        "SEC-20: non-finite or sub-unit pixelsPerPoint falls back to 1 in TileLayout",
+        arguments: [Double.nan, .infinity, -.infinity, 0, -2, 0.5])
+    func nonFinitePixelsPerPointFallsBackToOne(density: Double) {
+        let baseline = TileLayout.standard(pixelsPerPoint: 1)
+        let layouts = TileLayout.standard(pixelsPerPoint: density)
+        #expect(layouts == baseline, "density \(density): \(layouts)")
+        #expect(layouts.allSatisfy { $0.scale.isFinite && $0.scale > 0 })
+    }
+
+    @Test(
+        "SEC-20: non-finite or sub-unit pixelsPerPoint falls back to 1 in textLineRegions",
+        VisionRuntime.required,
+        arguments: [Double.nan, .infinity, -.infinity, 0, -2, 0.5])
+    func textLineRegionsNonFinitePixelsPerPoint(density: Double) async throws {
+        let image = try TextCorpus.blankImage(width: 100, height: 50)
+        let area = PixelRect(x: 10, y: 10, width: 40, height: 20)
+        let regions = try await SensitiveTextScanner().textLineRegions(
+            in: image, within: area, hiding: [], pixelsPerPoint: density,
+            languages: [OCRRecognitionTests.english])
+        #expect(regions.isEmpty)
+    }
 }
 
 @Suite("SensitiveText: whole-token pixels and budgets (second review, 2026-11-20)")
