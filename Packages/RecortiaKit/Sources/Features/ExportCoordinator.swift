@@ -399,6 +399,10 @@ public final class ExportCoordinator {
                     apply(.cancel)
                     return .canceled
                 }
+                if operation?.cancelRequested == true || Task.isCancelled {
+                    if state != .canceled { apply(.cancel) }
+                    return .canceled
+                }
                 // Rechecked by the uploader before each request: main-actor work queued before
                 // this task (a Settings change) runs before it starts.
                 let settings = self.settings
@@ -409,27 +413,40 @@ public final class ExportCoordinator {
                 }
                 let isLive = { @MainActor @Sendable [weak self] () -> Bool in
                     guard let self else { return false }
-                    return self.operation?.cancelRequested == false && consentHolds() && isCurrent(snapshot)
+                    return !Task.isCancelled && self.operation?.id == id && self.operation?.cancelRequested == false
+                        && self.uploadTask?.isCancelled != true && consentHolds() && isCurrent(snapshot)
                 }
                 let task = Task<URL, any Error> { [weak self] in
-                    try await upload.upload(
+                    guard !Task.isCancelled else { throw GitHubUploadFailure.canceled }
+                    return try await upload.upload(
                         snapshot, to: destination, intent: intent, isLive: isLive,
                         isCurrent: { [weak self] in
-                            guard let self, isLive() else { return false }
+                            guard !Task.isCancelled, let self, isLive() else { return false }
                             self.apply(.commit)
                             return true
                         })
                 }
                 uploadTask = task
-                switch await task.result {
+                let result = await withTaskCancellationHandler {
+                    await task.result
+                } onCancel: {
+                    task.cancel()
+                    Task { @MainActor [weak self] in
+                        guard let self, self.operation?.id == id else { return }
+                        self.cancelOperation()
+                    }
+                }
+                switch result {
                 case .success(let url): completed = .uploaded(url)
                 case .failure(let error):
                     let failure = (error as? GitHubUploadFailure) ?? .completionUnknown
-                    // Consent revoked before the image request started is the person's own
-                    // action: any failure then (a lookup's 403 or timeout included) ends the upload
-                    // silently, as a revocation before the step does. Once the image request has
-                    // started (`.committing`), its failed or unknown result is reported.
-                    if failure == .canceled || (!consentHolds() && state != .committing) {
+                    // Consent revoked or caller canceled before the image request started ends
+                    // the upload silently, as a revocation before the step does. Once the image
+                    // request has started (`.committing`), its failed or unknown result is reported.
+                    let canceledBeforeCommit =
+                        (!consentHolds() || Task.isCancelled || operation?.cancelRequested == true)
+                        && state != .committing
+                    if failure == .canceled || canceledBeforeCommit {
                         if state != .canceled { apply(.cancel) }
                         return .canceled
                     }

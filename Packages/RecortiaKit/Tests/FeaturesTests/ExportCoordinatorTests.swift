@@ -727,6 +727,45 @@ struct ExportCoordinatorTests {
         #expect(h.clipboard.writes.isEmpty)
     }
 
+    @Test("Canceling the caller Task propagates cancellation to an in-flight GitHub upload task (SEC-21)")
+    func callerTaskCancellationCancelsUploadTask() async {
+        @MainActor
+        final class SuspendingUpload: GitHubUploadService {
+            let lookupPending = Pending<Void>()
+            private(set) var sawTaskCancellation = false
+            private(set) var isLiveAfterResume = true
+            private(set) var putCount = 0
+
+            func upload(
+                _ snapshot: ShareSnapshot, to destination: GitHubDestination, intent: UUID,
+                isLive: @escaping @MainActor @Sendable () -> Bool,
+                isCurrent: @escaping @MainActor @Sendable () -> Bool
+            ) async throws(GitHubUploadFailure) -> URL {
+                guard isLive() else { throw .staleDocument }
+                await lookupPending.wait()
+                sawTaskCancellation = Task.isCancelled
+                isLiveAfterResume = isLive()
+                guard !Task.isCancelled else { throw .canceled }
+                guard isLiveAfterResume, isCurrent() else { throw .staleDocument }
+                putCount += 1
+                return URL(fileURLWithPath: "/tmp/recortia-tests/never-uploaded.png")
+            }
+        }
+
+        let destination = GitHubDestination(owner: "synthetic", repository: "private-fixtures")
+        let upload = SuspendingUpload()
+        let h = ExportHarness(upload: upload)
+        h.settings.update { $0.githubUpload = GitHubUploadPreferences(destination: destination, automatic: true) }
+        let caller = Task { await h.export(.upload(to: destination, intent: UUID())) }
+        await waitFor("lookup started") { upload.lookupPending.waiterCount == 1 }
+        caller.cancel()
+        upload.lookupPending.resolve(())
+        #expect(await caller.value == .canceled)
+        #expect(upload.sawTaskCancellation)
+        #expect(!upload.isLiveAfterResume)
+        #expect(upload.putCount == 0)
+    }
+
     @Test("Multi-step automatic batch reuses identical immutable snapshots while rechecking staleness (H13)")
     func automaticBatchReusesMatchingSnapshots() async throws {
         let destination = GitHubDestination(owner: "synthetic", repository: "private-fixtures")
