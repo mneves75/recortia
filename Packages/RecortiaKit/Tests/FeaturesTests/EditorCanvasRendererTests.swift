@@ -165,4 +165,90 @@ struct EditorCanvasRendererTests {
         #expect(pixels.pixel(x: 3, y: 3).a == 255)
         #expect(pixels.pixel(x: 12, y: 12).a == 0)
     }
+
+    @Test("A magnifier preview clips its magnified source to the content rect when cropped (SEC-19)")
+    func magnifierClipsSourceToContent() async throws {
+        let store = ImageStore()
+        let decoded = try ImageDecoder.canonicalize(try ChartFixture.geometryChart(width: 64, height: 64))
+        let info = await store.insert(decoded, origin: .imported)
+        var session = DocumentSession(document: Document(asset: info))
+        try session.perform("Crop and magnify across crop edge") { document in
+            // Quadrant 0 (x < 32, y < 32) is cropped out; quadrant 1 (x >= 32, y < 32) and
+            // quadrant 3 (x >= 32, y >= 32) stay inside content.
+            document.crop = Rect(x: 32, y: 0, width: 32, height: 64)
+            document.callouts = [
+                Callout(
+                    kind: .magnifier(
+                        source: Rect(x: 24, y: 8, width: 16, height: 16),
+                        destination: Rect(x: 32, y: 32, width: 32, height: 32)))
+            ]
+        }
+        let renderer = PrivacyRenderer(store: store)
+        let base = try await renderer.renderBase(session.document, scale: 1)
+        let context = try Self.context(width: 64, height: 64)
+        try EditorCanvasRenderer.draw(session.document, base: base, calloutBase: base, in: context)
+        let canvas = try #require(context.makeImage())
+        let pixels = try ContainerInspector.pixels(of: canvas)
+
+        // Right half of destination maps to in-crop quadrant 1; left half maps to cropped-out
+        // quadrant 0 and must not pull quadrant 0 pixels into the magnifier.
+        let inCrop = pixels.pixel(x: 56, y: 48)
+        let croppedOut = pixels.pixel(x: 40, y: 48)
+        #expect(ChartFixture.Color(inCrop.r, inCrop.g, inCrop.b) == ChartFixture.quadrantColors[1])
+        #expect(ChartFixture.Color(croppedOut.r, croppedOut.g, croppedOut.b) != ChartFixture.quadrantColors[0])
+    }
+
+    @Test(
+        "Backing cache reuses downscaled image, detects opacity, and invalidates on epoch/identity/clear (H8, RED-03)")
+    func backingCacheLifecycleAndPrivacy() throws {
+        var cache = EditorCanvasBackingCache()
+        let opaqueBase = try ImageDecoder.canonicalize(try ChartFixture.geometryChart(width: 256, height: 128)).image
+        let opaqueCheck = cache.isOpaque(opaqueBase, privacyEpoch: 0)
+        #expect(opaqueCheck)
+        #expect(cache.hasCachedOpacity)
+
+        // Downscaling caches a target-sized backing image and reuses it on repeated draws.
+        let target = PixelSize(width: 128, height: 64)
+        let first = cache.resolvedImage(
+            for: opaqueBase, privacyEpoch: 0, targetPixelSize: target, interpolation: .high)
+        #expect(first.image.width == 128 && first.image.height == 64)
+        #expect(first.image.alphaInfo == .noneSkipLast)
+        #expect(first.interpolation == .low)
+        #expect(cache.hasCachedBacking)
+
+        let second = cache.resolvedImage(
+            for: opaqueBase, privacyEpoch: 0, targetPixelSize: target, interpolation: .high)
+        #expect(second.image === first.image)
+
+        // Privacy epoch advance (RED-03) strictly invalidates the cached backing.
+        let nextEpoch = cache.resolvedImage(
+            for: opaqueBase, privacyEpoch: 1, targetPixelSize: target, interpolation: .high)
+        #expect(nextEpoch.image !== first.image)
+
+        // sync(base: nil, ...) and invalidate() drop retained images immediately.
+        cache.sync(base: nil, privacyEpoch: 1)
+        #expect(!cache.hasCachedBacking && !cache.hasCachedOpacity)
+
+        // Zoom >= 100% returns base directly without allocating an upscaled bitmap.
+        let full = cache.resolvedImage(
+            for: opaqueBase, privacyEpoch: 1, targetPixelSize: PixelSize(width: 256, height: 128),
+            interpolation: .none)
+        #expect(full.image === opaqueBase && full.interpolation == .none && !cache.hasCachedBacking)
+
+        // Translucent images are detected as non-opaque so the checkerboard stays visible.
+        let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+        let ctx = try #require(
+            CGContext(
+                data: nil, width: 65, height: 33, bitsPerComponent: 8, bytesPerRow: 65 * 4, space: space,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue))
+        ctx.setFillColor(CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: 32, height: 33))
+        let halfTransparent = try #require(ctx.makeImage())
+        let translucentCheck = cache.isOpaque(halfTransparent, privacyEpoch: 2)
+        #expect(!translucentCheck)
+        let scaledTranslucent = cache.resolvedImage(
+            for: halfTransparent, privacyEpoch: 2, targetPixelSize: PixelSize(width: 32, height: 16),
+            interpolation: .high)
+        #expect(scaledTranslucent.image.alphaInfo == .premultipliedLast)
+    }
 }

@@ -15,15 +15,7 @@ struct EditorRootView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if let reason = model.partialScrollCaptureReason {
-                EditorNoticeLabel(
-                    text: String(localized: "Partial result. \(ScrollReviewView.describe(reason))"),
-                    systemImage: "exclamationmark.triangle"
-                )
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, DesignTokens.Space.m)
-                .padding(.vertical, DesignTokens.Space.s)
-            }
+            PartialScrollBanner(model: model)
             CanvasHost(canvas: canvas)
                 .frame(minWidth: 320, minHeight: 240)
                 .accessibilityElement(children: .contain)
@@ -32,6 +24,22 @@ struct EditorRootView: View {
         }
         .background(Color(nsColor: .windowBackgroundColor))
         .toolbar { EditorToolbarContent(model: model, actions: actions) }
+    }
+}
+
+private struct PartialScrollBanner: View {
+    let model: EditorModel
+
+    var body: some View {
+        if let reason = model.partialScrollCaptureReason {
+            EditorNoticeLabel(
+                text: String(localized: "Partial result. \(ScrollReviewView.describe(reason))"),
+                systemImage: "exclamationmark.triangle"
+            )
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, DesignTokens.Space.m)
+            .padding(.vertical, DesignTokens.Space.s)
+        }
     }
 }
 
@@ -150,22 +158,7 @@ struct EditorToolbarContent: ToolbarContent {
         }
         ToolbarSpacer(.fixed, placement: .navigation)
         ToolbarItemGroup(placement: .navigation) {
-            Button {
-                model.undo()
-            } label: {
-                Label(String(localized: "Undo", table: "Editor"), systemImage: "arrow.uturn.backward")
-            }
-            .help(String(localized: "Undo (⌘Z)", table: "Editor"))
-            .disabled(!model.canUndo)
-            .accessibilityIdentifier("toolbar.undo")
-            Button {
-                model.redo()
-            } label: {
-                Label(String(localized: "Redo", table: "Editor"), systemImage: "arrow.uturn.forward")
-            }
-            .help(String(localized: "Redo (⇧⌘Z)", table: "Editor"))
-            .disabled(!model.canRedo)
-            .accessibilityIdentifier("toolbar.redo")
+            UndoRedoButtons(model: model)
         }
         ToolbarSpacer(.flexible)
         ToolbarItemGroup(placement: .primaryAction) {
@@ -178,6 +171,29 @@ struct EditorToolbarContent: ToolbarContent {
         ForEach(tools, id: \.self) { tool in
             ToolButton(tool: tool, model: model, actions: actions)
         }
+    }
+}
+
+private struct UndoRedoButtons: View {
+    let model: EditorModel
+
+    var body: some View {
+        Button {
+            model.undo()
+        } label: {
+            Label(String(localized: "Undo", table: "Editor"), systemImage: "arrow.uturn.backward")
+        }
+        .help(String(localized: "Undo (⌘Z)", table: "Editor"))
+        .disabled(!model.canUndo)
+        .accessibilityIdentifier("toolbar.undo")
+        Button {
+            model.redo()
+        } label: {
+            Label(String(localized: "Redo", table: "Editor"), systemImage: "arrow.uturn.forward")
+        }
+        .help(String(localized: "Redo (⇧⌘Z)", table: "Editor"))
+        .disabled(!model.canRedo)
+        .accessibilityIdentifier("toolbar.redo")
     }
 }
 
@@ -362,18 +378,11 @@ struct EditorStatusBar: View {
     var body: some View {
         let noticeSerial = model.noticeSerial
         HStack(spacing: DesignTokens.Space.s) {
-            Text(EditorFormat.size(model.document.canvasSize))
-                .monospacedDigit()
-                .help(String(localized: "Canvas size in document pixels", table: "Editor"))
+            CanvasSizeLabel(model: model)
             Divider().frame(height: 14)
             ZoomMenu(model: model)
-            if model.baseImage == nil {
-                Text(String(localized: "Rendering preview…", table: "Editor"))
-                    .foregroundStyle(.secondary)
-            }
-            if panes.inspectorCollapsed && model.showsCosmeticWarning {
-                CosmeticWarning(identifier: "status.cosmeticWarning")
-            }
+            PreviewPendingLabel(model: model)
+            CollapsedCosmeticWarning(model: model, panes: panes)
             Spacer(minLength: DesignTokens.Space.s)
             if let notice = model.notice {
                 EditorNoticeLabel(
@@ -415,6 +424,38 @@ struct EditorStatusBar: View {
             }
             guard !Task.isCancelled, model.noticeSerial == noticeSerial else { return }
             model.dismissNotice()
+        }
+    }
+}
+
+private struct CanvasSizeLabel: View {
+    let model: EditorModel
+
+    var body: some View {
+        Text(EditorFormat.size(model.document.canvasSize))
+            .monospacedDigit()
+            .help(String(localized: "Canvas size in document pixels", table: "Editor"))
+    }
+}
+
+private struct PreviewPendingLabel: View {
+    let model: EditorModel
+
+    var body: some View {
+        if model.baseImage == nil {
+            Text(String(localized: "Rendering preview…", table: "Editor"))
+                .foregroundStyle(.secondary)
+        }
+    }
+}
+
+private struct CollapsedCosmeticWarning: View {
+    let model: EditorModel
+    let panes: EditorPanes
+
+    var body: some View {
+        if panes.inspectorCollapsed && model.showsCosmeticWarning {
+            CosmeticWarning(identifier: "status.cosmeticWarning")
         }
     }
 }
