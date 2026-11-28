@@ -1,4 +1,5 @@
 import CoreGraphics
+import Darwin
 import Foundation
 
 /// One viewport frame prepared for matching: exact RGBA8 pixels (kept only while the frame's rows
@@ -54,31 +55,84 @@ package struct ScrollFrame: Sendable {
         self.height = height
         self.pixels = pixels
 
-        var luma = [Float](repeating: 0, count: width * height)
-        for i in 0..<(width * height) {
-            let p = i * 4
-            luma[i] = 0.299 * Float(pixels[p]) + 0.587 * Float(pixels[p + 1]) + 0.114 * Float(pixels[p + 2])
+        let pixelCount = width * height
+        let luma = unsafe [Float](unsafeUninitializedCapacity: pixelCount) { dst, initializedCount in
+            pixels.withUnsafeBufferPointer { src in
+                guard let s = src.baseAddress, let d = dst.baseAddress else { return }
+                let wR = SIMD4<Float>(repeating: 0.299)
+                let wG = SIMD4<Float>(repeating: 0.587)
+                let wB = SIMD4<Float>(repeating: 0.114)
+                var i = 0
+                while i + 4 <= pixelCount {
+                    let p = i * 4
+                    let r = SIMD4<Float>(
+                        Float(unsafe s[p]), Float(unsafe s[p + 4]), Float(unsafe s[p + 8]), Float(unsafe s[p + 12]))
+                    let g = SIMD4<Float>(
+                        Float(unsafe s[p + 1]), Float(unsafe s[p + 5]), Float(unsafe s[p + 9]), Float(unsafe s[p + 13]))
+                    let b = SIMD4<Float>(
+                        Float(unsafe s[p + 2]), Float(unsafe s[p + 6]), Float(unsafe s[p + 10]), Float(unsafe s[p + 14])
+                    )
+                    let y = (wR * r + wG * g) + wB * b
+                    unsafe d[i] = y[0]
+                    unsafe d[i + 1] = y[1]
+                    unsafe d[i + 2] = y[2]
+                    unsafe d[i + 3] = y[3]
+                    i += 4
+                }
+                while i < pixelCount {
+                    let p = i * 4
+                    let r = Float(unsafe s[p])
+                    let g = Float(unsafe s[p + 1])
+                    let b = Float(unsafe s[p + 2])
+                    unsafe d[i] = 0.299 * r + 0.587 * g + 0.114 * b
+                    i += 1
+                }
+            }
+            initializedCount = pixelCount
         }
         self.luma = luma
 
         let (blockWidth, blocks) = Self.blockLayout(width: width)
         var signature = [Float](repeating: 0, count: height * blocks)
         var color = [Float](repeating: 0, count: height * blocks * 3)
-        var counts = [Float](repeating: 0, count: blocks)
-        for x in 0..<width { counts[min(x / blockWidth, blocks - 1)] += 1 }
-        for y in 0..<height {
-            for x in 0..<width {
-                let cell = y * blocks + min(x / blockWidth, blocks - 1)
-                signature[cell] += luma[y * width + x]
-                let p = (y * width + x) * 4
-                color[cell * 3] += Float(pixels[p])
-                color[cell * 3 + 1] += Float(pixels[p + 1])
-                color[cell * 3 + 2] += Float(pixels[p + 2])
-            }
-            for b in 0..<blocks {
-                let cell = y * blocks + b
-                signature[cell] /= counts[b]
-                for c in 0..<3 { color[cell * 3 + c] /= counts[b] }
+        // Each block covers a contiguous x-span, avoiding per-pixel division while keeping exact
+        // left-to-right Float accumulation and division order.
+        pixels.withUnsafeBufferPointer { pixBuf in
+            luma.withUnsafeBufferPointer { lumaBuf in
+                signature.withUnsafeMutableBufferPointer { sigBuf in
+                    color.withUnsafeMutableBufferPointer { colBuf in
+                        guard let pixPtr = pixBuf.baseAddress, let lumaPtr = lumaBuf.baseAddress,
+                            let sigPtr = sigBuf.baseAddress, let colPtr = colBuf.baseAddress
+                        else { return }
+                        for y in 0..<height {
+                            let rowStart = y * width
+                            let sigRow = y * blocks
+                            for b in 0..<blocks {
+                                let xStart = b * blockWidth
+                                let xEnd = b + 1 < blocks ? xStart + blockWidth : width
+                                let count = Float(xEnd - xStart)
+                                var sigSum: Float = 0
+                                var rSum: Float = 0
+                                var gSum: Float = 0
+                                var bSum: Float = 0
+                                for x in xStart..<xEnd {
+                                    let idx = rowStart + x
+                                    sigSum += unsafe lumaPtr[idx]
+                                    let p = idx * 4
+                                    rSum += Float(unsafe pixPtr[p])
+                                    gSum += Float(unsafe pixPtr[p + 1])
+                                    bSum += Float(unsafe pixPtr[p + 2])
+                                }
+                                let cell = sigRow + b
+                                unsafe sigPtr[cell] = sigSum / count
+                                let cIdx = cell * 3
+                                unsafe colPtr[cIdx] = rSum / count
+                                unsafe colPtr[cIdx + 1] = gSum / count
+                                unsafe colPtr[cIdx + 2] = bSum / count
+                            }
+                        }
+                    }
+                }
             }
         }
         self.blockCount = blocks
@@ -136,17 +190,43 @@ package struct ScrollFrame: Sendable {
         _ source: ArraySlice<UInt8>, width: Int, height: Int, into destination: inout [UInt8],
         destinationWidth: Int, columnOffset: Int = 0
     ) {
-        var index = source.startIndex
-        for y in 0..<height {
-            let column = columnOffset + y
-            for x in 0..<width {
-                let target = (x * destinationWidth + column) * 4
-                destination[target] = source[index]
-                destination[target + 1] = source[index + 1]
-                destination[target + 2] = source[index + 2]
-                destination[target + 3] = source[index + 3]
-                index += 4
+        guard width > 0, height > 0 else { return }
+        precondition(source.count >= width * height * 4)
+        precondition(destination.count >= ((width - 1) * destinationWidth + columnOffset + height) * 4)
+        source.withUnsafeBytes { srcBuf in
+            destination.withUnsafeMutableBytes { dstBuf in
+                guard let srcBase = srcBuf.baseAddress, let dstBase = dstBuf.baseAddress else { return }
+                unsafe transposeRaw(
+                    srcBase, width: width, height: height, into: dstBase, destinationWidth: destinationWidth,
+                    columnOffset: columnOffset)
             }
+        }
+    }
+
+    /// 32×32 cache-tiled raw RGBA32 transpose; callers validate buffer bounds before invoking.
+    static func transposeRaw(
+        _ srcBase: UnsafeRawPointer, width: Int, height: Int, into dstBase: UnsafeMutableRawPointer,
+        destinationWidth: Int, columnOffset: Int = 0
+    ) {
+        let srcPixels = unsafe srcBase.assumingMemoryBound(to: UInt32.self)
+        let dstPixels = unsafe dstBase.assumingMemoryBound(to: UInt32.self)
+        let tile = 32
+        var ty = 0
+        while ty < height {
+            let yEnd = min(ty + tile, height)
+            var tx = 0
+            while tx < width {
+                let xEnd = min(tx + tile, width)
+                for y in ty..<yEnd {
+                    let srcRow = y * width
+                    let dstCol = columnOffset + y
+                    for x in tx..<xEnd {
+                        unsafe dstPixels[x * destinationWidth + dstCol] = unsafe srcPixels[srcRow + x]
+                    }
+                }
+                tx += tile
+            }
+            ty += tile
         }
     }
 
@@ -154,26 +234,74 @@ package struct ScrollFrame: Sendable {
     /// before the luma plane is allocated.
     private static func transposedRGBA(_ image: CGImage) -> [UInt8]? {
         guard let source = rgba(image) else { return nil }
-        var pixels = [UInt8](repeating: 0, count: source.count)
-        transpose(source[...], width: image.width, height: image.height, into: &pixels, destinationWidth: image.height)
-        return pixels
+        return unsafe [UInt8](unsafeUninitializedCapacity: source.count) { dst, initializedCount in
+            source.withUnsafeBytes { src in
+                guard let s = src.baseAddress, let d = dst.baseAddress else { return }
+                unsafe transposeRaw(
+                    s, width: image.width, height: image.height, into: d, destinationWidth: image.height)
+            }
+            initializedCount = source.count
+        }
     }
 
-    /// Draws into a context of the canonical format, which copies sRGB RGBA8 sources exactly.
+    /// Reads canonical sRGB RGBA8 bytes directly when possible; otherwise draws into a canonical
+    /// bitmap context backed directly by the returned array.
     private static func rgba(_ image: CGImage) -> [UInt8]? {
-        // `data: nil`: Core Graphics allocates and owns the bitmap.
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-            let context = unsafe CGContext(
-                data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: image.width * 4,
-                space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-        else { return nil }
-        context.interpolationQuality = .none
-        context.setBlendMode(.copy)
-        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
-        // Padding in the made image's rows would shift every row index; fail closed instead.
-        guard let copy = context.makeImage(), let data = copy.dataProvider?.data as Data?,
-            data.count == image.width * image.height * 4
-        else { return nil }
-        return [UInt8](data)
+        let width = image.width, height = image.height
+        let dstRowBytes = width * 4
+        let totalBytes = dstRowBytes * height
+        if RenderRaster.isCanonicalSRGB(image), image.bytesPerRow >= dstRowBytes,
+            let cfData = image.dataProvider?.data,
+            CFDataGetLength(cfData) >= (height - 1) * image.bytesPerRow + dstRowBytes,
+            let srcPtr = unsafe CFDataGetBytePtr(cfData)
+        {
+            let srcRowBytes = image.bytesPerRow
+            let forceOpaque = image.alphaInfo == .noneSkipLast
+            return withExtendedLifetime(cfData) {
+                unsafe [UInt8](unsafeUninitializedCapacity: totalBytes) { dst, initializedCount in
+                    guard let dstBase = dst.baseAddress else { return }
+                    if srcRowBytes == dstRowBytes {
+                        _ = unsafe memcpy(dstBase, srcPtr, totalBytes)
+                    } else {
+                        for y in 0..<height {
+                            _ = unsafe memcpy(
+                                dstBase.advanced(by: y * dstRowBytes), srcPtr.advanced(by: y * srcRowBytes),
+                                dstRowBytes)
+                        }
+                    }
+                    if forceOpaque {
+                        let raw = unsafe UnsafeMutableRawBufferPointer(start: dstBase, count: totalBytes)
+                        let mask: UInt64 = 0xFF00_0000_FF00_0000
+                        var i = 0
+                        while i + 8 <= totalBytes {
+                            let w = UInt64(
+                                littleEndian: unsafe raw.loadUnaligned(fromByteOffset: i, as: UInt64.self))
+                            unsafe raw.storeBytes(of: (w | mask).littleEndian, toByteOffset: i, as: UInt64.self)
+                            i += 8
+                        }
+                        if i + 3 < totalBytes { unsafe raw[i + 3] = 255 }
+                    }
+                    initializedCount = totalBytes
+                }
+            }
+        }
+        guard let space = RenderRaster.colorSpace else { return nil }
+        var ok = false
+        let pixels = unsafe [UInt8](unsafeUninitializedCapacity: totalBytes) { dst, initializedCount in
+            guard let base = dst.baseAddress,
+                let context = unsafe CGContext(
+                    data: base, width: width, height: height, bitsPerComponent: 8, bytesPerRow: dstRowBytes,
+                    space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            else {
+                initializedCount = 0
+                return
+            }
+            context.interpolationQuality = .none
+            context.setBlendMode(.copy)
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            ok = true
+            initializedCount = totalBytes
+        }
+        return ok ? pixels : nil
     }
 }

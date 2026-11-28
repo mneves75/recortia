@@ -379,27 +379,63 @@ package enum ScrollMatcher {
     @TaskLocal package static var scratchProbe: ScratchProbe?
 
     /// Number of positions (over the shorter of `a` and `b`; callers pass equal lengths) whose
-    /// values differ by at least `tolerance`, compared in chunks of at most `chunkElements` so a
-    /// whole region or overlap never materializes plane-sized temporaries. `signedConstant(1)`
-    /// maps |x| >= tolerance to +1 and the rest to -1; a chunk's sign sum is an integer below
-    /// 2^24 and so exact in Float, which makes the count, and any fraction formed from it, equal
-    /// to the unchunked computation.
+    /// values differ by at least `tolerance`, compared in chunks of at most `chunkElements` with
+    /// zero heap allocations while reporting chunk sizes to `scratchProbe`.
     package static func changedCount(
         _ a: ArraySlice<Float>, _ b: ArraySlice<Float>, tolerance: Float, chunkElements: Int = scratchElements
     ) -> Int {
         let count = min(a.count, b.count)
+        guard count > 0 else { return 0 }
         let chunk = min(max(1, chunkElements), 1 << 23)
         let probe = scratchProbe
         var changed = 0
-        var offset = 0
-        while offset < count {
-            let n = min(chunk, count - offset)
-            probe?.record(n)
-            let x = a[(a.startIndex + offset)..<(a.startIndex + offset + n)]
-            let y = b[(b.startIndex + offset)..<(b.startIndex + offset + n)]
-            let signs = vDSP.threshold(vDSP.absolute(vDSP.subtract(x, y)), to: tolerance, with: .signedConstant(1))
-            changed += (Int(vDSP.sum(signs)) + n) / 2
-            offset += n
+        // Invariant: `count <= min(a.count, b.count)`, so every offset stays inside both buffers.
+        a.withUnsafeBytes { aRaw in
+            b.withUnsafeBytes { bRaw in
+                let tolVec = SIMD4<Float>(repeating: tolerance)
+                let negTolVec = SIMD4<Float>(repeating: -tolerance)
+                let ones = SIMD4<Int32>(repeating: 1)
+                let zeros = SIMD4<Int32>.zero
+                var offset = 0
+                while offset < count {
+                    let n = min(chunk, count - offset)
+                    probe?.record(n)
+                    let end = offset + n
+                    var i = offset
+                    var acc0 = SIMD4<Int32>.zero
+                    var acc1 = SIMD4<Int32>.zero
+                    while i + 8 <= end {
+                        let byteOff = i &* 4
+                        let va0 = unsafe aRaw.loadUnaligned(fromByteOffset: byteOff, as: SIMD4<Float>.self)
+                        let vb0 = unsafe bRaw.loadUnaligned(fromByteOffset: byteOff, as: SIMD4<Float>.self)
+                        let va1 = unsafe aRaw.loadUnaligned(fromByteOffset: byteOff &+ 16, as: SIMD4<Float>.self)
+                        let vb1 = unsafe bRaw.loadUnaligned(fromByteOffset: byteOff &+ 16, as: SIMD4<Float>.self)
+                        let d0 = va0 - vb0
+                        let d1 = va1 - vb1
+                        acc0 &+= zeros.replacing(with: ones, where: (d0 .>= tolVec) .| (d0 .<= negTolVec))
+                        acc1 &+= zeros.replacing(with: ones, where: (d1 .>= tolVec) .| (d1 .<= negTolVec))
+                        i += 8
+                    }
+                    while i + 4 <= end {
+                        let byteOff = i &* 4
+                        let va = unsafe aRaw.loadUnaligned(fromByteOffset: byteOff, as: SIMD4<Float>.self)
+                        let vb = unsafe bRaw.loadUnaligned(fromByteOffset: byteOff, as: SIMD4<Float>.self)
+                        let d = va - vb
+                        acc0 &+= zeros.replacing(with: ones, where: (d .>= tolVec) .| (d .<= negTolVec))
+                        i += 4
+                    }
+                    let sumVec = acc0 &+ acc1
+                    changed += Int(sumVec[0] &+ sumVec[1] &+ sumVec[2] &+ sumVec[3])
+                    while i < end {
+                        let byteOff = i &* 4
+                        let va = unsafe aRaw.loadUnaligned(fromByteOffset: byteOff, as: Float.self)
+                        let vb = unsafe bRaw.loadUnaligned(fromByteOffset: byteOff, as: Float.self)
+                        if abs(va - vb) >= tolerance { changed += 1 }
+                        i += 1
+                    }
+                    offset = end
+                }
+            }
         }
         return changed
     }

@@ -1,4 +1,5 @@
 import CoreGraphics
+import Darwin
 import Domain
 import Foundation
 
@@ -165,7 +166,7 @@ public struct ScrollStitcher: Sendable {
         let along = max(1, min(maxLength, Int((Double(stitchedSize.height) * scale).rounded())))
         let size = oriented(PixelSize(width: across, height: along))
         // `data: nil`: Core Graphics allocates and owns the bitmap.
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+        guard let space = RenderRaster.colorSpace,
             let context = unsafe CGContext(
                 data: nil, width: size.width, height: size.height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
                 bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
@@ -203,19 +204,52 @@ public struct ScrollStitcher: Sendable {
     /// The full stitched image. Its size never exceeds `limits`, which were checked before every append.
     public func assemble() throws -> CGImage {
         guard acceptedFrameCount > 0, !stitchedSize.isEmpty else { throw ScrollStitchError.noFrames }
+        let totalBytes = rows.count + footer.count
+        guard totalBytes == stitchedSize.width * stitchedSize.height * 4,
+            let raw = unsafe malloc(totalBytes)
+        else { throw ScrollStitchError.imageCreationFailed }
+        var data = unsafe Data(bytesNoCopy: raw, count: totalBytes, deallocator: .free)
         let image: CGImage?
         if transposes {
-            // Written straight from the body and footer, so it holds no more than `rows + footer`.
-            var pixels = [UInt8](repeating: 0, count: rows.count + footer.count)
             let bodyRows = rows.count / (frameWidth * 4)
-            ScrollFrame.transpose(
-                rows[...], width: frameWidth, height: bodyRows, into: &pixels, destinationWidth: stitchedSize.height)
-            ScrollFrame.transpose(
-                footer[...], width: frameWidth, height: stitchedSize.height - bodyRows, into: &pixels,
-                destinationWidth: stitchedSize.height, columnOffset: bodyRows)
-            image = Self.image(width: stitchedSize.height, rows: frameWidth, pixels: pixels[...])
+            let footerRows = stitchedSize.height - bodyRows
+            unsafe data.withUnsafeMutableBytes { dstBuf in
+                guard let dstBase = dstBuf.baseAddress else { return }
+                if bodyRows > 0 {
+                    rows.withUnsafeBytes { srcBuf in
+                        guard let srcBase = srcBuf.baseAddress else { return }
+                        unsafe ScrollFrame.transposeRaw(
+                            srcBase, width: frameWidth, height: bodyRows, into: dstBase,
+                            destinationWidth: stitchedSize.height)
+                    }
+                }
+                if footerRows > 0 {
+                    footer.withUnsafeBytes { srcBuf in
+                        guard let srcBase = srcBuf.baseAddress else { return }
+                        unsafe ScrollFrame.transposeRaw(
+                            srcBase, width: frameWidth, height: footerRows, into: dstBase,
+                            destinationWidth: stitchedSize.height, columnOffset: bodyRows)
+                    }
+                }
+            }
+            image = Self.image(width: stitchedSize.height, rows: frameWidth, data: data)
         } else {
-            image = Self.image(width: frameWidth, rows: stitchedSize.height, pixels: ArraySlice(rows + footer))
+            unsafe data.withUnsafeMutableBytes { dstBuf in
+                guard let dstBase = dstBuf.baseAddress else { return }
+                if !rows.isEmpty {
+                    rows.withUnsafeBytes { srcBuf in
+                        guard let srcBase = srcBuf.baseAddress else { return }
+                        _ = unsafe memcpy(dstBase, srcBase, rows.count)
+                    }
+                }
+                if !footer.isEmpty {
+                    footer.withUnsafeBytes { srcBuf in
+                        guard let srcBase = srcBuf.baseAddress else { return }
+                        _ = unsafe memcpy(dstBase.advanced(by: rows.count), srcBase, footer.count)
+                    }
+                }
+            }
+            image = Self.image(width: frameWidth, rows: stitchedSize.height, data: data)
         }
         guard let image else { throw ScrollStitchError.imageCreationFailed }
         return image
@@ -353,34 +387,85 @@ public struct ScrollStitcher: Sendable {
     /// unfixed, which leaves too small a region to match and falls to the stationarity check.
     static func detectBands(previous: ScrollFrame, current: ScrollFrame, tolerance: Float) -> (top: Int, bottom: Int) {
         let height = current.height, width = current.width
-        var changedRows = [Int](repeating: 0, count: width)
-        for y in 0..<height {
-            let base = y * width
-            for x in 0..<width where abs(current.luma[base + x] - previous.luma[base + x]) >= tolerance {
-                changedRows[x] += 1
+        var changedRows = [Int32](repeating: 0, count: width)
+        // Invariant: both frames have `width * height` luma entries and `changedRows` has `width`.
+        current.luma.withUnsafeBufferPointer { curBuf in
+            previous.luma.withUnsafeBufferPointer { prevBuf in
+                changedRows.withUnsafeMutableBufferPointer { cntBuf in
+                    guard let cur = curBuf.baseAddress, let prev = prevBuf.baseAddress, let cnt = cntBuf.baseAddress
+                    else { return }
+                    let tolVec = SIMD4<Float>(repeating: tolerance)
+                    let negTolVec = SIMD4<Float>(repeating: -tolerance)
+                    let ones = SIMD4<Int32>(repeating: 1)
+                    let zeros = SIMD4<Int32>.zero
+                    for y in 0..<height {
+                        let base = y * width
+                        var x = 0
+                        while x + 4 <= width {
+                            let idx = base + x
+                            let vc = SIMD4<Float>(
+                                unsafe cur[idx], unsafe cur[idx + 1], unsafe cur[idx + 2], unsafe cur[idx + 3])
+                            let vp = SIMD4<Float>(
+                                unsafe prev[idx], unsafe prev[idx + 1], unsafe prev[idx + 2], unsafe prev[idx + 3])
+                            let d = vc - vp
+                            let inc = zeros.replacing(with: ones, where: (d .>= tolVec) .| (d .<= negTolVec))
+                            unsafe cnt[x] &+= inc[0]
+                            unsafe cnt[x + 1] &+= inc[1]
+                            unsafe cnt[x + 2] &+= inc[2]
+                            unsafe cnt[x + 3] &+= inc[3]
+                            x += 4
+                        }
+                        while x < width {
+                            let idx = base + x
+                            let diff = unsafe (cur[idx] - prev[idx])
+                            if abs(diff) >= tolerance { unsafe cnt[x] &+= 1 }
+                            x += 1
+                        }
+                    }
+                }
             }
         }
         let mostChanged = changedRows.max() ?? 0
         guard mostChanged > 0 else { return (height, 0) }
-        let moving = changedRows.indices.filter { changedRows[$0] * 4 >= mostChanged }
+        let moving = changedRows.indices.filter { Int(changedRows[$0]) * 4 >= Int(mostChanged) }
         // A small animated element (spinner, clock) may change part of a fixed row.
         let maximumChangedFraction = 0.25
-        func isFixed(_ y: Int) -> Bool {
-            let base = y * width
-            let changed = moving.count { abs(current.luma[base + $0] - previous.luma[base + $0]) >= tolerance }
-            return Double(changed) <= maximumChangedFraction * Double(moving.count)
-        }
+        let maxChangedCount = maximumChangedFraction * Double(moving.count)
         var top = 0
-        while top < height, isFixed(top) { top += 1 }
         var bottom = 0
-        while bottom < height - top, isFixed(height - 1 - bottom) { bottom += 1 }
+        current.luma.withUnsafeBufferPointer { curBuf in
+            previous.luma.withUnsafeBufferPointer { prevBuf in
+                moving.withUnsafeBufferPointer { movBuf in
+                    guard let cur = curBuf.baseAddress, let prev = prevBuf.baseAddress, let mov = movBuf.baseAddress
+                    else { return }
+                    let movCount = movBuf.count
+                    func isFixed(_ y: Int) -> Bool {
+                        let base = y * width
+                        var changed = 0
+                        for i in 0..<movCount {
+                            let col = unsafe mov[i]
+                            let idx = base + col
+                            let diff = unsafe (cur[idx] - prev[idx])
+                            if abs(diff) >= tolerance { changed += 1 }
+                        }
+                        return Double(changed) <= maxChangedCount
+                    }
+                    while top < height, isFixed(top) { top += 1 }
+                    while bottom < height - top, isFixed(height - 1 - bottom) { bottom += 1 }
+                }
+            }
+        }
         return (top, bottom)
     }
 
     private static func image(width: Int, rows: Int, pixels: ArraySlice<UInt8>) -> CGImage? {
-        guard width > 0, rows > 0, pixels.count == width * rows * 4,
-            let space = CGColorSpace(name: CGColorSpace.sRGB),
-            let provider = CGDataProvider(data: Data(pixels) as CFData)
+        image(width: width, rows: rows, data: Data(pixels))
+    }
+
+    private static func image(width: Int, rows: Int, data: Data) -> CGImage? {
+        guard width > 0, rows > 0, data.count == width * rows * 4,
+            let space = RenderRaster.colorSpace,
+            let provider = CGDataProvider(data: data as CFData)
         else { return nil }
         // `decode: nil` passes no pointer.
         return unsafe CGImage(
