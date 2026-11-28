@@ -87,9 +87,12 @@ private struct FormatTab: View {
     var body: some View {
         let selection = model.selection
         let tool = model.tool
-        let selectedAnnotations = model.document.annotations.filter { selection.contains(.annotation($0.id)) }
+        let selectedAnnotations =
+            selection.isEmpty ? [] : model.document.annotations.filter { selection.contains(.annotation($0.id)) }
         let single = single
-        HeaderSection(model: model, item: single)
+        HeaderSection(
+            model: model, title: headerTitle(single: single, selectionCount: selection.count, tool: tool),
+            detailsID: single.flatMap(Self.detailsItemID))
         if (tool.usesStyle && tool != .select) || !selectedAnnotations.isEmpty {
             AppearanceSection(model: model, annotations: selectedAnnotations, coalescer: coalescer)
             ArrowCurveSection(model: model, annotations: selectedAnnotations)
@@ -101,7 +104,7 @@ private struct FormatTab: View {
                 TextSection(model: model, annotations: selectedAnnotations, coalescer: coalescer)
             }
         }
-        let masks = model.document.masks.filter { selection.contains(.mask($0.id)) }
+        let masks = selection.isEmpty ? [] : model.document.masks.filter { selection.contains(.mask($0.id)) }
         if tool == .redact || !masks.isEmpty {
             RedactionSection(model: model, selectedMask: masks.first, coalescer: coalescer)
         }
@@ -112,7 +115,7 @@ private struct FormatTab: View {
             CropSection(model: model)
         }
         if let single {
-            PositionSection(model: model, item: single)
+            PositionSection(model: model, itemID: single.id, isImage: single.kind == .image)
         }
     }
 
@@ -120,33 +123,43 @@ private struct FormatTab: View {
         guard model.selection.count == 1, let id = model.selection.first else { return nil }
         return model.listItems.first { $0.id == id }
     }
+
+    private func headerTitle(single: EditorListItem?, selectionCount: Int, tool: EditorTool) -> String {
+        if let single {
+            EditorStrings.label(single)
+        } else if selectionCount > 0 {
+            String(localized: "\(selectionCount) objects", table: "Editor")
+        } else {
+            EditorStrings.name(tool)
+        }
+    }
+
+    private static func detailsItemID(for item: EditorListItem) -> EditorItemID? {
+        switch item.id {
+        case .layer, .obfuscation, .callout: item.id
+        case .mask, .annotation: nil
+        }
+    }
 }
 
 /// The name of what the Format tab shows (one object, several, or the active tool), with the
 /// selected object's own settings.
 private struct HeaderSection: View {
     let model: EditorModel
-    let item: EditorListItem?
+    let title: String
+    let detailsID: EditorItemID?
 
     var body: some View {
         Section {
-            if let item {
-                ObjectDetails(model: model, item: item)
+            if let detailsID {
+                ObjectDetails(model: model, itemID: detailsID)
             }
         } header: {
-            Group {
-                if let item {
-                    Text(EditorStrings.label(item))
-                } else if !model.selection.isEmpty {
-                    Text(String(localized: "\(model.selection.count) objects", table: "Editor"))
-                } else {
-                    Text(EditorStrings.name(model.tool))
-                }
-            }
-            .font(.headline)
-            .foregroundStyle(.primary)
-            .accessibilityAddTraits(.isHeader)
-            .accessibilityIdentifier("inspector.header")
+            Text(title)
+                .font(.headline)
+                .foregroundStyle(.primary)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("inspector.header")
         }
     }
 }
@@ -731,7 +744,8 @@ private struct BoxBackgroundRows: View {
 /// SwiftUI's disclosure triangle ignored accessibility Press inside this Form.
 private struct PositionSection: View {
     let model: EditorModel
-    let item: EditorListItem
+    let itemID: EditorItemID
+    let isImage: Bool
     @Bindable private var state = InspectorSessionState.shared
 
     var body: some View {
@@ -740,9 +754,9 @@ private struct PositionSection: View {
                 title: String(localized: "Position and Size", table: "Editor"), expanded: $state.showsPositionAndSize
             )
             .accessibilityIdentifier("inspector.positionAndSize")
-            if state.showsPositionAndSize {
-                FrameFields(frame: item.frame, identifier: "frame", preservesAspectRatio: item.kind == .image) {
-                    model.setFrame($0, for: item.id)
+            if state.showsPositionAndSize, let frame = model.frame(of: itemID) {
+                FrameFields(frame: frame, identifier: "frame", preservesAspectRatio: isImage) {
+                    model.setFrame($0, for: itemID)
                 }
             }
         }
@@ -961,14 +975,14 @@ private struct FrameFields: View {
 /// spotlight's dimming, a magnifier's source.
 private struct ObjectDetails: View {
     let model: EditorModel
-    let item: EditorListItem
+    let itemID: EditorItemID
 
-    var body: some View { details(for: item) }
+    var body: some View { details(for: itemID) }
 
     @ViewBuilder
-    private func details(for item: EditorListItem) -> some View {
+    private func details(for itemID: EditorItemID) -> some View {
         let document = model.document
-        switch item.id {
+        switch itemID {
         case .layer(let id):
             if let layer = document.layers.first(where: { $0.id == id }) {
                 UndoableSlider(
@@ -1046,85 +1060,107 @@ private struct PixelToolsSection: View {
                 Toggle(String(localized: "Darkest Pixel", table: "Editor"), isOn: $model.samplesDarkestPixel)
                     .accessibilityIdentifier("color.samplesDarkest")
             }
-            let sample = model.tool == .colorPicker ? model.pickedColor : model.inspection
-            if let sample {
-                Group {
-                    LabeledContent(String(localized: "Pixel", table: "Editor")) {
-                        Text(String(localized: "\(sample.x), \(sample.y)", table: "Editor")).monospacedDigit()
-                    }
-                    LabeledContent(String(localized: "Color (sRGB)", table: "Editor")) {
-                        HStack(spacing: DesignTokens.Space.s) {
-                            RoundedRectangle(cornerRadius: DesignTokens.Radius.control)
-                                .fill(Color(cgColor: sample.color.cgColor))
-                                .overlay(RoundedRectangle(cornerRadius: DesignTokens.Radius.control).stroke(.separator))
-                                .frame(width: 18, height: 14)
-                                .accessibilityHidden(true)
-                            Text(sample.hex).monospaced().textSelection(.enabled)
-                        }
-                    }
-                    LabeledContent(String(localized: "RGB", table: "Editor")) {
-                        Text(sample.rgbText).monospacedDigit().textSelection(.enabled)
-                    }
-                    if !sample.color.isOpaque {
-                        LabeledContent(String(localized: "Alpha", table: "Editor")) {
-                            Text(verbatim: "\(sample.color.a)").monospacedDigit()
-                        }
-                    }
-                }
-                .help(units)
-                if model.tool == .colorPicker {
-                    Picker(selection: $model.colorFormat) {
-                        ForEach(ColorFormat.allCases, id: \.self) { format in
-                            Text(verbatim: EditorStrings.name(format)).tag(format)
-                        }
-                    } label: {
-                        Text("Format", tableName: "Editor")
-                    }
-                    .pickerStyle(.menu)
-                    .accessibilityIdentifier("color.format")
-                    if let text = model.pickedColorText {
-                        Text(verbatim: text).monospaced().textSelection(.enabled)
-                            .accessibilityLabel(Text(verbatim: text))
-                            .accessibilityIdentifier("color.formatted")
-                    }
-                    ButtonRow {
-                        Button(String(localized: "Copy", table: "Editor")) { model.copyPickedColor() }
-                            .accessibilityIdentifier("color.copy")
-                        Button(String(localized: "Use as Text", table: "Editor")) { model.usePickedColor(as: .text) }
-                            .disabled(!sample.color.isOpaque)
-                            .accessibilityIdentifier("color.useAsText")
-                        Button(String(localized: "Use as Background", table: "Editor")) {
-                            model.usePickedColor(as: .background)
-                        }
-                        .disabled(!sample.color.isOpaque)
-                        .accessibilityIdentifier("color.useAsBackground")
-                    }
-                }
-            } else if model.tool != .ruler {
-                Text(
-                    model.tool == .colorPicker
-                        ? String(localized: "Click the image to sample a color.", table: "Editor")
-                        : String(localized: "Move the pointer over the image.", table: "Editor")
-                )
-                .foregroundStyle(.secondary)
-            }
             if model.tool == .ruler {
-                if let ruler = model.ruler {
-                    Text(EditorFormat.measurement(ruler))
-                        .monospacedDigit()
-                        .textSelection(.enabled)
-                        .help(units)
-                    Button(String(localized: "Clear Ruler", table: "Editor")) { model.clearRuler() }
-                } else {
-                    Text(String(localized: "Drag across the image to measure.", table: "Editor"))
-                        .foregroundStyle(.secondary)
-                }
+                RulerReadout(model: model, units: units)
+            } else {
+                PixelSampleReadout(model: model, units: units)
             }
         } header: {
             Text(String(localized: "Pixel tools", table: "Editor"))
         }
         if model.tool == .colorPicker, model.contrastText != nil || model.contrastBackground != nil {
             ContrastSection(model: model)
+        }
+    }
+}
+
+/// Isolates high-frequency `inspection` / `pickedColor` reads from the rest of `PixelToolsSection`.
+private struct PixelSampleReadout: View {
+    @Bindable var model: EditorModel
+    let units: String
+
+    var body: some View {
+        let isPicker = model.tool == .colorPicker
+        let sample = isPicker ? model.pickedColor : model.inspection
+        if let sample {
+            Group {
+                LabeledContent(String(localized: "Pixel", table: "Editor")) {
+                    Text(String(localized: "\(sample.x), \(sample.y)", table: "Editor")).monospacedDigit()
+                }
+                LabeledContent(String(localized: "Color (sRGB)", table: "Editor")) {
+                    HStack(spacing: DesignTokens.Space.s) {
+                        RoundedRectangle(cornerRadius: DesignTokens.Radius.control)
+                            .fill(Color(cgColor: sample.color.cgColor))
+                            .overlay(RoundedRectangle(cornerRadius: DesignTokens.Radius.control).stroke(.separator))
+                            .frame(width: 18, height: 14)
+                            .accessibilityHidden(true)
+                        Text(sample.hex).monospaced().textSelection(.enabled)
+                    }
+                }
+                LabeledContent(String(localized: "RGB", table: "Editor")) {
+                    Text(sample.rgbText).monospacedDigit().textSelection(.enabled)
+                }
+                if !sample.color.isOpaque {
+                    LabeledContent(String(localized: "Alpha", table: "Editor")) {
+                        Text(verbatim: "\(sample.color.a)").monospacedDigit()
+                    }
+                }
+            }
+            .help(units)
+            if isPicker {
+                Picker(selection: $model.colorFormat) {
+                    ForEach(ColorFormat.allCases, id: \.self) { format in
+                        Text(verbatim: EditorStrings.name(format)).tag(format)
+                    }
+                } label: {
+                    Text("Format", tableName: "Editor")
+                }
+                .pickerStyle(.menu)
+                .accessibilityIdentifier("color.format")
+                if let text = model.pickedColorText {
+                    Text(verbatim: text).monospaced().textSelection(.enabled)
+                        .accessibilityLabel(Text(verbatim: text))
+                        .accessibilityIdentifier("color.formatted")
+                }
+                ButtonRow {
+                    Button(String(localized: "Copy", table: "Editor")) { model.copyPickedColor() }
+                        .accessibilityIdentifier("color.copy")
+                    Button(String(localized: "Use as Text", table: "Editor")) { model.usePickedColor(as: .text) }
+                        .disabled(!sample.color.isOpaque)
+                        .accessibilityIdentifier("color.useAsText")
+                    Button(String(localized: "Use as Background", table: "Editor")) {
+                        model.usePickedColor(as: .background)
+                    }
+                    .disabled(!sample.color.isOpaque)
+                    .accessibilityIdentifier("color.useAsBackground")
+                }
+            }
+        } else {
+            Text(
+                isPicker
+                    ? String(localized: "Click the image to sample a color.", table: "Editor")
+                    : String(localized: "Move the pointer over the image.", table: "Editor")
+            )
+            .foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// Isolates high-frequency `ruler` drag updates from the rest of `PixelToolsSection`.
+private struct RulerReadout: View {
+    let model: EditorModel
+    let units: String
+
+    var body: some View {
+        if let ruler = model.ruler {
+            Text(EditorFormat.measurement(ruler))
+                .monospacedDigit()
+                .textSelection(.enabled)
+                .help(units)
+            Button(String(localized: "Clear Ruler", table: "Editor")) { model.clearRuler() }
+        } else {
+            Text(String(localized: "Drag across the image to measure.", table: "Editor"))
+                .foregroundStyle(.secondary)
         }
     }
 }
@@ -1246,19 +1282,30 @@ private struct FramingDecorationSection: View {
     let model: EditorModel
     let coalescer: ChangeCoalescer
     @State private var expanded = false
-    @State private var draft = ""
-    @State private var refusedText = false
 
     var body: some View {
-        let presentation = model.document.presentation
         Section {
             InspectorDisclosureButton(
                 title: String(localized: "Output Decoration", table: "Editor"), expanded: $expanded
             )
             .accessibilityIdentifier("image.decoration")
             if expanded {
-                decorationControls(presentation)
+                FramingDecorationControls(model: model, coalescer: coalescer)
             }
+        }
+    }
+}
+
+private struct FramingDecorationControls: View {
+    let model: EditorModel
+    let coalescer: ChangeCoalescer
+    @State private var draft = ""
+    @State private var refusedText = false
+
+    var body: some View {
+        let presentation = model.document.presentation
+        Group {
+            decorationControls(presentation)
         }
         .onChange(of: presentation.watermark?.text, initial: true) { _, current in
             draft = current ?? ""

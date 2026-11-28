@@ -13,9 +13,12 @@ struct EditorSidebarView: View {
         List(selection: Binding(get: { model.selection }, set: { model.setSelection($0) })) {
             Section {
                 ForEach(items) { item in
-                    ObjectRow(item: item)
-                        .tag(item.id)
-                        .contextMenu { contextMenu(for: item.id) }
+                    ObjectRow(
+                        symbol: EditorStrings.symbol(item.kind), label: EditorStrings.label(item),
+                        badge: EditorStrings.securityBadge(item.kind)
+                    )
+                    .tag(item.id)
+                    .contextMenu { contextMenu(for: item.id) }
                 }
                 .onMove { source, destination in move(items, source, destination) }
             } header: {
@@ -82,18 +85,20 @@ struct EditorSidebarView: View {
 }
 
 private struct ObjectRow: View {
-    let item: EditorListItem
+    let symbol: String
+    let label: String
+    let badge: String?
 
     var body: some View {
         HStack(spacing: DesignTokens.Space.s) {
-            Image(systemName: EditorStrings.symbol(item.kind))
+            Image(systemName: symbol)
                 .frame(width: 18)
                 .accessibilityHidden(true)
-            Text(EditorStrings.label(item))
+            Text(label)
                 .lineLimit(1)
                 .layoutPriority(1)
             Spacer(minLength: DesignTokens.Space.xs)
-            if let badge = EditorStrings.securityBadge(item.kind) {
+            if let badge {
                 Text(badge)
                     .font(.caption)
                     .foregroundStyle(.secondary)
