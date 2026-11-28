@@ -56,7 +56,9 @@ struct GitHubUploadTests {
     }
 
     var privateRepo: GitHubResponse {
-        reply(200, #"{"private":true,"archived":false,"full_name":"fixture-owner/private-captures"}"#)
+        let json =
+            #"{"private":true,"visibility":"private","archived":false,"full_name":"fixture-owner/private-captures"}"#
+        return reply(200, json)
     }
 
     func file(_ snapshot: ShareSnapshot, wrapped: Bool) -> GitHubResponse {
@@ -104,6 +106,37 @@ struct GitHubUploadTests {
                 isCurrent: { true })
             Issue.record("public repository was accepted")
         } catch { #expect(error == .publicRepository) }
+        #expect(await transport.requests.count == 1)
+    }
+
+    @Test("An enterprise internal repository is rejected as non-private before any content request")
+    func internalRepositoryDenied() async {
+        let transport = UploadTransportFixture([
+            reply(
+                200,
+                #"{"private":true,"visibility":"internal","archived":false,"full_name":"fixture-owner/private-captures"}"#
+            )
+        ])
+        do {
+            _ = try await GitHubUploader(transport: transport).upload(
+                TestSupport.snapshot(), to: destination, token: try Self.token(), intent: intent, isLive: { true },
+                isCurrent: { true })
+            Issue.record("internal repository was accepted")
+        } catch { #expect(error == .publicRepository) }
+        #expect(await transport.requests.count == 1)
+    }
+
+    @Test("A repository omitting visibility fails closed before any content request")
+    func missingVisibilityDenied() async {
+        let transport = UploadTransportFixture([
+            reply(200, #"{"private":true,"archived":false,"full_name":"fixture-owner/private-captures"}"#)
+        ])
+        do {
+            _ = try await GitHubUploader(transport: transport).upload(
+                TestSupport.snapshot(), to: destination, token: try Self.token(), intent: intent, isLive: { true },
+                isCurrent: { true })
+            Issue.record("repository without visibility was accepted")
+        } catch { #expect(error == .invalidResponse) }
         #expect(await transport.requests.count == 1)
     }
 
