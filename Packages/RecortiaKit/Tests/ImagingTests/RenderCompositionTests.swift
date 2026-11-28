@@ -202,6 +202,40 @@ struct RenderCompositionTests {
         #expect(p.pixel(x: 290, y: 50).distance(to: Self.gray) <= 2)
     }
 
+    @Test("A magnifier clips its source to the document crop and never leaks cropped-out pixels")
+    func magnifierClipsSourceToContentCrop() async throws {
+        let harness = ImagingHarness()
+        let left = try await harness.add(try ChartFixture.solid(width: 50, height: 80, color: Self.purple))
+        let right = try await harness.add(try ChartFixture.solid(width: 150, height: 80, color: Self.gray))
+        var document = Document(
+            assets: [left.id: left, right.id: right], canvasSize: Size(width: 200, height: 80),
+            layers: [
+                ImageLayer(assetID: left.id),
+                ImageLayer(assetID: right.id, placement: LayerPlacement(translation: Point(x: 50, y: 0))),
+            ])
+        document.crop = Rect(x: 50, y: 0, width: 150, height: 80)
+        // Source straddles the crop boundary (x 30..70): left half is cropped-out purple, right half is gray.
+        document.callouts = [
+            Callout(
+                kind: .magnifier(
+                    source: Rect(x: 30, y: 20, width: 40, height: 40),
+                    destination: Rect(x: 80, y: 10, width: 80, height: 60)))
+        ]
+        let p = try pixels(try await harness.renderer.render(document, scale: 1))
+        #expect(p.width == 150 && p.height == 80)
+        // Destination starts at x = 80 - 50 = 30 in cropped output; its left half (x 34..66) maps to x 30..50
+        // (outside content) and must not contain any purple pixel from the cropped-out region.
+        for y in 15..<65 {
+            for x in 35..<65 {
+                let c = p.pixel(x: x, y: y)
+                #expect(c.distance(to: Self.purple) > 40, "leaked cropped-out pixel at (\(x), \(y)): \(c)")
+                #expect(c.a == 0, "expected clipped transparent pixel at (\(x), \(y)): \(c)")
+            }
+        }
+        // Its right half (x 75..105) maps to x 50..70 (inside content) and still shows gray.
+        #expect(p.pixel(x: 90, y: 40).distance(to: Self.gray) <= 2)
+    }
+
     @Test(
         "An explicit crop that is empty or wholly off the canvas is invalid geometry, never the whole canvas",
         arguments: [

@@ -23,11 +23,23 @@ enum TextRecognitionError: Error, Equatable, Sendable {
 /// On-device text recognition with Vision (FR-08). Accurate level, no language correction, no
 /// automatic language detection: the text is reported as seen, never repaired.
 public struct TextRecognizer: Sendable {
+    private static let cachedSupportedLanguages: [Locale.Language] = makeRequest().supportedRecognitionLanguages
+
     public init() {}
 
     @concurrent
     public func supportedLanguages() async -> [Locale.Language] {
-        Self.makeRequest().supportedRecognitionLanguages
+        Self.cachedSupportedLanguages
+    }
+
+    /// Validates `languages` against the cached Vision supported list without creating a request.
+    func resolveLanguages(_ languages: [Locale.Language]) throws(TextRecognitionError) -> [Locale.Language] {
+        guard !languages.isEmpty else { throw .noLanguages }
+        let supported = Self.cachedSupportedLanguages
+        let resolved = languages.map { Self.match($0, in: supported) }
+        let unavailable = zip(languages, resolved).filter { $0.1 == nil }.map(\.0)
+        guard unavailable.isEmpty else { throw .unsupportedLanguages(unavailable) }
+        return resolved.compactMap { $0 }
     }
 
     /// Recognizes text lines in `image`, in Vision's reading order, with boxes in the image's
@@ -56,13 +68,9 @@ public struct TextRecognizer: Sendable {
         -> (observations: [RecognizedTextObservation], request: RecognizeTextRequest)
     {
         try Task.checkCancellation()
-        guard !languages.isEmpty else { throw TextRecognitionError.noLanguages }
+        let resolved = try resolveLanguages(languages)
         var request = Self.makeRequest()
-        let supported = request.supportedRecognitionLanguages
-        let resolved = languages.map { Self.match($0, in: supported) }
-        let unavailable = zip(languages, resolved).filter { $0.1 == nil }.map(\.0)
-        guard unavailable.isEmpty else { throw TextRecognitionError.unsupportedLanguages(unavailable) }
-        request.recognitionLanguages = resolved.compactMap { $0 }
+        request.recognitionLanguages = resolved
 
         // Vision can fail transiently while compiling its Neural Engine model; the CPU path needs
         // no compilation, so one retry there turns that into a slower success.

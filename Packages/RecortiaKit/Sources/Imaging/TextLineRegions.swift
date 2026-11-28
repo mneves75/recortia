@@ -40,19 +40,22 @@ extension SensitiveTextScanner {
         let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
         let target = CGRect(x: area.x, y: area.y, width: area.width, height: area.height)
         guard !area.isEmpty, bounds.contains(target) else { throw SensitiveTextError.regionOutsideImage }
-        let margin = (Self.lineContextPoints * max(pixelsPerPoint, 1)).rounded(.up)
+        let density = pixelsPerPoint.isFinite && pixelsPerPoint > 1 ? pixelsPerPoint : 1
+        let margin = (Self.lineContextPoints * density).rounded(.up)
         let read = target.insetBy(dx: -margin, dy: -margin).intersection(bounds)
         guard let cropped = image.cropping(to: read) else { throw SensitiveTextError.tileUnavailable }
         let crop = try Self.filling(hidden, in: cropped, readFrom: read)
         let size = CGSize(width: crop.width, height: crop.height)
         let jobs = try Self.tileJobs(
-            for: size, pixelsPerPoint: pixelsPerPoint, fineTileSide: fineTileSide,
-            layouts: Self.lineLayouts(for: size, pixelsPerPoint: pixelsPerPoint, fineTileSide: fineTileSide))
+            for: size, pixelsPerPoint: density, fineTileSide: fineTileSide,
+            layouts: Self.lineLayouts(for: size, pixelsPerPoint: density, fineTileSide: fineTileSide))
         let recognizer = self.recognizer
+        _ = try recognizer.resolveLanguages(languages)
+        let cropIsOpaqueCanonical = Self.isCanonicalOpaqueSRGB(crop)
         let found = try await Self.scanTiles(jobs, concurrency: Self.concurrentTiles) { job in
             try await Self.scanLines(
                 of: crop, sourceRect: job.rect, scale: job.layout.scale, languages: languages,
-                recognizer: recognizer)
+                recognizer: recognizer, imageIsOpaqueCanonical: cropIsOpaqueCanonical)
         }
         let offset = found.map { $0.offsetBy(dx: read.minX, dy: read.minY) }
         return try Self.finalLineRegions(offset, read: read, target: target)
@@ -91,10 +94,17 @@ extension SensitiveTextScanner {
     /// readable or not; neighbouring fragments of one line are joined into it (`fragmentRuns`).
     private static func scanLines(
         of image: CGImage, sourceRect: CGRect, scale: CGFloat, languages: [Locale.Language],
-        recognizer: TextRecognizer
+        recognizer: TextRecognizer, imageIsOpaqueCanonical: Bool
     ) async throws -> [CGRect] {
         try Task.checkCancellation()
-        let tile = try renderTile(of: image, sourceRect: sourceRect, scale: scale)
+        let width = Int((sourceRect.width * scale).rounded())
+        let height = Int((sourceRect.height * scale).rounded())
+        guard width > 0, height > 0 else { throw SensitiveTextError.tileUnavailable }
+        let uniformCheck = isUniformCanonicalTile(of: image, in: sourceRect, knownOpaque: imageIsOpaqueCanonical)
+        if uniformCheck == true { return [] }
+        let tile = try renderTile(
+            of: image, sourceRect: sourceRect, scale: scale, knownOpaqueCanonical: imageIsOpaqueCanonical)
+        if uniformCheck == nil, isUniformCanonicalImage(tile) { return [] }
         let observations = try await recognizer.recognizedObservations(tile, languages: languages).observations
         guard observations.count <= maximumObservationsPerTile else { throw SensitiveTextError.tooManyMatches }
         try Task.checkCancellation()

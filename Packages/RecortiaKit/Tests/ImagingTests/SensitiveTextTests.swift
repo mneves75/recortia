@@ -709,6 +709,61 @@ struct SensitiveTextCoverageTests {
         }
         #expect(elapsed < .milliseconds(500), "took \(elapsed)")
     }
+
+    @Test(
+        "SEC-20: non-finite or sub-unit pixelsPerPoint falls back to 1 in TileLayout",
+        arguments: [Double.nan, .infinity, -.infinity, 0, -2, 0.5])
+    func nonFinitePixelsPerPointFallsBackToOne(density: Double) {
+        let baseline = TileLayout.standard(pixelsPerPoint: 1)
+        let layouts = TileLayout.standard(pixelsPerPoint: density)
+        #expect(layouts == baseline, "density \(density): \(layouts)")
+        #expect(layouts.allSatisfy { $0.scale.isFinite && $0.scale > 0 })
+    }
+
+    @Test(
+        "SEC-20: non-finite or sub-unit pixelsPerPoint falls back to 1 in textLineRegions",
+        VisionRuntime.required,
+        arguments: [Double.nan, .infinity, -.infinity, 0, -2, 0.5])
+    func textLineRegionsNonFinitePixelsPerPoint(density: Double) async throws {
+        let image = try TextCorpus.blankImage(width: 100, height: 50)
+        let area = PixelRect(x: 10, y: 10, width: 40, height: 20)
+        let regions = try await SensitiveTextScanner().textLineRegions(
+            in: image, within: area, hiding: [], pixelsPerPoint: density,
+            languages: [OCRRecognitionTests.english])
+        #expect(regions.isEmpty)
+    }
+
+    @Test("H11: uniform-tile detector flags constant and 1-LSB tiles but never drops 2-LSB contrast or transparency")
+    func uniformTileInspectionBounds() throws {
+        let full = CGRect(x: 0, y: 0, width: 64, height: 48)
+        // Constant opaque tile -> uniform & opaque
+        var flat = try RenderRaster(width: 64, height: 48)
+        flat.fill(flat.bounds, with: RGBA(r: 200, g: 200, b: 200, a: 255))
+        let flatImage = try #require(flat.makeImage())
+        #expect(SensitiveTextScanner.isCanonicalOpaqueSRGB(flatImage))
+        #expect(SensitiveTextScanner.isUniformCanonicalTile(of: flatImage, in: full, knownOpaque: true) == true)
+
+        // 1-LSB dither -> still uniform
+        flat.fill(PixelRect(x: 17, y: 9, width: 1, height: 1), with: RGBA(r: 199, g: 200, b: 200, a: 255))
+        let ditherImage = try #require(flat.makeImage())
+        #expect(SensitiveTextScanner.isUniformCanonicalTile(of: ditherImage, in: full, knownOpaque: true) == true)
+
+        // Single pixel differing by 2 LSB -> NOT uniform
+        var contrast = try RenderRaster(width: 64, height: 48)
+        contrast.fill(contrast.bounds, with: RGBA(r: 200, g: 200, b: 200, a: 255))
+        contrast.fill(PixelRect(x: 33, y: 19, width: 1, height: 1), with: RGBA(r: 198, g: 200, b: 200, a: 255))
+        let contrastImage = try #require(contrast.makeImage())
+        #expect(SensitiveTextScanner.isCanonicalOpaqueSRGB(contrastImage))
+        #expect(SensitiveTextScanner.isUniformCanonicalTile(of: contrastImage, in: full, knownOpaque: true) == false)
+
+        // Uniform RGB with translucent pixel -> NOT opaque, and alpha contrast >= 2 -> NOT uniform
+        var translucent = try RenderRaster(width: 64, height: 48)
+        translucent.fill(translucent.bounds, with: RGBA(r: 200, g: 200, b: 200, a: 255))
+        translucent.fill(PixelRect(x: 10, y: 10, width: 1, height: 1), with: RGBA(r: 200, g: 200, b: 200, a: 200))
+        let transImage = try #require(translucent.makeImage())
+        #expect(!SensitiveTextScanner.isCanonicalOpaqueSRGB(transImage))
+        #expect(SensitiveTextScanner.isUniformCanonicalTile(of: transImage, in: full, knownOpaque: false) == false)
+    }
 }
 
 @Suite("SensitiveText: whole-token pixels and budgets (second review, 2026-11-20)")

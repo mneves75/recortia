@@ -86,15 +86,29 @@ public enum AnnotationRenderer {
         let style = annotation.style
         let opacity = min(max(style.opacity, 0), 1)
         guard opacity > 0 else { return }
+        let strokePath: CGPath?
+        switch annotation.kind {
+        case .freehand(let points, let smoothed), .highlighter(let points, let smoothed):
+            strokePath = points.count > 1 ? StrokePath.make(points, smoothed: smoothed == true) : nil
+        default:
+            strokePath = nil
+        }
         context.saveGState()
         defer { context.restoreGState() }
         context.setShouldSmoothFonts(false)
         context.setShouldAntialias(true)
         let layered = opacity < 1
         if layered {
-            // One transparency layer per annotation, so overlapping parts do not double up.
+            // One transparency layer per annotation, bounded to its ink rect so overlapping parts
+            // do not double up without allocating a full-canvas offscreen buffer.
             context.setAlpha(opacity)
-            context.beginTransparencyLayer(auxiliaryInfo: nil)
+            if let bounds = transparencyLayerBounds(
+                for: annotation, textLayout: textLayout, arrowLayout: arrowLayout, strokePath: strokePath)
+            {
+                context.beginTransparencyLayer(in: bounds, auxiliaryInfo: nil)
+            } else {
+                context.beginTransparencyLayer(auxiliaryInfo: nil)
+            }
         }
         defer { if layered { context.endTransparencyLayer() } }
         let stroke = style.stroke.cgColor
@@ -127,12 +141,53 @@ public enum AnnotationRenderer {
             let path = CGMutablePath()
             path.addEllipse(in: rect.cg)
             drawShape(path, style: style, in: context)
-        case .freehand(let points, let smoothed), .highlighter(let points, let smoothed):
-            drawStroke(points, smoothed: smoothed == true, lineWidth: style.lineWidth, in: context)
+        case .freehand(let points, _), .highlighter(let points, _):
+            drawStroke(points, path: strokePath, lineWidth: style.lineWidth, in: context)
         case .step(let center, let number):
             drawStep(center: center.cg, number: number, radius: annotation.stepRadius, style: style, in: context)
         }
 
+    }
+
+    private static func transparencyLayerBounds(
+        for annotation: Annotation, textLayout: TextLayout.Operation?, arrowLayout: ArrowLayout?, strokePath: CGPath?
+    ) -> CGRect? {
+        let style = annotation.style
+        let strokePad = max(style.lineWidth, 1) / 2 + 2
+        let raw: CGRect
+        switch annotation.kind {
+        case .text(let text):
+            guard !text.string.isEmpty, let metrics = textLayout?.metrics else { return nil }
+            let base = metrics.backgroundFrame.map { metrics.frame.cg.union($0.cg) } ?? metrics.frame.cg
+            let pad = max(style.lineWidth, 2) + 4
+            raw = base.insetBy(dx: -pad, dy: -pad)
+        case .arrow:
+            guard let arrowLayout else { return nil }
+            raw = arrowLayout.inkPath.boundingBoxOfPath.insetBy(dx: -2, dy: -2)
+        case .line(let start, let end):
+            let minX = min(start.x, end.x), minY = min(start.y, end.y)
+            let maxX = max(start.x, end.x), maxY = max(start.y, end.y)
+            raw = CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+                .insetBy(dx: -strokePad, dy: -strokePad)
+        case .rectangle(let rect), .ellipse(let rect):
+            raw = rect.cg.insetBy(dx: -strokePad, dy: -strokePad)
+        case .freehand(let points, _), .highlighter(let points, _):
+            if let strokePath {
+                raw = strokePath.boundingBoxOfPath.insetBy(dx: -strokePad, dy: -strokePad)
+            } else if let first = points.first {
+                raw = CGRect(
+                    x: first.x - strokePad, y: first.y - strokePad, width: 2 * strokePad, height: 2 * strokePad)
+            } else {
+                return nil
+            }
+        case .step(let center, _):
+            let pad = annotation.stepRadius + max(annotation.stepRadius * 0.6, 8)
+            raw = CGRect(x: center.x - pad, y: center.y - pad, width: 2 * pad, height: 2 * pad)
+        }
+        guard !raw.isNull, !raw.isEmpty,
+            raw.origin.x.isFinite, raw.origin.y.isFinite, raw.size.width.isFinite, raw.size.height.isFinite
+        else { return nil }
+        return raw
     }
 
     private static func drawTextBackground(
@@ -165,7 +220,7 @@ public enum AnnotationRenderer {
     }
 
     private static func drawStroke(
-        _ points: [Point<DocumentSpace>], smoothed: Bool, lineWidth: Double, in context: CGContext
+        _ points: [Point<DocumentSpace>], path: CGPath?, lineWidth: Double, in context: CGContext
     ) {
         guard let first = points.first else { return }
         if points.count == 1 {
@@ -173,7 +228,8 @@ public enum AnnotationRenderer {
             context.fillEllipse(in: CGRect(x: first.x - r, y: first.y - r, width: 2 * r, height: 2 * r))
             return
         }
-        context.addPath(StrokePath.make(points, smoothed: smoothed))
+        guard let path else { return }
+        context.addPath(path)
         context.strokePath()
     }
 

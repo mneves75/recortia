@@ -29,6 +29,7 @@
 // of logging it; boxes are outset to whole pixels.
 
 import CoreGraphics
+import Darwin
 import Domain
 import Foundation
 import Vision
@@ -76,11 +77,20 @@ public struct SensitiveTextMatcher: Sendable {
         case dropPhoneLabel
     }
 
+    enum PreFilter: Sendable {
+        case atEmail
+        case lostAtEmail
+        case phone
+        case phoneHyphen
+        case phonePlus
+    }
+
     struct Pattern: Sendable {
         let name: String
         let kind: SensitiveTextKind
         let source: String
         let refinement: Refinement
+        var preFilter: PreFilter = .phone
         /// Upper bound on a match's length in UTF-16 units, derived from the pattern's repetition
         /// bounds. `windowOverlap` must exceed the largest (checked when the matcher is built).
         var maximumUTF16Length = 0
@@ -127,9 +137,82 @@ public struct SensitiveTextMatcher: Sendable {
     static let windowOverlap = 2048
     static let longestMatchUTF16 = patterns.map(\.maximumUTF16Length).max() ?? 0
 
+    /// Linear UTF-8 summary of necessary ASCII markers for each regex family. Any UTF-8 lead byte
+    /// `>= 0xC4` (scalar `>= U+0100`, covering all non-ASCII Unicode `Nd` digits) disables the ASCII
+    /// digit-count shortcut so ICU `\d` behavior is 100% preserved.
+    private struct LineFeatures {
+        var hasAt = false
+        var hasPlus = false
+        var hasHyphen = false
+        var hasLostAtTail = false
+        var asciiDigits = 0
+        var hasHighUnicode = false
+
+        init(scanning text: String) {
+            let scanned: Bool? = text.utf8.withContiguousStorageIfAvailable { buf in
+                unsafe self.scan(buf)
+                return true
+            }
+            if scanned == nil {
+                let bytes = Array(text.utf8)
+                bytes.withUnsafeBufferPointer { buf in
+                    unsafe self.scan(buf)
+                }
+            }
+        }
+
+        private mutating func scan(_ buf: UnsafeBufferPointer<UInt8>) {
+            let count = buf.count
+            guard let ptr = buf.baseAddress else { return }
+            var i = 0
+            while i < count {
+                let b = unsafe ptr[i]
+                if b == 0x40 {
+                    hasAt = true
+                } else if b == 0x2B {
+                    hasPlus = true
+                } else if b == 0x2D {
+                    hasHyphen = true
+                } else if b >= 0x30 && b <= 0x39 {
+                    asciiDigits += 1
+                } else if b >= 0xC4 {
+                    hasHighUnicode = true
+                } else if b == 0x2E, !hasLostAtTail {
+                    if i + 2 < count {
+                        let b1 = unsafe ptr[i + 1] | 0x20
+                        let b2 = unsafe ptr[i + 2] | 0x20
+                        if b1 == 0x6D && b2 == 0x65 {
+                            hasLostAtTail = true
+                        } else if i + 3 < count, b1 == 0x63 && b2 == 0x6F, (unsafe ptr[i + 3] | 0x20) == 0x6D {
+                            hasLostAtTail = true
+                        }
+                    }
+                }
+                i += 1
+            }
+        }
+
+        @inline(__always)
+        func allows(_ filter: PreFilter) -> Bool {
+            switch filter {
+            case .atEmail: return hasAt
+            case .lostAtEmail: return hasLostAtTail
+            case .phone: return hasHighUnicode || asciiDigits >= 8
+            case .phoneHyphen: return hasHyphen && (hasHighUnicode || asciiDigits >= 8)
+            case .phonePlus: return hasPlus && (hasHighUnicode || asciiDigits >= 8)
+            }
+        }
+    }
+
     public func matches(
         in text: String, kinds: Set<SensitiveTextKind> = Set(SensitiveTextKind.allCases)
     ) -> [SensitiveTextMatch] {
+        guard !kinds.isEmpty, !text.isEmpty else { return [] }
+        let features = LineFeatures(scanning: text)
+        let wantEmailAt = kinds.contains(.email) && features.hasAt
+        let wantEmailLostAt = kinds.contains(.email) && features.hasLostAtTail
+        let wantPhone = kinds.contains(.phone) && (features.hasHighUnicode || features.asciiDigits >= 8)
+        guard wantEmailAt || wantEmailLostAt || wantPhone else { return [] }
         let source = text as NSString
         let bridged = source as String
         var found: [(kind: SensitiveTextKind, range: NSRange)] = []
@@ -137,7 +220,8 @@ public struct SensitiveTextMatcher: Sendable {
             from: 0, to: max(source.length - Self.windowOverlap, 1), by: Self.windowLength - Self.windowOverlap)
         {
             let window = NSRange(location: start, length: min(Self.windowLength, source.length - start))
-            for detector in compiled where kinds.contains(detector.pattern.kind) {
+            for detector in compiled
+            where kinds.contains(detector.pattern.kind) && features.allows(detector.pattern.preFilter) {
                 // Transparent bounds let the edge look-arounds see past the window, so a window never
                 // starts a match inside a longer number or ends one inside a longer domain.
                 for result in detector.regex.matches(
@@ -148,7 +232,8 @@ public struct SensitiveTextMatcher: Sendable {
                 }
             }
         }
-        if kinds.contains(.email) { found += overlongRunMatches(in: source, bridged) }
+        if wantEmailAt { found += overlongRunMatches(in: source, bridged) }
+        guard !found.isEmpty else { return [] }
         let widened = Self.wholeTokens(found, in: source).map {
             (kind: $0.kind, range: source.rangeOfComposedCharacterSequences(for: $0.range))
         }
@@ -371,34 +456,36 @@ public struct SensitiveTextMatcher: Sendable {
         Pattern(
             name: "email", kind: .email,
             source: #"\#(localStart)(?:\#(localPart)\.\s)?\#(localPart)\#(emailTail)"#,
-            refinement: .rejectGitRemote, maximumUTF16Length: 2 * localPartUnits + 2 + 1 + domainUnits),
+            refinement: .rejectGitRemote, preFilter: .atEmail,
+            maximumUTF16Length: 2 * localPartUnits + 2 + 1 + domainUnits),
         // Top-level domain damaged by OCR: "x@startup-io", "x@startup.1o", "x@gmail,corn".
         Pattern(
             name: "email-damaged-domain", kind: .email,
             source: #"\#(localStart)\#(localPart)\#(damagedTail)"#,
-            refinement: .acceptDamagedDomain, maximumUTF16Length: localPartUnits + looseDomainLength + 8),
+            refinement: .acceptDamagedDomain, preFilter: .atEmail,
+            maximumUTF16Length: localPartUnits + looseDomainLength + 8),
         // "@" misread as a letter in front of a well-known mail provider ("anadgmail.com").
         Pattern(
             name: "email-lost-at", kind: .email,
             source:
                 #"(?<![a-z0-9._%+\-])[a-z0-9._%+\-]{2,64}(?<![.@])(?:\#(mailProviders))\.(?:com|me)(?:\.br)?(?![a-z0-9\-])"#,
-            refinement: .none, maximumUTF16Length: 2 * (64 + 10 + 7)),
+            refinement: .none, preFilter: .lostAtEmail, maximumUTF16Length: 2 * (64 + 10 + 7)),
         // Brazil: optional +55, area code, then mobile (9 + 8 digits) or landline (8 digits).
         Pattern(
             name: "phone-br", kind: .phone,
             source:
                 #"\#(leftEdge)(?:\+?55\#(sep)?)?\(?0?\#(areaCode)\)?\#(sep)?(?:9\#(sep)?\d{4}|[2-8]\d{3})\#(sep)?\d{4}\#(rightEdge)"#,
-            refinement: .none, maximumUTF16Length: 2 * 21),
+            refinement: .none, preFilter: .phone, maximumUTF16Length: 2 * 21),
         // Brazilian mobile without area code: 90765-4321.
         Pattern(
             name: "phone-br-local", kind: .phone, source: #"\#(leftEdge)9\#(sep)?\d{4}-\d{4}\#(rightEdge)"#,
-            refinement: .none, maximumUTF16Length: 2 * 11),
+            refinement: .none, preFilter: .phoneHyphen, maximumUTF16Length: 2 * 11),
         // North America: (415) 555-0132, 415-555-0199, +1 415 555 0199.
         Pattern(
             name: "phone-nanp", kind: .phone,
             source:
                 #"\#(leftEdge)(?:\+?1\#(sep)?)?(?:\([2-9]\d{2}\)\s?|[2-9]\d{2}\#(sep))\d{3}\#(sep)\d{4}\#(rightEdge)"#,
-            refinement: .none, maximumUTF16Length: 2 * 17),
+            refinement: .none, preFilter: .phone, maximumUTF16Length: 2 * 17),
         // A digit run with no separators, or a Brazilian number without its area code, only right after
         // a word that announces a phone ("Phone: 2025550100", "Celular: 987654321", "Tel 4004-5566").
         // Elsewhere such runs are IDs, timestamps and amounts.
@@ -406,11 +493,11 @@ public struct SensitiveTextMatcher: Sendable {
             name: "phone-labelled", kind: .phone,
             source:
                 #"\#(phoneLabel)(?:[2-9]\d{9}|9\#(sep)?\d{4}\#(sep)?\d{4}|[2-5]\d{3}\#(sep)?\d{4})\#(rightEdge)"#,
-            refinement: .dropPhoneLabel, maximumUTF16Length: 2 * 11 + 12),
+            refinement: .dropPhoneLabel, preFilter: .phone, maximumUTF16Length: 2 * 11 + 12),
         // Any other number written with a country code: +351 912 345 678.
         Pattern(
             name: "phone-international", kind: .phone, source: #"(?<![\d#])\+\d{1,3}(?:\#(sep)?\(?\d{1,12}\)?){1,8}"#,
-            refinement: .trimInternationalNumber, maximumUTF16Length: 2 * (1 + 3 + 8 * 15)),
+            refinement: .trimInternationalNumber, preFilter: .phonePlus, maximumUTF16Length: 2 * (1 + 3 + 8 * 15)),
     ]
 
     /// The e-mail forms without `localStart`, applied by `overlongRunMatches` only; a leading
@@ -562,11 +649,13 @@ public struct SensitiveTextScanner: Sendable {
         let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
         let jobs = try Self.tileJobs(for: bounds.size, pixelsPerPoint: pixelsPerPoint, fineTileSide: fineTileSide)
         let recognizer = self.recognizer
+        _ = try recognizer.resolveLanguages(languages)
+        let imageIsOpaqueCanonical = Self.isCanonicalOpaqueSRGB(image)
         let found = try await Self.scanTiles(jobs, concurrency: Self.concurrentTiles) { job in
             tileStarted()
             return try await Self.scanTile(
                 of: image, sourceRect: job.rect, layout: job.layout, kinds: kinds, languages: languages,
-                matcher: matcher, recognizer: recognizer)
+                matcher: matcher, recognizer: recognizer, imageIsOpaqueCanonical: imageIsOpaqueCanonical)
         }
         return try Self.finalRegions(found, within: bounds)
     }
@@ -641,10 +730,18 @@ public struct SensitiveTextScanner: Sendable {
 
     private static func scanTile(
         of image: CGImage, sourceRect: CGRect, layout: TileLayout, kinds: Set<SensitiveTextKind>,
-        languages: [Locale.Language], matcher: SensitiveTextMatcher, recognizer: TextRecognizer
+        languages: [Locale.Language], matcher: SensitiveTextMatcher, recognizer: TextRecognizer,
+        imageIsOpaqueCanonical: Bool
     ) async throws -> [BoxedMatch] {
         try Task.checkCancellation()
-        let tile = try renderTile(of: image, sourceRect: sourceRect, scale: layout.scale)
+        let width = Int((sourceRect.width * layout.scale).rounded())
+        let height = Int((sourceRect.height * layout.scale).rounded())
+        guard width > 0, height > 0 else { throw SensitiveTextError.tileUnavailable }
+        let uniformCheck = isUniformCanonicalTile(of: image, in: sourceRect, knownOpaque: imageIsOpaqueCanonical)
+        if uniformCheck == true { return [] }
+        let tile = try renderTile(
+            of: image, sourceRect: sourceRect, scale: layout.scale, knownOpaqueCanonical: imageIsOpaqueCanonical)
+        if uniformCheck == nil, isUniformCanonicalImage(tile) { return [] }
         let tileSize = CGSize(width: tile.width, height: tile.height)
         var matches = TileMatches()
         let observations = try await recognizer.recognizedObservations(tile, languages: languages).observations
@@ -758,12 +855,156 @@ public struct SensitiveTextScanner: Sendable {
 
     // MARK: Tiles and regions
 
+    /// True when `image` is canonical sRGB RGBA8 and every pixel is opaque (alpha == 255 or
+    /// `noneSkipLast`), checked once per sweep with a 64-bit word-wide scan.
+    static func isCanonicalOpaqueSRGB(_ image: CGImage) -> Bool {
+        guard RenderRaster.isCanonicalSRGB(image), image.width > 0, image.height > 0 else { return false }
+        if image.alphaInfo == .noneSkipLast { return true }
+        let rowBytes = image.bytesPerRow
+        let widthBytes = image.width * 4
+        guard rowBytes >= widthBytes,
+            let cfData = image.dataProvider?.data,
+            CFDataGetLength(cfData) >= (image.height - 1) * rowBytes + widthBytes,
+            let ptr = unsafe CFDataGetBytePtr(cfData)
+        else { return false }
+        let mask: UInt64 = 0xFF00_0000_FF00_0000
+        let rawLen = CFDataGetLength(cfData)
+        return withExtendedLifetime(cfData) {
+            let raw = unsafe UnsafeRawBufferPointer(start: ptr, count: rawLen)
+            if rowBytes == widthBytes {
+                let total = widthBytes * image.height
+                var i = 0
+                while i + 32 <= total {
+                    let w0 = UInt64(littleEndian: unsafe raw.loadUnaligned(fromByteOffset: i, as: UInt64.self))
+                    let w1 = UInt64(littleEndian: unsafe raw.loadUnaligned(fromByteOffset: i + 8, as: UInt64.self))
+                    let w2 = UInt64(littleEndian: unsafe raw.loadUnaligned(fromByteOffset: i + 16, as: UInt64.self))
+                    let w3 = UInt64(littleEndian: unsafe raw.loadUnaligned(fromByteOffset: i + 24, as: UInt64.self))
+                    if ((w0 & w1 & w2 & w3) & mask) != mask { return false }
+                    i += 32
+                }
+                while i + 8 <= total {
+                    let w = UInt64(littleEndian: unsafe raw.loadUnaligned(fromByteOffset: i, as: UInt64.self))
+                    if (w & mask) != mask { return false }
+                    i += 8
+                }
+                if i + 3 < total, unsafe raw[i + 3] != 255 { return false }
+                return true
+            }
+            for y in 0..<image.height {
+                var i = y * rowBytes
+                let end = i + widthBytes
+                while i + 8 <= end {
+                    let w = UInt64(littleEndian: unsafe raw.loadUnaligned(fromByteOffset: i, as: UInt64.self))
+                    if (w & mask) != mask { return false }
+                    i += 8
+                }
+                if i + 3 < end, unsafe raw[i + 3] != 255 { return false }
+            }
+            return true
+        }
+    }
+
+    /// SIMD check for a mathematically uniform canonical tile (min-to-max range strictly `< 2` in
+    /// every channel, so zero glyphs can exist). Early-exits within 16 rows on any textured tile.
+    /// Returns `nil` when `image` is not canonical sRGB RGBA8.
+    static func isUniformCanonicalTile(
+        of image: CGImage, in sourceRect: CGRect, knownOpaque: Bool = false
+    ) -> Bool? {
+        guard RenderRaster.isCanonicalSRGB(image),
+            sourceRect.minX.isFinite, sourceRect.minY.isFinite, sourceRect.width.isFinite, sourceRect.height.isFinite
+        else { return nil }
+        let x0 = max(0, Int(sourceRect.minX.rounded(.down)))
+        let y0 = max(0, Int(sourceRect.minY.rounded(.down)))
+        let x1 = min(image.width, Int(sourceRect.maxX.rounded(.up)))
+        let y1 = min(image.height, Int(sourceRect.maxY.rounded(.up)))
+        guard x1 > x0, y1 > y0 else { return true }
+        let rowBytes = image.bytesPerRow
+        guard rowBytes >= image.width * 4,
+            let cfData = image.dataProvider?.data,
+            CFDataGetLength(cfData) >= (y1 - 1) * rowBytes + x1 * 4,
+            let ptr = unsafe CFDataGetBytePtr(cfData)
+        else { return nil }
+        let skipAlpha = knownOpaque || image.alphaInfo == .noneSkipLast
+        let rawLen = CFDataGetLength(cfData)
+        return withExtendedLifetime(cfData) {
+            let raw = unsafe UnsafeRawBufferPointer(start: ptr, count: rawLen)
+            var minV = SIMD16<UInt8>(repeating: 255)
+            var maxV = SIMD16<UInt8>(repeating: 0)
+            var minR: UInt8 = 255, minG: UInt8 = 255, minB: UInt8 = 255, minA: UInt8 = 255
+            var maxR: UInt8 = 0, maxG: UInt8 = 0, maxB: UInt8 = 0, maxA: UInt8 = 0
+
+            @inline(__always)
+            func hasContrast() -> Bool {
+                let rMin = min(minR, min(min(minV[0], minV[4]), min(minV[8], minV[12])))
+                let gMin = min(minG, min(min(minV[1], minV[5]), min(minV[9], minV[13])))
+                let bMin = min(minB, min(min(minV[2], minV[6]), min(minV[10], minV[14])))
+                let rMax = max(maxR, max(max(maxV[0], maxV[4]), max(maxV[8], maxV[12])))
+                let gMax = max(maxG, max(max(maxV[1], maxV[5]), max(maxV[9], maxV[13])))
+                let bMax = max(maxB, max(max(maxV[2], maxV[6]), max(maxV[10], maxV[14])))
+                if Int(rMax) - Int(rMin) >= 2 || Int(gMax) - Int(gMin) >= 2 || Int(bMax) - Int(bMin) >= 2 {
+                    return true
+                }
+                if !skipAlpha {
+                    let aMin = min(minA, min(min(minV[3], minV[7]), min(minV[11], minV[15])))
+                    let aMax = max(maxA, max(max(maxV[3], maxV[7]), max(maxV[11], maxV[15])))
+                    if Int(aMax) - Int(aMin) >= 2 { return true }
+                }
+                return false
+            }
+
+            for y in y0..<y1 {
+                var offset = y * rowBytes + x0 * 4
+                let end = y * rowBytes + x1 * 4
+                while offset + 16 <= end {
+                    let v = unsafe raw.loadUnaligned(fromByteOffset: offset, as: SIMD16<UInt8>.self)
+                    minV = pointwiseMin(minV, v)
+                    maxV = pointwiseMax(maxV, v)
+                    offset += 16
+                }
+                while offset + 4 <= end {
+                    let r = unsafe raw[offset]
+                    let g = unsafe raw[offset + 1]
+                    let b = unsafe raw[offset + 2]
+                    if r < minR { minR = r }
+                    if g < minG { minG = g }
+                    if b < minB { minB = b }
+                    if r > maxR { maxR = r }
+                    if g > maxG { maxG = g }
+                    if b > maxB { maxB = b }
+                    if !skipAlpha {
+                        let a = unsafe raw[offset + 3]
+                        if a < minA { minA = a }
+                        if a > maxA { maxA = a }
+                    }
+                    offset += 4
+                }
+                if (y - y0) & 15 == 15, hasContrast() { return false }
+            }
+            return !hasContrast()
+        }
+    }
+
+    static func isUniformCanonicalImage(_ image: CGImage) -> Bool {
+        isUniformCanonicalTile(
+            of: image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height), knownOpaque: false) == true
+    }
+
     /// Crops and resamples one tile onto an opaque white sRGB bitmap, whatever the source format.
-    static func renderTile(of image: CGImage, sourceRect: CGRect, scale: CGFloat) throws -> CGImage {
+    /// When `scale == 1` on a known-opaque canonical sRGB image with integral crop bounds, copies
+    /// rows directly into a tightly packed `noneSkipLast` sRGB image without `CGContext` fill/draw.
+    static func renderTile(
+        of image: CGImage, sourceRect: CGRect, scale: CGFloat, knownOpaqueCanonical: Bool = false
+    ) throws -> CGImage {
         let width = Int((sourceRect.width * scale).rounded())
         let height = Int((sourceRect.height * scale).rounded())
-        guard width > 0, height > 0, let crop = image.cropping(to: sourceRect),
-            let space = CGColorSpace(name: CGColorSpace.sRGB),
+        guard width > 0, height > 0 else { throw SensitiveTextError.tileUnavailable }
+        if knownOpaqueCanonical, scale == 1, sourceRect.integral == sourceRect,
+            let fast = copyOpaqueCanonicalTile(of: image, sourceRect: sourceRect, width: width, height: height)
+        {
+            return fast
+        }
+        guard let crop = image.cropping(to: sourceRect),
+            let space = RenderRaster.colorSpace,
             // A nil data pointer: Core Graphics owns the bitmap memory.
             let context = unsafe CGContext(
                 data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
@@ -776,6 +1017,43 @@ public struct SensitiveTextScanner: Sendable {
         context.draw(crop, in: bounds)
         guard let tile = context.makeImage() else { throw SensitiveTextError.tileUnavailable }
         return tile
+    }
+
+    private static func copyOpaqueCanonicalTile(
+        of image: CGImage, sourceRect: CGRect, width: Int, height: Int
+    ) -> CGImage? {
+        let x0 = Int(sourceRect.minX)
+        let y0 = Int(sourceRect.minY)
+        guard x0 >= 0, y0 >= 0, x0 + width <= image.width, y0 + height <= image.height else { return nil }
+        let srcRowBytes = image.bytesPerRow
+        let dstRowBytes = width * 4
+        let totalBytes = dstRowBytes * height
+        guard srcRowBytes >= image.width * 4,
+            let cfData = image.dataProvider?.data,
+            CFDataGetLength(cfData) >= (y0 + height - 1) * srcRowBytes + (x0 + width) * 4,
+            let srcPtr = unsafe CFDataGetBytePtr(cfData),
+            let space = RenderRaster.colorSpace,
+            let raw = unsafe malloc(totalBytes)
+        else { return nil }
+        withExtendedLifetime(cfData) {
+            if x0 == 0 && srcRowBytes == dstRowBytes {
+                _ = unsafe memcpy(raw, srcPtr.advanced(by: y0 * srcRowBytes), totalBytes)
+            } else {
+                for row in 0..<height {
+                    _ = unsafe memcpy(
+                        raw.advanced(by: row * dstRowBytes),
+                        srcPtr.advanced(by: (y0 + row) * srcRowBytes + x0 * 4), dstRowBytes)
+                }
+            }
+        }
+        let data = unsafe Data(bytesNoCopy: raw, count: totalBytes, deallocator: .free)
+        guard let provider = CGDataProvider(data: data as CFData) else { return nil }
+        return unsafe CGImage(
+            width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: dstRowBytes,
+            space: space,
+            bitmapInfo: CGBitmapInfo(
+                rawValue: CGImageAlphaInfo.noneSkipLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue),
+            provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
     }
 
     /// The same text is found by several tiles, sweeps and readings; collapse those into one.
@@ -865,7 +1143,7 @@ struct TileLayout: Equatable, Sendable {
     ///
     /// A match found by several sweeps or tiles is merged into one region (`mergeRegions`).
     static func standard(pixelsPerPoint: Double, fineTileSide: CGFloat = 1024) -> [TileLayout] {
-        let density = max(CGFloat(pixelsPerPoint), 1)
+        let density = CGFloat(pixelsPerPoint.isFinite && pixelsPerPoint > 1 ? pixelsPerPoint : 1)
         return [
             TileLayout(
                 scale: 2 / density, tileSide: fineTileSide, horizontalOverlap: fineTileSide / 2, verticalOverlap: 192),
