@@ -1850,7 +1850,7 @@ private struct RecognitionSection: View {
                             .lineLimit(3)
                             .textSelection(.enabled)
                         // The full link can be truncated above; the host it opens never is.
-                        if case .webURL(let url) = payload.kind, let host = url.host(percentEncoded: false) {
+                        if case .webURL(let url) = payload.kind, let host = url.host(percentEncoded: true) {
                             Text(String(localized: "Opens \(host)", table: "Editor"))
                                 .font(.callout.weight(.semibold))
                                 .fixedSize(horizontal: false, vertical: true)
