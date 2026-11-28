@@ -32,22 +32,47 @@ public final class SettingsStore {
     @ObservationIgnored var saveFolderSelection = 0
 
     /// Whether this Mac encodes HEIC; without it, HEIC is not offered and a stored HEIC choice
-    /// exports PNG (B-9a).
-    public let encodesHEIC: Bool
+    /// exports PNG (B-9a). Probed lazily (or prewarmed off-main after launch) so launch never
+    /// blocks on ImageIO destination enumeration.
+    public var encodesHEIC: Bool {
+        if let explicitEncodesHEIC { return explicitEncodesHEIC }
+        if let cachedEncodesHEIC { return cachedEncodesHEIC }
+        let supported = ExportCapabilities.encodesHEIC
+        cachedEncodesHEIC = supported
+        return supported
+    }
 
+    @ObservationIgnored private let explicitEncodesHEIC: Bool?
+    @ObservationIgnored private var cachedEncodesHEIC: Bool?
     @ObservationIgnored private let storage: any PreferenceStorage
     @ObservationIgnored private let integrity: any PreferenceIntegrityService
 
     public init(
         storage: any PreferenceStorage, integrity: any PreferenceIntegrityService,
-        encodesHEIC: Bool = ExportCapabilities.encodesHEIC
+        encodesHEIC: Bool? = nil
     ) {
         self.storage = storage
         self.integrity = integrity
-        self.encodesHEIC = encodesHEIC
+        self.explicitEncodesHEIC = encodesHEIC
         let (loaded, issue) = Self.load(from: storage, integrity: integrity)
         preferences = loaded
         loadIssue = issue
+    }
+
+    /// Prewarms the ImageIO HEIC capability probe off the main actor after launch completes.
+    public func prewarmExportCapabilities() {
+        guard explicitEncodesHEIC == nil, cachedEncodesHEIC == nil else { return }
+        Task(priority: .utility) { [weak self] in
+            let supported = await Self.probeEncodesHEIC()
+            if let self, self.cachedEncodesHEIC == nil {
+                self.cachedEncodesHEIC = supported
+            }
+        }
+    }
+
+    @concurrent
+    private static func probeEncodesHEIC() async -> Bool {
+        ExportCapabilities.encodesHEIC
     }
 
     /// The options every export starts from (FR-07).
@@ -124,14 +149,20 @@ public final class SettingsStore {
         from storage: any PreferenceStorage, integrity: any PreferenceIntegrityService
     ) -> (Preferences, LoadIssue?) {
         guard let data = storage.preferenceData(forKey: storageKey) else { return (Preferences(), nil) }
-        guard let schema = try? JSONDecoder().decode(StoredSchema.self, from: data) else {
+        let decoder = JSONDecoder()
+        let decoded: Preferences
+        do {
+            decoded = try decoder.decode(Preferences.self, from: data)
+        } catch {
+            if let schema = try? decoder.decode(StoredSchema.self, from: data),
+                schema.schemaVersion > Preferences.currentSchemaVersion
+            {
+                return (Preferences(), .unsupportedSchema(schema.schemaVersion))
+            }
             return (Preferences(), .corrupted)
         }
-        guard schema.schemaVersion <= Preferences.currentSchemaVersion else {
-            return (Preferences(), .unsupportedSchema(schema.schemaVersion))
-        }
-        guard let decoded = try? JSONDecoder().decode(Preferences.self, from: data) else {
-            return (Preferences(), .corrupted)
+        guard decoded.schemaVersion <= Preferences.currentSchemaVersion else {
+            return (Preferences(), .unsupportedSchema(decoded.schemaVersion))
         }
         let storedSeal = storage.preferenceData(forKey: sealKey)
         let sealed = storedSeal.map { integrity.verify(data, seal: $0) } ?? false

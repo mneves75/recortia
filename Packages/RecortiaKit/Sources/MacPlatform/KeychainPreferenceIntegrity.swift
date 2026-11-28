@@ -152,21 +152,26 @@ final class DataProtectionSealStore: SealSecretStore {
 /// The app's preferences integrity: `PreferenceSeal` over `DataProtectionSealStore`.
 @MainActor
 public final class KeychainPreferenceIntegrity {
+    static let legacySealRemovedKey = "RecortiaLegacySealRemoved"
     private let preferenceSeal = PreferenceSeal(store: DataProtectionSealStore())
 
     public init() {}
 
     public var hasActiveSeal: Bool { preferenceSeal.hasActiveSeal }
 
-    /// Creates the secret if needed and removes the 0.9.0-beta1/beta2 file-based keychain item,
-    /// which another process could replace. Call it at a normal launch, never from E2E runs.
-    public func prepare() {
+    /// Creates the secret if needed and removes the 0.9.0-beta1/beta2 file-based keychain item
+    /// once per install. Call it at a normal launch, never from E2E runs.
+    public func prepare(defaults: UserDefaults = .standard) {
         preferenceSeal.prepare()
+        guard !defaults.bool(forKey: Self.legacySealRemovedKey) else { return }
         let legacy: [CFString: Any] = [
             kSecClass: kSecClassGenericPassword, kSecAttrService: DataProtectionSealStore.service,
             kSecAttrAccount: "hmac-sha256",
         ]
-        SecItemDelete(legacy as CFDictionary)
+        let status = SecItemDelete(legacy as CFDictionary)
+        if status == errSecSuccess || status == errSecItemNotFound {
+            defaults.set(true, forKey: Self.legacySealRemovedKey)
+        }
     }
 
     public func seal(_ data: Data) -> Data? { preferenceSeal.seal(data) }
