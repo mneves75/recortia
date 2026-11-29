@@ -328,4 +328,28 @@ struct ScrollSessionModelTests {
         #expect(h.model.state == .canceled)
     }
 
+    @Test("A Pause/Resume race while an automatic step is in flight does not spuriously report targetLost")
+    func pauseResumeDuringInFlightAutoStepIgnoresStaleTargetLost() async {
+        let h = ScrollHarness(trusted: true, automaticPreference: true)
+        h.scroller.holdSteps = true
+        h.scroller.steps = [.targetLost, .scrolled]
+        await h.startCollecting()
+        h.frames.deliver()
+        await waitFor("first step in flight") { h.scroller.pendingSteps.waiterCount == 1 }
+
+        // Pause calls autoScroller.stop() (which can make the in-flight step return `.targetLost`),
+        // and rapid Resume returns to `.collecting` before that step unwinds.
+        h.model.pause()
+        #expect(h.model.state == .paused(.userPaused))
+        h.model.resume()
+        #expect(h.model.state == .collecting)
+
+        // Release the pre-pause step (returning `.targetLost`) and let the post-resume step run.
+        h.scroller.holdSteps = false
+        h.scroller.pendingSteps.resolve(())
+        await waitFor("post-resume step started") { h.scroller.stepCount == 2 }
+        #expect(h.model.state == .collecting)
+        h.model.cancel()
+    }
+
 }
