@@ -281,4 +281,18 @@ struct RenderCompositionTests {
         #expect(p.pixel(x: 10, y: 10) == Self.gray)
         #expect(p.pixel(x: 190, y: 110) == color(0, 0, 0, 0))
     }
+
+    @Test("renderBase clips fractional canvasSize edges instead of taking the unclipped identity fast path")
+    func renderBaseClipsFractionalCanvasSize() async throws {
+        let harness = ImagingHarness()
+        let asset = try await harness.add(try ChartFixture.solid(width: 10, height: 10, color: Self.gray))
+        var document = Document(asset: asset)
+        // 9.6 rounds to 10 pixels, so canvasRect does not cover the full 10x10 pixel raster.
+        document.canvasSize = Size(width: 9.6, height: 9.6)
+        let base = try await harness.renderer.renderBase(document, scale: 1)
+        #expect(base.width == 10 && base.height == 10)
+        let p = try pixels(base)
+        #expect(p.pixel(x: 0, y: 0) == Self.gray)
+        #expect(p.pixel(x: 9, y: 9).a < 255, "fractional canvas edge must be clipped")
+    }
 }

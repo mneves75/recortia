@@ -106,7 +106,9 @@ enum RenderEngine {
             let layer = document.layers.first,
             layer.opacity == 1, layer.placement == LayerPlacement(),
             let raw = sources[layer.assetID],
-            raw.width == size.width, raw.height == size.height
+            raw.width == size.width, raw.height == size.height,
+            document.canvasSize.width >= Double(size.width),
+            document.canvasSize.height >= Double(size.height)
         else { return nil }
         let full = PixelRect(x: 0, y: 0, width: raw.width, height: raw.height)
         guard layer.sourceCrop == nil || layer.sourceCrop == full else { return nil }
