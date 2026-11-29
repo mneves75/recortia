@@ -268,7 +268,9 @@
             let url = try context.unwrap(
                 "fixture URL", URL(string: "https://github.com/fixture/private/blob/main/a.png"))
             let uploaded = ExportOutcome.uploaded(url)
-            func shown(_ route: (editorNotices: [ExportOutcome], messages: [ExportFailure])) -> [String] {
+            func shown(
+                _ route: (editorNotices: [ExportOutcome], messages: [ExportFailure], uploadAlerts: [URL])
+            ) -> [String] {
                 // The editor keeps only its last notice; every message is shown.
                 (route.editorNotices.last.map { ["\($0)"] } ?? []) + route.messages.map { "message \($0)" }
             }
@@ -303,7 +305,30 @@
             let alreadyUploaded = AppModel.routeAutomaticExport([.alreadyCompleted(uploaded)], editorOpen: true)
             context.check(
                 "already-completed upload link is still routed",
-                alreadyUploaded.editorNotices == [.alreadyCompleted(uploaded)], "\(alreadyUploaded)")
+                alreadyUploaded.editorNotices == [.alreadyCompleted(uploaded)] && alreadyUploaded.uploadAlerts.isEmpty,
+                "\(alreadyUploaded)")
+            let unheldLink = AppModel.routeAutomaticExport(
+                [.alreadyCompleted(uploaded)], editorOpen: false, thumbnailHoldsLink: false)
+            context.check(
+                "confirmed upload link without editor or thumbnail surfaces as an alert once (ADR-006)",
+                unheldLink.uploadAlerts == [url] && unheldLink.messages.isEmpty, "\(unheldLink)")
+            let heldByThumbnail = AppModel.routeAutomaticExport(
+                [uploaded], editorOpen: false, thumbnailHoldsLink: true)
+            context.check(
+                "upload link held by the quick-action thumbnail raises no duplicate alert",
+                heldByThumbnail.uploadAlerts.isEmpty && heldByThumbnail.messages.isEmpty, "\(heldByThumbnail)")
+            let linkMessage = UserMessage.uploadedToGitHub(url)
+            context.check(
+                "upload alert carries only a validated link and offers Open Link",
+                linkMessage.externalLink == url
+                    && MessagePresenter.makeSheet(linkMessage).buttons.first?.title == String(localized: "Open Link"),
+                "\(linkMessage)")
+            let unsafeLinkMessage = UserMessage.uploadedToGitHub(URL(fileURLWithPath: "/etc/passwd"))
+            context.check(
+                "upload alert refuses non-web links",
+                unsafeLinkMessage.externalLink == nil
+                    && MessagePresenter.makeSheet(unsafeLinkMessage).buttons.count == 1,
+                "\(unsafeLinkMessage)")
 
             // The pipeline is the one admission point for export options: refused options reach
             // the coordinator through the live exporter as an encode failure.

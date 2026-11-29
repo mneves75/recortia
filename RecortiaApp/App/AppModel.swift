@@ -523,7 +523,13 @@ final class AppModel: AppActions {
             // Always route outcomes: `.canceled` stays silent while ADR-006 post-commit
             // `.failed(.upload(.completionUnknown))`, `.failed(.leftover(...))`, and
             // `.alreadyCompleted(.uploaded(url))` remain reported even after screen lock.
-            self?.reportAutomaticExport(outcome.exports, from: nil)
+            let thumbnailHoldsLink =
+                self.map {
+                    $0.features.quickActions.isShown
+                        && $0.features.quickActions.capture?.session.document.id == session.document.id
+                        && $0.features.quickActions.capture?.uploadedURL != nil
+                } ?? false
+            self?.reportAutomaticExport(outcome.exports, from: nil, thumbnailHoldsLink: thumbnailHoldsLink)
         }
     }
 
@@ -563,13 +569,22 @@ final class AppModel: AppActions {
 
     /// Reports an automatic batch's results as `routeAutomaticExport` routes them. A message about
     /// an editor is a sheet on its window while the person can see it, else an app alert.
-    func reportAutomaticExport(_ outcomes: [ExportOutcome], from editor: EditorModel?) {
-        let route = Self.routeAutomaticExport(outcomes, editorOpen: editor.map { !$0.isClosed } ?? false)
+    func reportAutomaticExport(
+        _ outcomes: [ExportOutcome], from editor: EditorModel?, thumbnailHoldsLink: Bool = false
+    ) {
+        let editorOpen = editor.map { !$0.isClosed } ?? false
+        let route = Self.routeAutomaticExport(
+            outcomes, editorOpen: editorOpen, thumbnailHoldsLink: thumbnailHoldsLink)
         for failure in route.messages { showMessage(.export(failure), messageTarget(for: editor)) }
+        for url in route.uploadAlerts { showMessage(.uploadedToGitHub(url), .app) }
         // The masking count keeps the editor's notice slot (T1 security 3C): a failure the
         // editor refuses is raised as a message, so it is never lost either.
         for outcome in route.editorNotices where editor?.reportAutomaticExport(outcome) != true {
-            if case .failed(let failure) = outcome { showMessage(.export(failure), messageTarget(for: editor)) }
+            if case .failed(let failure) = outcome {
+                showMessage(.export(failure), messageTarget(for: editor))
+            } else if let url = outcome.uploadedURL {
+                showMessage(.uploadedToGitHub(url), .app)
+            }
         }
     }
 
@@ -584,16 +599,20 @@ final class AppModel: AppActions {
     /// Where automatic-export results are reported. The editor has one notice slot, so it shows a
     /// failure only when that is the batch's only report; otherwise failures become messages
     /// (sheets or alerts), so none is hidden behind another notice, and an upload link keeps the
-    /// editor slot.
-    static func routeAutomaticExport(_ outcomes: [ExportOutcome], editorOpen: Bool) -> (
-        editorNotices: [ExportOutcome], messages: [ExportFailure]
-    ) {
+    /// editor slot. When neither an open editor nor the quick-action thumbnail holds a confirmed
+    /// upload link (e.g. after screen lock or editor close), the link is surfaced via `uploadAlerts`.
+    static func routeAutomaticExport(
+        _ outcomes: [ExportOutcome], editorOpen: Bool, thumbnailHoldsLink: Bool = false
+    ) -> (editorNotices: [ExportOutcome], messages: [ExportFailure], uploadAlerts: [URL]) {
         var failures: [ExportFailure] = []
         for case .failed(let failure) in outcomes { failures.append(failure) }
         let uploads = outcomes.filter { $0.uploadedURL != nil }
-        guard editorOpen else { return ([], failures) }
-        if uploads.isEmpty, failures.count == 1 { return (failures.map { .failed($0) }, []) }
-        return (uploads, failures)
+        guard editorOpen else {
+            let unheldLinks = thumbnailHoldsLink ? [] : uploads.compactMap(\.uploadedURL)
+            return ([], failures, unheldLinks)
+        }
+        if uploads.isEmpty, failures.count == 1 { return (failures.map { .failed($0) }, [], []) }
+        return (uploads, failures, [])
     }
 
     private func startScrollingCapture() {
