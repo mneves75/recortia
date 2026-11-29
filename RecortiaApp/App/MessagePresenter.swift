@@ -47,7 +47,7 @@ enum MessagePresenter {
             let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
         {
             NSWorkspace.shared.open(url)
-        } else if let link = message.externalLink, response == .alertFirstButtonReturn,
+        } else if let link = message.externalLink, response == .alertSecondButtonReturn,
             ExternalLinkPolicy.canOpen(link)
         {
             NSWorkspace.shared.open(link)
@@ -169,8 +169,9 @@ enum MessagePresenter {
             alert.addButton(withTitle: String(localized: "Open System Settings"))
             alert.addButton(withTitle: String(localized: "Not Now"))
         } else if let link = message.externalLink, ExternalLinkPolicy.canOpen(link) {
-            alert.addButton(withTitle: String(localized: "Open Link"))
+            // Keep OK as the Return-key default so an unrelated Return never opens a private link.
             alert.addButton(withTitle: String(localized: "OK"))
+            alert.addButton(withTitle: String(localized: "Open Link"))
         } else {
             alert.addButton(withTitle: String(localized: "OK"))
         }

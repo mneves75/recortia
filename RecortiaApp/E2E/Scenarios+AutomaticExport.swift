@@ -317,12 +317,18 @@
             context.check(
                 "upload link held by the quick-action thumbnail raises no duplicate alert",
                 heldByThumbnail.uploadAlerts.isEmpty && heldByThumbnail.messages.isEmpty, "\(heldByThumbnail)")
-            let linkMessage = UserMessage.uploadedToGitHub(url)
+            let automaticPin = AppModel.routeAutomaticExport(
+                [uploaded], editorOpen: false, thumbnailHoldsLink: false, preservesForeground: true)
             context.check(
-                "upload alert carries only a validated link and offers Open Link",
+                "ordinary Automatic Pin preserves foreground focus with zero modal upload alerts",
+                automaticPin.uploadAlerts.isEmpty && automaticPin.messages.isEmpty, "\(automaticPin)")
+            let linkMessage = UserMessage.uploadedToGitHub(url)
+            let linkButtons = MessagePresenter.makeSheet(linkMessage).buttons.map(\.title)
+            context.check(
+                "upload alert puts OK first (Return default) and Open Link second for validated links",
                 linkMessage.externalLink == url
-                    && MessagePresenter.makeSheet(linkMessage).buttons.first?.title == String(localized: "Open Link"),
-                "\(linkMessage)")
+                    && linkButtons == [String(localized: "OK"), String(localized: "Open Link")],
+                "\(linkMessage) buttons=\(linkButtons)")
             let unsafeLinkMessage = UserMessage.uploadedToGitHub(URL(fileURLWithPath: "/etc/passwd"))
             context.check(
                 "upload alert refuses non-web links",

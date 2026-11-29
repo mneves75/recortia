@@ -529,7 +529,12 @@ final class AppModel: AppActions {
                         && $0.features.quickActions.capture?.session.document.id == session.document.id
                         && $0.features.quickActions.capture?.uploadedURL != nil
                 } ?? false
-            self?.reportAutomaticExport(outcome.exports, from: nil, thumbnailHoldsLink: thumbnailHoldsLink)
+            // Ordinary Automatic Pin preserves the foreground app and keyboard focus (AGENTS.md):
+            // never steal focus with an upload-link alert when Pin succeeded uncancelled.
+            let preservesForeground = permission != nil && !Task.isCancelled && !thumbnailHoldsLink
+            self?.reportAutomaticExport(
+                outcome.exports, from: nil, thumbnailHoldsLink: thumbnailHoldsLink,
+                preservesForeground: preservesForeground)
         }
     }
 
@@ -570,11 +575,13 @@ final class AppModel: AppActions {
     /// Reports an automatic batch's results as `routeAutomaticExport` routes them. A message about
     /// an editor is a sheet on its window while the person can see it, else an app alert.
     func reportAutomaticExport(
-        _ outcomes: [ExportOutcome], from editor: EditorModel?, thumbnailHoldsLink: Bool = false
+        _ outcomes: [ExportOutcome], from editor: EditorModel?, thumbnailHoldsLink: Bool = false,
+        preservesForeground: Bool = false
     ) {
         let editorOpen = editor.map { !$0.isClosed } ?? false
         let route = Self.routeAutomaticExport(
-            outcomes, editorOpen: editorOpen, thumbnailHoldsLink: thumbnailHoldsLink)
+            outcomes, editorOpen: editorOpen, thumbnailHoldsLink: thumbnailHoldsLink,
+            preservesForeground: preservesForeground)
         for failure in route.messages { showMessage(.export(failure), messageTarget(for: editor)) }
         for url in route.uploadAlerts { showMessage(.uploadedToGitHub(url), .app) }
         // The masking count keeps the editor's notice slot (T1 security 3C): a failure the
@@ -600,15 +607,17 @@ final class AppModel: AppActions {
     /// failure only when that is the batch's only report; otherwise failures become messages
     /// (sheets or alerts), so none is hidden behind another notice, and an upload link keeps the
     /// editor slot. When neither an open editor nor the quick-action thumbnail holds a confirmed
-    /// upload link (e.g. after screen lock or editor close), the link is surfaced via `uploadAlerts`.
+    /// upload link (e.g. after screen lock or editor close), the link is surfaced via `uploadAlerts`
+    /// unless `preservesForeground` is set (ordinary successful Automatic Pin).
     static func routeAutomaticExport(
-        _ outcomes: [ExportOutcome], editorOpen: Bool, thumbnailHoldsLink: Bool = false
+        _ outcomes: [ExportOutcome], editorOpen: Bool, thumbnailHoldsLink: Bool = false,
+        preservesForeground: Bool = false
     ) -> (editorNotices: [ExportOutcome], messages: [ExportFailure], uploadAlerts: [URL]) {
         var failures: [ExportFailure] = []
         for case .failed(let failure) in outcomes { failures.append(failure) }
         let uploads = outcomes.filter { $0.uploadedURL != nil }
         guard editorOpen else {
-            let unheldLinks = thumbnailHoldsLink ? [] : uploads.compactMap(\.uploadedURL)
+            let unheldLinks = (thumbnailHoldsLink || preservesForeground) ? [] : uploads.compactMap(\.uploadedURL)
             return ([], failures, unheldLinks)
         }
         if uploads.isEmpty, failures.count == 1 { return (failures.map { .failed($0) }, [], []) }
