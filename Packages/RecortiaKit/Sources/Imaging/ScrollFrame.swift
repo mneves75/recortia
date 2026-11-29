@@ -208,8 +208,7 @@ package struct ScrollFrame: Sendable {
         _ srcBase: UnsafeRawPointer, width: Int, height: Int, into dstBase: UnsafeMutableRawPointer,
         destinationWidth: Int, columnOffset: Int = 0
     ) {
-        let srcPixels = unsafe srcBase.assumingMemoryBound(to: UInt32.self)
-        let dstPixels = unsafe dstBase.assumingMemoryBound(to: UInt32.self)
+        let dstAligned = Int(bitPattern: dstBase) & 3 == 0
         let tile = 32
         var ty = 0
         while ty < height {
@@ -221,7 +220,15 @@ package struct ScrollFrame: Sendable {
                     let srcRow = y * width
                     let dstCol = columnOffset + y
                     for x in tx..<xEnd {
-                        unsafe dstPixels[x * destinationWidth + dstCol] = unsafe srcPixels[srcRow + x]
+                        let srcOffset = (srcRow + x) * 4
+                        let dstOffset = (x * destinationWidth + dstCol) * 4
+                        if dstAligned {
+                            let pixel = unsafe srcBase.loadUnaligned(fromByteOffset: srcOffset, as: UInt32.self)
+                            unsafe dstBase.storeBytes(of: pixel, toByteOffset: dstOffset, as: UInt32.self)
+                        } else {
+                            unsafe dstBase.advanced(by: dstOffset).copyMemory(
+                                from: srcBase.advanced(by: srcOffset), byteCount: 4)
+                        }
                     }
                 }
                 tx += tile
