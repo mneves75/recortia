@@ -257,4 +257,33 @@ struct DecodeHardeningTests {
         let bytes: [UInt8] = [0xFF, 0xD8, 0xFF, 0xDA, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3F, 0x00, 0xFF, 0xD9]
         #expect(throws: ImportError.corrupt) { try DecodeJPEGStructure.header(Data(bytes)) }
     }
+
+    @Test("Canonicalization falls back to CGContext when a tightly packed sRGB CGImage has a custom decode array")
+    func canonicalizeRespectsCustomDecodeArray() throws {
+        let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+        let width = 4
+        let height = 4
+        var raw = Data(capacity: width * height * 4)
+        for _ in 0..<(width * height) { raw.append(contentsOf: [20, 40, 60, 255]) }
+        let provider = try #require(CGDataProvider(data: raw as CFData))
+        // Custom decode array inverts RGB channels (1 -> 0, 0 -> 1) while keeping alpha unchanged.
+        let decode: [CGFloat] = [1, 0, 1, 0, 1, 0, 0, 1]
+        let bitmapInfo = CGBitmapInfo(
+            rawValue: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue)
+        let image = try #require(
+            decode.withUnsafeBufferPointer { ptr in
+                CGImage(
+                    width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
+                    space: space, bitmapInfo: bitmapInfo, provider: provider, decode: ptr.baseAddress,
+                    shouldInterpolate: false, intent: .defaultIntent)
+            })
+        let decoded = try ImageDecoder.canonicalize(image)
+        let pixels = try ContainerInspector.pixels(of: decoded.image)
+        let sample = pixels.pixel(x: 0, y: 0)
+        // Inverted [20, 40, 60] -> [235, 215, 195]; if fastCanonical skipped decode it would remain [20, 40, 60].
+        #expect(abs(Int(sample.r) - 235) <= 2)
+        #expect(abs(Int(sample.g) - 215) <= 2)
+        #expect(abs(Int(sample.b) - 195) <= 2)
+        #expect(sample.a == 255)
+    }
 }

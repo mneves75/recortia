@@ -100,6 +100,7 @@ public enum ImageDecoder {
     private static func fastCanonical(_ image: CGImage) throws(ImportError) -> DecodedImage? {
         let w = image.width, h = image.height
         guard image.bitsPerComponent == 8, image.bitsPerPixel == 32, image.bytesPerRow == w * 4,
+            unsafe image.decode == nil,
             let expectedBytes = RenderRaster.byteCount(width: w, height: h),
             let space = RenderRaster.colorSpace, image.colorSpace == space
         else { return nil }
