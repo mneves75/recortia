@@ -222,20 +222,22 @@ public struct EditorCanvasBackingCache {
         else { return false }
         // Invariant: `CFDataGetLength(data) >= (height - 1) * bytesPerRow + width * 4`, so every
         // accessed byte offset in `[0, width * 4)` per row is strictly within `bytes`.
-        let pairs = width / 2
-        let hasOddTrailing = (width & 1) != 0
-        let alphaMask: UInt64 = 0xFF00_0000_FF00_0000
-        let raw = unsafe UnsafeRawPointer(bytes)
-        for y in 0..<height {
-            let row = unsafe raw.advanced(by: y * bytesPerRow)
-            for pair in 0..<pairs {
-                let word = unsafe row.loadUnaligned(fromByteOffset: pair * 8, as: UInt64.self)
-                if (word & alphaMask) != alphaMask { return false }
+        return withExtendedLifetime(data) {
+            let pairs = width / 2
+            let hasOddTrailing = (width & 1) != 0
+            let alphaMask: UInt64 = 0xFF00_0000_FF00_0000
+            let raw = unsafe UnsafeRawPointer(bytes)
+            for y in 0..<height {
+                let row = unsafe raw.advanced(by: y * bytesPerRow)
+                for pair in 0..<pairs {
+                    let word = unsafe row.loadUnaligned(fromByteOffset: pair * 8, as: UInt64.self)
+                    if (word & alphaMask) != alphaMask { return false }
+                }
+                if hasOddTrailing, unsafe row.load(fromByteOffset: pairs * 8 + 3, as: UInt8.self) != 255 {
+                    return false
+                }
             }
-            if hasOddTrailing, unsafe row.load(fromByteOffset: pairs * 8 + 3, as: UInt8.self) != 255 {
-                return false
-            }
+            return true
         }
-        return true
     }
 }

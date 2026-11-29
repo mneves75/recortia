@@ -56,32 +56,34 @@ struct RenderRaster {
             let ptr = unsafe CFDataGetBytePtr(cfData)
         else { return false }
         // Invariant: `expectedBytes == CFDataGetLength(cfData)` and every offset stays in bounds.
-        let raw = unsafe UnsafeRawBufferPointer(start: ptr, count: expectedBytes)
-        var i = 0
-        while i + 32 <= expectedBytes {
-            let w0 = UInt64(littleEndian: unsafe raw.loadUnaligned(fromByteOffset: i, as: UInt64.self))
-            let w1 = UInt64(littleEndian: unsafe raw.loadUnaligned(fromByteOffset: i + 8, as: UInt64.self))
-            let w2 = UInt64(littleEndian: unsafe raw.loadUnaligned(fromByteOffset: i + 16, as: UInt64.self))
-            let w3 = UInt64(littleEndian: unsafe raw.loadUnaligned(fromByteOffset: i + 24, as: UInt64.self))
-            if ((w0 & w1 & w2 & w3) & bothOpaqueMask) != bothOpaqueMask {
-                if Self.hasUnnormalizedZeroAlpha(w0) || Self.hasUnnormalizedZeroAlpha(w1)
-                    || Self.hasUnnormalizedZeroAlpha(w2) || Self.hasUnnormalizedZeroAlpha(w3)
-                {
-                    return false
+        return withExtendedLifetime(cfData) {
+            let raw = unsafe UnsafeRawBufferPointer(start: ptr, count: expectedBytes)
+            var i = 0
+            while i + 32 <= expectedBytes {
+                let w0 = UInt64(littleEndian: unsafe raw.loadUnaligned(fromByteOffset: i, as: UInt64.self))
+                let w1 = UInt64(littleEndian: unsafe raw.loadUnaligned(fromByteOffset: i + 8, as: UInt64.self))
+                let w2 = UInt64(littleEndian: unsafe raw.loadUnaligned(fromByteOffset: i + 16, as: UInt64.self))
+                let w3 = UInt64(littleEndian: unsafe raw.loadUnaligned(fromByteOffset: i + 24, as: UInt64.self))
+                if ((w0 & w1 & w2 & w3) & bothOpaqueMask) != bothOpaqueMask {
+                    if Self.hasUnnormalizedZeroAlpha(w0) || Self.hasUnnormalizedZeroAlpha(w1)
+                        || Self.hasUnnormalizedZeroAlpha(w2) || Self.hasUnnormalizedZeroAlpha(w3)
+                    {
+                        return false
+                    }
                 }
+                i += 32
             }
-            i += 32
+            while i + 8 <= expectedBytes {
+                let w = UInt64(littleEndian: unsafe raw.loadUnaligned(fromByteOffset: i, as: UInt64.self))
+                if (w & bothOpaqueMask) != bothOpaqueMask, Self.hasUnnormalizedZeroAlpha(w) { return false }
+                i += 8
+            }
+            if i + 4 <= expectedBytes {
+                let a = unsafe raw[i + 3]
+                if a == 0, unsafe (raw[i] | raw[i + 1] | raw[i + 2]) != 0 { return false }
+            }
+            return true
         }
-        while i + 8 <= expectedBytes {
-            let w = UInt64(littleEndian: unsafe raw.loadUnaligned(fromByteOffset: i, as: UInt64.self))
-            if (w & bothOpaqueMask) != bothOpaqueMask, Self.hasUnnormalizedZeroAlpha(w) { return false }
-            i += 8
-        }
-        if i + 4 <= expectedBytes {
-            let a = unsafe raw[i + 3]
-            if a == 0, unsafe (raw[i] | raw[i + 1] | raw[i + 2]) != 0 { return false }
-        }
-        return true
     }
 
     @inline(__always)
@@ -131,26 +133,28 @@ struct RenderRaster {
         else { return false }
         let forceOpaque = image.alphaInfo == .noneSkipLast
         let totalBytes = dstRowBytes * height
-        unsafe bytes.withUnsafeMutableBytes { dstBuffer in
-            guard let dstBase = dstBuffer.baseAddress else { return }
-            if srcRowBytes == dstRowBytes {
-                _ = unsafe memcpy(dstBase, srcPtr, totalBytes)
-            } else {
-                for y in 0..<height {
-                    _ = unsafe memcpy(
-                        dstBase.advanced(by: y * dstRowBytes), srcPtr.advanced(by: y * srcRowBytes), dstRowBytes)
+        withExtendedLifetime(cfData) {
+            unsafe bytes.withUnsafeMutableBytes { dstBuffer in
+                guard let dstBase = dstBuffer.baseAddress else { return }
+                if srcRowBytes == dstRowBytes {
+                    _ = unsafe memcpy(dstBase, srcPtr, totalBytes)
+                } else {
+                    for y in 0..<height {
+                        _ = unsafe memcpy(
+                            dstBase.advanced(by: y * dstRowBytes), srcPtr.advanced(by: y * srcRowBytes), dstRowBytes)
+                    }
                 }
-            }
-            if forceOpaque {
-                var i = 0
-                while i + 8 <= totalBytes {
-                    let word = UInt64(
-                        littleEndian: unsafe dstBuffer.loadUnaligned(fromByteOffset: i, as: UInt64.self))
-                    unsafe dstBuffer.storeBytes(
-                        of: (word | Self.bothOpaqueMask).littleEndian, toByteOffset: i, as: UInt64.self)
-                    i += 8
+                if forceOpaque {
+                    var i = 0
+                    while i + 8 <= totalBytes {
+                        let word = UInt64(
+                            littleEndian: unsafe dstBuffer.loadUnaligned(fromByteOffset: i, as: UInt64.self))
+                        unsafe dstBuffer.storeBytes(
+                            of: (word | Self.bothOpaqueMask).littleEndian, toByteOffset: i, as: UInt64.self)
+                        i += 8
+                    }
+                    if i + 3 < totalBytes { unsafe dstBuffer[i + 3] = 255 }
                 }
-                if i + 3 < totalBytes { unsafe dstBuffer[i + 3] = 255 }
             }
         }
         return true
