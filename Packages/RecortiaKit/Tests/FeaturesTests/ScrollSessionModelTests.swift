@@ -349,6 +349,21 @@ struct ScrollSessionModelTests {
         h.scroller.pendingSteps.resolve(())
         await waitFor("post-resume step started") { h.scroller.stepCount == 2 }
         #expect(h.model.state == .collecting)
+
+        // Second Pause/Resume while a Resume-spawned `settleTask` owns the in-flight step:
+        // `pause()` cancels `settleTask`, so unwinding sees `Task.isCancelled == true` and must still
+        // ignore the stale `.targetLost` and schedule a fresh step instead of stalling.
+        h.scroller.holdSteps = true
+        h.scroller.steps = [.targetLost, .scrolled]
+        h.model.pause()
+        h.model.resume()
+        await waitFor("resume-owned step in flight") { h.scroller.pendingSteps.waiterCount == 1 }
+        h.model.pause()
+        h.model.resume()
+        h.scroller.holdSteps = false
+        h.scroller.pendingSteps.resolve(())
+        await waitFor("recovered step after cancelled settleTask") { h.scroller.stepCount == 4 }
+        #expect(h.model.state == .collecting)
         h.model.cancel()
     }
 

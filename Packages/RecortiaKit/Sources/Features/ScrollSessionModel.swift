@@ -475,14 +475,16 @@ public final class ScrollSessionModel {
         autoStepOwner = id
         let step = await autoScroller.step(target, direction: direction)
         if autoStepOwner == id { autoStepOwner = nil }
-        guard isCurrent(id), state == .collecting, pendingFinish == nil, mode == .automatic else { return }
+        guard sessionID == id, state == .collecting, pendingFinish == nil, mode == .automatic else { return }
         if collectPauseEpoch != epoch {
             // A Pause/Resume ran while the pre-pause step was unwinding: ignore its result
             // (stopping the scroller on Pause can report `.targetLost`) and schedule a fresh step.
+            // Checked before `!Task.isCancelled` because `pause()` cancels a Resume-spawned `settleTask`.
             settleTask?.cancel()
             settleTask = Task { [weak self] in await self?.autoStep(target, id: id) }
             return
         }
+        guard !Task.isCancelled else { return }
         switch step {
         case .scrolled:
             settleTask?.cancel()
