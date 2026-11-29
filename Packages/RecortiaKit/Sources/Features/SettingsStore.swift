@@ -148,7 +148,11 @@ public final class SettingsStore {
     private static func load(
         from storage: any PreferenceStorage, integrity: any PreferenceIntegrityService
     ) -> (Preferences, LoadIssue?) {
-        guard let data = storage.preferenceData(forKey: storageKey) else { return (Preferences(), nil) }
+        let storedSeal = storage.preferenceData(forKey: sealKey)
+        guard let data = storage.preferenceData(forKey: storageKey) else {
+            let issue: LoadIssue? = (storedSeal != nil || integrity.hasActiveSeal) ? .unverifiedConsent : nil
+            return (Preferences(), issue)
+        }
         let decoder = JSONDecoder()
         let decoded: Preferences
         do {
@@ -164,7 +168,6 @@ public final class SettingsStore {
         guard decoded.schemaVersion <= Preferences.currentSchemaVersion else {
             return (Preferences(), .unsupportedSchema(decoded.schemaVersion))
         }
-        let storedSeal = storage.preferenceData(forKey: sealKey)
         let sealed = storedSeal.map { integrity.verify(data, seal: $0) } ?? false
         if !sealed && (decoded.grantsSideEffects || storedSeal != nil || integrity.hasActiveSeal) {
             return (sanitized(decoded.withoutSideEffectConsent), .unverifiedConsent)

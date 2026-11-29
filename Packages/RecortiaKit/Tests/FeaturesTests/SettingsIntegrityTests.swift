@@ -144,6 +144,22 @@ struct SettingsIntegrityTests {
         let strippedSealLoaded = SettingsStore(storage: storage, integrity: integrity)
         #expect(strippedSealLoaded.loadIssue == .unverifiedConsent)
 
+        // Delete the preference blob itself while Keychain still holds an active seal (residual SEC-18).
+        storage.values[SettingsStore.storageKey] = nil
+        let deletedBlobWithActiveSeal = SettingsStore(storage: storage, integrity: integrity)
+        #expect(deletedBlobWithActiveSeal.loadIssue == .unverifiedConsent)
+        #expect(deletedBlobWithActiveSeal.preferences == Preferences())
+
+        // Delete the preference blob while a stale seal remains even without Keychain active-seal flag.
+        let orphanSealStorage = MemoryPreferenceStorage()
+        orphanSealStorage.values[SettingsStore.sealKey] = Data([1, 2, 3])
+        let orphanSealLoaded = SettingsStore(storage: orphanSealStorage, integrity: ActiveSealIntegrity())
+        #expect(orphanSealLoaded.loadIssue == .unverifiedConsent)
+
+        // Fresh install (no blob, no seal, no active seal) still loads cleanly.
+        let freshInstall = SettingsStore(storage: MemoryPreferenceStorage(), integrity: ActiveSealIntegrity())
+        #expect(freshInstall.loadIssue == nil)
+
         // Fresh unsealed legacy blob with no active seal still loads cleanly.
         let legacyStorage = MemoryPreferenceStorage()
         legacyStorage.values[SettingsStore.storageKey] = try JSONEncoder().encode(tampered)
