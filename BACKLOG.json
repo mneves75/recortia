@@ -235,15 +235,15 @@
       "security_audit": "Six-phase audit validated: 17/17 confirmed + 5/5 hardening remediated, 5 needs_validation documented (SEC-23..27); validate-findings.cjs PASS (22 records), validate-coverage-ledger.cjs PASS (23 units).",
       "adversarial_review": "4 cross-model rounds with gpt-6.2-astra (high, read-only Codex sandbox) + independent reviewer: 0 introduced P0/P1 on 162ec5b (5 original P1s, 8 P2s, and 3 follow-ups closed). gpt-6.2-astra retains BLOCK solely on pre-existing ad980f5 Automatic Pin nonactivating GitHub link gap (plus narrow Close All Pins inference edge), requiring owner decision or waiver prior to production tag.",
       "project_freshness": "scripts/xcodegen.sh generate + scripts/check-project-fresh.sh PASS on 0.16.1 (build 32).",
-      "final_gate_unsigned": "[pending final gate] ./init.sh check --unsigned",
-      "release_build_check": "[pending final gate] scripts/check-release-build.sh",
-      "secret_and_vuln_scans": "[pending final gate] gitleaks and trivy",
-      "bilingual_e2e": "[pending final gate] ./init.sh e2e --lang all"
+      "final_gate_unsigned": "PASS on e3606d0 (./init.sh check --unsigned exit 0, 1037s: Xcode 27.2 27B52 / Swift 6.4.2, 12/12 script gate tests, 14 gates/3 suites/12 tests inventory, strict swift format lint, project freshness, 1,176/1,176 SwiftPM tests in 190 suites [MacPlatform 204, Imaging 274, Features 584, Domain 114], Debug Recortia + RecortiaE2E builds, 824/824 pt-BR localizations, E2E isolation guard); exact-commit gate on docs/release-0-16-1 running next.",
+      "release_build_check": "PASS on e3606d0 (scripts/check-release-build.sh exit 0, 200s: Release Recortia + RecortiaE2E builds, 0 test-only markers across 6 Mach-O files each, updater Info.plist contract PASS, RecortiaE2EForegroundHost absent).",
+      "secret_and_vuln_scans": "PASS on e3606d0 (trivy fs --scanners vuln,misconfig,secret --exit-code 1: 0 vulnerabilities, 0 misconfigurations, 0 secrets; gitleaks dir --no-banner: 0 leaks).",
+      "bilingual_e2e": "e3606d0 (./init.sh e2e --lang all --unsigned under e2e.lock, console unlocked HIDIdleTime 39.0s, 1446s): 68/73 en (238 screenshots) + 66/73 pt-BR (228 screenshots), 0 product failures. All 5 en failures (colour-tools, framing-presets, heic-and-print, automatic-save-settings, diagnostics) and 5/7 pt-BR failures (inspector-context, colour-tools, framing-presets, diagnostics, quick-actions) hit desktop foreground-activation readiness controls (foregroundPID 2021 Herdr.app, 38638 Google Chrome.app, 760 Drafts.app / unoccluded: false); editor-menu and automatic-save-settings passed in en and lost focus mid-interaction in pt-BR. All changed core scenarios passed; undisturbed 73/73 bilingual E2E remains required before production release."
     },
     "installation": "Not installed; /Applications/Recortia.app remains notarized 0.16.0 (build 31).",
     "release": "Source candidate only; not tagged, merged, signed for release, notarized, or published.",
     "limitations": [
-      "Final unsigned/signed gate, release-build scan, gitleaks/trivy, and full bilingual native E2E on the merged candidate remain pending.",
+      "Full 73/73 undisturbed bilingual native E2E remains open (68/73 en and 66/73 pt-BR on e3606d0 had 0 product failures; remaining failures were foreground-activation contention from desktop apps).",
       "Pre-existing ad980f5 Automatic Pin + GitHub auto-upload nonactivating link display gap (and Close All Pins inference edge) remains open for owner decision or explicit waiver.",
       "Five needs_validation leads (SEC-23..SEC-27), macOS 26.0 host runtime, VoiceOver, physical Spaces/TCC, and live Sparkle testing remain open."
     ]
