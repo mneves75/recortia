@@ -107,7 +107,7 @@ let blobSHA = GitHubUploader.blobSHA(snapshot.bytes)
 let transport = MockGitHubTransport(expectedBlobSHA: blobSHA)
 let uploader = GitHubUploader(transport: transport)
 let destination = GitHubDestination(owner: "bench-owner", repository: "bench-repo")
-let token = try GitHubTokenStore.validatedToken("ghp_0123456789abcdef0123456789abcdef0123")
+let token = try GitHubTokenStore.validatedToken("ghp_" + "synthetic-bench-token")
 let intent = UUID(uuidString: "11111111-2222-3333-4444-555555555555")!
 
 let setup = footprint()
