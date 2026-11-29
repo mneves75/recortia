@@ -26,7 +26,7 @@ final class LiveDragSink: DragSinkService {
         switch result {
         case .delivered: return .delivered
         case .canceled: return .canceledByUser
-        case .failed: throw .writeFailed(code: Int(EIO))
+        case .failed(let error): throw error
         }
     }
 
@@ -47,7 +47,7 @@ final class LiveDragSink: DragSinkService {
 /// How a chip's offer ended. Delivery means the receiver's promised file was written, not merely
 /// dropped: AppKit ends the drag session before it asks for the file.
 enum DragChipResult: Sendable {
-    case delivered, canceled, failed
+    case delivered, canceled, failed(SinkError)
 }
 
 final class DragChipPanel: NSPanel {
@@ -122,7 +122,7 @@ final class DragChipView: NSImageView, NSDraggingSource {
                 switch outcome {
                 case .written: onEnd(.delivered)
                 case .revoked: onEnd(.canceled)
-                case .failed: onEnd(.failed)
+                case .failed(let error): onEnd(.failed(error))
                 }
             }
         }

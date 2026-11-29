@@ -19,21 +19,37 @@ public final class DragOutProvider: NSObject, NSFilePromiseProviderDelegate {
     /// How a promised write ended. AppKit ends the drag session before it asks for the file, so
     /// only this says whether the export actually happened.
     public enum WriteOutcome: Sendable, Equatable {
-        case written, failed, revoked
+        case written
+        case failed(SinkError)
+        case revoked
     }
 
     public nonisolated let snapshot: ShareSnapshot
     public nonisolated let lease: ExportLease
     private nonisolated let onWriteFinished: (@Sendable (WriteOutcome) -> Void)?
+    private nonisolated let saveSnapshot: @Sendable (ShareSnapshot, URL) throws(SinkError) -> URL
     private let writeQueue: OperationQueue
 
-    public init(
+    public convenience init(
         snapshot: ShareSnapshot, lease: ExportLease = ExportLease(),
         onWriteFinished: (@Sendable (WriteOutcome) -> Void)? = nil
+    ) {
+        self.init(
+            snapshot: snapshot, lease: lease, onWriteFinished: onWriteFinished,
+            saveSnapshot: { snapshot, url throws(SinkError) in
+                try FileSink().save(snapshot, to: url, overwrite: false)
+            })
+    }
+
+    init(
+        snapshot: ShareSnapshot, lease: ExportLease = ExportLease(),
+        onWriteFinished: (@Sendable (WriteOutcome) -> Void)? = nil,
+        saveSnapshot: @escaping @Sendable (ShareSnapshot, URL) throws(SinkError) -> URL
     ) {
         self.snapshot = snapshot
         self.lease = lease
         self.onWriteFinished = onWriteFinished
+        self.saveSnapshot = saveSnapshot
         writeQueue = OperationQueue()
         writeQueue.name = "recortia.drag-out"
         writeQueue.maxConcurrentOperationCount = 1
@@ -63,7 +79,7 @@ public final class DragOutProvider: NSObject, NSFilePromiseProviderDelegate {
             // Never replace a file the receiver already has at this URL. The lease claim orders the
             // write against revocation without holding its lock during disk I/O.
             let wrote: Void? = try lease.whileValid {
-                _ = try FileSink().save(snapshot, to: url, overwrite: false)
+                _ = try saveSnapshot(snapshot, url)
             }
             guard wrote != nil else {
                 onWriteFinished?(.revoked)
@@ -72,8 +88,11 @@ public final class DragOutProvider: NSObject, NSFilePromiseProviderDelegate {
             }
             onWriteFinished?(.written)
             completionHandler(nil)
+        } catch let sinkError as SinkError {
+            onWriteFinished?(.failed(sinkError))
+            completionHandler(sinkError)
         } catch {
-            onWriteFinished?(.failed)
+            onWriteFinished?(.failed(.writeFailed(code: Int(EIO))))
             completionHandler(error)
         }
     }
