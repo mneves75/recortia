@@ -776,50 +776,56 @@ enum DirectPNGEncoder {
         return assemblePNG(width: width, height: height, colorType: 2, palette: nil, idat: idat)
     }
 
-    /// Runs streaming zlib deflate with a single stable stack-resident `z_stream` address (zlib's
-    /// `deflateStateCheck` requires `state->strm == &stream`, so `z_stream` must never move).
+    /// Runs streaming zlib deflate with a single stable `z_stream` pointer across `deflateInit2_`,
+    /// every `deflate` call, and `deflateEnd` (zlib's `deflateStateCheck` requires `state->strm == strm`).
     private static func deflateStreaming(
         level: Int32, strategy: Int32,
         feed: ((UnsafePointer<UInt8>, Int, Int32) -> Bool) -> Bool
     ) -> Data? {
         var stream = unsafe z_stream()
-        let initStatus = unsafe deflateInit2_(
-            &stream, level, Z_DEFLATED, 15, 8, strategy, zlibVersion(), Int32(MemoryLayout<z_stream>.size))
-        guard initStatus == Z_OK else { return nil }
-        defer { _ = unsafe deflateEnd(&stream) }
+        return withUnsafeMutablePointer(to: &stream) { strm in
+            let initStatus = unsafe deflateInit2_(
+                strm, level, Z_DEFLATED, 15, 8, strategy, zlibVersion(), Int32(MemoryLayout<z_stream>.size))
+            guard initStatus == Z_OK else { return nil }
+            defer { _ = unsafe deflateEnd(strm) }
 
-        let chunkSize = 256 * 1024
-        var chunk = [UInt8](repeating: 0, count: chunkSize)
-        var output = Data(capacity: chunkSize)
-        let ok = unsafe feed { input, count, flush in
-            guard count <= Int(UInt32.max) else { return false }
-            // `deflate` reads at most `avail_in` bytes from `next_in` without mutating it.
-            unsafe stream.next_in = UnsafeMutablePointer(mutating: input)
-            unsafe stream.avail_in = UInt32(count)
-            return chunk.withUnsafeMutableBufferPointer { dst in
-                guard let dstBase = dst.baseAddress else { return false }
-                while true {
-                    unsafe stream.next_out = dstBase
-                    unsafe stream.avail_out = UInt32(chunkSize)
-                    let status = unsafe deflate(&stream, flush)
-                    guard status == Z_OK || status == Z_STREAM_END || status == Z_BUF_ERROR else { return false }
-                    let produced = chunkSize - Int(unsafe stream.avail_out)
-                    if produced > 0 { unsafe output.append(dstBase, count: produced) }
-                    if flush == Z_FINISH {
-                        if status == Z_STREAM_END { return true }
-                        if produced == 0 { return false }
-                    } else if unsafe (stream.avail_in == 0 && stream.avail_out > 0) {
-                        return true
+            let chunkSize = 256 * 1024
+            var chunk = [UInt8](repeating: 0, count: chunkSize)
+            var output = Data(capacity: chunkSize)
+            let ok = unsafe feed { input, count, flush in
+                guard count <= Int(UInt32.max) else { return false }
+                // `deflate` reads at most `avail_in` bytes from `next_in` without mutating it.
+                unsafe strm.pointee.next_in = UnsafeMutablePointer(mutating: input)
+                unsafe strm.pointee.avail_in = UInt32(count)
+                return chunk.withUnsafeMutableBufferPointer { dst in
+                    guard let dstBase = dst.baseAddress else { return false }
+                    while true {
+                        unsafe strm.pointee.next_out = dstBase
+                        unsafe strm.pointee.avail_out = UInt32(chunkSize)
+                        let status = unsafe deflate(strm, flush)
+                        guard status == Z_OK || status == Z_STREAM_END || status == Z_BUF_ERROR else { return false }
+                        let produced = chunkSize - Int(unsafe strm.pointee.avail_out)
+                        if produced > 0 {
+                            guard output.count <= 0x7FFF_FFFF - produced else { return false }
+                            unsafe output.append(dstBase, count: produced)
+                        }
+                        if flush == Z_FINISH {
+                            if status == Z_STREAM_END { return true }
+                            if produced == 0 { return false }
+                        } else if unsafe (strm.pointee.avail_in == 0 && strm.pointee.avail_out > 0) {
+                            return true
+                        }
                     }
                 }
             }
+            return ok && !output.isEmpty && output.count <= 0x7FFF_FFFF ? output : nil
         }
-        return ok && !output.isEmpty ? output : nil
     }
 
-    private static func assemblePNG(
+    static func assemblePNG(
         width: Int, height: Int, colorType: UInt8, palette: [UInt8]?, idat: Data
-    ) -> Data {
+    ) -> Data? {
+        guard idat.count <= 0x7FFF_FFFF else { return nil }
         let paletteBytes = palette.map { 12 + $0.count } ?? 0
         var png = Data(capacity: 8 + 25 + 13 + paletteBytes + 12 + idat.count + 12)
         png.append(contentsOf: DecodeFormat.pngSignature)
