@@ -247,24 +247,37 @@ enum RenderEngine {
         let outputBounds = PixelRect(x: 0, y: 0, width: outputSize.width, height: outputSize.height)
         let factor = abs(map.a * map.d - map.b * map.c).squareRoot()
         var scratch = 0
+        let hasBlur = document.obfuscations.contains {
+            if case .blur = $0.style { return true }
+            return false
+        }
         for callout in document.callouts where drawsCallouts {
             if case .magnifier(_, let destination) = callout.kind,
                 let area = PixelRect.outward(destination.cg.applying(map), within: outputBounds)
             {
-                // The magnified base plus one effect scratch region inside it.
-                scratch = max(scratch, 2 * area.width * area.height)
+                // The magnified base plus effect scratch inside it (two planes plus `colSums`
+                // when a blur obfuscation runs inside the magnified base).
+                let areaPixels = area.width * area.height
+                let magnifierScratch = hasBlur ? 3 * areaPixels + 4 * area.width : 2 * areaPixels
+                scratch = max(scratch, magnifierScratch)
             }
         }
         for obfuscation in document.obfuscations {
             guard let area = PixelRect.outward(obfuscation.rect.cg.applying(map), within: outputBounds) else {
                 continue
             }
-            var margin = 0
-            if case .blur(let radius) = obfuscation.style {
-                margin = RenderEffects.boxRadii(sigma: min(radius * factor, maxEffectRadius)).reduce(0, +)
+            switch obfuscation.style {
+            case .blur(let radius):
+                let margin = RenderEffects.boxRadii(sigma: min(radius * factor, maxEffectRadius)).reduce(0, +)
+                let regionWidth = min(outputSize.width, area.width + 2 * margin)
+                let regionHeight = min(outputSize.height, area.height + 2 * margin)
+                let region = regionWidth * regionHeight
+                // `RenderEffects.blur` allocates `pixels`, `scratch` (two RGBA planes) and
+                // `colSums` (`regionWidth * 16 B` = `4 * regionWidth` pixel equivalents).
+                scratch = max(scratch, 2 * region + 4 * regionWidth)
+            case .pixelate:
+                scratch = max(scratch, area.width * area.height)
             }
-            let region = min(outputArea, (area.width + 2 * margin) * (area.height + 2 * margin))
-            scratch = max(scratch, region)
         }
         add(scratch)
         let (bytes, bytesOverflow) = pixels.multipliedReportingOverflow(by: 4)

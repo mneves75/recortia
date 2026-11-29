@@ -164,6 +164,89 @@ struct RenderBudgetTests {
         #expect(throws: RenderError.self) { try check([a, b]) }
     }
 
+    @Test("The budget charges blur scratch + colSums and magnifier blur scratch against the 384 MiB limit (H6)")
+    func budgetCountsBlurScratchAndMagnifierBlur() throws {
+        let gray = try #require(CGColorSpace(name: CGColorSpace.linearGray))
+        func standIn(width: Int, height: Int) throws -> CGImage {
+            let rowBytes = (width + 7) / 8
+            let provider = try #require(CGDataProvider(data: Data(count: rowBytes * height) as CFData))
+            return try #require(
+                CGImage(
+                    width: width, height: height, bitsPerComponent: 1, bitsPerPixel: 1, bytesPerRow: rowBytes,
+                    space: gray, bitmapInfo: CGBitmapInfo(rawValue: 0), provider: provider, decode: nil,
+                    shouldInterpolate: false, intent: .defaultIntent))
+        }
+
+        // Case 1: 6000x5000 (30 MP) source + output + full-frame blur allocates source + output +
+        // pixels + scratch + colSums (~457.88 MiB > 384 MiB), so checkBudget must reject it.
+        let id = AssetID()
+        let image = try standIn(width: 6_000, height: 5_000)
+        let fullSize = PixelSize(width: 6_000, height: 5_000)
+        var blurDoc = Document(
+            assets: [:], canvasSize: Size(width: 6_000, height: 5_000), layers: [ImageLayer(assetID: id)])
+        blurDoc.obfuscations = [
+            CosmeticObfuscation(rect: Rect(x: 0, y: 0, width: 6_000, height: 5_000), style: .blur(radius: 4))
+        ]
+        do {
+            try RenderEngine.checkBudget(
+                blurDoc, sources: [id: image], outputSize: fullSize, map: .identity, presented: false,
+                drawsCallouts: false)
+            Issue.record("expected budgetExceeded for full-frame blur exceeding 384 MiB")
+        } catch {
+            guard case .budgetExceeded(let estimated, let limit) = error else {
+                Issue.record("expected budgetExceeded, got \(error)")
+                return
+            }
+            #expect(estimated > limit)
+        }
+
+        // Positive control: pixelate allocates only one region buffer (~343.35 MiB <= 384 MiB).
+        var pixelateDoc = blurDoc
+        pixelateDoc.obfuscations = [
+            CosmeticObfuscation(rect: Rect(x: 0, y: 0, width: 6_000, height: 5_000), style: .pixelate(blockSize: 8))
+        ]
+        #expect(throws: Never.self) {
+            try RenderEngine.checkBudget(
+                pixelateDoc, sources: [id: image], outputSize: fullSize, map: .identity, presented: false,
+                drawsCallouts: false)
+        }
+
+        // Case 2: magnifier with a blur obfuscation requires 3 * area + 4 * width scratch.
+        // Without blur: 32M + 256 + 8000 + 2 * 24M = 80M px (~305 MiB <= 384 MiB).
+        // With blur: 32M + 256 + 8000 + 3 * 24M + 24000 = 104M px (~397 MiB > 384 MiB).
+        let smallID = AssetID()
+        let small = try standIn(width: 16, height: 16)
+        let wideSize = PixelSize(width: 8_000, height: 4_000)
+        var magDoc = Document(
+            assets: [:], canvasSize: Size(width: 8_000, height: 4_000), layers: [ImageLayer(assetID: smallID)])
+        magDoc.callouts = [
+            Callout(
+                kind: .magnifier(
+                    source: Rect(x: 0, y: 0, width: 100, height: 100),
+                    destination: Rect(x: 0, y: 0, width: 6_000, height: 4_000)))
+        ]
+        #expect(throws: Never.self) {
+            try RenderEngine.checkBudget(
+                magDoc, sources: [smallID: small], outputSize: wideSize, map: .identity, presented: false,
+                drawsCallouts: true)
+        }
+        magDoc.obfuscations = [
+            CosmeticObfuscation(rect: Rect(x: 0, y: 0, width: 16, height: 16), style: .blur(radius: 2))
+        ]
+        do {
+            try RenderEngine.checkBudget(
+                magDoc, sources: [smallID: small], outputSize: wideSize, map: .identity, presented: false,
+                drawsCallouts: true)
+            Issue.record("expected budgetExceeded for magnifier + blur exceeding 384 MiB")
+        } catch {
+            guard case .budgetExceeded(let estimated, let limit) = error else {
+                Issue.record("expected budgetExceeded, got \(error)")
+                return
+            }
+            #expect(estimated > limit)
+        }
+    }
+
     @Test("Assets missing from the store are an error, not a blank render")
     func missingAsset() async throws {
         let harness = ImagingHarness()
