@@ -292,6 +292,18 @@
                 "\(shown(double))")
             let closed = AppModel.routeAutomaticExport([.failed(.diskFull)], editorOpen: false)
             context.check("without an editor a failure is an alert", closed.messages == [.diskFull], "\(closed)")
+            let canceled = AppModel.routeAutomaticExport([.canceled], editorOpen: true)
+            context.check(
+                "canceled automatic exports stay silent",
+                canceled.editorNotices.isEmpty && canceled.messages.isEmpty, "\(canceled)")
+            let uncertain = AppModel.routeAutomaticExport([.failed(.upload(.completionUnknown))], editorOpen: true)
+            context.check(
+                "post-commit uncertain upload failure is still reported",
+                uncertain.editorNotices == [.failed(.upload(.completionUnknown))], "\(uncertain)")
+            let alreadyUploaded = AppModel.routeAutomaticExport([.alreadyCompleted(uploaded)], editorOpen: true)
+            context.check(
+                "already-completed upload link is still routed",
+                alreadyUploaded.editorNotices == [.alreadyCompleted(uploaded)], "\(alreadyUploaded)")
 
             // The pipeline is the one admission point for export options: refused options reach
             // the coordinator through the live exporter as an encode failure.

@@ -766,6 +766,43 @@ struct ExportCoordinatorTests {
         #expect(upload.putCount == 0)
     }
 
+    @Test(
+        "Canceling an automatic export batch after the upload PUT commits preserves .completionUnknown (ADR-006)"
+    )
+    func callerTaskCancellationAfterCommitPreservesCompletionUnknown() async {
+        @MainActor
+        final class PostCommitSuspendingUpload: GitHubUploadService {
+            let putPending = Pending<Void>()
+
+            func upload(
+                _ snapshot: ShareSnapshot, to destination: GitHubDestination, intent: UUID,
+                isLive: @escaping @MainActor @Sendable () -> Bool,
+                isCurrent: @escaping @MainActor @Sendable () -> Bool
+            ) async throws(GitHubUploadFailure) -> URL {
+                guard isLive(), isCurrent() else { throw .staleDocument }
+                await putPending.wait()
+                if Task.isCancelled { throw .completionUnknown }
+                return URL(fileURLWithPath: "/tmp/recortia-tests/never-uploaded.png")
+            }
+        }
+
+        let destination = GitHubDestination(owner: "synthetic", repository: "private-fixtures")
+        let upload = PostCommitSuspendingUpload()
+        let h = ExportHarness(upload: upload)
+        h.settings.update { $0.githubUpload = GitHubUploadPreferences(destination: destination, automatic: true) }
+        let plan = h.coordinator.automaticExportPlan()
+        let session = h.session
+        let batch = Task {
+            await h.coordinator.runAutomaticExports(plan, for: session, currentSession: { session })
+        }
+        await waitFor("PUT in flight") { upload.putPending.waiterCount == 1 }
+        // Mirrors AppModel `.screenLocked` canceling a batch whose PUT already committed.
+        batch.cancel()
+        h.coordinator.cancel()
+        upload.putPending.resolve(())
+        #expect(await batch.value == [.failed(.upload(.completionUnknown))])
+    }
+
     @Test("Multi-step automatic batch reuses identical immutable snapshots while rechecking staleness (H13)")
     func automaticBatchReusesMatchingSnapshots() async throws {
         let destination = GitHubDestination(owner: "synthetic", repository: "private-fixtures")

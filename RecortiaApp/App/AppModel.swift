@@ -517,8 +517,12 @@ final class AppModel: AppActions {
             } onCancel: {
                 presentation.cancel()
             }
-            guard !Task.isCancelled else { return }
-            if outcome.permissionDenied { self?.showMessage(.capture(.permissionDenied), .app) }
+            if !Task.isCancelled, outcome.permissionDenied {
+                self?.showMessage(.capture(.permissionDenied), .app)
+            }
+            // Always route outcomes: `.canceled` stays silent while ADR-006 post-commit
+            // `.failed(.upload(.completionUnknown))`, `.failed(.leftover(...))`, and
+            // `.alreadyCompleted(.uploaded(url))` remain reported even after screen lock.
             self?.reportAutomaticExport(outcome.exports, from: nil)
         }
     }
@@ -550,7 +554,9 @@ final class AppModel: AppActions {
             } else {
                 outcomes = await export.runAutomaticExports(plan, for: session, currentSession: { session })
             }
-            guard !Task.isCancelled else { return }
+            // Always route outcomes: `.canceled` stays silent while ADR-006 post-commit
+            // `.failed(.upload(.completionUnknown))`, `.failed(.leftover(...))`, and
+            // `.alreadyCompleted(.uploaded(url))` remain reported even after screen lock.
             self?.reportAutomaticExport(outcomes, from: editor)
         }
     }
