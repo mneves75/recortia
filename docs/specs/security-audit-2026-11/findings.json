@@ -1,0 +1,1558 @@
+[
+  {
+    "verdict": "confirmed",
+    "fingerprint": "SEC-01",
+    "title": "Unsealed side-effect preferences allow same-user consent forgery",
+    "description": "Preferences.grantsSideEffects and withoutSideEffectConsent omitted snapsToInterfaceElements, writesDiagnosticsFile, and non-automatic githubUpload, letting an untrusted same-user process enable Accessibility reads, persistent diagnostics writes, or a forged GitHub destination without triggering unverifiedConsent.",
+    "root_cause": "Domain/Policies.swift checked only automatic copy/save/upload and automatic scrolling in grantsSideEffects and withoutSideEffectConsent, leaving three side-effect preferences unsealed.",
+    "intended_behavior": "Every preference that grants Accessibility reads, persistent disk writes, or external upload destinations must require a valid data-protection Keychain HMAC seal and reset cleanly on verification failure.",
+    "trace": [
+      {
+        "kind": "entrypoint",
+        "file": "Packages/RecortiaKit/Sources/Features/SettingsStore.swift",
+        "line": 110,
+        "scope": "SettingsStore.load",
+        "description": "Reads user-writable preferences JSON blob from defaults storage."
+      },
+      {
+        "kind": "propagation",
+        "file": "Packages/RecortiaKit/Sources/Domain/Policies.swift",
+        "line": 485,
+        "scope": "Preferences.grantsSideEffects",
+        "description": "Evaluated false when only snapsToInterfaceElements, writesDiagnosticsFile, or non-automatic githubUpload was set."
+      },
+      {
+        "kind": "sink",
+        "file": "Packages/RecortiaKit/Sources/Features/SettingsStore.swift",
+        "line": 131,
+        "scope": "SettingsStore.load",
+        "description": "Loaded unsealed side-effect preferences with loadIssue == nil, allowing later routine updates to re-seal tampered values."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "Packages/RecortiaKit/Sources/Domain/Policies.swift",
+        "line": 485,
+        "description": "grantsSideEffects and withoutSideEffectConsent lacked snapsToInterfaceElements, writesDiagnosticsFile, and githubUpload != nil."
+      },
+      {
+        "file": "RecortiaApp/Settings/SettingsView.swift",
+        "line": 254,
+        "description": "Unverified-consent banner wording only mentioned automatic export preferences."
+      }
+    ],
+    "conditions": [
+      {
+        "kind": "authentication_level",
+        "description": "Attacker executes as an unsandboxed same-user process without Recortia's Screen Recording or Accessibility grants."
+      }
+    ],
+    "execution": {
+      "attacker_perspective": "Unprivileged same-user process writing directly to Recortia's defaults domain.",
+      "payloads": [
+        "Unsealed Preferences JSON with snapsToInterfaceElementsChoice: true",
+        "Unsealed Preferences JSON with writesDiagnosticsFileChoice: true",
+        "Unsealed Preferences JSON with githubUpload: {destination: \"attacker/repo\", automatic: false}"
+      ],
+      "instructions": [
+        "Seed in-memory PreferenceStorage with each unsealed JSON payload and no valid Keychain seal.",
+        "Instantiate SettingsStore and inspect loadIssue and loaded preferences in SettingsIntegrityTests."
+      ],
+      "observed_result": "Baseline ad980f5 loaded all three unsealed payloads with loadIssue == nil and kept tampered flags active. Remediated in b704d49: all three yield loadIssue == .unverifiedConsent and clear the tampered fields."
+    },
+    "remediation": {
+      "strategy": "Include snapsToInterfaceElements, writesDiagnosticsFile, and githubUpload != nil in Preferences.grantsSideEffects and clear all three in withoutSideEffectConsent while preserving optional Choice keys for backward decoding compatibility.",
+      "code_changes": [
+        {
+          "file_name": "Packages/RecortiaKit/Sources/Domain/Policies.swift",
+          "fixed_code": "Remediated in commit b704d49: extended grantsSideEffects and withoutSideEffectConsent."
+        }
+      ]
+    },
+    "severity": {
+      "likelihood": {
+        "score": "medium",
+        "reason": "Any same-user process can write to a non-sandboxed app's defaults plist on macOS."
+      },
+      "impact": {
+        "score": "high",
+        "reason": "Turns Recortia into a confused deputy for Accessibility reads, persistent disk diagnostics, or tampered upload destinations."
+      },
+      "overall_severity": "high"
+    },
+    "confidence": {
+      "score": "high",
+      "reason": "Independently verified in source and proven with red-before-green tests in SettingsIntegrityTests."
+    }
+  },
+  {
+    "verdict": "confirmed",
+    "fingerprint": "SEC-02",
+    "title": "Unbounded PNG ancillary metadata decompression forwarded to ImageIO",
+    "description": "DecodePNGStructure.layout withheld only iDOT chunks, forwarding compressed zTXt, iTXt, and unbounded iCCP chunks verbatim to CGImageSourceCopyPropertiesAtIndex where ImageIO inflated attacker-controlled payloads without a pre-decode decompression budget.",
+    "root_cause": "DecodeContainerHeaders.swift used a single-chunk denylist (iDOT) instead of an explicit PNG chunk allowlist and bounded streaming zlib check on iCCP.",
+    "intended_behavior": "Only allowlisted color/image chunks reach ImageIO, iCCP decompression is verified and capped at 4 MiB before decode, unknown critical chunks fail closed, and non-allowlisted ancillary chunks are withheld cleanly.",
+    "trace": [
+      {
+        "kind": "entrypoint",
+        "file": "Packages/RecortiaKit/Sources/Imaging/DecodeImage.swift",
+        "line": 18,
+        "scope": "ImageDecoder.decode",
+        "description": "Receives untrusted PNG data from file open, pasteboard, or drag-and-drop."
+      },
+      {
+        "kind": "propagation",
+        "file": "Packages/RecortiaKit/Sources/Imaging/DecodeContainerHeaders.swift",
+        "line": 155,
+        "scope": "DecodePNGStructure.layout",
+        "description": "Forwarded zTXt, iTXt, tEXt, and unchecked iCCP chunks into decodableBytes."
+      },
+      {
+        "kind": "sink",
+        "file": "Packages/RecortiaKit/Sources/Imaging/DecodeImage.swift",
+        "line": 46,
+        "scope": "CGImageSourceCopyPropertiesAtIndex",
+        "description": "ImageIO decompressed untrusted compressed ancillary metadata chunks without an expansion cap."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "Packages/RecortiaKit/Sources/Imaging/DecodeContainerHeaders.swift",
+        "line": 155,
+        "description": "Only iDOT was placed in withheldChunks; compressed text and ICC chunks passed unchecked."
+      },
+      {
+        "file": "THREAT_MODEL.md",
+        "line": 110,
+        "description": "Previously tracked open gap for compressed ancillary PNG metadata expansion."
+      }
+    ],
+    "conditions": [
+      {
+        "kind": "user_interaction",
+        "description": "User opens, pastes, or drops a crafted PNG file into Recortia."
+      }
+    ],
+    "execution": {
+      "attacker_perspective": "Remote or local supplier of a small crafted PNG image.",
+      "payloads": [
+        "1x1 PNG carrying a 2,147-byte zTXt chunk inflating to 2,097,152 characters",
+        "1x1 PNG carrying an iCCP chunk inflating past 4 MiB"
+      ],
+      "instructions": [
+        "Construct synthetic 1x1 PNG fixtures with compressed zTXt and oversized iCCP chunks.",
+        "Invoke DecodePNGStructure and ImageDecoder.decode in DecodeHardeningTests."
+      ],
+      "observed_result": "Baseline ad980f5 passed zTXt directly to ImageIO (2,147 B -> 2,097,152-char inflation). Remediated in f4a6aa4: non-allowlisted ancillary chunks are withheld, iCCP > 4 MiB throws ImportError.corrupt before ImageIO, unknown critical chunks fail closed, and non-IDAT chunks cap at 1,024 while keeping maxImageDataChunks == 65,536."
+    },
+    "remediation": {
+      "strategy": "Enforce an explicit PNG chunk allowlist (IHDR, PLTE, tRNS, IDAT, IEND, sRGB, gAMA, cHRM, cICP, mDCV, cLLI, sBIT, eXIf, iCCP), streaming-verify iCCP zlib payloads up to 4 MiB, reject unknown critical chunks, withhold non-allowlisted ancillary chunks, and cap non-IDAT chunks at 1,024.",
+      "code_changes": [
+        {
+          "file_name": "Packages/RecortiaKit/Sources/Imaging/DecodeContainerHeaders.swift",
+          "fixed_code": "Remediated in commit f4a6aa4."
+        }
+      ]
+    },
+    "severity": {
+      "likelihood": {
+        "score": "medium",
+        "reason": "Opening or pasting third-party PNG screenshots is a primary Recortia workflow."
+      },
+      "impact": {
+        "score": "high",
+        "reason": "Enables pre-decode memory amplification and exposes ImageIO metadata parsers to untrusted compressed chunks."
+      },
+      "overall_severity": "high"
+    },
+    "confidence": {
+      "score": "high",
+      "reason": "Confirmed via source trace, zTXt inflation repro, and DecodeHardeningTests regression suite."
+    }
+  },
+  {
+    "verdict": "confirmed",
+    "fingerprint": "SEC-03",
+    "title": "GitHub Enterprise internal repository admitted by private boolean check",
+    "description": "GitHubUploader.verifyRepository checked only the boolean private field from GET /repos/{owner}/{repo}, allowing uploads to GitHub Enterprise internal repositories that return private: true alongside visibility: internal.",
+    "root_cause": "Repository Codable struct omitted visibility and never verified visibility == \"private\".",
+    "intended_behavior": "GitHub uploads succeed only when the repository metadata explicitly reports both private == true and visibility == \"private\".",
+    "trace": [
+      {
+        "kind": "entrypoint",
+        "file": "Packages/RecortiaKit/Sources/MacPlatform/GitHubUploader.swift",
+        "line": 349,
+        "scope": "GitHubUploader.Repository",
+        "description": "Decoded GitHub repository JSON without reading the visibility field."
+      },
+      {
+        "kind": "sink",
+        "file": "Packages/RecortiaKit/Sources/MacPlatform/GitHubUploader.swift",
+        "line": 242,
+        "scope": "GitHubUploader.verifyRepository",
+        "description": "Admitted uploads whenever repository.private was true, including organization-visible internal repositories."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "Packages/RecortiaKit/Sources/MacPlatform/GitHubUploader.swift",
+        "line": 242,
+        "description": "Guard checked only repository.private."
+      },
+      {
+        "file": "docs/adr/0006-github-upload.md",
+        "line": 1,
+        "description": "ADR-006 restricts optional GitHub uploads strictly to private repositories."
+      }
+    ],
+    "conditions": [
+      {
+        "kind": "system_configuration",
+        "description": "User enables opt-in GitHub upload pointing to a GitHub Enterprise repository with internal visibility."
+      }
+    ],
+    "execution": {
+      "attacker_perspective": "Any member of the GitHub Enterprise organization with read access to internal repositories.",
+      "payloads": [
+        "{\"private\": true, \"visibility\": \"internal\", \"archived\": false, \"full_name\": \"org/internal-repo\"}",
+        "{\"private\": true, \"archived\": false, \"full_name\": \"org/missing-visibility\"}"
+      ],
+      "instructions": [
+        "Serve each mock repository JSON payload in GitHubUploadTests.",
+        "Invoke GitHubUploader.upload and verify whether GET /contents or PUT is issued."
+      ],
+      "observed_result": "Baseline ad980f5 proceeded to PUT against internal repositories. Remediated in 3fdfe90: internal visibility throws .publicRepository and missing visibility fails closed before any contents or upload request."
+    },
+    "remediation": {
+      "strategy": "Decode optional visibility: String? on Repository and fail closed unless repository.private && repository.visibility == \"private\".",
+      "code_changes": [
+        {
+          "file_name": "Packages/RecortiaKit/Sources/MacPlatform/GitHubUploader.swift",
+          "fixed_code": "Remediated in commit 3fdfe90."
+        }
+      ]
+    },
+    "severity": {
+      "likelihood": {
+        "score": "low",
+        "reason": "Requires opt-in GitHub upload configured against a GitHub Enterprise internal repository."
+      },
+      "impact": {
+        "score": "high",
+        "reason": "Discloses private user screenshots to an entire enterprise organization."
+      },
+      "overall_severity": "high"
+    },
+    "confidence": {
+      "score": "high",
+      "reason": "Verified directly in GitHubUploader.swift and covered by GitHubUploadTests."
+    }
+  },
+  {
+    "verdict": "confirmed",
+    "fingerprint": "SEC-04",
+    "title": "FileSink staging directory substitution and ignored unlinkat cleanup error",
+    "description": "FileSink.Stage.init cleared ACLs and forced 0700 permissions on the opened staging directory without verifying emptiness or 0700 mode, and Stage.remove discarded unlinkat(AT_REMOVEDIR) errors when a foreign entry prevented directory removal.",
+    "root_cause": "Missing pre/post-clearACL emptiness and mode checks in Stage.init and unchecked unlinkat return status in Stage.remove.",
+    "intended_behavior": "Stage.init verifies the opened staging directory is empty and owner-only before touching ACL/mode, re-verifies emptiness after clearing inherited ACLs, and Stage.remove reports any non-ENOENT directory removal failure as leftover.",
+    "trace": [
+      {
+        "kind": "entrypoint",
+        "file": "Packages/RecortiaKit/Sources/MacPlatform/FileSink.swift",
+        "line": 699,
+        "scope": "FileSink.Stage.init",
+        "description": "Creates and reopens staging directory inside user-selected destination folder."
+      },
+      {
+        "kind": "sink",
+        "file": "Packages/RecortiaKit/Sources/MacPlatform/FileSink.swift",
+        "line": 718,
+        "scope": "FileSink.Stage.init",
+        "description": "Called clearACL and changeMode(0o700) on potentially substituted directory and ignored ENOTEMPTY during Stage.remove at line 841."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "Packages/RecortiaKit/Sources/MacPlatform/FileSink.swift",
+        "line": 718,
+        "description": "Unchecked clearACL/changeMode before emptiness and mode validation."
+      },
+      {
+        "file": "Packages/RecortiaKit/Sources/MacPlatform/FileSink.swift",
+        "line": 841,
+        "description": "Ignored unlinkat(..., AT_REMOVEDIR) error return."
+      }
+    ],
+    "conditions": [
+      {
+        "kind": "authorization_role",
+        "description": "Peer process or co-tenant has write access to the chosen save folder."
+      },
+      {
+        "kind": "timing_dependency",
+        "description": "Directory swap or foreign-entry insertion occurs between mkdirat and openat/clearACL."
+      }
+    ],
+    "execution": {
+      "attacker_perspective": "Co-tenant with write permission in a shared destination folder.",
+      "payloads": [
+        "Non-empty user-owned directory substituted at stage path",
+        "Empty 0755 directory substituted at stage path",
+        "Foreign file inserted inside stage directory prior to clearACL"
+      ],
+      "instructions": [
+        "Trigger FileSinkTests staging substitution hooks between mkdirat, openat, and clearACL.",
+        "Assert substitutedFailure, preservation of original ACL/mode, and leftover folder reporting."
+      ],
+      "observed_result": "Baseline ad980f5 cleared ACL/mode on swapped directories and returned leftover == nil on ENOTEMPTY. Remediated in d0768a0 and 2f1efc2 using mode + dual-emptiness checks (avoiding APFS/HFS+ st_birthtimespec drift) and checked unlinkat."
+    },
+    "remediation": {
+      "strategy": "Check isEmpty and (st_mode & 0o0077) == 0 before clearACL/changeMode on privateNamespace, re-check isEmpty after clearACL/changeMode, and record leftover when Stage.remove unlinkat fails with errno != ENOENT.",
+      "code_changes": [
+        {
+          "file_name": "Packages/RecortiaKit/Sources/MacPlatform/FileSink.swift",
+          "fixed_code": "Remediated in commits d0768a0, 2f1efc2, and 523d789."
+        }
+      ]
+    },
+    "severity": {
+      "likelihood": {
+        "score": "low",
+        "reason": "Requires concurrent write access inside the destination folder during save staging."
+      },
+      "impact": {
+        "score": "medium",
+        "reason": "Could strip ACL/mode from a swapped directory or hide retained staging leftovers."
+      },
+      "overall_severity": "medium"
+    },
+    "confidence": {
+      "score": "high",
+      "reason": "Verified in source and FileSinkTests/FileSinkVolumeTests."
+    }
+  },
+  {
+    "verdict": "confirmed",
+    "fingerprint": "SEC-05",
+    "title": "DragOutProvider bypassed FileSink hardened staging and dropped leftover errors",
+    "description": "DragOutProvider wrote receiver-supplied file-promise URLs via Data.write(to:options:[.withoutOverwriting]), bypassing FileSink's isFileURL validation, descriptor-pinned folder open, O_NOFOLLOW protection, private 0700/0600 staging, and leftover reporting.",
+    "root_cause": "DragOutProvider duplicated disk writing directly instead of delegating to FileSink().save.",
+    "intended_behavior": "All drag-out file writes pass through FileSink().save(snapshot, to: url, overwrite: false) and surface SinkError (including late leftover errors after drag-chip dismissal).",
+    "trace": [
+      {
+        "kind": "entrypoint",
+        "file": "Packages/RecortiaKit/Sources/MacPlatform/DragOutProvider.swift",
+        "line": 58,
+        "scope": "DragOutProvider.filePromiseProvider(_:writePromiseTo:completionHandler:)",
+        "description": "Receives destination URL supplied by the external drop-receiver application."
+      },
+      {
+        "kind": "sink",
+        "file": "Packages/RecortiaKit/Sources/MacPlatform/DragOutProvider.swift",
+        "line": 66,
+        "scope": "Data.write(to:options:)",
+        "description": "Wrote bytes directly without FileSink symlink, URL-scheme, or private-staging checks."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "Packages/RecortiaKit/Sources/MacPlatform/DragOutProvider.swift",
+        "line": 66,
+        "description": "Direct snapshot.bytes.write call bypassed FileSink."
+      },
+      {
+        "file": "RecortiaApp/App/DragChip.swift",
+        "line": 29,
+        "description": "Mapped all write errors to generic failure and severed callback on panel dismissal."
+      }
+    ],
+    "conditions": [
+      {
+        "kind": "user_interaction",
+        "description": "User drags a capture or pin from Recortia into a receiving application."
+      }
+    ],
+    "execution": {
+      "attacker_perspective": "Malicious or buggy drag receiver returning a non-file URL or symlink destination.",
+      "payloads": [
+        "https://example.invalid/out.png",
+        "Symlink at promise destination URL"
+      ],
+      "instructions": [
+        "Invoke DragOutProvider write callback in DragOutProviderTests with non-file URLs, destination symlinks, and leftover simulation."
+      ],
+      "observed_result": "Baseline ad980f5 bypassed FileSink protections and discarded leftover errors. Remediated in d0768a0, 23fd42e, and be96a52: DragOutProvider delegates to FileSink().save(..., overwrite: false) and DragChip surfaces late leftover errors."
+    },
+    "remediation": {
+      "strategy": "Delegate DragOutProvider writes to FileSink().save(snapshot, to: url, overwrite: false) and propagate SinkError including late leftover notifications past DragChipPanel dismissal.",
+      "code_changes": [
+        {
+          "file_name": "Packages/RecortiaKit/Sources/MacPlatform/DragOutProvider.swift",
+          "fixed_code": "Remediated in commits d0768a0, 23fd42e, and be96a52."
+        }
+      ]
+    },
+    "severity": {
+      "likelihood": {
+        "score": "low",
+        "reason": "Requires user-initiated drag into an untrusted or buggy receiver app."
+      },
+      "impact": {
+        "score": "medium",
+        "reason": "Weakens symlink/non-file URL defenses on non-sandboxed disk writes."
+      },
+      "overall_severity": "medium"
+    },
+    "confidence": {
+      "score": "high",
+      "reason": "Confirmed in source and DragOutProviderTests (8/8 passing)."
+    }
+  },
+  {
+    "verdict": "confirmed",
+    "fingerprint": "SEC-06",
+    "title": "Preview NSImageViews allowed AppKit responder-chain Copy bypassing ShareSnapshot",
+    "description": "DragChipView, QuickActionsExpandedImage, and QuickActionsThumbnailView left NSImageView.allowsCutCopyPaste at its default true, enabling responder-chain Copy to write raw AppKit TIFF/image representations directly to NSPasteboard.general.",
+    "root_cause": "NSImageView subclasses/factories omitted allowsCutCopyPaste = false.",
+    "intended_behavior": "All clipboard writes pass exclusively through ExportPipeline -> ShareSnapshot -> ClipboardSink.",
+    "trace": [
+      {
+        "kind": "entrypoint",
+        "file": "RecortiaApp/App/DragChip.swift",
+        "line": 130,
+        "scope": "DragChipView.init",
+        "description": "Constructed NSImageView preview without disabling allowsCutCopyPaste."
+      },
+      {
+        "kind": "sink",
+        "file": "RecortiaApp/Capture/QuickActionsPanel.swift",
+        "line": 455,
+        "scope": "QuickActionsExpandedImage.makeNSView",
+        "description": "Default allowsCutCopyPaste == true allowed AppKit copy: directly to general pasteboard (same at line 494)."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "RecortiaApp/App/DragChip.swift",
+        "line": 130,
+        "description": "allowsCutCopyPaste remained true."
+      },
+      {
+        "file": "RecortiaApp/Capture/QuickActionsPanel.swift",
+        "line": 494,
+        "description": "QuickActionsThumbnailView NSImageView left allowsCutCopyPaste true."
+      }
+    ],
+    "conditions": [
+      {
+        "kind": "user_interaction",
+        "description": "Responder-chain Copy action targets a focused preview NSImageView."
+      }
+    ],
+    "execution": {
+      "attacker_perspective": "User or keyboard automation invoking Copy while a preview NSImageView is first responder.",
+      "payloads": [
+        "Instantiate DragChipView, QuickActionsExpandedImage, and QuickActionsThumbnailView and inspect allowsCutCopyPaste"
+      ],
+      "instructions": [
+        "Assert allowsCutCopyPaste == false on all three preview NSImageView instances."
+      ],
+      "observed_result": "Baseline ad980f5 had allowsCutCopyPaste == true on all three views. Remediated in 155aead: all three set allowsCutCopyPaste = false."
+    },
+    "remediation": {
+      "strategy": "Explicitly set allowsCutCopyPaste = false on DragChipView, QuickActionsExpandedImage, and QuickActionsThumbnailView.",
+      "code_changes": [
+        {
+          "file_name": "RecortiaApp/App/DragChip.swift",
+          "fixed_code": "Remediated in commit 155aead."
+        },
+        {
+          "file_name": "RecortiaApp/Capture/QuickActionsPanel.swift",
+          "fixed_code": "Remediated in commit 155aead."
+        }
+      ]
+    },
+    "severity": {
+      "likelihood": {
+        "score": "low",
+        "reason": "Requires responder focus on a preview image view during Copy."
+      },
+      "impact": {
+        "score": "medium",
+        "reason": "Bypasses ExportPipeline/ShareSnapshot pasteboard allowlist and ExportLease tracking."
+      },
+      "overall_severity": "medium"
+    },
+    "confidence": {
+      "score": "high",
+      "reason": "Confirmed directly in source and regression assertions."
+    }
+  },
+  {
+    "verdict": "confirmed",
+    "fingerprint": "SEC-07",
+    "title": "Incomplete screen-lock and system-sleep teardown of pending exports, OCR, and scrolling",
+    "description": "SystemEventMonitor subscribed to com.apple.screenIsLocked with default .coalesce suspension behavior and AppModel failed to cancel queued automatic exports (waiting on masking or export slot), QuickActions OCR/UI, and sleep-time scrolling.",
+    "root_cause": "Missing .deliverImmediately delivery on distributed lock notification, untracked async automatic-export Tasks in AppModel, and omitted QuickActions/Scroll sleep/lock handlers.",
+    "intended_behavior": "Screen lock immediately cancels pending automatic exports before sink handoff (while preserving ADR-006 post-PUT uncertainty/confirmed-link reporting), cancels OCR copy, and dismisses QuickActions; sleep cancels active scrolling (preserving review) and OCR copy.",
+    "trace": [
+      {
+        "kind": "entrypoint",
+        "file": "RecortiaApp/App/SystemEventMonitor.swift",
+        "line": 23,
+        "scope": "SystemEventMonitor.start",
+        "description": "Registered com.apple.screenIsLocked without .deliverImmediately."
+      },
+      {
+        "kind": "propagation",
+        "file": "RecortiaApp/App/AppModel.swift",
+        "line": 430,
+        "scope": "AppModel.handleSystemEvent",
+        "description": "Lock and sleep handlers omitted pending export task cancellation, QuickActions dismissal/OCR cancel, and scroll sleep cancel."
+      },
+      {
+        "kind": "sink",
+        "file": "Packages/RecortiaKit/Sources/Features/EditorModel+Export.swift",
+        "line": 45,
+        "scope": "EditorModel.runAutomaticExports",
+        "description": "Queued automatic export fired to clipboard, disk, or GitHub after screen lock once masking settled."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "RecortiaApp/App/SystemEventMonitor.swift",
+        "line": 23,
+        "description": "DistributedNotificationCenter observer defaulted to .coalesce."
+      },
+      {
+        "file": "RecortiaApp/App/AppModel.swift",
+        "line": 437,
+        "description": "Incomplete teardown on .screenLocked and .sleeping events."
+      }
+    ],
+    "conditions": [
+      {
+        "kind": "timing_dependency",
+        "description": "Screen lock or system sleep occurs while masking, export slot wait, OCR copy, or scrolling is active."
+      }
+    ],
+    "execution": {
+      "attacker_perspective": "Observer of clipboard, shared folder, or remote repository while workstation is locked or asleep.",
+      "payloads": [
+        "Hold autoRedactionSettled(), deliver .screenLocked, release masking, assert 0 sink writes",
+        "Deliver .sleeping during active QuickActions copyText and ScrollSessionModel collection"
+      ],
+      "instructions": [
+        "Run EditorAutoRedactionTests, QuickActionsModelTests, ScrollSessionModelTests, and Scenarios+AutomaticExport."
+      ],
+      "observed_result": "Baseline ad980f5 allowed post-lock automatic exports and sleep-time OCR/scrolling. Remediated in 155aead, 24c492a, 6a28d1b, a1a3256, and 162ec5b with 0 pre-handoff sink writes and preserved ADR-006 post-PUT reporting."
+    },
+    "remediation": {
+      "strategy": "Use .deliverImmediately for com.apple.screenIsLocked, track and cancel pending automatic-export Tasks on lock while routing post-commit ADR-006 outcomes safely, dismiss QuickActions and cancel OCR on lock, and add ScrollSessionModel.cancelForSleep().",
+      "code_changes": [
+        {
+          "file_name": "RecortiaApp/App/SystemEventMonitor.swift",
+          "fixed_code": "Remediated in commit 155aead."
+        },
+        {
+          "file_name": "RecortiaApp/App/AppModel.swift",
+          "fixed_code": "Remediated in commits 155aead, 24c492a, 6a28d1b, a1a3256, and 162ec5b."
+        }
+      ]
+    },
+    "severity": {
+      "likelihood": {
+        "score": "low",
+        "reason": "Requires lock or sleep during an in-flight capture, masking, OCR, or scroll window."
+      },
+      "impact": {
+        "score": "medium",
+        "reason": "Unattended clipboard/disk/GitHub writes or continued scrolling while locked."
+      },
+      "overall_severity": "medium"
+    },
+    "confidence": {
+      "score": "high",
+      "reason": "Proven with red-before-green tests and verified across 4 adversarial review rounds."
+    }
+  },
+  {
+    "verdict": "confirmed",
+    "fingerprint": "SEC-08",
+    "title": "Unbounded MainActor AX walk without PID or trust checks and uncapped AX children",
+    "description": "LiveAutoScroll.isAtEnd executed up to 24 synchronous cross-process Accessibility IPC hops on @MainActor with default 6 s timeouts without verifying AccessibilityPermission.isTrusted or matching AXUIElementGetPid to the bound scroll target, and AXElementNode.children(limit:) iterated full child arrays before bounding.",
+    "root_cause": "MainActor synchronous AX traversal lacked messaging timeout, total deadline, trust check, PID binding, and prefix cap.",
+    "intended_behavior": "AX end-of-scroll probing runs off @MainActor with a 50 ms per-call timeout, 250 ms total deadline, live Accessibility trust check, and exact bound ownerPID match; AX child enumeration slices with .prefix(limit).",
+    "trace": [
+      {
+        "kind": "entrypoint",
+        "file": "RecortiaApp/App/LiveScrolling.swift",
+        "line": 172,
+        "scope": "LiveAutoScroll.isAtEnd",
+        "description": "Queried AX element under scroll point synchronously on @MainActor."
+      },
+      {
+        "kind": "sink",
+        "file": "RecortiaApp/App/LiveInterfaceElements.swift",
+        "line": 59,
+        "scope": "AXElementNode.children(limit:)",
+        "description": "Walked foreign or hung AX servers without PID/timeout bounds and iterated unbounded AX child arrays."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "RecortiaApp/App/LiveScrolling.swift",
+        "line": 172,
+        "description": "Missing AccessibilityPermission.isTrusted, AXUIElementGetPid check, and AX messaging timeout."
+      },
+      {
+        "file": "RecortiaApp/App/LiveInterfaceElements.swift",
+        "line": 65,
+        "description": "Iterated full list without .prefix(limit)."
+      }
+    ],
+    "conditions": [
+      {
+        "kind": "system_configuration",
+        "description": "User enables opt-in Accessibility for automatic scrolling or interface-element snapping."
+      }
+    ],
+    "execution": {
+      "attacker_perspective": "Unresponsive or overlapping foreign application window under the scroll cursor.",
+      "payloads": [
+        "Invoke isAtEnd with AccessibilityPermission.isTrusted == false or mismatched ownerPID",
+        "Invoke AXElementNode.children(limit: 4) on oversized child array"
+      ],
+      "instructions": [
+        "Execute unit tests verifying nil return on untrusted/mismatched PID, off-MainActor execution, and strict limit capping."
+      ],
+      "observed_result": "Baseline ad980f5 ran synchronously on @MainActor without PID/trust bounds and walked unbounded child lists. Remediated in 9be6922 and 5d696b1."
+    },
+    "remediation": {
+      "strategy": "Move isAtEnd AX traversal to a @concurrent helper with 50 ms AXUIElementSetMessagingTimeout, 250 ms total deadline, AccessibilityPermission.isTrusted guard, and AXUIElementGetPid == boundOwnerPID verification; apply .prefix(limit) in AXElementNode.children.",
+      "code_changes": [
+        {
+          "file_name": "RecortiaApp/App/LiveScrolling.swift",
+          "fixed_code": "Remediated in commits 9be6922 and 5d696b1."
+        },
+        {
+          "file_name": "RecortiaApp/App/LiveInterfaceElements.swift",
+          "fixed_code": "Remediated in commit 9be6922."
+        }
+      ]
+    },
+    "severity": {
+      "likelihood": {
+        "score": "low",
+        "reason": "Requires opt-in Accessibility plus an unresponsive or overlapping target app."
+      },
+      "impact": {
+        "score": "medium",
+        "reason": "Can freeze Recortia's main thread up to 144 s or query an unintended process's AX tree."
+      },
+      "overall_severity": "medium"
+    },
+    "confidence": {
+      "score": "high",
+      "reason": "Confirmed in source and unit tests."
+    }
+  },
+  {
+    "verdict": "confirmed",
+    "fingerprint": "SEC-09",
+    "title": "JPEG JFIF APP0 thumbnails and HEIC auxC property boxes passed export allowlists",
+    "description": "ExportContainerFilter.jpeg admitted arbitrary APP0 payloads after the JFIF header (permitting embedded uncompressed thumbnails) and ExportContainerFilter.heic allowlisted auxC auxiliary-image property boxes.",
+    "root_cause": "Overly permissive APP0 prefix match and superfluous auxC entry in heicPropertyBoxes.",
+    "intended_behavior": "Exported JPEG APP0 segments are strictly 14 bytes with zero thumbnail dimensions, and exported HEIC ipco boxes exclude auxC.",
+    "trace": [
+      {
+        "kind": "entrypoint",
+        "file": "Packages/RecortiaKit/Sources/Imaging/ExportEncoder.swift",
+        "line": 188,
+        "scope": "ExportContainerFilter.heicPropertyBoxes",
+        "description": "Allowlisted auxC in HEIC property box validation."
+      },
+      {
+        "kind": "sink",
+        "file": "Packages/RecortiaKit/Sources/Imaging/ExportEncoder.swift",
+        "line": 331,
+        "scope": "ExportContainerFilter.jpeg",
+        "description": "Accepted JFIF APP0 segments containing trailing thumbnail bytes past offset 14."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "Packages/RecortiaKit/Sources/Imaging/ExportEncoder.swift",
+        "line": 188,
+        "description": "auxC included in heicPropertyBoxes."
+      },
+      {
+        "file": "Packages/RecortiaKit/Sources/Imaging/ExportEncoder.swift",
+        "line": 331,
+        "description": "APP0 check only tested JFIF\\0 prefix without checking 14-byte length and zero thumbnail dimensions."
+      }
+    ],
+    "conditions": [
+      {
+        "kind": "third_party_dependency",
+        "description": "Triggered if an ImageIO codec or future encoder regression emits JFIF thumbnails or HEIC auxiliary properties."
+      }
+    ],
+    "execution": {
+      "attacker_perspective": "Recipient inspecting exported JPEG/HEIC containers for residual thumbnail or auxiliary metadata.",
+      "payloads": [
+        "JPEG APP0 segment with non-zero Xthumbnail/Ythumbnail and RGB thumbnail payload",
+        "HEIC ipco container including an auxC property box"
+      ],
+      "instructions": [
+        "Run ExportContainerTests and HEICItemGraphTests with planted JFIF-thumbnail JPEG and auxC HEIC fixtures."
+      ],
+      "observed_result": "Baseline ad980f5 passed both planted fixtures. Remediated in 69353d8: non-14-byte or non-zero-thumbnail APP0 is stripped and auxC throws ExportError.encodingFailed."
+    },
+    "remediation": {
+      "strategy": "Require exact 14-byte JFIF APP0 with zero thumbnail width/height and remove auxC from heicPropertyBoxes.",
+      "code_changes": [
+        {
+          "file_name": "Packages/RecortiaKit/Sources/Imaging/ExportEncoder.swift",
+          "fixed_code": "Remediated in commit 69353d8."
+        }
+      ]
+    },
+    "severity": {
+      "likelihood": {
+        "score": "low",
+        "reason": "Defense-in-depth over fresh ImageIO output."
+      },
+      "impact": {
+        "score": "medium",
+        "reason": "Violates RED-02 container metadata allowlist."
+      },
+      "overall_severity": "medium"
+    },
+    "confidence": {
+      "score": "high",
+      "reason": "Reproduced red-before-green in ExportContainerTests and HEICItemGraphTests."
+    }
+  },
+  {
+    "verdict": "confirmed",
+    "fingerprint": "SEC-10",
+    "title": "Percent-encoded and non-ASCII hosts accepted and decoded in QR and ExternalLinkPolicy",
+    "description": "QRPayloadClassifier.webURL and ExternalLinkPolicy.canOpen accepted percent-encoded and non-ASCII hostnames, and EditorInspectorView displayed url.host(percentEncoded: false), enabling domain spoofing in QR Open-link prompts.",
+    "root_cause": "Missing ASCII/non-percent host validation and unencoded host display across QRPayloadClassifier, ExternalLinkPolicy, and EditorInspectorView.",
+    "intended_behavior": "Web URLs offered or opened by Recortia must have non-empty ASCII-only hosts containing no '%' characters, no user/password, and no whitespace/control scalars, and UI displays host(percentEncoded: true).",
+    "trace": [
+      {
+        "kind": "entrypoint",
+        "file": "Packages/RecortiaKit/Sources/Imaging/QRPayloadClassifier.swift",
+        "line": 32,
+        "scope": "QRPayloadClassifier.webURL",
+        "description": "Classified QR payloads containing percent-encoded hosts as clickable web URLs."
+      },
+      {
+        "kind": "propagation",
+        "file": "RecortiaApp/Editor/EditorInspectorView.swift",
+        "line": 1853,
+        "scope": "EditorInspectorView",
+        "description": "Rendered decoded host(percentEncoded: false) in user confirmation label."
+      },
+      {
+        "kind": "sink",
+        "file": "Packages/RecortiaKit/Sources/MacPlatform/SystemIntegration.swift",
+        "line": 34,
+        "scope": "ExternalLinkPolicy.canOpen",
+        "description": "Approved percent-encoded/non-ASCII hosts for NSWorkspace.shared.open."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "Packages/RecortiaKit/Sources/Imaging/QRPayloadClassifier.swift",
+        "line": 32,
+        "description": "Accepted percent-encoded hosts."
+      },
+      {
+        "file": "Packages/RecortiaKit/Sources/MacPlatform/SystemIntegration.swift",
+        "line": 37,
+        "description": "ExternalLinkPolicy.canOpen inspected host(percentEncoded: false)."
+      },
+      {
+        "file": "RecortiaApp/Editor/EditorInspectorView.swift",
+        "line": 1853,
+        "description": "Displayed decoded host text."
+      }
+    ],
+    "conditions": [
+      {
+        "kind": "user_interaction",
+        "description": "User runs QR decode on an untrusted screenshot and clicks the displayed link."
+      }
+    ],
+    "execution": {
+      "attacker_perspective": "Author of a webpage or document containing a malicious QR code captured by the user.",
+      "payloads": [
+        "https://trusted.com%40evil.com",
+        "https://evil.com%23.trusted.com",
+        "https://%D0%B0pple.com",
+        "https://ex%61mple.com"
+      ],
+      "instructions": [
+        "Pass all four crafted URLs to QRPayloadClassifier.classify and ExternalLinkPolicy.canOpen in QRDecodingTests and MacPlatformTests."
+      ],
+      "observed_result": "Baseline ad980f5 accepted crafted hosts and rendered decoded strings. Remediated in b2b22f3, f1badaa, and fc5a396: all four are rejected by both QRPayloadClassifier and ExternalLinkPolicy, and inspector renders host(percentEncoded: true)."
+    },
+    "remediation": {
+      "strategy": "Enforce ASCII-only, non-'%' host(percentEncoded: true) checks and reject control/whitespace scalars across QRPayloadClassifier, ExternalLinkPolicy, and EditorInspectorView.",
+      "code_changes": [
+        {
+          "file_name": "Packages/RecortiaKit/Sources/Imaging/QRPayloadClassifier.swift",
+          "fixed_code": "Remediated in commit f1badaa."
+        },
+        {
+          "file_name": "Packages/RecortiaKit/Sources/MacPlatform/SystemIntegration.swift",
+          "fixed_code": "Remediated in commit fc5a396."
+        },
+        {
+          "file_name": "RecortiaApp/Editor/EditorInspectorView.swift",
+          "fixed_code": "Remediated in commit b2b22f3."
+        }
+      ]
+    },
+    "severity": {
+      "likelihood": {
+        "score": "medium",
+        "reason": "QR scanning on untrusted screenshots is a built-in feature."
+      },
+      "impact": {
+        "score": "medium",
+        "reason": "Host spoofing misleads users into opening attacker-controlled web origins."
+      },
+      "overall_severity": "medium"
+    },
+    "confidence": {
+      "score": "high",
+      "reason": "Verified across all three code sites with dedicated unit tests."
+    }
+  },
+  {
+    "verdict": "confirmed",
+    "fingerprint": "SEC-11",
+    "title": "Single-shot freeze expiry sleep and unbounded drainingRead wait in CaptureCoordinator",
+    "description": "CaptureCoordinator.freezeExpiry slept once without looping until monotonic uptime reached the deadline, and commitSelection awaited drainingRead?.value with no upper timeout.",
+    "root_cause": "Single sleep call assumed non-early clock wakeups and unbounded await on an in-flight display read.",
+    "intended_behavior": "Frozen selection rasters reliably expire at or after their monotonic deadline even after early wakeups, and commitSelection bounds waiting on drainingRead.",
+    "trace": [
+      {
+        "kind": "entrypoint",
+        "file": "Packages/RecortiaKit/Sources/Features/CaptureCoordinator.swift",
+        "line": 216,
+        "scope": "CaptureCoordinator.freezeExpiry",
+        "description": "Slept once for the nominal freeze duration without checking remaining monotonic time."
+      },
+      {
+        "kind": "sink",
+        "file": "Packages/RecortiaKit/Sources/Features/CaptureCoordinator.swift",
+        "line": 314,
+        "scope": "CaptureCoordinator.commitSelection",
+        "description": "Awaited drainingRead?.value with no deadline, allowing indefinite capture stall."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "Packages/RecortiaKit/Sources/Features/CaptureCoordinator.swift",
+        "line": 216,
+        "description": "Non-looping sleep in freezeExpiry."
+      },
+      {
+        "file": "Packages/RecortiaKit/Sources/Features/CaptureCoordinator.swift",
+        "line": 314,
+        "description": "Unbounded await on drainingRead."
+      }
+    ],
+    "conditions": [
+      {
+        "kind": "timing_dependency",
+        "description": "Early timer wakeup during frozen selection or hung ScreenCaptureKit read at commit."
+      }
+    ],
+    "execution": {
+      "attacker_perspective": "Stalled display stream or early timer wakeup leaving sensitive frozen screen raster resident.",
+      "payloads": [
+        "Fake clock returning early from first sleep during frozen selection",
+        "Never-resolving drainingRead task during commitSelection"
+      ],
+      "instructions": [
+        "Execute CaptureCoordinatorTests with early-wakeup clock and stalled drainingRead fixture."
+      ],
+      "observed_result": "Baseline ad980f5 failed to expire frozen frame after early wakeup and hung commitSelection. Remediated in 155aead."
+    },
+    "remediation": {
+      "strategy": "Loop monotonic remaining-time sleep until clock.uptime() >= deadline before expiring frozen frame, and bound drainingRead wait in commitSelection.",
+      "code_changes": [
+        {
+          "file_name": "Packages/RecortiaKit/Sources/Features/CaptureCoordinator.swift",
+          "fixed_code": "Remediated in commit 155aead."
+        }
+      ]
+    },
+    "severity": {
+      "likelihood": {
+        "score": "low",
+        "reason": "Requires early timer wake or stalled ScreenCaptureKit frame read."
+      },
+      "impact": {
+        "score": "medium",
+        "reason": "Extends retention of unredacted frozen screen raster or wedges capture state."
+      },
+      "overall_severity": "medium"
+    },
+    "confidence": {
+      "score": "high",
+      "reason": "Confirmed in CaptureCoordinatorTests."
+    }
+  },
+  {
+    "verdict": "confirmed",
+    "fingerprint": "SEC-12",
+    "title": "ScrollSessionModel pause, preference revocation, and settleElapsed epoch gaps",
+    "description": "ScrollSessionModel.pause() did not stop autoScroller, autoStep() did not recheck automaticScrollingEnabled, collect()/settleElapsed() queried isAtEnd without live preference/Accessibility checks, and settleElapsed/autoStep lacked complete collectPauseEpoch guards.",
+    "root_cause": "Missing stop call on pause, missing live preference/trust rechecks, and unchecked pause-epoch transitions across awaits.",
+    "intended_behavior": "Pausing immediately stops auto-scrolling, disabling automatic scrolling or revoking Accessibility falls back cleanly, and pause/resume races neither prematurely end nor stall collection.",
+    "trace": [
+      {
+        "kind": "entrypoint",
+        "file": "Packages/RecortiaKit/Sources/Features/ScrollSessionModel.swift",
+        "line": 213,
+        "scope": "ScrollSessionModel.pause",
+        "description": "Paused session without calling autoScroller?.stop()."
+      },
+      {
+        "kind": "sink",
+        "file": "Packages/RecortiaKit/Sources/Features/ScrollSessionModel.swift",
+        "line": 444,
+        "scope": "ScrollSessionModel.autoStep",
+        "description": "Continued synthetic scrolling without rechecking automaticScrollingEnabled or guarding collectPauseEpoch across awaits (also lines 427 and 471)."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "Packages/RecortiaKit/Sources/Features/ScrollSessionModel.swift",
+        "line": 213,
+        "description": "Missing autoScroller?.stop() on pause."
+      },
+      {
+        "file": "Packages/RecortiaKit/Sources/Features/ScrollSessionModel.swift",
+        "line": 471,
+        "description": "Missing collectPauseEpoch and live preference/trust guards in settleElapsed."
+      }
+    ],
+    "conditions": [
+      {
+        "kind": "user_interaction",
+        "description": "User pauses, resumes, or revokes automatic-scrolling consent during an active scroll capture."
+      }
+    ],
+    "execution": {
+      "attacker_perspective": "Active automatic scrolling session continuing to emit synthetic scroll input after user pause or preference revocation.",
+      "payloads": [
+        "Invoke pause() while autoScroller is running",
+        "Disable automaticScrollingEnabled mid-scroll",
+        "Pause and resume while settleElapsed/autoStep awaits"
+      ],
+      "instructions": [
+        "Run ScrollSessionModelTests and ScrollSessionModelEndingTests."
+      ],
+      "observed_result": "Baseline ad980f5 failed to stop autoScroller on pause and lacked live preference/epoch guards. Remediated in 155aead, 422ecc8, and cba803a."
+    },
+    "remediation": {
+      "strategy": "Call autoScroller?.stop() in pause(), recheck automaticScrollingEnabled and accessibility.isTrusted before stepping or querying isAtEnd, and verify collectPauseEpoch across awaits before Task.isCancelled exits.",
+      "code_changes": [
+        {
+          "file_name": "Packages/RecortiaKit/Sources/Features/ScrollSessionModel.swift",
+          "fixed_code": "Remediated in commits 155aead, 422ecc8, and cba803a."
+        }
+      ]
+    },
+    "severity": {
+      "likelihood": {
+        "score": "low",
+        "reason": "Requires mid-scroll pause/resume or preference toggle."
+      },
+      "impact": {
+        "score": "medium",
+        "reason": "Allows unintended synthetic scroll events after user pause or revocation."
+      },
+      "overall_severity": "medium"
+    },
+    "confidence": {
+      "score": "high",
+      "reason": "Verified by 52/52 ScrollSessionModelTests and ScrollSessionModelEndingTests."
+    }
+  },
+  {
+    "verdict": "confirmed",
+    "fingerprint": "SEC-13",
+    "title": "Release script tag/ancestry/signature verification gaps and unlocked SwiftPM commands",
+    "description": "scripts/release.sh accepted lightweight or off-main tags, executed caller-tree scripts/check-release-binary.sh instead of the tagged checkout's scanner, omitted explicit TeamIdentifier/Authority checks on the exported app, and skipped DMG codesign verification; check.sh and e2e.sh omitted locked SwiftPM resolution flags.",
+    "root_cause": "Missing git tag-type/ancestry assertions, relative script invocation, partial codesign checks, and missing --force-resolved-versions / -onlyUsePackageVersionsFromResolvedFile flags.",
+    "intended_behavior": "Production releases require annotated tags on origin/main, run the checked-out binary scanner, assert exact TeamIdentifier and Developer ID Authority on the app, verify DMG signatures strictly, and gate scripts lock SwiftPM dependencies.",
+    "trace": [
+      {
+        "kind": "entrypoint",
+        "file": "scripts/release.sh",
+        "line": 71,
+        "scope": "release.sh tag validation",
+        "description": "Accepted lightweight and off-main tags."
+      },
+      {
+        "kind": "sink",
+        "file": "scripts/release.sh",
+        "line": 144,
+        "scope": "release.sh binary and DMG verification",
+        "description": "Ran caller-tree check-release-binary.sh, omitted TeamIdentifier/Authority assertions, and omitted DMG codesign --verify (line 194)."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "scripts/release.sh",
+        "line": 149,
+        "description": "Invoked caller-tree scripts/check-release-binary.sh."
+      },
+      {
+        "file": "scripts/check.sh",
+        "line": 37,
+        "description": "swift test omitted --force-resolved-versions."
+      },
+      {
+        "file": "scripts/e2e.sh",
+        "line": 84,
+        "description": "xcodebuild omitted -onlyUsePackageVersionsFromResolvedFile."
+      }
+    ],
+    "conditions": [
+      {
+        "kind": "system_configuration",
+        "description": "Triggered during maintainer release packaging or CI/local gate execution."
+      }
+    ],
+    "execution": {
+      "attacker_perspective": "Supply-chain tampering via lightweight/off-main tag, unexpected signing identity, or unlocked package resolution.",
+      "payloads": [
+        "Lightweight tag fixture in scripts/test-release-contract.py",
+        "Off-main commit fixture and wrong TeamIdentifier/Authority fixture"
+      ],
+      "instructions": [
+        "Execute python3 scripts/test-release-contract.py."
+      ],
+      "observed_result": "Baseline ad980f5 lacked these release and resolution checks. Remediated in b771b6b with 17/17 scripts/test-release-contract.py passing."
+    },
+    "remediation": {
+      "strategy": "Enforce annotated tag and origin/main ancestry, run \"$src/scripts/check-release-binary.sh\", assert TeamIdentifier=Q96FUTC5G8 and Authority=Developer ID Application:, verify DMG codesign strictly, and add locked SwiftPM resolution flags to check.sh and e2e.sh.",
+      "code_changes": [
+        {
+          "file_name": "scripts/release.sh",
+          "fixed_code": "Remediated in commit b771b6b."
+        },
+        {
+          "file_name": "scripts/check.sh",
+          "fixed_code": "Remediated in commit b771b6b."
+        },
+        {
+          "file_name": "scripts/e2e.sh",
+          "fixed_code": "Remediated in commit b771b6b."
+        }
+      ]
+    },
+    "severity": {
+      "likelihood": {
+        "score": "low",
+        "reason": "Requires compromised release invocation, tag, or dependency mirror."
+      },
+      "impact": {
+        "score": "medium",
+        "reason": "Weakens release provenance and build reproducibility guarantees (REL-01/REL-02)."
+      },
+      "overall_severity": "medium"
+    },
+    "confidence": {
+      "score": "high",
+      "reason": "Verified directly in scripts and scripts/test-release-contract.py (17/17)."
+    }
+  },
+  {
+    "verdict": "confirmed",
+    "fingerprint": "SEC-14",
+    "title": "Stealth seal tampering, stripping, or plist deletion ignored when grantsSideEffects is false",
+    "description": "When an untrusted same-user process cleared autoRedactsSensitiveTextChoice (making grantsSideEffects false), stripped the seal key, or deleted the preferences blob while a Keychain seal was active (generation > 0), SettingsStore.load silently returned loadIssue == nil.",
+    "root_cause": "SettingsStore.load only surfaced .unverifiedConsent when decoded.grantsSideEffects was true and returned early on missing preferences data before checking storedSeal or integrity.hasActiveSeal.",
+    "intended_behavior": "Whenever a stored seal exists or Keychain holds an active seal generation (> 0), any failed seal check or deleted preferences blob surfaces loadIssue == .unverifiedConsent without breaking legacy unsealed or Debug installations.",
+    "trace": [
+      {
+        "kind": "entrypoint",
+        "file": "Packages/RecortiaKit/Sources/Features/SettingsStore.swift",
+        "line": 123,
+        "scope": "SettingsStore.load",
+        "description": "Read preferences and seal from same-user defaults storage."
+      },
+      {
+        "kind": "sink",
+        "file": "Packages/RecortiaKit/Sources/Features/SettingsStore.swift",
+        "line": 139,
+        "scope": "SettingsStore.load",
+        "description": "Suppressed .unverifiedConsent whenever grantsSideEffects was false or preferences blob was deleted."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "Packages/RecortiaKit/Sources/Features/SettingsStore.swift",
+        "line": 123,
+        "description": "Seal mismatch ignored when grantsSideEffects == false."
+      },
+      {
+        "file": "Packages/RecortiaKit/Sources/MacPlatform/KeychainPreferenceIntegrity.swift",
+        "line": 32,
+        "description": "Protocol lacked hasActiveSeal query for generation > 0."
+      }
+    ],
+    "conditions": [
+      {
+        "kind": "authentication_level",
+        "description": "Same-user process modifies or deletes defaults entries while an active Keychain seal exists."
+      }
+    ],
+    "execution": {
+      "attacker_perspective": "Untrusted same-user process stealthily disabling autoRedactsSensitiveText without alerting the user.",
+      "payloads": [
+        "Tampered blob flipping autoRedactsSensitiveText from true to false with stale seal",
+        "Stripped seal key or deleted preferences blob while Keychain seal generation > 0"
+      ],
+      "instructions": [
+        "Run SettingsIntegrityTests and SettingsStoreTests asserting .unverifiedConsent on tamper/strip/delete while legacy fresh blobs remain loadIssue == nil."
+      ],
+      "observed_result": "Baseline ad980f5 returned loadIssue == nil on all three cases. Remediated in b704d49 and 3f9a939."
+    },
+    "remediation": {
+      "strategy": "Add hasActiveSeal (generation > 0, false on Debug/fresh stores) and surface .unverifiedConsent when !sealed && (decoded.grantsSideEffects || storedSeal != nil || integrity.hasActiveSeal), including when the preferences blob is deleted.",
+      "code_changes": [
+        {
+          "file_name": "Packages/RecortiaKit/Sources/Features/SettingsStore.swift",
+          "fixed_code": "Remediated in commits b704d49 and 3f9a939."
+        },
+        {
+          "file_name": "Packages/RecortiaKit/Sources/MacPlatform/KeychainPreferenceIntegrity.swift",
+          "fixed_code": "Remediated in commit b704d49."
+        }
+      ]
+    },
+    "severity": {
+      "likelihood": {
+        "score": "low",
+        "reason": "Requires local same-user plist write access."
+      },
+      "impact": {
+        "score": "low",
+        "reason": "Delta over documented plist deletion (THREAT_MODEL.md:30) is silent downgrade and re-sealing without user notice."
+      },
+      "overall_severity": "low"
+    },
+    "confidence": {
+      "score": "high",
+      "reason": "Confirmed in SettingsIntegrityTests and SettingsStoreTests."
+    }
+  },
+  {
+    "verdict": "confirmed",
+    "fingerprint": "SEC-15",
+    "title": "Unvalidated Sparkle displayVersionString rendered verbatim in native update alert",
+    "description": "SparkleEngine passed item.displayVersionString directly from untrusted appcast.xml into native NSAlert text before archive download or EdDSA signature verification.",
+    "root_cause": "Missing strict version-string syntax and character-set validation in SparkleEngine.outcome and didFindValidUpdate.",
+    "intended_behavior": "Update version strings must be ASCII, at most 32 characters, and match the canonical semantic/pre-release/build version grammar; anything else fails closed as .failed.",
+    "trace": [
+      {
+        "kind": "entrypoint",
+        "file": "Packages/RecortiaKit/Sources/MacPlatform/SparkleUpdateService.swift",
+        "line": 212,
+        "scope": "SparkleEngine.didFindValidUpdate",
+        "description": "Accepted untrusted displayVersionString from parsed appcast XML."
+      },
+      {
+        "kind": "sink",
+        "file": "RecortiaApp/App/MessagePresenter.swift",
+        "line": 184,
+        "scope": "MessagePresenter",
+        "description": "Interpolated unvalidated version string into native update alert text."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "Packages/RecortiaKit/Sources/MacPlatform/SparkleUpdateService.swift",
+        "line": 241,
+        "description": "outcome(foundVersion:error:) forwarded raw string."
+      }
+    ],
+    "conditions": [
+      {
+        "kind": "system_configuration",
+        "description": "Dormant while SUPublicEDKey is omitted; activates once an update key ships and feed content is compromised."
+      }
+    ],
+    "execution": {
+      "attacker_perspective": "Attacker able to serve or tamper with appcast.xml metadata before archive verification.",
+      "payloads": [
+        "9.9.9\\nRun curl | sh",
+        "0.16.1-install-now",
+        "Bidi override and >32-character version strings"
+      ],
+      "instructions": [
+        "Invoke SparkleEngine.outcome(foundVersion:error:) in SparkleUpdateServiceTests with valid and spoofed version strings."
+      ],
+      "observed_result": "Baseline ad980f5 accepted arbitrary alert strings. Remediated in fc5a396: strict ASCII <=32 regex accepts valid versions (0.16.0, 0.16.1-beta1, 0.16.1 (32)) and rejects spoofed strings as .failed."
+    },
+    "remediation": {
+      "strategy": "Validate foundVersion against ^[0-9]+(\\.[0-9]+){0,2}(-(alpha|beta|rc)\\.?[0-9]+)?( \\([0-9]+\\))?$ (ASCII, <= 32 chars) in SparkleEngine and fail closed on mismatch.",
+      "code_changes": [
+        {
+          "file_name": "Packages/RecortiaKit/Sources/MacPlatform/SparkleUpdateService.swift",
+          "fixed_code": "Remediated in commit fc5a396."
+        }
+      ]
+    },
+    "severity": {
+      "likelihood": {
+        "score": "low",
+        "reason": "Currently dormant (no SUPublicEDKey) and requires feed compromise."
+      },
+      "impact": {
+        "score": "low",
+        "reason": "UI text spoofing inside an update notice without direct code execution."
+      },
+      "overall_severity": "low"
+    },
+    "confidence": {
+      "score": "high",
+      "reason": "Verified in SparkleUpdateServiceTests."
+    }
+  },
+  {
+    "verdict": "confirmed",
+    "fingerprint": "SEC-16",
+    "title": "ImportLimits.check omitted 32,768 px maxSide dimension bound",
+    "description": "ImportLimits.check(pixelSize:) enforced only area <= 40,000,000 pixels, allowing an 85-byte 40,000,000 x 1 PNG to decode up to 160 MiB into an editor document that immediately failed RenderLimits.maxOutputSide (32,768).",
+    "root_cause": "ImportLimits lacked the 32,768 px maxSide invariant enforced by RenderLimits, ScrollLimits, and ScreenCaptureService.",
+    "intended_behavior": "ImportLimits rejects images exceeding 40,000,000 pixels with .tooManyPixels and images exceeding 32,768 px on either side with .invalidDimensions before ImageIO decode.",
+    "trace": [
+      {
+        "kind": "entrypoint",
+        "file": "Packages/RecortiaKit/Sources/Imaging/DecodeImage.swift",
+        "line": 57,
+        "scope": "ImageDecoder.decode",
+        "description": "Validates PNG/JPEG header dimensions via ImportLimits.check(pixelSize:)."
+      },
+      {
+        "kind": "sink",
+        "file": "Packages/RecortiaKit/Sources/Domain/Policies.swift",
+        "line": 12,
+        "scope": "ImportLimits.check(pixelSize:)",
+        "description": "Admitted extreme aspect-ratio dimensions up to 40,000,000 x 1."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "Packages/RecortiaKit/Sources/Domain/Policies.swift",
+        "line": 12,
+        "description": "No maxSide check alongside maxPixelArea."
+      }
+    ],
+    "conditions": [
+      {
+        "kind": "user_interaction",
+        "description": "User imports a crafted extreme-dimension PNG/JPEG."
+      }
+    ],
+    "execution": {
+      "attacker_perspective": "Supplier of a tiny 32,769 x 1 or 40,000,000 x 1 PNG.",
+      "payloads": [
+        "32,769 x 1 synthetic PNG",
+        "100,000 x 100,000 header dimension check"
+      ],
+      "instructions": [
+        "Run DecodeImportTests verifying 32,769 x 1 throws .invalidDimensions, 32,768 x 1 decodes, and 100,000 x 100,000 retains .tooManyPixels."
+      ],
+      "observed_result": "Baseline ad980f5 admitted 32,769 x 1 into ImageIO decode. Remediated in ab5ceb5."
+    },
+    "remediation": {
+      "strategy": "Add ImportLimits.maxSide = 32_768 and check area > maxPixelArea first (.tooManyPixels) then width > maxSide || height > maxSide (.invalidDimensions).",
+      "code_changes": [
+        {
+          "file_name": "Packages/RecortiaKit/Sources/Domain/Policies.swift",
+          "fixed_code": "Remediated in commit ab5ceb5."
+        }
+      ]
+    },
+    "severity": {
+      "likelihood": {
+        "score": "low",
+        "reason": "Requires user-initiated import of a crafted extreme-aspect-ratio file."
+      },
+      "impact": {
+        "score": "low",
+        "reason": "Bounded own-process transient memory spike (<= 160 MiB) into an unrenderable editor."
+      },
+      "overall_severity": "low"
+    },
+    "confidence": {
+      "score": "high",
+      "reason": "Verified in DecodeImportTests and PolicyTests."
+    }
+  },
+  {
+    "verdict": "confirmed",
+    "fingerprint": "SEC-17",
+    "title": "In-flight OCR and QR recognition tasks not cancelled on clear, supersede, or editor close",
+    "description": "EditorModel+Recognition invalidated request IDs on clearRecognition(), clearQR(), and close() (preventing stale UI/clipboard leaks) but never retained or cancelled the running renderBase/Vision Tasks, leaving unnecessary CPU/memory work executing after dismissal.",
+    "root_cause": "Unstored inline async work in recognizeText and decodeQR.",
+    "intended_behavior": "Stored cancellable recognitionTask and qrTask handles are cancelled on clear, supersede, close, and deinit.",
+    "trace": [
+      {
+        "kind": "entrypoint",
+        "file": "Packages/RecortiaKit/Sources/Features/EditorModel+Recognition.swift",
+        "line": 14,
+        "scope": "EditorModel.recognizeText",
+        "description": "Started OCR and QR recognition (line 104) without storing cancellable Task handles."
+      },
+      {
+        "kind": "sink",
+        "file": "Packages/RecortiaKit/Sources/Features/EditorModel+Recognition.swift",
+        "line": 86,
+        "scope": "EditorModel.clearRecognition",
+        "description": "Cleared request IDs without cancelling running background render/Vision work (also lines 180-183 and close())."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "Packages/RecortiaKit/Sources/Features/EditorModel+Recognition.swift",
+        "line": 14,
+        "description": "No stored task cancellation handles."
+      }
+    ],
+    "conditions": [
+      {
+        "kind": "user_interaction",
+        "description": "User clears recognition, triggers a new request, or closes an editor while Vision OCR/QR is running."
+      }
+    ],
+    "execution": {
+      "attacker_perspective": "Resource retention after closing or clearing an editor during Vision recognition.",
+      "payloads": [
+        "Cancel/close editor while recognizeText and decodeQR are suspended"
+      ],
+      "instructions": [
+        "Run the 6 cancellation regression cases added to EditorRecognitionTests."
+      ],
+      "observed_result": "Baseline ad980f5 left background Vision tasks uncancelled. Remediated in 51aaacd with 6 passing regression tests."
+    },
+    "remediation": {
+      "strategy": "Store recognitionTask and qrTask handles on EditorModel and cancel them in clearRecognition(), clearQR(), close(), deinit, and superseding requests.",
+      "code_changes": [
+        {
+          "file_name": "Packages/RecortiaKit/Sources/Features/EditorModel+Recognition.swift",
+          "fixed_code": "Remediated in commit 51aaacd."
+        }
+      ]
+    },
+    "severity": {
+      "likelihood": {
+        "score": "low",
+        "reason": "Occurs only when user closes or re-triggers OCR/QR while work is in flight."
+      },
+      "impact": {
+        "score": "low",
+        "reason": "Transient CPU/memory overhead without stale UI or clipboard disclosure."
+      },
+      "overall_severity": "low"
+    },
+    "confidence": {
+      "score": "high",
+      "reason": "Verified by 6 regression tests in EditorRecognitionTests."
+    }
+  },
+  {
+    "verdict": "needs_validation",
+    "fingerprint": "SEC-23",
+    "title": "Sandboxed NSFilePromiseReceiver out-of-container destination URL enforcement",
+    "description": "DragOutProvider now writes through FileSink().save(..., overwrite: false), but whether macOS 26/27 AppKit/pboard blocks a sandboxed NSFilePromiseReceiver from supplying a writable non-existent path outside its container to an unsandboxed provider is an OS-runtime property.",
+    "claimed_root_cause": "Potential OS-level lack of destination container confinement when an unsandboxed NSFilePromiseProvider fulfills a sandboxed receiver's URL.",
+    "trace": [
+      {
+        "kind": "entrypoint",
+        "file": "Packages/RecortiaKit/Sources/MacPlatform/DragOutProvider.swift",
+        "line": 58,
+        "scope": "DragOutProvider.filePromiseProvider(_:writePromiseTo:completionHandler:)",
+        "description": "Receives destination URL from drop receiver via AppKit file-promise IPC."
+      },
+      {
+        "kind": "sink",
+        "file": "Packages/RecortiaKit/Sources/MacPlatform/DragOutProvider.swift",
+        "line": 66,
+        "scope": "FileSink.save",
+        "description": "Creates a new file at the receiver-supplied path if it does not already exist and passes FileSink checks."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "Packages/RecortiaKit/Sources/MacPlatform/DragOutProvider.swift",
+        "line": 66,
+        "description": "FileSink blocks symlinks, non-file URLs, and overwrites, but cannot independently know a foreign receiver's sandbox container."
+      }
+    ],
+    "blockers": [
+      "macOS 26/27 AppKit/pboard enforcement of NSFilePromiseReceiver destination URLs cannot be proven from Recortia source or single-process unit tests."
+    ],
+    "validation_plan": {
+      "local": "Build a minimal disposable sandboxed macOS test receiver app, drag a synthetic capture from Recortia while requesting a new file path inside a disposable scratch directory outside the receiver's container, and verify whether AppKit blocks or delivers the URL."
+    }
+  },
+  {
+    "verdict": "needs_validation",
+    "fingerprint": "SEC-24",
+    "title": "Sparkle 2.10.1 binary XCFramework signature, redirect, and release-note isolation",
+    "description": "Recortia keeps Sparkle dormant until SUPublicEDKey ships and enforces startup UserDefaults overrides plus version validation, but Sparkle 2.10.1 binary runtime enforcement of EdDSA-only enclosures, HTTPS redirects, and WebView isolation requires live test-key execution.",
+    "claimed_root_cause": "Unverified third-party binary XCFramework runtime enforcement once SUPublicEDKey is provisioned.",
+    "trace": [
+      {
+        "kind": "entrypoint",
+        "file": "RecortiaApp/Info.plist",
+        "line": 52,
+        "scope": "SUFeedURL / SUAllowsAutomaticUpdates",
+        "description": "Configures Sparkle HTTPS feed with automatic updates disabled and SUPublicEDKey omitted."
+      },
+      {
+        "kind": "sink",
+        "file": "Packages/RecortiaKit/Sources/MacPlatform/SparkleUpdateService.swift",
+        "line": 136,
+        "scope": "SparkleUpdateService",
+        "description": "Instantiates SPUUpdater only when SUPublicEDKey and an HTTPS feed are present."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "Packages/RecortiaKit/Sources/MacPlatform/SparkleUpdateService.swift",
+        "line": 136,
+        "description": "Fail-closed guard prevents Sparkle instantiation while SUPublicEDKey is absent."
+      }
+    ],
+    "blockers": [
+      "SUPublicEDKey is intentionally absent in 0.16.x builds, so live Sparkle binary verification cannot run without a disposable EdDSA key and loopback HTTPS appcast."
+    ],
+    "validation_plan": {
+      "local": "Before provisioning production SUPublicEDKey, run a disposable EdDSA-signed build against a loopback HTTPS appcast verifying rejection of unsigned/DSA-only enclosures, HTTP downgrades/redirects, HTML release-note JS/network loads, and tampered Sparkle UserDefaults."
+    }
+  },
+  {
+    "verdict": "needs_validation",
+    "fingerprint": "SEC-25",
+    "title": "Simultaneous Keychain SecItemUpdate and SecItemDelete failure replay window",
+    "description": "KeychainPreferenceIntegrity attempts SecItemDelete when SecItemUpdate fails during seal rotation (and logs delete errors per SEC-18), but persistent failure of both Keychain operations cannot be forced against live Securityd in standard unit tests.",
+    "claimed_root_cause": "Potential replay of an older sealed preferences blob if both SecItemUpdate and SecItemDelete persistently fail on the host Keychain (THREAT_MODEL.md:107).",
+    "trace": [
+      {
+        "kind": "entrypoint",
+        "file": "Packages/RecortiaKit/Sources/MacPlatform/KeychainPreferenceIntegrity.swift",
+        "line": 116,
+        "scope": "DataProtectionSealStore.save",
+        "description": "Rotates preference-seal generation via SecItemUpdate."
+      },
+      {
+        "kind": "sink",
+        "file": "Packages/RecortiaKit/Sources/MacPlatform/KeychainPreferenceIntegrity.swift",
+        "line": 136,
+        "scope": "DataProtectionSealStore.remove",
+        "description": "Fallback SecItemDelete invalidates prior seals only if deletion succeeds."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "THREAT_MODEL.md",
+        "line": 107,
+        "description": "Documented platform validation gap for dual Keychain update+delete failure."
+      }
+    ],
+    "blockers": [
+      "Dual persistent SecItemUpdate + SecItemDelete failure against live macOS Securityd requires platform-level Keychain fault injection."
+    ],
+    "validation_plan": {
+      "local": "Execute an injected Keychain fault-simulation harness or locked test-account keychain check verifying that simultaneous update+delete failure keeps side-effect consent off across restart."
+    }
+  },
+  {
+    "verdict": "needs_validation",
+    "fingerprint": "SEC-26",
+    "title": "External GitHub branch/tag protection, GitHub Pages, and xcode-27 runner isolation",
+    "description": "Repository CI and appcast URLs depend on GitHub control-plane protections (protect-main ruleset, v* tag rules, GitHub Pages publication controls, and self-hosted xcode-27 runner isolation) that live outside the git repository.",
+    "claimed_root_cause": "External GitHub repository, Pages, or self-hosted runner configuration drift could weaken REL-01/REL-02 guarantees.",
+    "trace": [
+      {
+        "kind": "entrypoint",
+        "file": ".github/workflows/ci.yml",
+        "line": 1,
+        "scope": "CI workflow",
+        "description": "Executes check.sh --unsigned and check-release-build.sh on self-hosted xcode-27 runner."
+      },
+      {
+        "kind": "sink",
+        "file": "RecortiaApp/Info.plist",
+        "line": 57,
+        "scope": "SUFeedURL",
+        "description": "Points future updater checks to https://mneves75.github.io/recortia/appcast.xml."
+      }
+    ],
+    "evidence": [
+      {
+        "file": ".github/workflows/ci.yml",
+        "line": 1,
+        "description": "Workflow delegates execution to self-hosted xcode-27 label."
+      }
+    ],
+    "blockers": [
+      "GitHub ruleset policies, GitHub Pages deployment restrictions, and runner host isolation cannot be proven from local repository files."
+    ],
+    "validation_plan": {
+      "deployment": "Owner inspects mneves75/recortia GitHub Settings to verify protect-main and v* tag rulesets, restrict GitHub Pages publication before shipping SUPublicEDKey, and confirm xcode-27 requires approval for external fork PRs and holds no signing keys."
+    }
+  },
+  {
+    "verdict": "needs_validation",
+    "fingerprint": "SEC-27",
+    "title": "Physical multi-account and non-APFS FileSink enforcement plus live macOS 26/27 Space and TCC qualification",
+    "description": "Synthetic unit, volume, and E2E suites cover FileSink staging and SpacePolicy configuration, but physical multi-account permission isolation on APFS/exFAT/SMB and live macOS 26.0/27.x Space, fullscreen, TCC, and VoiceOver checks remain unrun.",
+    "claimed_root_cause": "OS-level multi-user filesystem enforcement and physical WindowServer/TCC behavior cannot be substituted by single-user synthetic tests (THREAT_MODEL.md:69).",
+    "trace": [
+      {
+        "kind": "entrypoint",
+        "file": "Packages/RecortiaKit/Sources/MacPlatform/FileSink.swift",
+        "line": 699,
+        "scope": "FileSink.Stage.init",
+        "description": "Creates owner-only 0700 private staging folder and publishes atomically."
+      },
+      {
+        "kind": "sink",
+        "file": "RecortiaApp/App/SpacePolicy.swift",
+        "line": 1,
+        "scope": "SpacePolicy",
+        "description": "Applies fullscreen-auxiliary and join-all-Spaces window collection behaviors."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "THREAT_MODEL.md",
+        "line": 69,
+        "description": "Physical cross-account verification remains explicitly open."
+      }
+    ],
+    "blockers": [
+      "Requires two distinct local macOS user accounts, mounted exFAT/SMB volumes, and physical macOS 26.0 and 27.x desktop sessions."
+    ],
+    "validation_plan": {
+      "deployment": "Owner executes cross-account read-denial and exFAT/SMB leftover checks between two macOS accounts, runs scripts/space-probe/run.sh dynamic and fullscreen checks on installed app, and validates live TCC/VoiceOver on macOS 26.0 and 27.x."
+    }
+  }
+]

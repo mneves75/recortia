@@ -216,6 +216,38 @@
       ".scratch/local-install-build12-20261002/installation.json"
     ]
   },
+  "source_candidate_0_16_1": {
+    "version": "0.16.1",
+    "build": 32,
+    "date": "2026-11-28",
+    "requirements": ["FR-01", "FR-02", "FR-03", "FR-04", "FR-05", "FR-06", "FR-07", "FR-08", "FR-09", "FR-10", "FR-11", "FR-13", "FR-15", "PERF-01", "RED-01", "RED-02", "RED-03", "EXP-02", "NET-01", "REL-01", "REL-02"],
+    "scope": "15-hypothesis multi-layer performance hillclimb (H1-H15 across decode, DirectPNGEncoder RGB24/palette, zero-copy render/effects/PixelSampler, EditorCanvasBackingCache & text memo, SIMD scrolling, zero-recall-loss auto-redaction, single-IPC SCK, batch snapshot reuse, launch/shortcuts, direct GitHub upload framing) and full six-phase security audit + 4-round cross-model adversarial review closing 17 confirmed vulnerabilities (SEC-01..17) and 5 hardening items (SEC-18..22); see docs/specs/performance-2026-11/results.md and docs/specs/security-audit-2026-11/REPORT.md.",
+    "source_commits": {
+      "baseline": "ad980f514f734c557e00ecc0664885056bb988f3",
+      "integrated_4track_ab": "82adac4",
+      "post_adversarial_recheck_ab": "23fd42ecc86602e8727928d18144be856241a9b2",
+      "code_head": "162ec5b495e10b24f12518a7faf06e4d1f88b9ba",
+      "bench_hygiene_head": "939e5e391627e4553d5fc1213502fdacb7b8658f"
+    },
+    "status": "source_candidate_pending_final_gate",
+    "verification": {
+      "performance_ab": "19/19 interleaved Release A/B scenarios on ad980f5..82adac4 (19/19 exact SHA-256 digest matches) plus 5/5 touched-scenario post-fix recheck on 23fd42e (5/5 exact matches); receipts in docs/specs/performance-2026-11/results.md and /Volumes/MARCUS_S7/ARCHIVE/dev-scratch/recortia/swarm-perf-2026-11/.",
+      "security_audit": "Six-phase audit validated: 17/17 confirmed + 5/5 hardening remediated, 5 needs_validation documented (SEC-23..27); validate-findings.cjs PASS (22 records), validate-coverage-ledger.cjs PASS (23 units).",
+      "adversarial_review": "4 cross-model rounds with gpt-6.2-astra (high, read-only Codex sandbox) + independent reviewer: 0 introduced P0/P1 on 162ec5b (5 original P1s, 8 P2s, and 3 follow-ups closed). gpt-6.2-astra retains BLOCK solely on pre-existing ad980f5 Automatic Pin nonactivating GitHub link gap (plus narrow Close All Pins inference edge), requiring owner decision or waiver prior to production tag.",
+      "project_freshness": "scripts/xcodegen.sh generate + scripts/check-project-fresh.sh PASS on 0.16.1 (build 32).",
+      "final_gate_unsigned": "[pending final gate] ./init.sh check --unsigned",
+      "release_build_check": "[pending final gate] scripts/check-release-build.sh",
+      "secret_and_vuln_scans": "[pending final gate] gitleaks and trivy",
+      "bilingual_e2e": "[pending final gate] ./init.sh e2e --lang all"
+    },
+    "installation": "Not installed; /Applications/Recortia.app remains notarized 0.16.0 (build 31).",
+    "release": "Source candidate only; not tagged, merged, signed for release, notarized, or published.",
+    "limitations": [
+      "Final unsigned/signed gate, release-build scan, gitleaks/trivy, and full bilingual native E2E on the merged candidate remain pending.",
+      "Pre-existing ad980f5 Automatic Pin + GitHub auto-upload nonactivating link display gap (and Close All Pins inference edge) remains open for owner decision or explicit waiver.",
+      "Five needs_validation leads (SEC-23..SEC-27), macOS 26.0 host runtime, VoiceOver, physical Spaces/TCC, and live Sparkle testing remain open."
+    ]
+  },
   "source_candidate_0_16_0": {
     "version": "0.16.0",
     "build": 31,

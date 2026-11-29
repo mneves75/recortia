@@ -1,6 +1,6 @@
 # Threat model — Recortia v1
 
-**Status:** Security contract for the 0.x betas (current pre-release 0.12.2-beta1). Source review
+**Status:** Security contract for the 0.x line (updated for the 0.16.1 source candidate following the 2026-11 six-phase security audit in [docs/specs/security-audit-2026-11/REPORT.md](docs/specs/security-audit-2026-11/REPORT.md)). Source review
 and synthetic regressions cover the boundaries below; live capture and platform qualification
 remain separate checks. Release and installation evidence and its limits are recorded in
 BACKLOG.json.
@@ -16,10 +16,13 @@ asset. This limits overlapping workload; it does not establish a bound on framew
 the allocation a single pasteboard provider performs before the byte budget can be checked.
 
 Optional GitHub upload (authorized 2026-10-01) adds a repository-scoped token and sanitized
-remote copies. ADR-006 owns its boundary: sealed opt-in, private destination verification,
+remote copies. ADR-006 owns its boundary: sealed opt-in, strict private destination verification
+(`private == true && visibility == "private"`, rejecting GitHub Enterprise `internal` repos),
 device-only app-scoped Keychain, bounded HTTPS without redirects, revision/consent checks,
-and no automatic retry after an uncertain PUT. Git history and later repository visibility
-or collaborator changes are outside local revocation guarantees.
+caller-task cancellation forwarded to `uploadTask`, post-PUT uncertainty/confirmed-link reporting
+across screen lock and closed editors (with `"OK"` as Return default and `ExternalLinkPolicy.canOpen`
+double validation), and no automatic retry after an uncertain PUT. Git history and later repository
+visibility or collaborator changes are outside local revocation guarantees.
 
 Sensitive assets are screenshot pixels, recognized text, QR payloads, user clipboard content, chosen file destinations, future upload credentials, and release-signing/update keys. Settings are lower sensitivity but may still disclose user preferences or folder access. The clipboard, receiving applications, exported files, backups, OS services, and update infrastructure are separate trust domains.
 
@@ -27,7 +30,7 @@ Raw pixels may exist in bounded process memory for an explicit capture/edit sess
 
 The model covers malicious imported inputs, malicious screenshot/QR text, accidental privacy leaks, compromised dependencies/update paths, and erroneous coding-agent changes. It does not promise confidentiality against a compromised operating system, a malicious process with equivalent privileges, physical observation, or a recipient who already has an earlier unredacted export.
 
-A same-user process that lacks Recortia's Screen Recording or Accessibility grant is *not* treated as equivalent: it must not use Recortia as a confused deputy. Because a non-sandboxed app's preferences domain is writable by such a process, side-effect consent (automatic copy/save, the save folder, automatic scrolling) is honored only when the stored blob carries an HMAC seal over a generation counter, keyed by a secret in the data-protection keychain under Recortia's provisioned keychain access group, which other processes cannot create, read, replace, or roll back. An unsealed, mismatched, or older-generation blob loads with that consent off, and Settings says so. Another process can still delete the preferences or the seal, which only turns consent off (fail-safe). If Recortia cannot store a new generation, it attempts to delete the secret to invalidate older seals. Persistent update-and-delete failure remains a platform validation gap described below.
+A same-user process that lacks Recortia's Screen Recording or Accessibility grant is *not* treated as equivalent: it must not use Recortia as a confused deputy. Because a non-sandboxed app's preferences domain is writable by such a process, side-effect consent (automatic copy/save, the save folder, automatic scrolling, interface-element snapping, persistent local diagnostics file, and any configured GitHub destination) is honored only when the stored blob carries an HMAC seal over a generation counter, keyed by a secret in the data-protection keychain under Recortia's provisioned keychain access group, which other processes cannot create, read, replace, or roll back. An unsealed, mismatched, or older-generation blob loads with that consent off, and Settings says so. When a stored seal exists or the Keychain holds an active seal generation (`hasActiveSeal`), tampering, stripping the seal, or deleting the preferences blob also surfaces `.unverifiedConsent` so stealth downgrades (such as clearing automatic redaction) cannot re-seal silently. If Recortia cannot store a new generation, it attempts to delete the secret to invalidate older seals and logs unexpected Keychain delete errors. Persistent update-and-delete failure remains a platform validation gap (`SEC-25`) described below.
 
 Secure masks cover source pixels twice: the regions bound when the mask is drawn (they follow the content if a layer moves), and, at render time, whatever layer lies under the mask's output rectangle now (a layer added or moved there later), always before any resample or effect. Secure masks are also the topmost output layer, over annotations and callouts. Any layer change while a mask exists advances the privacy epoch, so derived text, QR results, and pins go stale. Automatic export checks freshness against the live editor session. Capture requires Recortia to be excluded as an application and fails otherwise. Drag-out offers follow ADR-004: revocable until the receiver writes the file, never reported canceled once it has. Pins copy and drag out through the same coordinator and pipeline (ADR-007): only a pin rendered from a document exports, its raster is redrawn so nothing under transparent pixels survives, and closing it or a redaction that invalidates it revokes a pending offer.
 
@@ -54,7 +57,11 @@ preferences never revives the old intent; the final pre-write check rejects it (
 
 File saving binds the selected folder to a descriptor and performs saves and cleanup relative to
 that descriptor (EXP-02). On volumes with enforced ownership, permissions and exclusive rename,
-sanitized bytes first go into a private owner-only staging folder with no ACL. Replacement reads
+sanitized bytes first go into a private owner-only staging folder (`0700`) verified empty and
+owner-only before clearing inherited ACLs and re-verified empty afterwards; `Stage.remove()`
+reports any non-`ENOENT` directory-removal error as a leftover. `DragOutProvider` routes all
+file-promise writes through `FileSink().save(..., overwrite: false)` and preserves `SinkError`
+(including late `.leftover(name:)` after drag-chip dismissal). Replacement reads
 the destination's ACL, group and mode through one checked descriptor. Final access is applied to
 the staging file before it is published. Replace authorizes the entry at the destination name at
 save time. A concurrent substitution can still cause failure and rollback.
@@ -97,6 +104,20 @@ authorized recovery exercise; writing the procedure does not qualify that exerci
 defects, describe which exports may have been affected rather than promising retroactive deletion
 from recipients.
 
+## 2026-11 security audit updates (0.16.1 candidate)
+
+The six-phase security audit ([docs/specs/security-audit-2026-11/REPORT.md](docs/specs/security-audit-2026-11/REPORT.md)) closed 17 confirmed findings (`SEC-01`..`SEC-17`) and 5 hardening items (`SEC-18`..`SEC-22`), including:
+
+- **Closed `THREAT_MODEL.md:110` (`SEC-02`):** `DecodePNGStructure.layout` now enforces an explicit PNG chunk allowlist (`IHDR`, `PLTE`, `tRNS`, `IDAT`, `IEND`, `sRGB`, `gAMA`, `cHRM`, `cICP`, `mDCV`, `cLLI`, `sBIT`, `eXIf`, `iCCP`), streaming-inflates and bounds `iCCP` at 4 MiB, fails closed on unknown critical chunks, withholds non-allowlisted ancillary chunks (`zTXt`, `iTXt`, `tEXt`, `iDOT`, etc.), and caps non-IDAT chunks at 1,024 while retaining `maxImageDataChunks == 65_536`. `ImportLimits.maxSide = 32_768` (`SEC-16`) closes extreme-aspect-ratio decode amplification.
+- **Export & preview gates (`SEC-06`, `SEC-09`, `SEC-22`):** Preview `NSImageView`s disable `allowsCutCopyPaste`; JPEG exports require exact 14-byte thumbnail-free JFIF APP0; HEIC exports reject `auxC`, verify `iinf` counts, and reject non-empty `infe` `item_name`.
+- **Lifecycle, AX, URLs, updater & release scripts (`SEC-07`, `SEC-08`, `SEC-10`, `SEC-11`, `SEC-12`, `SEC-13`, `SEC-15`, `SEC-17`):** `com.apple.screenIsLocked` uses `.deliverImmediately` and cancels pending automatic exports, OCR, and Quick Actions; sleep cancels active scrolling and OCR; `LiveAutoScroll.isAtEnd` runs `@concurrent` with 50 ms AX timeout, 250 ms deadline, `isTrusted`, and bound `ownerPID` checks; `QRPayloadClassifier`, `ExternalLinkPolicy`, and inspector enforce ASCII-only non-`%` hosts; `CaptureCoordinator` loops monotonic freeze expiry and bounds `drainingRead`; `ScrollSessionModel` stops `autoScroller` on pause and checks consent/epoch live; `SparkleEngine` validates `displayVersionString` strictly; `release.sh`/`check.sh`/`e2e.sh` enforce annotated `origin/main` tags, checked-out binary scanning, `TeamIdentifier`/`Authority`, DMG signature verification, and locked SwiftPM resolutions.
+
+### Open validation leads & transparent residuals (`0.16.1` candidate)
+
+- **Five `needs_validation` leads (`docs/specs/security-audit-2026-11/NEEDS-VALIDATION.md`):** `SEC-23` (sandboxed `NSFilePromiseReceiver` OS container enforcement), `SEC-24` (live Sparkle 2.10.1 binary XCFramework enforcement before `SUPublicEDKey` ships), `SEC-25` (dual Keychain `SecItemUpdate`+`SecItemDelete` failure, formerly line 107 below), `SEC-26` (external GitHub repo/Pages/runner protection), `SEC-27` (physical multi-account/exFAT/SMB `FileSink` and macOS 26/27 Space/TCC).
+- **Accepted POSIX stage residual (`FileSink.swift:704-714`):** A theoretical same-user TOCTOU swap of an empty same-owner `0700` directory between `mkdirat` and `openat` in a writable parent folder remains accepted on POSIX filesystems.
+- **Pre-existing Automatic Pin + GitHub upload link tension (from `ad980f5` / v0.16.0):** Ordinary uncancelled Automatic Pin preserves foreground focus (ADR-007) and raises no modal alert, leaving pin windows without a nonactivating surface to show the validated GitHub URL (ADR-006), plus a narrow edge if **Close All Pins** runs mid-render while an upload succeeds. Requires either owner-approved nonactivating pin link UI or explicit waiver before production release.
+
 ## Accepted residuals (0.10.0 beta)
 
 ### Additional validation gaps from the 2026-09-29 source review
@@ -106,9 +127,9 @@ qualification retains their uncertainty rather than treating source review as pr
 
 - Keychain update and deletion can both fail. The deletion fallback described above guarantees
   revocation only when deletion succeeds; persistent failure and restart/replay need an injected
-  platform test.
-- PNG IDAT expansion has an explicit budget; compressed ancillary metadata also needs adversarial
-  fixtures to establish ImageIO's allocation behavior.
+  platform test (tracked as `SEC-25`).
+- ~~PNG IDAT expansion has an explicit budget; compressed ancillary metadata also needs adversarial
+  fixtures to establish ImageIO's allocation behavior.~~ *(Confirmed and closed in 0.16.1 as `SEC-02`.)*
 - Window identity can change between enumeration and capture. A dedicated desktop test must
   establish the behavior if the OS reuses a window ID across owners.
 

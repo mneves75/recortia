@@ -115,6 +115,36 @@ Program 2026-11 invariants (T2–T6, `docs/specs/program-2026-11/decisions.md`):
 - **Preference enums:** a new value of a stored preference enum goes in its own optional `…Choice` key. An older build fails the whole blob on an unknown case.
 - **Bilingual E2E:** keep `quick-actions`, `editor-menu`, `editor-zoom`, `capture-precision`, `element-snapping`, `pin-on-top`, `latency-prebuilt`, `text-redaction`, `colour-tools`, `layer-transforms`, `arrow-styles`, `framing-presets`, `reopen-closed`, `diagnostics`, `heic-and-print`, `scroll-horizontal` and `updater` in the bilingual E2E run.
 
+Performance & security audit invariants (2026-11, `docs/specs/performance-2026-11/results.md`,
+`docs/specs/security-audit-2026-11/REPORT.md`):
+- **`DirectPNGEncoder` (H4):** opaque PNG exports encode in 64-row streaming strips (RGB24 or
+  lossless color-type-3 palette when unique opaque colors ≤ 256), writing strictly allowlisted
+  `IHDR`/`sRGB`/[`PLTE`]/`IDAT`/`IEND` chunks, pinning `z_stream` inside one scoped
+  `withUnsafeMutablePointer`, and capping `IDAT` at `0x7FFF_FFFF`. Never bypass `ShareSnapshot` or
+  sanitized rendering.
+- **`EditorCanvasBackingCache` (H8, RED-03):** key display-scaled base and opacity caches by
+  monotonic `EditorModel.renderSerial` + `privacyEpoch` (never `ObjectIdentifier(CGImage)`, which
+  ABA-collides), and clear on `baseImage == nil`, masking pending, `isClosed`, or window detach.
+- **Import & render bounds (SEC-02, SEC-16, H6, H10):** `DecodePNGStructure.layout` enforces an
+  explicit chunk allowlist, a 4 MiB streaming zlib `iCCP` bound, fail-closed unknown critical
+  chunks, and `maxNonImageDataChunks == 1_024` (keeping `maxImageDataChunks == 65_536`).
+  `ImportLimits.check(pixelSize:)` checks `maxPixelArea` first (`.tooManyPixels`) then
+  `maxSide == 32_768` (`.invalidDimensions`). `RenderEngine.checkBudget` explicitly charges
+  `RenderEffects.blur`'s scratch plane + `colSums`. `ScrollFrame.transposeRaw` uses raw unaligned
+  loads/stores (no `assumingMemoryBound(to: UInt32.self)` UB).
+- **Consent seal, `FileSink`, `DragOutProvider` & lock/upload lifecycle (SEC-01, SEC-03..07, SEC-14, SEC-21):**
+  `Preferences.grantsSideEffects` seals `snapsToInterfaceElements`, `writesDiagnosticsFile`, and
+  `githubUpload != nil`; `SettingsStore.load` checks `storedSeal != nil || integrity.hasActiveSeal`
+  even when `grantsSideEffects == false` or the preferences blob was deleted. `FileSink.Stage`
+  verifies `0700` mode and emptiness before and after `clearACL`/`changeMode` and reports
+  non-`ENOENT` `unlinkat` errors as `leftover`; `DragOutProvider` writes exclusively through
+  `FileSink().save(..., overwrite: false)` and preserves late `.leftover(name:)` errors past drag
+  chip dismissal. `GitHubUploader` requires `private && visibility == "private"` and forwards caller
+  cancellation to `uploadTask`. `AppModel` tracks and cancels pending automatic-export tasks on
+  `.screenLocked` (`.deliverImmediately`), preserves ADR-006 post-PUT `.completionUnknown` and
+  validated confirmed-link alerts (`"OK"` Return default first, `"Open Link"` second gated by
+  `ExternalLinkPolicy.canOpen`), and preserves ordinary Automatic Pin nonactivating focus.
+
 Full-source review invariants (2026-10, `docs/specs/full-source-review/plan.md`): every
 independent document edit settles an active move/resize first (`settleTransformGesture`), so a
 drag never overwrites it; a committed text edit closes an open adjustment, while beginning or
