@@ -10,6 +10,17 @@ import MacPlatform
 final class LiveDragSink: DragSinkService {
     private var panel: (offer: UUID, window: DragChipPanel)?
     private let offers = PendingOffer<DragChipResult>()
+    private let reportLateFailure: @MainActor @Sendable (SinkError) -> Void
+
+    init(
+        reportLateFailure: @escaping @MainActor @Sendable (SinkError) -> Void = { error in
+            if case .leftover(let name) = error {
+                MessagePresenter.present(.export(.leftover(name: name)), on: .app)
+            }
+        }
+    ) {
+        self.reportLateFailure = reportLateFailure
+    }
 
     func deliver(_ snapshot: ShareSnapshot, lease: ExportLease) async throws(SinkError) -> DragDeliveryOutcome {
         dismiss()
@@ -36,7 +47,14 @@ final class LiveDragSink: DragSinkService {
     }
 
     private func finish(_ offer: UUID, _ outcome: DragChipResult) {
-        guard offers.resolve(offer, with: outcome) else { return }
+        guard offers.resolve(offer, with: outcome) else {
+            // If the chip was dismissed after a receiver already claimed the lease, a late
+            // `.leftover(name:)` still needs to be reported rather than silently discarded.
+            if case .failed(let error) = outcome, case .leftover = error {
+                reportLateFailure(error)
+            }
+            return
+        }
         if let panel, panel.offer == offer {
             panel.window.orderOut(nil)
             self.panel = nil
@@ -70,9 +88,9 @@ final class DragChipPanel: NSPanel {
         hidesOnDeactivate = false
         isReleasedWhenClosed = false
         collectionBehavior = SpacePolicy.joinsAllSpaces
-        let chip = DragChipView(snapshot: snapshot, lease: lease, image: image) { [weak self] outcome in
-            self?.onEnd(outcome)
-        }
+        // Pass `onEnd` directly so dismissing & deallocating the panel cannot drop a late
+        // `.leftover(name:)` callback from an in-flight `DragOutProvider` file-promise write.
+        let chip = DragChipView(snapshot: snapshot, lease: lease, image: image, onEnd: onEnd)
         // The title says what to do; the chip needs no caption.
         let stack = NSStackView(views: [chip])
         stack.orientation = .vertical
