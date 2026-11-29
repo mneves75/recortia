@@ -904,9 +904,9 @@ public struct SensitiveTextScanner: Sendable {
         }
     }
 
-    /// SIMD check for a mathematically uniform canonical tile (min-to-max range strictly `< 2` in
-    /// every channel, so zero glyphs can exist). Early-exits within 16 rows on any textured tile.
-    /// Returns `nil` when `image` is not canonical sRGB RGBA8.
+    /// SIMD check for an exact constant canonical tile (min == max in every channel, so zero
+    /// glyphs can exist). Early-exits within 16 rows on any textured tile. Returns `nil` when
+    /// `image` is not canonical sRGB RGBA8.
     static func isUniformCanonicalTile(
         of image: CGImage, in sourceRect: CGRect, knownOpaque: Bool = false
     ) -> Bool? {
@@ -941,13 +941,13 @@ public struct SensitiveTextScanner: Sendable {
                 let rMax = max(maxR, max(max(maxV[0], maxV[4]), max(maxV[8], maxV[12])))
                 let gMax = max(maxG, max(max(maxV[1], maxV[5]), max(maxV[9], maxV[13])))
                 let bMax = max(maxB, max(max(maxV[2], maxV[6]), max(maxV[10], maxV[14])))
-                if Int(rMax) - Int(rMin) >= 2 || Int(gMax) - Int(gMin) >= 2 || Int(bMax) - Int(bMin) >= 2 {
+                if rMax != rMin || gMax != gMin || bMax != bMin {
                     return true
                 }
                 if !skipAlpha {
                     let aMin = min(minA, min(min(minV[3], minV[7]), min(minV[11], minV[15])))
                     let aMax = max(maxA, max(max(maxV[3], maxV[7]), max(maxV[11], maxV[15])))
-                    if Int(aMax) - Int(aMin) >= 2 { return true }
+                    if aMax != aMin { return true }
                 }
                 return false
             }

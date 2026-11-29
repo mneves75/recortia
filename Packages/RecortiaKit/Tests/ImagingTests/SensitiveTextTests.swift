@@ -733,7 +733,7 @@ struct SensitiveTextCoverageTests {
         #expect(regions.isEmpty)
     }
 
-    @Test("H11: uniform-tile detector flags constant and 1-LSB tiles but never drops 2-LSB contrast or transparency")
+    @Test("H11: uniform-tile detector flags only exact constant tiles and never drops 1-LSB contrast or transparency")
     func uniformTileInspectionBounds() throws {
         let full = CGRect(x: 0, y: 0, width: 64, height: 48)
         // Constant opaque tile -> uniform & opaque
@@ -743,10 +743,10 @@ struct SensitiveTextCoverageTests {
         #expect(SensitiveTextScanner.isCanonicalOpaqueSRGB(flatImage))
         #expect(SensitiveTextScanner.isUniformCanonicalTile(of: flatImage, in: full, knownOpaque: true) == true)
 
-        // 1-LSB dither -> still uniform
+        // Single pixel differing by 1 LSB -> NOT uniform (never skip Vision on any non-constant tile)
         flat.fill(PixelRect(x: 17, y: 9, width: 1, height: 1), with: RGBA(r: 199, g: 200, b: 200, a: 255))
-        let ditherImage = try #require(flat.makeImage())
-        #expect(SensitiveTextScanner.isUniformCanonicalTile(of: ditherImage, in: full, knownOpaque: true) == true)
+        let oneLSBImage = try #require(flat.makeImage())
+        #expect(SensitiveTextScanner.isUniformCanonicalTile(of: oneLSBImage, in: full, knownOpaque: true) == false)
 
         // Single pixel differing by 2 LSB -> NOT uniform
         var contrast = try RenderRaster(width: 64, height: 48)
@@ -756,10 +756,10 @@ struct SensitiveTextCoverageTests {
         #expect(SensitiveTextScanner.isCanonicalOpaqueSRGB(contrastImage))
         #expect(SensitiveTextScanner.isUniformCanonicalTile(of: contrastImage, in: full, knownOpaque: true) == false)
 
-        // Uniform RGB with translucent pixel -> NOT opaque, and alpha contrast >= 2 -> NOT uniform
+        // Uniform RGB with 1-LSB alpha difference -> NOT opaque and NOT uniform
         var translucent = try RenderRaster(width: 64, height: 48)
         translucent.fill(translucent.bounds, with: RGBA(r: 200, g: 200, b: 200, a: 255))
-        translucent.fill(PixelRect(x: 10, y: 10, width: 1, height: 1), with: RGBA(r: 200, g: 200, b: 200, a: 200))
+        translucent.fill(PixelRect(x: 10, y: 10, width: 1, height: 1), with: RGBA(r: 200, g: 200, b: 200, a: 254))
         let transImage = try #require(translucent.makeImage())
         #expect(!SensitiveTextScanner.isCanonicalOpaqueSRGB(transImage))
         #expect(SensitiveTextScanner.isUniformCanonicalTile(of: transImage, in: full, knownOpaque: false) == false)
