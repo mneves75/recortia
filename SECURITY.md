@@ -20,7 +20,14 @@ Out of scope: a compromised operating system or another process with the user's 
 copies the user exported before redacting; other applications' clipboard histories; and blur or
 pixelate effects, which Recortia labels cosmetic and never secure.
 
-See THREAT_MODEL.md for the full model and ADR-002 for the permission and sandbox tradeoff.
+See THREAT_MODEL.md for the full model, [docs/specs/security-audit-2026-11/REPORT.md](docs/specs/security-audit-2026-11/REPORT.md) for the 2026-11 six-phase security audit (17 confirmed findings and 5 hardening items remediated for 0.16.1, 5 platform/external leads tracked under `needs_validation`), and ADR-002 for the permission and sandbox tradeoff.
+
+## Defense-in-depth controls (0.16.1 hardening)
+
+- **Import boundaries:** PNG imports enforce a strict chunk allowlist, a 4 MiB streaming zlib cap on `iCCP` profiles, fail-closed unknown critical chunks, and a 32,768 px per-side limit (`ImportLimits.maxSide`).
+- **Consent and preferences integrity:** All side-effect preferences (automatic export, save folder, automatic scrolling, interface-element snapping, local diagnostics file, and configured GitHub destinations) require a valid data-protection Keychain HMAC seal; seal tampering, stripping, or preferences deletion while a Keychain seal is active surfaces `.unverifiedConsent`.
+- **Export, drag-out, and upload gates:** Preview `NSImageView`s disable responder-chain cut/copy/paste; `DragOutProvider` writes exclusively through `FileSink` (private `0700` staging verified empty before and after ACL clearing, `O_NOFOLLOW`, and leftover reporting); JPEG exports enforce exact 14-byte thumbnail-free JFIF APP0 and HEIC rejects `auxC`; GitHub uploads require `private == true && visibility == "private"` and honor caller task cancellation.
+- **Session teardown and external input:** Screen lock delivers immediately, cancels queued automatic exports and OCR, and dismisses Quick Actions while preserving ADR-006 post-PUT uncertainty/link reporting; sleep cancels active scrolling and OCR; QR and external links enforce ASCII-only non-percent-encoded hosts; Sparkle `displayVersionString` is strictly validated before alert presentation; release scripts require annotated tags on `origin/main`, exact TeamIdentifier/Authority, verified DMG signatures, and locked SwiftPM resolutions.
 
 ## Supported versions
 

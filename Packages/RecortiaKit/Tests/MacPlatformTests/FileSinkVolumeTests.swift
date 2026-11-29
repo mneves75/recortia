@@ -318,8 +318,13 @@ struct FileSinkVolumeTests {
                 substituted =
                     rename(decoy.path(percentEncoded: false), temporary.path(percentEncoded: false)) == 0
             }
-            #expect(throws: SinkError.accessDenied) {
-                try FileSink(fileSystem: fileSystem).save(snapshot, to: url, overwrite: true)
+            do {
+                _ = try FileSink(fileSystem: fileSystem).save(snapshot, to: url, overwrite: true)
+                Issue.record("substituted temporary file was published")
+            } catch SinkError.leftover(let name) {
+                #expect(name.hasPrefix(".recortia-"))
+            } catch {
+                Issue.record("expected leftover for retained stage folder, got \(error)")
             }
             try #require(substituted, "control: the decoy did not replace the temporary file")
             #expect(try Data(contentsOf: url) == priorBytes)

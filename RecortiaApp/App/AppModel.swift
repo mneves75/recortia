@@ -117,6 +117,8 @@ final class AppModel: AppActions {
     @ObservationIgnored let chooseSaveFolder: @MainActor () -> URL?
     /// Automatic exports from scheduling until their results were reported.
     private var automaticExportsInFlight = 0
+    /// Tracked pending automatic-export tasks so screen lock cancels waiting batches (SEC-07).
+    @ObservationIgnored private var pendingAutomaticExports: [UUID: Task<Void, Never>] = [:]
     /// Open With requests from their start until their refusals were reported.
     private var openRequestsInFlight = 0
     /// Identifies the current quit-after-last-window decision; a newer close, accepted capture
@@ -437,8 +439,14 @@ final class AppModel: AppActions {
             case .screenLocked:
                 features.capture.interrupt(because: .screenLocked)
                 features.scroll.interrupt(because: .screenLocked)
+                features.quickActions.cancelTextCopy()
+                self?.quickActionsUI?.dismiss()
+                self?.cancelPendingAutomaticExports()
+                features.export.cancel()
             case .sleeping:
                 features.capture.cancel()
+                features.scroll.cancelForSleep()
+                features.quickActions.cancelTextCopy()
             }
         }
         monitor.start()
@@ -482,6 +490,14 @@ final class AppModel: AppActions {
         }
     }
 
+    /// Cancels every pending automatic-export task (including batches waiting on masking or an
+    /// export slot) so screen lock never allows a deferred write to start later (SEC-07).
+    private func cancelPendingAutomaticExports() {
+        let tasks = pendingAutomaticExports.values
+        pendingAutomaticExports.removeAll()
+        for task in tasks { task.cancel() }
+    }
+
     /// The thumbnail or pin shows after the automatic batch, on the same capture.
     private func presentCapture(
         _ session: DocumentSession, plan: AutomaticExportPlan,
@@ -489,12 +505,36 @@ final class AppModel: AppActions {
     ) {
         let presentation = features.quickActions.schedulePresentation(
             session, after: plan, pinningIfAllowedBy: permission)
+        let id = UUID()
         automaticExportsInFlight += 1
-        Task {
-            defer { automaticExportsInFlight -= 1 }
-            let outcome = await presentation.value
-            if outcome.permissionDenied { showMessage(.capture(.permissionDenied), .app) }
-            reportAutomaticExport(outcome.exports, from: nil)
+        pendingAutomaticExports[id] = Task { [weak self] in
+            defer {
+                self?.pendingAutomaticExports.removeValue(forKey: id)
+                self?.automaticExportsInFlight -= 1
+            }
+            let outcome = await withTaskCancellationHandler {
+                await presentation.value
+            } onCancel: {
+                presentation.cancel()
+            }
+            if !Task.isCancelled, outcome.permissionDenied {
+                self?.showMessage(.capture(.permissionDenied), .app)
+            }
+            // Always route outcomes: `.canceled` stays silent while ADR-006 post-commit
+            // `.failed(.upload(.completionUnknown))`, `.failed(.leftover(...))`, and
+            // `.alreadyCompleted(.uploaded(url))` remain reported even after screen lock.
+            let thumbnailHoldsLink =
+                self.map {
+                    $0.features.quickActions.isShown
+                        && $0.features.quickActions.capture?.session.document.id == session.document.id
+                        && $0.features.quickActions.capture?.uploadedURL != nil
+                } ?? false
+            // Ordinary Automatic Pin preserves the foreground app and keyboard focus (AGENTS.md):
+            // never steal focus with an upload-link alert when Pin succeeded uncancelled.
+            let preservesForeground = permission != nil && !Task.isCancelled && !thumbnailHoldsLink
+            self?.reportAutomaticExport(
+                outcome.exports, from: nil, thumbnailHoldsLink: thumbnailHoldsLink,
+                preservesForeground: preservesForeground)
         }
     }
 
@@ -507,11 +547,15 @@ final class AppModel: AppActions {
     ) {
         guard !plan.isEmpty else { return }
         let export = features.export
+        let id = UUID()
         // Counted until reported, so quitting after the last window waits for the save and shows
         // its failure first.
         automaticExportsInFlight += 1
-        Task {
-            defer { automaticExportsInFlight -= 1 }
+        pendingAutomaticExports[id] = Task { [weak self] in
+            defer {
+                self?.pendingAutomaticExports.removeValue(forKey: id)
+                self?.automaticExportsInFlight -= 1
+            }
             let outcomes: [ExportOutcome]
             if let editor {
                 outcomes = await editor.runAutomaticExports(plan)
@@ -521,19 +565,33 @@ final class AppModel: AppActions {
             } else {
                 outcomes = await export.runAutomaticExports(plan, for: session, currentSession: { session })
             }
-            reportAutomaticExport(outcomes, from: editor)
+            // Always route outcomes: `.canceled` stays silent while ADR-006 post-commit
+            // `.failed(.upload(.completionUnknown))`, `.failed(.leftover(...))`, and
+            // `.alreadyCompleted(.uploaded(url))` remain reported even after screen lock.
+            self?.reportAutomaticExport(outcomes, from: editor)
         }
     }
 
     /// Reports an automatic batch's results as `routeAutomaticExport` routes them. A message about
     /// an editor is a sheet on its window while the person can see it, else an app alert.
-    func reportAutomaticExport(_ outcomes: [ExportOutcome], from editor: EditorModel?) {
-        let route = Self.routeAutomaticExport(outcomes, editorOpen: editor.map { !$0.isClosed } ?? false)
+    func reportAutomaticExport(
+        _ outcomes: [ExportOutcome], from editor: EditorModel?, thumbnailHoldsLink: Bool = false,
+        preservesForeground: Bool = false
+    ) {
+        let editorOpen = editor.map { !$0.isClosed } ?? false
+        let route = Self.routeAutomaticExport(
+            outcomes, editorOpen: editorOpen, thumbnailHoldsLink: thumbnailHoldsLink,
+            preservesForeground: preservesForeground)
         for failure in route.messages { showMessage(.export(failure), messageTarget(for: editor)) }
+        for url in route.uploadAlerts { showMessage(.uploadedToGitHub(url), .app) }
         // The masking count keeps the editor's notice slot (T1 security 3C): a failure the
         // editor refuses is raised as a message, so it is never lost either.
         for outcome in route.editorNotices where editor?.reportAutomaticExport(outcome) != true {
-            if case .failed(let failure) = outcome { showMessage(.export(failure), messageTarget(for: editor)) }
+            if case .failed(let failure) = outcome {
+                showMessage(.export(failure), messageTarget(for: editor))
+            } else if let url = outcome.uploadedURL {
+                showMessage(.uploadedToGitHub(url), .app)
+            }
         }
     }
 
@@ -548,16 +606,22 @@ final class AppModel: AppActions {
     /// Where automatic-export results are reported. The editor has one notice slot, so it shows a
     /// failure only when that is the batch's only report; otherwise failures become messages
     /// (sheets or alerts), so none is hidden behind another notice, and an upload link keeps the
-    /// editor slot.
-    static func routeAutomaticExport(_ outcomes: [ExportOutcome], editorOpen: Bool) -> (
-        editorNotices: [ExportOutcome], messages: [ExportFailure]
-    ) {
+    /// editor slot. When neither an open editor nor the quick-action thumbnail holds a confirmed
+    /// upload link (e.g. after screen lock or editor close), the link is surfaced via `uploadAlerts`
+    /// unless `preservesForeground` is set (ordinary successful Automatic Pin).
+    static func routeAutomaticExport(
+        _ outcomes: [ExportOutcome], editorOpen: Bool, thumbnailHoldsLink: Bool = false,
+        preservesForeground: Bool = false
+    ) -> (editorNotices: [ExportOutcome], messages: [ExportFailure], uploadAlerts: [URL]) {
         var failures: [ExportFailure] = []
         for case .failed(let failure) in outcomes { failures.append(failure) }
         let uploads = outcomes.filter { $0.uploadedURL != nil }
-        guard editorOpen else { return ([], failures) }
-        if uploads.isEmpty, failures.count == 1 { return (failures.map { .failed($0) }, []) }
-        return (uploads, failures)
+        guard editorOpen else {
+            let unheldLinks = (thumbnailHoldsLink || preservesForeground) ? [] : uploads.compactMap(\.uploadedURL)
+            return ([], failures, unheldLinks)
+        }
+        if uploads.isEmpty, failures.count == 1 { return (failures.map { .failed($0) }, [], []) }
+        return (uploads, failures, [])
     }
 
     private func startScrollingCapture() {

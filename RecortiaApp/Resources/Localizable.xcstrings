@@ -577,18 +577,18 @@
         }
       }
     },
-    "Automatic copy, save, and scrolling were turned off because their saved settings could not be verified. Turn them on again if you want them." : {
+    "Automatic copy, save, scrolling, GitHub upload, element snapping, update checks, and diagnostics were turned off because their saved settings could not be verified. Turn them on again if you want them." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Automatic copy, save, and scrolling were turned off because their saved settings could not be verified. Turn them on again if you want them."
+            "value" : "Automatic copy, save, scrolling, GitHub upload, element snapping, update checks, and diagnostics were turned off because their saved settings could not be verified. Turn them on again if you want them."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "A cópia, o salvamento e a rolagem automáticos foram desativados porque as configurações salvas não puderam ser verificadas. Ative-os de novo se quiser."
+            "value" : "A cópia, o salvamento e a rolagem automáticos, o envio ao GitHub, o ajuste a elementos, as verificações de atualização e o diagnóstico foram desativados porque as configurações salvas não puderam ser verificadas. Ative-os de novo se quiser."
           }
         }
       }
@@ -2697,6 +2697,22 @@
         }
       }
     },
+    "Open Link" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open Link"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abrir link"
+          }
+        }
+      }
+    },
     "Open Recortia at login" : {
       "localizations" : {
         "en" : {
@@ -4458,6 +4474,22 @@
         }
       }
     },
+    "The capture was uploaded to your GitHub repository." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The capture was uploaded to your GitHub repository."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A captura foi enviada para o seu repositório do GitHub."
+          }
+        }
+      }
+    },
     "The clipboard could not be updated." : {
       "localizations" : {
         "en" : {
@@ -5146,6 +5178,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "O envio parou porque a imagem ou o consentimento de envio mudou."
+          }
+        }
+      }
+    },
+    "Uploaded to GitHub" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uploaded to GitHub"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enviado para o GitHub"
           }
         }
       }

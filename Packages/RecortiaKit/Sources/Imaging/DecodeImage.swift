@@ -1,3 +1,4 @@
+import Accelerate.vImage
 import CoreGraphics
 import Domain
 import Foundation
@@ -39,7 +40,8 @@ public enum ImageDecoder {
         else { throw ImportError.corrupt }
         let orientation = (properties[kCGImagePropertyOrientation] as? Int).flatMap(DecodeOrientation.init) ?? .up
 
-        let decodeOptions = [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
+        let decodeOptions =
+            [kCGImageSourceShouldCache: false, kCGImageSourceShouldCacheImmediately: false] as CFDictionary
         guard let image = CGImageSourceCreateImageAtIndex(source, 0, decodeOptions),
             image.width == width, image.height == height
         else { throw ImportError.corrupt }
@@ -67,6 +69,7 @@ public enum ImageDecoder {
 
     private static func canonical(_ image: CGImage, orientation: DecodeOrientation) throws(ImportError) -> DecodedImage
     {
+        if orientation == .up, let fast = try fastCanonical(image) { return fast }
         let w = image.width, h = image.height
         let swapsAxes = orientation.swapsAxes
         let outputWidth = swapsAxes ? h : w, outputHeight = swapsAxes ? w : h
@@ -87,6 +90,84 @@ public enum ImageDecoder {
         }
         guard let canonicalImage = raster.makeImage() else { throw ImportError.corrupt }
         return DecodedImage(image: canonicalImage)
+    }
+
+    /// Zero-copy / vectorized canonicalization for tightly packed 8-bpc sRGB 32-bpp images.
+    /// Requiring `bytesPerRow == width * 4` and `sourceBytes.count == width * height * 4` proves
+    /// the image is not a proper `CGImage.cropping(to:)` sub-crop (which keeps its parent's
+    /// full buffer and stride), so `dataProvider.data` always begins at pixel (0, 0) and owns no
+    /// uncropped parent backing.
+    private static func fastCanonical(_ image: CGImage) throws(ImportError) -> DecodedImage? {
+        let w = image.width, h = image.height
+        guard image.bitsPerComponent == 8, image.bitsPerPixel == 32, image.bytesPerRow == w * 4,
+            unsafe image.decode == nil,
+            let expectedBytes = RenderRaster.byteCount(width: w, height: h),
+            let space = RenderRaster.colorSpace, image.colorSpace == space
+        else { return nil }
+
+        let alpha = image.alphaInfo
+        let order = image.byteOrderInfo
+        let isCanonicalRGBA = alpha == .premultipliedLast && order == .order32Big
+        let isBGRA = alpha == .premultipliedFirst && order == .order32Little
+        let isBGRX = alpha == .noneSkipFirst && order == .order32Little
+        let isRGBX = alpha == .noneSkipLast && order == .order32Big
+        guard isCanonicalRGBA || isBGRA || isBGRX || isRGBX else { return nil }
+
+        guard let sourceBytes = image.dataProvider?.data as Data?, sourceBytes.count == expectedBytes else {
+            return nil
+        }
+        if isCanonicalRGBA {
+            return makeCanonicalImage(bytes: sourceBytes, width: w, height: h, space: space)
+        }
+        let converted = permuteToCanonicalRGBA(
+            sourceBytes, width: w, height: h, swapRedBlue: isBGRA || isBGRX, forceOpaque: isBGRX || isRGBX)
+        guard let converted else { return nil }
+        return makeCanonicalImage(bytes: converted, width: w, height: h, space: space)
+    }
+
+    private static func makeCanonicalImage(bytes: Data, width: Int, height: Int, space: CGColorSpace) -> DecodedImage? {
+        guard let provider = CGDataProvider(data: bytes as CFData) else { return nil }
+        // `decode: nil` passes no pointer.
+        guard
+            let image = unsafe CGImage(
+                width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
+                space: space, bitmapInfo: CGBitmapInfo(rawValue: RenderRaster.bitmapInfo), provider: provider,
+                decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+        else { return nil }
+        return DecodedImage(image: image)
+    }
+
+    private static func permuteToCanonicalRGBA(
+        _ source: Data, width: Int, height: Int, swapRedBlue: Bool, forceOpaque: Bool
+    ) -> Data? {
+        let rowBytes = width * 4
+        var output = Data(count: source.count)
+        let status: vImage_Error = unsafe source.withUnsafeBytes { srcRaw in
+            unsafe output.withUnsafeMutableBytes { dstRaw in
+                guard let srcBase = srcRaw.baseAddress, let dstBase = dstRaw.baseAddress else {
+                    return kvImageNullPointerArgument
+                }
+                // `vImage` reads `srcBuf` without mutating it; both buffers have exact size
+                // `height * rowBytes` checked by `fastCanonical`.
+                var srcBuf = unsafe vImage_Buffer(
+                    data: UnsafeMutableRawPointer(mutating: srcBase), height: vImagePixelCount(height),
+                    width: vImagePixelCount(width), rowBytes: rowBytes)
+                var dstBuf = unsafe vImage_Buffer(
+                    data: dstBase, height: vImagePixelCount(height), width: vImagePixelCount(width), rowBytes: rowBytes)
+                let flags = vImage_Flags(kvImageNoFlags)
+                if swapRedBlue {
+                    let map: [UInt8] = [2, 1, 0, 3]
+                    let permuteError = unsafe vImagePermuteChannels_ARGB8888(&srcBuf, &dstBuf, map, flags)
+                    guard permuteError == kvImageNoError else { return permuteError }
+                    if forceOpaque {
+                        return unsafe vImageOverwriteChannelsWithScalar_ARGB8888(255, &dstBuf, &dstBuf, 0x1, flags)
+                    }
+                    return kvImageNoError
+                }
+                return unsafe vImageOverwriteChannelsWithScalar_ARGB8888(255, &srcBuf, &dstBuf, 0x1, flags)
+            }
+        }
+        return status == kvImageNoError ? output : nil
     }
 }
 

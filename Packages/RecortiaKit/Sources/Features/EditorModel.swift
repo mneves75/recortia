@@ -43,9 +43,16 @@ public final class EditorModel {
     var textRedaction: PendingTextRedaction?
 
     // Preview (EditorModel+Preview.swift)
-    public internal(set) var baseImage: CGImage?
+    public internal(set) var baseImage: CGImage? {
+        didSet { renderSerial &+= 1 }
+    }
     public internal(set) var showsOutputPreview = false
-    public internal(set) var outputPreview: CGImage?
+    public internal(set) var outputPreview: CGImage? {
+        didSet { renderSerial &+= 1 }
+    }
+    /// Monotonically incremented on every `baseImage` or `outputPreview` write so display caches
+    /// cannot suffer ABA pointer-reuse collisions across non-privacy edits (H8).
+    public internal(set) var renderSerial: UInt64 = 0
     /// Asynchronous results discarded because the document changed meanwhile (diagnostics, tests).
     internal(set) var droppedResultCount = 0
 
@@ -79,12 +86,28 @@ public final class EditorModel {
     @ObservationIgnored private var reportedEvictedUndoCount = 0
     @ObservationIgnored var continuousChangeID: UUID?
     @ObservationIgnored private var listItemsMemo: (revision: UInt64, items: [EditorListItem])?
+    @ObservationIgnored private var textMetricsMemo: [TextMetricsKey: TextLayoutMetrics] = [:]
+    @ObservationIgnored private var curvedArrowValidityMemo: [CurvedArrowKey: Bool] = [:]
     #if DEBUG
         /// Geometry resolutions performed while building `listItems`. Resolving a text frame is a full
         /// Core Text layout, so the memo is a performance invariant and tests assert this count instead
         /// of wall-clock time, which no gate on this host could qualify.
         @ObservationIgnored internal private(set) var listItemGeometryResolutions = 0
+        /// Core Text `TextLayout.metrics` evaluations performed by this editor (H9 memo invariant).
+        @ObservationIgnored internal private(set) var textMetricsComputations = 0
     #endif
+
+    private struct TextMetricsKey: Hashable {
+        let text: Annotation.TextContent
+        let style: Annotation.Style
+    }
+
+    private struct CurvedArrowKey: Hashable {
+        let kind: Annotation.Kind
+        let style: Annotation.Style
+    }
+
+    private static let maxGeometryMemoEntries = 256
 
     @ObservationIgnored var baseTask: Task<Void, Never>?
     @ObservationIgnored var installedBaseKey: BaseKey?
@@ -95,8 +118,10 @@ public final class EditorModel {
     var failedOutputKey: OutputKey?
     /// The document state the native canvas last failed to draw; nil once it draws (NEW-01).
     var failedCanvasDraw: OutputKey?
+    @ObservationIgnored var recognitionTask: Task<Void, Never>?
     @ObservationIgnored var recognitionRequest: UUID?
     @ObservationIgnored var recognizedResult: OCRResult?
+    @ObservationIgnored var qrTask: Task<Void, Never>?
     @ObservationIgnored var qrRequest: UUID?
     @ObservationIgnored var colorPickTask: Task<Void, Never>?
     @ObservationIgnored var colorPickRequest: UUID?
@@ -149,6 +174,8 @@ public final class EditorModel {
         for task in autoRedactionTasks + (textRedaction?.tasks ?? []) { task.cancel() }
         baseTask?.cancel()
         outputTask?.cancel()
+        recognitionTask?.cancel()
+        qrTask?.cancel()
         colorPickTask?.cancel()
         autoRedactionWaiters.resumeAll(returning: nil)
         exportSlotWaiters.resumeAll(returning: ())
@@ -352,6 +379,7 @@ public final class EditorModel {
         }
         scheduleBaseRender()
         if showsOutputPreview { scheduleOutputRender() }
+        if textMetricsMemo.count > 64 || curvedArrowValidityMemo.count > 64 { pruneGeometryMemos() }
     }
 
     /// Why the document's scrolling capture is partial, when it is one; the editor keeps showing it
@@ -402,7 +430,59 @@ public final class EditorModel {
     }
 
     public func frame(of item: EditorItemID) -> Rect<DocumentSpace>? {
-        EditorGeometry.frame(of: item, in: session.document)
+        if case .annotation(let id) = item {
+            return session.document.annotations.first { $0.id == id }.flatMap(annotationFrame(of:))
+        }
+        return EditorGeometry.frame(of: item, in: session.document)
+    }
+
+    /// Resolves an annotation's selection frame, memoizing pure `TextLayoutMetrics` values and
+    /// curved-arrow validity on the MainActor while keeping `Imaging.TextLayout` stateless.
+    func annotationFrame(of annotation: Annotation) -> Rect<DocumentSpace>? {
+        switch annotation.kind {
+        case .text(let text):
+            let key = TextMetricsKey(text: text, style: annotation.style)
+            if let cached = textMetricsMemo[key] { return cached.frame }
+            guard let metrics = try? TextLayout.metrics(for: text, style: annotation.style) else { return nil }
+            #if DEBUG
+                textMetricsComputations += 1
+            #endif
+            if textMetricsMemo.count >= Self.maxGeometryMemoEntries { pruneGeometryMemos() }
+            textMetricsMemo[key] = metrics
+            return metrics.frame
+        case .arrow(_, _, .some, _):
+            let key = CurvedArrowKey(kind: annotation.kind, style: annotation.style)
+            if curvedArrowValidityMemo[key] == true { return annotation.bounds }
+            guard (try? ArrowLayout.make(for: annotation)) != nil else { return nil }
+            if curvedArrowValidityMemo.count >= Self.maxGeometryMemoEntries { pruneGeometryMemos() }
+            curvedArrowValidityMemo[key] = true
+            return annotation.bounds
+        default:
+            return annotation.bounds
+        }
+    }
+
+    private func pruneGeometryMemos() {
+        var liveText: Set<TextMetricsKey> = []
+        var liveArrows: Set<CurvedArrowKey> = []
+        for annotation in session.document.annotations {
+            switch annotation.kind {
+            case .text(let text):
+                liveText.insert(TextMetricsKey(text: text, style: annotation.style))
+            case .arrow(_, _, .some, _):
+                liveArrows.insert(CurvedArrowKey(kind: annotation.kind, style: annotation.style))
+            default:
+                break
+            }
+        }
+        textMetricsMemo = textMetricsMemo.filter { liveText.contains($0.key) }
+        if textMetricsMemo.count >= Self.maxGeometryMemoEntries {
+            textMetricsMemo.removeAll(keepingCapacity: true)
+        }
+        curvedArrowValidityMemo = curvedArrowValidityMemo.filter { liveArrows.contains($0.key) }
+        if curvedArrowValidityMemo.count >= Self.maxGeometryMemoEntries {
+            curvedArrowValidityMemo.removeAll(keepingCapacity: true)
+        }
     }
 
     public func kind(of item: EditorItemID) -> EditorItemKind? {
@@ -454,7 +534,7 @@ public final class EditorModel {
             var step: Int?
             if case .step(_, let number) = annotation.kind { step = number }
             append(
-                .annotation(annotation.id), EditorItemKind(annotation.kind), EditorGeometry.frame(of: annotation),
+                .annotation(annotation.id), EditorItemKind(annotation.kind), annotationFrame(of: annotation),
                 step: step)
         }
         for mask in d.masks {
@@ -484,8 +564,16 @@ public final class EditorModel {
                 return .callout(callout.id)
             }
         }
-        for annotation in d.annotations.reversed() where EditorGeometry.hits(annotation, at: p, tolerance: tolerance) {
-            return .annotation(annotation.id)
+        for annotation in d.annotations.reversed() {
+            if case .text = annotation.kind {
+                if let frame = annotationFrame(of: annotation),
+                    EditorGeometry.containsInclusive(EditorGeometry.expanded(frame, by: tolerance), p)
+                {
+                    return .annotation(annotation.id)
+                }
+            } else if EditorGeometry.hits(annotation, at: p, tolerance: tolerance) {
+                return .annotation(annotation.id)
+            }
         }
         for effect in d.obfuscations.reversed()
         where EditorGeometry.containsInclusive(EditorGeometry.expanded(effect.rect, by: tolerance), p) {

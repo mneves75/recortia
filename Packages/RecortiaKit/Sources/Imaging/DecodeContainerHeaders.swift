@@ -1,6 +1,10 @@
 import Compression
 import Domain
 import Foundation
+// Only pure checksum and byte-scan functions; no file or process APIs enter Imaging.
+import func Darwin.memchr
+import func zlib.adler32_z
+import func zlib.crc32_z
 
 /// Container formats accepted in v1 (FR-03).
 /// The leading bytes that identify a PNG or JPEG file (FR-03): an import reads these first and
@@ -70,17 +74,15 @@ struct DecodeByteReader {
     }
 }
 
+/// CRC-32 as PNG uses it, from the system zlib's vectorized implementation.
 enum DecodeCRC32 {
-    private static let table: [UInt32] = (0..<256).map { n -> UInt32 in
-        var c = UInt32(n)
-        for _ in 0..<8 { c = (c & 1) != 0 ? 0xEDB8_8320 ^ (c >> 1) : c >> 1 }
-        return c
-    }
-
-    static func checksum<Bytes: Sequence>(_ bytes: Bytes) -> UInt32 where Bytes.Element == UInt8 {
-        var c: UInt32 = 0xFFFF_FFFF
-        for byte in bytes { c = table[Int((c ^ UInt32(byte)) & 0xFF)] ^ (c >> 8) }
-        return c ^ 0xFFFF_FFFF
+    static func checksum(_ bytes: Data) -> UInt32 {
+        unsafe bytes.withUnsafeBytes { raw in
+            // zlib reads exactly `raw.count` bytes of the buffer Data lends for this call; for an
+            // empty buffer it reads nothing and returns the initial value, 0.
+            let crc = unsafe crc32_z(0, raw.baseAddress?.assumingMemoryBound(to: UInt8.self), raw.count)
+            return UInt32(truncatingIfNeeded: crc)
+        }
     }
 }
 
@@ -120,6 +122,17 @@ enum DecodePNGStructure {
     /// far below this; the cap stops millions of tiny chunks from multiplying the per-chunk work
     /// (CRC walk, range bookkeeping, the logical-byte lookup) of a single import.
     static let maxImageDataChunks = 65_536
+    /// Non-IDAT chunks (excluding IHDR/IEND framing) are capped separately so `maxImageDataChunks`
+    /// stays intact while hostile ancillary-chunk floods fail closed before ImageIO.
+    static let maxNonImageDataChunks = 1_024
+    /// Inflated `iCCP` profiles are bounded to 4 MiB before ImageIO ever parses them.
+    static let maxICCProfileBytes = 4 * 1024 * 1024
+    /// Ancillary chunks allowed to reach ImageIO for color, transparency, bit-depth, or orientation.
+    /// Every other ancillary chunk (`zTXt`, `iTXt`, `tEXt`, `iDOT`, `pHYs`, `bKGD`, `tIME`, `sPLT`,
+    /// etc.) is withheld so ImageIO cannot inflate untrusted compressed metadata.
+    private static let allowedAncillaryChunks: Set<String> = [
+        "tRNS", "sRGB", "gAMA", "cHRM", "cICP", "mDCV", "cLLI", "sBIT", "eXIf", "iCCP",
+    ]
 
     /// Parses IHDR and enforces the dimension limits before walking the remaining chunks.
     static func layout(_ data: Data) throws(ImportError) -> Layout {
@@ -144,7 +157,8 @@ enum DecodePNGStructure {
             header: DecodeHeader(pixelSize: size), bitDepth: bitDepth, colorType: colorType,
             interlaced: reader.byte(28) == 1, imageData: [])
         var offset = 8 + 25
-        var sawPalette = false, sawEnd = false, idatClosed = false
+        var sawPalette = false, sawICCP = false, sawEnd = false, idatClosed = false
+        var nonImageDataChunks = 0
         while offset < reader.count {
             guard offset + 12 <= reader.count else { throw ImportError.corrupt }
             let length = Int(reader.uint32(offset))
@@ -152,33 +166,57 @@ enum DecodePNGStructure {
             guard length <= 0x7FFF_FFFF, !overflow, end <= reader.count else { throw ImportError.corrupt }
             try verifyCRC(reader, chunkAt: offset, length: length)
             let type = String(decoding: reader.slice((offset + 4)..<(offset + 8)), as: UTF8.self)
-            switch type {
-            case "IDAT":
-                guard !idatClosed, layout.imageData.count < maxImageDataChunks else { throw ImportError.corrupt }
-                layout.imageData.append((offset + 8)..<(offset + 8 + length))
-            case "acTL", "fcTL", "fdAT":
-                layout.header.isAnimated = true
-            case "PLTE":
-                sawPalette = true
-            case "IHDR":
-                throw ImportError.corrupt
-            case "iDOT":
-                // Apple's private chunk (macOS screenshots carry it) lets ImageIO inflate IDAT
-                // segments in parallel from stored offsets, bypassing the single-stream validation
-                // in `verifyImageData`; ImageIO gets the file without it.
-                layout.withheldChunks.append(offset..<end)
-            default:
-                break
-            }
-            if !layout.imageData.isEmpty, type != "IDAT" { idatClosed = true }
-            offset = end
             if type == "IEND" {
                 sawEnd = true
                 break  // bytes after IEND are ignored, never decoded
             }
+            if type == "IDAT" {
+                guard !idatClosed, layout.imageData.count < maxImageDataChunks else { throw ImportError.corrupt }
+                layout.imageData.append((offset + 8)..<(offset + 8 + length))
+            } else {
+                nonImageDataChunks += 1
+                guard nonImageDataChunks <= maxNonImageDataChunks else { throw ImportError.corrupt }
+                switch type {
+                case "acTL", "fcTL", "fdAT":
+                    layout.header.isAnimated = true
+                    layout.withheldChunks.append(offset..<end)
+                case "PLTE":
+                    sawPalette = true
+                case "IHDR":
+                    throw ImportError.corrupt
+                case "iCCP":
+                    guard !sawICCP else { throw ImportError.corrupt }
+                    sawICCP = true
+                    try verifyICCProfile(reader, payload: (offset + 8)..<(offset + 8 + length))
+                default:
+                    if !allowedAncillaryChunks.contains(type) {
+                        // Unknown critical chunks (uppercase first byte, bit 5 == 0) must fail closed.
+                        guard reader.byte(offset + 4) & 0x20 != 0 else { throw ImportError.corrupt }
+                        layout.withheldChunks.append(offset..<end)
+                    }
+                }
+            }
+            if !layout.imageData.isEmpty, type != "IDAT" { idatClosed = true }
+            offset = end
         }
         guard sawEnd, !layout.imageData.isEmpty, colorType != 3 || sawPalette else { throw ImportError.corrupt }
         return layout
+    }
+
+    private static func verifyICCProfile(_ reader: DecodeByteReader, payload: Range<Int>) throws(ImportError) {
+        var nameEnd = payload.lowerBound
+        while nameEnd < payload.upperBound, reader.byte(nameEnd) != 0 {
+            let b = reader.byte(nameEnd)
+            guard (0x20...0x7E).contains(b) || b >= 0xA1 else { throw ImportError.corrupt }
+            nameEnd += 1
+        }
+        let nameLength = nameEnd - payload.lowerBound
+        guard (1...79).contains(nameLength), nameEnd + 2 <= payload.upperBound, reader.byte(nameEnd + 1) == 0 else {
+            throw ImportError.corrupt
+        }
+        let produced = try verifyZlibStream(
+            reader, ranges: [(nameEnd + 2)..<payload.upperBound], maxInflated: maxICCProfileBytes)
+        guard produced > 0 else { throw ImportError.corrupt }
     }
 
     private static func verifyCRC(_ reader: DecodeByteReader, chunkAt offset: Int, length: Int) throws(ImportError) {
@@ -219,13 +257,20 @@ enum DecodePNGStructure {
     /// (an inflation bomb) is abandoned as soon as it crosses the limit.
     static func verifyImageData(_ data: Data, layout: Layout) throws(ImportError) {
         guard let expected = expectedInflatedSize(layout) else { throw ImportError.invalidDimensions }
-        let reader = DecodeByteReader(data: data)
-        let total = layout.imageData.reduce(0) { $0 + $1.count }
+        let produced = try verifyZlibStream(
+            DecodeByteReader(data: data), ranges: layout.imageData, maxInflated: expected)
+        guard produced == expected else { throw ImportError.corrupt }
+    }
+
+    private static func verifyZlibStream(
+        _ reader: DecodeByteReader, ranges: [Range<Int>], maxInflated: Int
+    ) throws(ImportError) -> Int {
+        let total = ranges.reduce(0) { $0 + $1.count }
         guard total >= 6 else { throw ImportError.corrupt }
 
         func logicalByte(_ index: Int) -> UInt8 {
             var remaining = index
-            for range in layout.imageData {
+            for range in ranges {
                 if remaining < range.count { return reader.byte(range.lowerBound + remaining) }
                 remaining -= range.count
             }
@@ -238,21 +283,22 @@ enum DecodePNGStructure {
         let storedAdler = (0..<4).reduce(UInt32(0)) { $0 << 8 | UInt32(logicalByte(total - 4 + $1)) }
 
         var produced = 0
-        var adlerA: UInt32 = 1, adlerB: UInt32 = 0
+        var adler: UInt = 1
         do {
             let filter = try OutputFilter(.decompress, using: .zlib, bufferCapacity: 64 * 1024) { chunk in
-                guard let chunk else { return }
+                guard let chunk, !chunk.isEmpty else { return }
                 produced += chunk.count
-                if produced > expected { throw InflationLimit() }
-                for byte in chunk {
-                    adlerA = (adlerA + UInt32(byte)) % 65521
-                    adlerB = (adlerB + adlerA) % 65521
+                if produced > maxInflated { throw InflationLimit() }
+                adler = unsafe chunk.withUnsafeBytes { raw in
+                    // Non-empty, so the base address exists; zlib reads exactly `raw.count` bytes
+                    // of the buffer Data lends for this call. (A nil buffer would reset the sum.)
+                    unsafe adler32_z(adler, raw.baseAddress?.assumingMemoryBound(to: UInt8.self), raw.count)
                 }
             }
             // Feed the raw DEFLATE body: skip the 2-byte zlib header, hold back the Adler-32 trailer.
             var logical = 0
             let bodyEnd = total - 4
-            for range in layout.imageData {
+            for range in ranges {
                 let start = max(logical, 2), end = min(logical + range.count, bodyEnd)
                 var cursor = start
                 while cursor < end {
@@ -267,7 +313,8 @@ enum DecodePNGStructure {
         } catch {
             throw ImportError.corrupt
         }
-        guard produced == expected, (adlerB << 16 | adlerA) == storedAdler else { throw ImportError.corrupt }
+        guard UInt32(truncatingIfNeeded: adler) == storedAdler else { throw ImportError.corrupt }
+        return produced
     }
 }
 
@@ -324,15 +371,21 @@ enum DecodeJPEGStructure {
     /// The offset of the first marker after entropy-coded data starting at `start`: an 0xFF not
     /// followed by a stuffed 0x00 or a restart marker. `reader.count` when the data ends first.
     private static func nextMarker(_ reader: DecodeByteReader, after start: Int) -> Int {
-        let bytes = reader.data.span
-        var index = start
-        while index + 1 < bytes.count {
-            if bytes[index] == 0xFF {
-                let next = bytes[index + 1]
-                if next != 0x00, next != 0xFF, !(0xD0...0xD7).contains(next) { return index }
+        let count = reader.count
+        guard start + 1 < count else { return count }
+        return unsafe reader.data.withUnsafeBytes { raw in
+            guard let base = raw.baseAddress else { return count }
+            var index = start
+            // Invariant: `index + 1 < count`, so `base + index` lies within `raw`, `memchr` stops
+            // at `count - 1`, and `hit + 1 < count` holds for every match.
+            while index + 1 < count {
+                guard let found = unsafe memchr(base + index, 0xFF, count - 1 - index) else { return count }
+                let hit = unsafe base.distance(to: found)
+                let next = unsafe raw[hit + 1]
+                if next != 0x00, next != 0xFF, !(0xD0...0xD7).contains(next) { return hit }
+                index = hit + (next == 0xFF ? 1 : 2)
             }
-            index += 1
+            return count
         }
-        return bytes.count
     }
 }

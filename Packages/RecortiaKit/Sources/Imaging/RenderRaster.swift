@@ -1,4 +1,5 @@
 import CoreGraphics
+import Darwin
 import Domain
 import Foundation
 
@@ -6,7 +7,13 @@ import Foundation
 /// row 0 on top. Every render stage and the decoder write through this one type.
 struct RenderRaster {
     static let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
-    static var colorSpace: CGColorSpace? { CGColorSpace(name: CGColorSpace.sRGB) }
+    static let colorSpace: CGColorSpace? = CGColorSpace(name: CGColorSpace.sRGB)
+
+    private static let bothOpaqueMask: UInt64 = 0xFF00_0000_FF00_0000
+    private static let lowAlphaMask: UInt64 = 0x0000_0000_FF00_0000
+    private static let highAlphaMask: UInt64 = 0xFF00_0000_0000_0000
+    private static let lowRGBMask: UInt64 = 0x0000_0000_00FF_FFFF
+    private static let highRGBMask: UInt64 = 0x00FF_FFFF_0000_0000
 
     let width: Int
     let height: Int
@@ -23,6 +30,68 @@ struct RenderRaster {
         return areaOverflow || totalOverflow ? nil : total
     }
 
+    static func isCanonicalSRGB(_ image: CGImage) -> Bool {
+        guard image.bitsPerComponent == 8, image.bitsPerPixel == 32,
+            image.colorSpace?.name == CGColorSpace.sRGB
+        else { return false }
+        let order = image.bitmapInfo.intersection(.byteOrderMask)
+        guard order == .byteOrder32Big || order == .byteOrderDefault else { return false }
+        let alpha = image.alphaInfo
+        return alpha == .premultipliedLast || alpha == .noneSkipLast
+    }
+
+    /// True when `image` is already tightly packed canonical premultiplied sRGB RGBA8 and carries
+    /// no non-zero RGB under alpha 0 (RED-02), so `renderBase` can return it without copying.
+    static func isNormalizedCanonical(_ image: CGImage) -> Bool {
+        guard image.width > 0, image.height > 0,
+            image.bitsPerComponent == 8, image.bitsPerPixel == 32,
+            image.colorSpace?.name == CGColorSpace.sRGB,
+            image.alphaInfo == .premultipliedLast,
+            let expectedBytes = byteCount(width: image.width, height: image.height),
+            image.bytesPerRow == image.width * 4
+        else { return false }
+        let order = image.bitmapInfo.intersection(.byteOrderMask)
+        guard order == .byteOrder32Big || order == .byteOrderDefault else { return false }
+        guard let cfData = image.dataProvider?.data, CFDataGetLength(cfData) == expectedBytes,
+            let ptr = unsafe CFDataGetBytePtr(cfData)
+        else { return false }
+        // Invariant: `expectedBytes == CFDataGetLength(cfData)` and every offset stays in bounds.
+        return withExtendedLifetime(cfData) {
+            let raw = unsafe UnsafeRawBufferPointer(start: ptr, count: expectedBytes)
+            var i = 0
+            while i + 32 <= expectedBytes {
+                let w0 = UInt64(littleEndian: unsafe raw.loadUnaligned(fromByteOffset: i, as: UInt64.self))
+                let w1 = UInt64(littleEndian: unsafe raw.loadUnaligned(fromByteOffset: i + 8, as: UInt64.self))
+                let w2 = UInt64(littleEndian: unsafe raw.loadUnaligned(fromByteOffset: i + 16, as: UInt64.self))
+                let w3 = UInt64(littleEndian: unsafe raw.loadUnaligned(fromByteOffset: i + 24, as: UInt64.self))
+                if ((w0 & w1 & w2 & w3) & bothOpaqueMask) != bothOpaqueMask {
+                    if Self.hasUnnormalizedZeroAlpha(w0) || Self.hasUnnormalizedZeroAlpha(w1)
+                        || Self.hasUnnormalizedZeroAlpha(w2) || Self.hasUnnormalizedZeroAlpha(w3)
+                    {
+                        return false
+                    }
+                }
+                i += 32
+            }
+            while i + 8 <= expectedBytes {
+                let w = UInt64(littleEndian: unsafe raw.loadUnaligned(fromByteOffset: i, as: UInt64.self))
+                if (w & bothOpaqueMask) != bothOpaqueMask, Self.hasUnnormalizedZeroAlpha(w) { return false }
+                i += 8
+            }
+            if i + 4 <= expectedBytes {
+                let a = unsafe raw[i + 3]
+                if a == 0, unsafe (raw[i] | raw[i + 1] | raw[i + 2]) != 0 { return false }
+            }
+            return true
+        }
+    }
+
+    @inline(__always)
+    private static func hasUnnormalizedZeroAlpha(_ word: UInt64) -> Bool {
+        ((word & lowAlphaMask) == 0 && (word & lowRGBMask) != 0)
+            || ((word & highAlphaMask) == 0 && (word & highRGBMask) != 0)
+    }
+
     init(width: Int, height: Int) throws(RenderError) {
         guard let count = Self.byteCount(width: width, height: height) else { throw RenderError.invalidGeometry }
         self.width = width
@@ -30,15 +99,65 @@ struct RenderRaster {
         bytes = Data(count: count)
     }
 
+    /// Allocates an uninitialized buffer; callers must overwrite every byte before exposing it.
+    private init(uninitializedWidth width: Int, height: Int) throws(RenderError) {
+        guard let count = Self.byteCount(width: width, height: height) else { throw RenderError.invalidGeometry }
+        guard let raw = unsafe malloc(count) else { throw RenderError.allocationFailed }
+        self.width = width
+        self.height = height
+        bytes = unsafe Data(bytesNoCopy: raw, count: count, deallocator: .free)
+    }
+
     /// An exact copy of `image` converted to the canonical format.
     init(image: CGImage) throws(RenderError) {
-        try self.init(width: image.width, height: image.height)
+        try self.init(uninitializedWidth: image.width, height: image.height)
+        if copyCanonicalPixels(from: image) { return }
         let rect = CGRect(x: 0, y: 0, width: width, height: height)
         try withContext { context in
             context.setBlendMode(.copy)
             context.interpolationQuality = .none
             context.draw(image, in: rect)
         }
+    }
+
+    /// Copies canonical sRGB RGBA8 pixels directly when `image` matches this raster's size.
+    /// Returns true on success; callers fall back to `CGContext.draw` when false.
+    mutating func copyCanonicalPixels(from image: CGImage) -> Bool {
+        guard image.width == width, image.height == height, Self.isCanonicalSRGB(image) else { return false }
+        let dstRowBytes = width * 4
+        let srcRowBytes = image.bytesPerRow
+        guard srcRowBytes >= dstRowBytes,
+            let cfData = image.dataProvider?.data,
+            let srcPtr = unsafe CFDataGetBytePtr(cfData),
+            CFDataGetLength(cfData) >= (height - 1) * srcRowBytes + dstRowBytes
+        else { return false }
+        let forceOpaque = image.alphaInfo == .noneSkipLast
+        let totalBytes = dstRowBytes * height
+        withExtendedLifetime(cfData) {
+            unsafe bytes.withUnsafeMutableBytes { dstBuffer in
+                guard let dstBase = dstBuffer.baseAddress else { return }
+                if srcRowBytes == dstRowBytes {
+                    _ = unsafe memcpy(dstBase, srcPtr, totalBytes)
+                } else {
+                    for y in 0..<height {
+                        _ = unsafe memcpy(
+                            dstBase.advanced(by: y * dstRowBytes), srcPtr.advanced(by: y * srcRowBytes), dstRowBytes)
+                    }
+                }
+                if forceOpaque {
+                    var i = 0
+                    while i + 8 <= totalBytes {
+                        let word = UInt64(
+                            littleEndian: unsafe dstBuffer.loadUnaligned(fromByteOffset: i, as: UInt64.self))
+                        unsafe dstBuffer.storeBytes(
+                            of: (word | Self.bothOpaqueMask).littleEndian, toByteOffset: i, as: UInt64.self)
+                        i += 8
+                    }
+                    if i + 3 < totalBytes { unsafe dstBuffer[i + 3] = 255 }
+                }
+            }
+        }
+        return true
     }
 
     /// Runs `body` with a bitmap context over this raster (Core Graphics default: y up, pixel units).
@@ -75,43 +194,105 @@ struct RenderRaster {
     mutating func fill(_ rect: PixelRect, with color: RGBA) {
         guard let clipped = rect.clipped(to: bounds) else { return }
         let a = Int(color.a)
-        let pixel = [color.r, color.g, color.b].map { UInt8((Int($0) * a + 127) / 255) } + [color.a]
-        var row: [UInt8] = []
-        row.reserveCapacity(clipped.width * 4)
-        for _ in 0..<clipped.width { row.append(contentsOf: pixel) }
+        var pattern: (UInt8, UInt8, UInt8, UInt8) = (
+            UInt8((Int(color.r) * a + 127) / 255),
+            UInt8((Int(color.g) * a + 127) / 255),
+            UInt8((Int(color.b) * a + 127) / 255),
+            color.a
+        )
         let rowBytes = width * 4
-        for y in clipped.y..<clipped.maxY {
-            let start = bytes.startIndex + y * rowBytes + clipped.x * 4
-            bytes.replaceSubrange(start..<(start + row.count), with: row)
+        let fillBytes = clipped.width * 4
+        // Invariant: `clipped` lies within `bounds`, so every slice stays inside `buffer`.
+        unsafe bytes.withUnsafeMutableBytes { buffer in
+            guard let base = buffer.baseAddress else { return }
+            withUnsafePointer(to: &pattern) { pat in
+                if clipped.x == 0 && clipped.width == width {
+                    unsafe memset_pattern4(base.advanced(by: clipped.y * rowBytes), pat, fillBytes * clipped.height)
+                } else {
+                    for y in clipped.y..<clipped.maxY {
+                        unsafe memset_pattern4(base.advanced(by: y * rowBytes + clipped.x * 4), pat, fillBytes)
+                    }
+                }
+            }
         }
     }
 
     /// Fully transparent pixels carry RGB 0, so no color survives under alpha 0 (RED-02).
-    mutating func normalizeTransparentPixels() {
-        // Stays on the raw buffer: a bounds-checked MutableSpan loop measured about 1.8× slower on
-        // an 8000 × 5000 raster. Invariant: the loop condition keeps every index below `buffer.count`.
+    /// Returns true when every pixel has alpha 255.
+    @discardableResult
+    mutating func normalizeTransparentPixels() -> Bool {
+        var opaque = true
+        // Invariant: loop conditions keep every byte offset below `buffer.count`.
         unsafe bytes.withUnsafeMutableBytes { buffer in
+            let count = buffer.count
             var i = 0
-            while i + 3 < buffer.count {
-                if unsafe buffer[i + 3] == 0 {
-                    unsafe buffer[i] = 0
-                    unsafe buffer[i + 1] = 0
-                    unsafe buffer[i + 2] = 0
+            while i + 32 <= count {
+                let w0 = UInt64(littleEndian: unsafe buffer.loadUnaligned(fromByteOffset: i, as: UInt64.self))
+                let w1 = UInt64(littleEndian: unsafe buffer.loadUnaligned(fromByteOffset: i + 8, as: UInt64.self))
+                let w2 = UInt64(littleEndian: unsafe buffer.loadUnaligned(fromByteOffset: i + 16, as: UInt64.self))
+                let w3 = UInt64(littleEndian: unsafe buffer.loadUnaligned(fromByteOffset: i + 24, as: UInt64.self))
+                if ((w0 & w1 & w2 & w3) & Self.bothOpaqueMask) != Self.bothOpaqueMask {
+                    opaque = false
+                    unsafe Self.normalizeWord(w0, at: i, in: buffer)
+                    unsafe Self.normalizeWord(w1, at: i + 8, in: buffer)
+                    unsafe Self.normalizeWord(w2, at: i + 16, in: buffer)
+                    unsafe Self.normalizeWord(w3, at: i + 24, in: buffer)
                 }
-                i += 4
+                i += 32
             }
+            while i + 8 <= count {
+                let w = UInt64(littleEndian: unsafe buffer.loadUnaligned(fromByteOffset: i, as: UInt64.self))
+                if (w & Self.bothOpaqueMask) != Self.bothOpaqueMask {
+                    opaque = false
+                    unsafe Self.normalizeWord(w, at: i, in: buffer)
+                }
+                i += 8
+            }
+            if i + 3 < count {
+                let a = unsafe buffer[i + 3]
+                if a != 255 {
+                    opaque = false
+                    if a == 0 {
+                        unsafe buffer[i] = 0
+                        unsafe buffer[i + 1] = 0
+                        unsafe buffer[i + 2] = 0
+                    }
+                }
+            }
+        }
+        return opaque
+    }
+
+    @inline(__always)
+    private static func normalizeWord(_ word: UInt64, at offset: Int, in buffer: UnsafeMutableRawBufferPointer) {
+        var cleaned = word
+        if (cleaned & lowAlphaMask) == 0 { cleaned &= ~lowRGBMask }
+        if (cleaned & highAlphaMask) == 0 { cleaned &= ~highRGBMask }
+        if cleaned != word {
+            unsafe buffer.storeBytes(of: cleaned.littleEndian, toByteOffset: offset, as: UInt64.self)
         }
     }
 
     /// Whether every pixel has alpha 255.
     var isOpaque: Bool {
-        // Invariant: the loop condition keeps every index below `buffer.count`.
+        // Invariant: loop conditions keep every byte offset below `buffer.count`.
         unsafe bytes.withUnsafeBytes { buffer in
-            var i = 3
-            while i < buffer.count {
-                if unsafe buffer[i] != 255 { return false }
-                i += 4
+            let count = buffer.count
+            var i = 0
+            while i + 32 <= count {
+                let w0 = UInt64(littleEndian: unsafe buffer.loadUnaligned(fromByteOffset: i, as: UInt64.self))
+                let w1 = UInt64(littleEndian: unsafe buffer.loadUnaligned(fromByteOffset: i + 8, as: UInt64.self))
+                let w2 = UInt64(littleEndian: unsafe buffer.loadUnaligned(fromByteOffset: i + 16, as: UInt64.self))
+                let w3 = UInt64(littleEndian: unsafe buffer.loadUnaligned(fromByteOffset: i + 24, as: UInt64.self))
+                if ((w0 & w1 & w2 & w3) & Self.bothOpaqueMask) != Self.bothOpaqueMask { return false }
+                i += 32
             }
+            while i + 8 <= count {
+                let w = UInt64(littleEndian: unsafe buffer.loadUnaligned(fromByteOffset: i, as: UInt64.self))
+                if (w & Self.bothOpaqueMask) != Self.bothOpaqueMask { return false }
+                i += 8
+            }
+            if i + 3 < count, unsafe buffer[i + 3] != 255 { return false }
             return true
         }
     }
@@ -121,20 +302,65 @@ struct RenderRaster {
     func opaqueBounds(in rect: PixelRect) -> PixelRect? {
         guard let clipped = rect.clipped(to: bounds) else { return nil }
         let rowBytes = width * 4
-        var minX = Int.max, minY = Int.max, maxX = -1, maxY = -1
-        // Invariant: `clipped` lies inside the raster, so every index is below `buffer.count`.
+        let xStart = clipped.x
+        let xEnd = clipped.maxX
+        var minY = -1
+        var maxY = -1
+        var minX = xEnd
+        var maxX = xStart - 1
+        // Invariant: `clipped` lies inside `bounds`, so every byte offset is below `buffer.count`.
         unsafe bytes.withUnsafeBytes { buffer in
-            for y in clipped.y..<clipped.maxY {
-                let row = y * rowBytes + 3
-                for x in clipped.x..<clipped.maxX where unsafe buffer[row + x * 4] == 255 {
-                    minX = min(minX, x)
-                    maxX = max(maxX, x)
-                    minY = min(minY, y)
-                    maxY = y
+            @inline(__always)
+            func rowHasOpaque(_ y: Int) -> Bool {
+                let base = y * rowBytes
+                var offset = base + xStart * 4
+                let limit = base + xEnd * 4
+                while offset + 8 <= limit {
+                    let w = UInt64(littleEndian: unsafe buffer.loadUnaligned(fromByteOffset: offset, as: UInt64.self))
+                    if (w & Self.lowAlphaMask) == Self.lowAlphaMask || (w & Self.highAlphaMask) == Self.highAlphaMask {
+                        return true
+                    }
+                    offset += 8
                 }
+                if offset + 3 < limit, unsafe buffer[offset + 3] == 255 { return true }
+                return false
+            }
+
+            for y in clipped.y..<clipped.maxY where rowHasOpaque(y) {
+                minY = y
+                break
+            }
+            guard minY >= 0 else { return }
+            for y in stride(from: clipped.maxY - 1, through: minY, by: -1) where rowHasOpaque(y) {
+                maxY = y
+                break
+            }
+            for y in minY...maxY {
+                let rowAlpha = y * rowBytes + 3
+                if minX > xStart {
+                    var x = xStart
+                    while x < minX {
+                        if unsafe buffer[rowAlpha + x * 4] == 255 {
+                            minX = x
+                            break
+                        }
+                        x += 1
+                    }
+                }
+                if maxX < xEnd - 1 {
+                    var x = xEnd - 1
+                    while x > maxX {
+                        if unsafe buffer[rowAlpha + x * 4] == 255 {
+                            maxX = x
+                            break
+                        }
+                        x -= 1
+                    }
+                }
+                if minX == xStart && maxX == xEnd - 1 { break }
             }
         }
-        guard maxX >= 0 else { return nil }
+        guard maxX >= xStart else { return nil }
         return PixelRect(x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1)
     }
 
@@ -143,13 +369,22 @@ struct RenderRaster {
     func pixels(in requested: PixelRect) -> [UInt8] {
         guard let rect = requested.clipped(to: bounds) else { return [] }
         let rowBytes = width * 4, outRow = rect.width * 4
-        var out: [UInt8] = []
-        out.reserveCapacity(outRow * rect.height)
-        for row in 0..<rect.height {
-            let source = bytes.startIndex + (rect.y + row) * rowBytes + rect.x * 4
-            out.append(contentsOf: bytes[source..<(source + outRow)])
+        let total = outRow * rect.height
+        return unsafe [UInt8](unsafeUninitializedCapacity: total) { dst, initializedCount in
+            unsafe bytes.withUnsafeBytes { src in
+                guard let srcBase = src.baseAddress, let dstBase = dst.baseAddress else { return }
+                if rect.x == 0 && rect.width == width {
+                    _ = unsafe memcpy(dstBase, srcBase.advanced(by: rect.y * rowBytes), total)
+                } else {
+                    for row in 0..<rect.height {
+                        _ = unsafe memcpy(
+                            dstBase.advanced(by: row * outRow),
+                            srcBase.advanced(by: (rect.y + row) * rowBytes + rect.x * 4), outRow)
+                    }
+                }
+            }
+            initializedCount = total
         }
-        return out
     }
 
     /// Writes `region` back, only inside `target`. Precondition: `region` holds every pixel of
@@ -158,10 +393,17 @@ struct RenderRaster {
         guard let clipped = target.clipped(to: bounds)?.clipped(to: regionRect) else { return }
         let rowBytes = width * 4, regionRow = regionRect.width * 4
         let length = clipped.width * 4
-        for y in clipped.y..<clipped.maxY {
-            let destination = bytes.startIndex + y * rowBytes + clipped.x * 4
-            let source = (y - regionRect.y) * regionRow + (clipped.x - regionRect.x) * 4
-            bytes.replaceSubrange(destination..<(destination + length), with: region[source..<(source + length)])
+        precondition(region.count >= regionRect.height * regionRow)
+        // Invariant: `clipped` lies inside both `bounds` and `regionRect`, and `region.count` was verified above.
+        unsafe bytes.withUnsafeMutableBytes { dst in
+            region.withUnsafeBytes { src in
+                guard let dstBase = dst.baseAddress, let srcBase = src.baseAddress else { return }
+                for y in clipped.y..<clipped.maxY {
+                    let dstOffset = y * rowBytes + clipped.x * 4
+                    let srcOffset = (y - regionRect.y) * regionRow + (clipped.x - regionRect.x) * 4
+                    _ = unsafe memcpy(dstBase.advanced(by: dstOffset), srcBase.advanced(by: srcOffset), length)
+                }
+            }
         }
     }
 

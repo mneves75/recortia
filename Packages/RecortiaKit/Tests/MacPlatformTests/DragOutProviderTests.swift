@@ -46,7 +46,7 @@ struct DragOutProviderTests {
         let revoked = DragOutProvider(snapshot: TestSupport.snapshot(), lease: lease) { outcomes.record($0) }
         lease.revoke()
         #expect(await write(revoked, to: folder.appendingPathComponent("stale.png")) != nil)
-        #expect(outcomes.all == [.written, .failed, .revoked])
+        #expect(outcomes.all == [.written, .failed(.volumeUnavailable), .revoked])
     }
 
     @Test("An existing file at the receiver's URL is never replaced")
@@ -59,6 +59,40 @@ struct DragOutProviderTests {
         let error = await write(DragOutProvider(snapshot: TestSupport.snapshot()), to: url)
         #expect(error != nil)
         #expect(try Data(contentsOf: url) == original)
+    }
+
+    @Test("Non-file URLs and symlink destinations are refused without following links (SEC-05)")
+    func refusesNonFileURLAndSymlinkDestination() async throws {
+        let outcomes = WriteOutcomes()
+        let nonFile = try #require(URL(string: "https://example.com/shot.png"))
+        let remoteProvider = DragOutProvider(snapshot: TestSupport.snapshot()) { outcomes.record($0) }
+        #expect(await write(remoteProvider, to: nonFile) != nil)
+        #expect(outcomes.all == [.failed(.writeFailed(code: Int(EINVAL)))])
+
+        let folder = try TestSupport.makeTemporaryDirectory()
+        defer { TestSupport.removeDirectory(folder) }
+        let victim = folder.appendingPathComponent("victim.png")
+        let link = folder.appendingPathComponent("drop.png")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: victim)
+        let linkOutcomes = WriteOutcomes()
+        let linkProvider = DragOutProvider(snapshot: TestSupport.snapshot()) { linkOutcomes.record($0) }
+        #expect(await write(linkProvider, to: link) != nil)
+        #expect(linkOutcomes.all == [.failed(.destinationExists)])
+        #expect(!FileManager.default.fileExists(atPath: victim.path(percentEncoded: false)))
+    }
+
+    @Test("Leftover sink errors are preserved instead of collapsed to generic failure")
+    func preservesLeftoverSinkError() async throws {
+        let folder = try TestSupport.makeTemporaryDirectory()
+        defer { TestSupport.removeDirectory(folder) }
+        let outcomes = WriteOutcomes()
+        let provider = DragOutProvider(
+            snapshot: TestSupport.snapshot(),
+            onWriteFinished: { outcomes.record($0) },
+            saveSnapshot: { _, _ throws(SinkError) in throw .leftover(name: "shot.png") })
+        let error = await write(provider, to: folder.appendingPathComponent("shot.png"))
+        #expect(error as? SinkError == .leftover(name: "shot.png"))
+        #expect(outcomes.all == [.failed(.leftover(name: "shot.png"))])
     }
 
     @Test("The promised name and type come from the snapshot, sanitized")

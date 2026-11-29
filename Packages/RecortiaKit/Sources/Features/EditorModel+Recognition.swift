@@ -14,6 +14,7 @@ extension EditorModel {
     public func recognizeText(in region: Rect<DocumentSpace>? = nil) async {
         guard !isClosed else { return }
         guard admitsAction(explaining: true) else { return }
+        recognitionTask?.cancel()
         let request = UUID()
         let started = environment.clock.uptime()
         recognitionRequest = request
@@ -22,48 +23,73 @@ extension EditorModel {
         let identity = session.requestIdentity()
         let document = session.document
         let area = region ?? (document.crop != nil ? document.contentRect : nil)
-        let outcome: Result<(OCRResult, AffineMap<SourcePixelSpace, DocumentSpace>), any Error>
-        var unavailable: [String]?
-        do {
-            let base = try await environment.renderer.renderBase(document, scale: 1)
-            let (image, toDocument) = try Self.crop(base, to: area, canvas: document.canvasSize)
-            let (languages, missing) = await preferredLanguages()
-            unavailable = missing
-            let result = try await environment.textRecognition.recognize(image, languages: languages)
-            outcome = .success((result, toDocument))
-        } catch {
-            outcome = .failure(error)
-        }
-        guard !isClosed, recognitionRequest == request else { return }
-        recognitionRequest = nil
-        guard session.accepts(identity) else {
-            droppedResultCount += 1
-            recognition = .idle
-            post(.recognitionDiscarded)
-            return
-        }
-        if let unavailable {
-            unavailableRecognitionLanguages = unavailable
-            if !unavailable.isEmpty { post(.recognitionLanguagesUnavailable) }
-        }
-        let duration = environment.clock.uptime() - started
-        switch outcome {
-        case .success((let result, let toDocument)):
-            environment.diagnostics?.record(.textRecognitionFinished(lines: result.lines.count, duration: duration))
-            guard !result.isEmpty else {
-                recognition = .noText
-                post(.noTextFound)
+        let renderer = environment.renderer
+        let textRecognition = environment.textRecognition
+        let task = Task { [weak self] in
+            let outcome: Result<(OCRResult, AffineMap<SourcePixelSpace, DocumentSpace>), any Error>
+            var unavailable: [String]?
+            do {
+                try Task.checkCancellation()
+                let base = try await renderer.renderBase(document, scale: 1)
+                try Task.checkCancellation()
+                let (image, toDocument) = try Self.crop(base, to: area, canvas: document.canvasSize)
+                guard let self else { return }
+                let (languages, missing) = await self.preferredLanguages()
+                try Task.checkCancellation()
+                unavailable = missing
+                let result = try await textRecognition.recognize(image, languages: languages)
+                outcome = .success((result, toDocument))
+            } catch {
+                outcome = .failure(error)
+            }
+            guard let self, !self.isClosed else { return }
+            if Task.isCancelled {
+                if self.recognitionRequest == request {
+                    self.recognitionRequest = nil
+                    self.recognitionTask = nil
+                    if self.recognition == .running { self.recognition = .idle }
+                }
                 return
             }
-            recognizedResult = result
-            let lines = result.lines.map {
-                EditorOCRLine(text: $0.text, confidence: $0.confidence, box: toDocument.apply($0.box))
+            guard self.recognitionRequest == request else { return }
+            self.recognitionRequest = nil
+            self.recognitionTask = nil
+            guard self.session.accepts(identity) else {
+                self.droppedResultCount += 1
+                self.recognition = .idle
+                self.post(.recognitionDiscarded)
+                return
             }
-            recognition = .recognized(lines: lines, languages: result.languages)
-        case .failure:
-            environment.diagnostics?.record(.textRecognitionFailed(duration: duration))
-            recognition = .failed
-            post(.recognitionFailed)
+            if let unavailable {
+                self.unavailableRecognitionLanguages = unavailable
+                if !unavailable.isEmpty { self.post(.recognitionLanguagesUnavailable) }
+            }
+            let duration = self.environment.clock.uptime() - started
+            switch outcome {
+            case .success((let result, let toDocument)):
+                self.environment.diagnostics?.record(
+                    .textRecognitionFinished(lines: result.lines.count, duration: duration))
+                guard !result.isEmpty else {
+                    self.recognition = .noText
+                    self.post(.noTextFound)
+                    return
+                }
+                self.recognizedResult = result
+                let lines = result.lines.map {
+                    EditorOCRLine(text: $0.text, confidence: $0.confidence, box: toDocument.apply($0.box))
+                }
+                self.recognition = .recognized(lines: lines, languages: result.languages)
+            case .failure:
+                self.environment.diagnostics?.record(.textRecognitionFailed(duration: duration))
+                self.recognition = .failed
+                self.post(.recognitionFailed)
+            }
+        }
+        recognitionTask = task
+        await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
         }
     }
 
@@ -84,6 +110,8 @@ extension EditorModel {
     }
 
     public func clearRecognition() {
+        recognitionTask?.cancel()
+        recognitionTask = nil
         recognitionRequest = nil
         recognition = .idle
         recognizedResult = nil
@@ -104,41 +132,64 @@ extension EditorModel {
     public func decodeQR() async {
         guard !isClosed else { return }
         guard admitsAction(explaining: true) else { return }
+        qrTask?.cancel()
         let request = UUID()
         let started = environment.clock.uptime()
         qrRequest = request
         qr = .running
         let identity = session.requestIdentity()
         let document = session.document
-        let outcome: Result<[QRPayload], any Error>
-        do {
-            let base = try await environment.renderer.renderBase(document, scale: 1)
-            outcome = .success(try await environment.qrDecoder.decode(base))
-        } catch {
-            outcome = .failure(error)
-        }
-        guard !isClosed, qrRequest == request else { return }
-        qrRequest = nil
-        guard session.accepts(identity) else {
-            droppedResultCount += 1
-            qr = .idle
-            post(.recognitionDiscarded)
-            return
-        }
-        let duration = environment.clock.uptime() - started
-        switch outcome {
-        case .success(let payloads):
-            environment.diagnostics?.record(.qrDecodingFinished(codes: payloads.count, duration: duration))
-            if payloads.isEmpty {
-                qr = .noCode
-                post(.noQRCodeFound)
-            } else {
-                qr = .decoded(payloads)
+        let renderer = environment.renderer
+        let qrDecoder = environment.qrDecoder
+        let task = Task { [weak self] in
+            let outcome: Result<[QRPayload], any Error>
+            do {
+                try Task.checkCancellation()
+                let base = try await renderer.renderBase(document, scale: 1)
+                try Task.checkCancellation()
+                outcome = .success(try await qrDecoder.decode(base))
+            } catch {
+                outcome = .failure(error)
             }
-        case .failure:
-            environment.diagnostics?.record(.qrDecodingFailed(duration: duration))
-            qr = .failed
-            post(.recognitionFailed)
+            guard let self, !self.isClosed else { return }
+            if Task.isCancelled {
+                if self.qrRequest == request {
+                    self.qrRequest = nil
+                    self.qrTask = nil
+                    if self.qr == .running { self.qr = .idle }
+                }
+                return
+            }
+            guard self.qrRequest == request else { return }
+            self.qrRequest = nil
+            self.qrTask = nil
+            guard self.session.accepts(identity) else {
+                self.droppedResultCount += 1
+                self.qr = .idle
+                self.post(.recognitionDiscarded)
+                return
+            }
+            let duration = self.environment.clock.uptime() - started
+            switch outcome {
+            case .success(let payloads):
+                self.environment.diagnostics?.record(.qrDecodingFinished(codes: payloads.count, duration: duration))
+                if payloads.isEmpty {
+                    self.qr = .noCode
+                    self.post(.noQRCodeFound)
+                } else {
+                    self.qr = .decoded(payloads)
+                }
+            case .failure:
+                self.environment.diagnostics?.record(.qrDecodingFailed(duration: duration))
+                self.qr = .failed
+                self.post(.recognitionFailed)
+            }
+        }
+        qrTask = task
+        await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
         }
     }
 
@@ -178,6 +229,8 @@ extension EditorModel {
     }
 
     public func clearQR() {
+        qrTask?.cancel()
+        qrTask = nil
         qrRequest = nil
         qr = .idle
     }

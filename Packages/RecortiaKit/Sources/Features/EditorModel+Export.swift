@@ -42,6 +42,7 @@ extension EditorModel {
     /// Masking defers the batch, so it waits for another editor's export to free the shared slot
     /// instead of failing busy (T1 review R-2).
     public func runAutomaticExports(_ plan: AutomaticExportPlan) async -> [ExportOutcome] {
+        guard !isClosed, !Task.isCancelled else { return [.canceled] }
         let baseline = await autoRedactionSettled()
         guard !isClosed, !Task.isCancelled else { return [.canceled] }
         guard let baseline else { return [.failed(.maskingUnfinished)] }
@@ -50,10 +51,11 @@ extension EditorModel {
             // An edit while it waited makes the frozen capture stale: nothing is rendered.
             guard session.accepts(baseline.requestIdentity()) else { return [.failed(.staleDocument)] }
         }
+        guard !isClosed, !Task.isCancelled else { return [.canceled] }
         return await environment.export.runAutomaticExports(
             plan, for: baseline,
             currentSession: { [weak self] in
-                guard let self, !self.isClosed else { return nil }
+                guard let self, !self.isClosed, !Task.isCancelled else { return nil }
                 return self.session
             })
     }

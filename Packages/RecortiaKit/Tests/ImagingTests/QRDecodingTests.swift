@@ -54,6 +54,11 @@ struct QRDecodingTests {
         #expect(kind("http://user:pass@example.com/") == .otherScheme("http"))
         #expect(kind("https://:pw@example.com") == .otherScheme("https"))
         #expect(kind("https://@example.com") == .otherScheme("https"))
+        // Percent-encoded or non-ASCII hosts can disguise the real host on display (SEC-10).
+        #expect(kind("https://trusted.example%40evil.example") == .otherScheme("https"))
+        #expect(kind("https://evil.example%23.trusted.example") == .otherScheme("https"))
+        #expect(kind("https://%D0%B0pple.example") == .otherScheme("https"))
+        #expect(kind("https://ex%61mple.example") == .otherScheme("https"))
         #expect(kind("WIFI:S:net;T:WPA;P:pw;;") == .wifi)
         #expect(kind("wifi:S:net;;") == .wifi)
         #expect(kind("bitcoin:bc1qxyz?amount=1") == .payment)

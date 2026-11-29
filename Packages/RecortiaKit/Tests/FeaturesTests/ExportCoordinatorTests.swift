@@ -713,4 +713,161 @@ struct ExportCoordinatorTests {
         }
     }
 
+    @Test("Canceling the caller Task propagates cancellation to the snapshot task (SEC-21)")
+    func callerTaskCancellationCancelsSnapshotTask() async {
+        let h = ExportHarness()
+        let pending = Pending<Result<Void, ExportServiceError>>()
+        h.exporter.pending = pending
+        let caller = Task { await h.export(.copy) }
+        await waitFor("snapshot started") { pending.waiterCount == 1 }
+        caller.cancel()
+        pending.resolve(.success(()))
+        #expect(await caller.value == .canceled)
+        #expect(h.exporter.snapshotCancellationCount == 1)
+        #expect(h.clipboard.writes.isEmpty)
+    }
+
+    @Test("Canceling the caller Task propagates cancellation to an in-flight GitHub upload task (SEC-21)")
+    func callerTaskCancellationCancelsUploadTask() async {
+        @MainActor
+        final class SuspendingUpload: GitHubUploadService {
+            let lookupPending = Pending<Void>()
+            private(set) var sawTaskCancellation = false
+            private(set) var isLiveAfterResume = true
+            private(set) var putCount = 0
+
+            func upload(
+                _ snapshot: ShareSnapshot, to destination: GitHubDestination, intent: UUID,
+                isLive: @escaping @MainActor @Sendable () -> Bool,
+                isCurrent: @escaping @MainActor @Sendable () -> Bool
+            ) async throws(GitHubUploadFailure) -> URL {
+                guard isLive() else { throw .staleDocument }
+                await lookupPending.wait()
+                sawTaskCancellation = Task.isCancelled
+                isLiveAfterResume = isLive()
+                guard !Task.isCancelled else { throw .canceled }
+                guard isLiveAfterResume, isCurrent() else { throw .staleDocument }
+                putCount += 1
+                return URL(fileURLWithPath: "/tmp/recortia-tests/never-uploaded.png")
+            }
+        }
+
+        let destination = GitHubDestination(owner: "synthetic", repository: "private-fixtures")
+        let upload = SuspendingUpload()
+        let h = ExportHarness(upload: upload)
+        h.settings.update { $0.githubUpload = GitHubUploadPreferences(destination: destination, automatic: true) }
+        let caller = Task { await h.export(.upload(to: destination, intent: UUID())) }
+        await waitFor("lookup started") { upload.lookupPending.waiterCount == 1 }
+        caller.cancel()
+        upload.lookupPending.resolve(())
+        #expect(await caller.value == .canceled)
+        #expect(upload.sawTaskCancellation)
+        #expect(!upload.isLiveAfterResume)
+        #expect(upload.putCount == 0)
+    }
+
+    @Test(
+        "Canceling an automatic export batch after the upload PUT commits preserves .completionUnknown (ADR-006)"
+    )
+    func callerTaskCancellationAfterCommitPreservesCompletionUnknown() async {
+        @MainActor
+        final class PostCommitSuspendingUpload: GitHubUploadService {
+            let putPending = Pending<Void>()
+
+            func upload(
+                _ snapshot: ShareSnapshot, to destination: GitHubDestination, intent: UUID,
+                isLive: @escaping @MainActor @Sendable () -> Bool,
+                isCurrent: @escaping @MainActor @Sendable () -> Bool
+            ) async throws(GitHubUploadFailure) -> URL {
+                guard isLive(), isCurrent() else { throw .staleDocument }
+                await putPending.wait()
+                if Task.isCancelled { throw .completionUnknown }
+                return URL(fileURLWithPath: "/tmp/recortia-tests/never-uploaded.png")
+            }
+        }
+
+        let destination = GitHubDestination(owner: "synthetic", repository: "private-fixtures")
+        let upload = PostCommitSuspendingUpload()
+        let h = ExportHarness(upload: upload)
+        h.settings.update { $0.githubUpload = GitHubUploadPreferences(destination: destination, automatic: true) }
+        let plan = h.coordinator.automaticExportPlan()
+        let session = h.session
+        let batch = Task {
+            await h.coordinator.runAutomaticExports(plan, for: session, currentSession: { session })
+        }
+        await waitFor("PUT in flight") { upload.putPending.waiterCount == 1 }
+        // Mirrors AppModel `.screenLocked` canceling a batch whose PUT already committed.
+        batch.cancel()
+        h.coordinator.cancel()
+        upload.putPending.resolve(())
+        #expect(await batch.value == [.failed(.upload(.completionUnknown))])
+    }
+
+    @Test("Multi-step automatic batch reuses identical immutable snapshots while rechecking staleness (H13)")
+    func automaticBatchReusesMatchingSnapshots() async throws {
+        let destination = GitHubDestination(owner: "synthetic", repository: "private-fixtures")
+        let folder = URL(fileURLWithPath: "/tmp/recortia-tests/folder-h13", isDirectory: true)
+
+        // PNG default: Copy, Save, and Upload all share identical ExportOptions -> 1 snapshot rendered.
+        let uploadPNG = RecordingUpload()
+        let png = ExportHarness(upload: uploadPNG)
+        png.folders.folder = folder
+        png.settings.update {
+            $0.autoCopy = true
+            $0.autoSave = true
+            $0.preferredSaveFolderBookmark = Data([1])
+            $0.githubUpload = GitHubUploadPreferences(destination: destination, automatic: true)
+        }
+        let pngOutcomes = await png.coordinator.runAutomaticExports(
+            png.coordinator.automaticExportPlan(), for: png.session, currentSession: { png.session })
+        #expect(pngOutcomes.count == 3)
+        #expect(png.exporter.snapshotCount == 1)
+        #expect(png.clipboard.writes.count == 1)
+        #expect(png.files.uniqueSaves.count == 1)
+        #expect(uploadPNG.requests == 1)
+
+        // JPEG preference: Copy renders PNG, Save renders JPEG, Upload reuses JPEG -> 2 snapshots.
+        let uploadJPEG = RecordingUpload()
+        let jpeg = ExportHarness(upload: uploadJPEG)
+        jpeg.folders.folder = folder
+        jpeg.settings.update {
+            $0.defaultExportFormat = .jpeg
+            $0.jpegQuality = 0.8
+            $0.autoCopy = true
+            $0.autoSave = true
+            $0.preferredSaveFolderBookmark = Data([1])
+            $0.githubUpload = GitHubUploadPreferences(destination: destination, automatic: true)
+        }
+        let jpegOutcomes = await jpeg.coordinator.runAutomaticExports(
+            jpeg.coordinator.automaticExportPlan(), for: jpeg.session, currentSession: { jpeg.session })
+        #expect(jpegOutcomes.count == 3)
+        #expect(jpeg.exporter.snapshotCount == 2)
+        #expect(jpeg.clipboard.writes.first?.format == .png)
+        #expect(jpeg.files.uniqueSaves.first?.snapshot.format == .jpeg(quality: 0.8))
+        #expect(uploadJPEG.requests == 1)
+
+        // Stale document between Copy and Save must still refuse Save even when cached snapshot exists.
+        let stale = ExportHarness()
+        stale.folders.folder = folder
+        stale.settings.update {
+            $0.autoCopy = true
+            $0.autoSave = true
+            $0.preferredSaveFolderBookmark = Data([1])
+        }
+        var current = stale.session
+        var reads = 0
+        let staleOutcomes = await stale.coordinator.runAutomaticExports(
+            stale.coordinator.automaticExportPlan(), for: stale.session,
+            currentSession: {
+                reads += 1
+                if reads == 2 {
+                    _ = try? current.addSecureMask(covering: Rect(x: 0, y: 0, width: 4, height: 4))
+                }
+                return current
+            })
+        #expect(staleOutcomes == [.copied, .failed(.staleDocument)])
+        #expect(stale.exporter.snapshotCount == 1)
+        #expect(stale.files.uniqueSaves.isEmpty)
+    }
+
 }

@@ -4,11 +4,13 @@ A native, local-first macOS screenshot utility: capture, annotate, redact for re
 and share from the menu bar. Nothing leaves your Mac unless you turn on the optional GitHub
 upload, and Recortia keeps no screenshot archive.
 
-The current version is **0.16.0** (build 31), signed with Developer ID and notarized,
+The latest published release is **0.16.0** (build 31), signed with Developer ID and notarized,
 available as a DMG from the [0.16.0 release](https://github.com/mneves75/recortia/releases/tag/v0.16.0).
-The physical checks listed under [Known limitations](#known-limitations) have not run. What
-changed in each version is in [CHANGELOG.md](CHANGELOG.md). Qualification and local installation
-records are in [BACKLOG.json](BACKLOG.json).
+Source on this branch targets **0.16.1** (build 32, unpublished candidate focused on multi-layer
+performance improvements and deep security hardening). The physical checks listed under
+[Known limitations](#known-limitations) have not run. What changed in each version is in
+[CHANGELOG.md](CHANGELOG.md). Qualification and local installation records are in
+[BACKLOG.json](BACKLOG.json).
 
 Recortia is an independent open-source project and is not affiliated with any other screenshot
 app.
@@ -48,10 +50,11 @@ The Homebrew cask (`brew install --cask mneves75/tap/recortia`) still installs t
 - **Redact securely.** Solid redaction replaces source pixels before any resampling or effect,
   so the exported image does not depend on what was underneath. Blur and pixelate are available
   and labeled cosmetic, never secure, on both inspector tabs.
-- **Export deliberately.** Copy (one sanitized PNG), save (atomic, PNG or JPEG) or drag out.
-  Every export is freshly encoded with an allowlist of metadata: no EXIF, GPS, text chunks or
-  hidden layers. Automatic save, off by default, writes each still capture only to the folder you
-  choose in Settings; removing the folder turns it off.
+- **Export deliberately.** Copy (one sanitized PNG), save (atomic, PNG, JPEG, HEIC or Automatic)
+  or drag out through `FileSink`. Every export is freshly encoded with an allowlist of metadata
+  (including fast streaming RGB24 and lossless palette PNG for opaque captures): no EXIF, GPS,
+  thumbnails, text chunks or hidden layers. Automatic save, off by default, writes each still
+  capture only to the folder you choose in Settings; removing the folder turns it off.
 - **Read text and QR codes on device** with Vision, in English and Portuguese. QR payloads are
   shown as untrusted data; only http and https links open, and only when you click.
 - **Pin** up to five images with adjustable opacity and zoom, then copy or drag a pin out. Pins

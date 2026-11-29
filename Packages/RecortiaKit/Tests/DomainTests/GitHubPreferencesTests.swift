@@ -20,6 +20,12 @@ struct GitHubPreferencesTests {
         preferences.githubUpload = GitHubUploadPreferences(
             destination: GitHubDestination(owner: "fixture", repository: "captures"), automatic: true)
         #expect(preferences.grantsSideEffects)
-        #expect(preferences.withoutSideEffectConsent.githubUpload?.automatic == false)
+        #expect(preferences.withoutSideEffectConsent.githubUpload == nil)
+
+        var manual = Preferences()
+        manual.githubUpload = GitHubUploadPreferences(
+            destination: GitHubDestination(owner: "fixture", repository: "captures"), automatic: false)
+        #expect(manual.grantsSideEffects)
+        #expect(manual.withoutSideEffectConsent.githubUpload == nil)
     }
 }

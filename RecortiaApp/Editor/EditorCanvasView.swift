@@ -30,6 +30,11 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
     private var lastListItems: [EditorListItem] = []
     /// Shown, over a neutral placeholder, while automatic masking runs (FR-06).
     private var maskingIndicator: NSProgressIndicator?
+    /// Display-scaled backing caches for interactive redraws; strictly cleared on base/epoch/close (RED-03).
+    private var baseBackingCache = EditorCanvasBackingCache()
+    private var outputBackingCache = EditorCanvasBackingCache()
+    /// Last cursor-affecting inputs; avoids redundant cursor-rect invalidation on every model tick.
+    private var lastCursorState: (tool: EditorTool, isSpaceDown: Bool)?
 
     init(model: EditorModel) {
         self.model = model
@@ -123,28 +128,46 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
     private func modelChanged() {
         // Reading these registers them with the observation loop.
         _ = model.document
-        _ = model.baseImage
+        let baseImage = model.baseImage
         _ = model.selection
         _ = model.draft
         _ = model.viewport
         _ = model.inspection
         _ = model.ruler
         _ = model.recognition
-        _ = model.outputPreview
-        _ = model.showsOutputPreview
+        let outputPreview = model.outputPreview
+        let showsOutputPreview = model.showsOutputPreview
         _ = model.isPreviewReady
         _ = model.redactionFill
-        syncMaskingIndicator(model.autoRedaction == .pending)
-        let tool = model.tool
+        let isClosed = model.isClosed
+        let privacyEpoch = model.session.privacyEpoch
+        let renderSerial = model.renderSerial
+        let maskingPending = model.autoRedaction == .pending
+        if isClosed || maskingPending {
+            baseBackingCache.invalidate()
+            outputBackingCache.invalidate()
+        } else {
+            baseBackingCache.sync(base: baseImage, renderSerial: renderSerial, privacyEpoch: privacyEpoch)
+            outputBackingCache.sync(
+                base: showsOutputPreview ? outputPreview : nil, renderSerial: renderSerial, privacyEpoch: privacyEpoch)
+        }
+        syncMaskingIndicator(maskingPending)
+        _ = model.tool
         syncTextEditing(model.textEditing)
         needsDisplay = true
-        _ = tool
-        window?.invalidateCursorRects(for: self)
+        invalidateCursorRectsIfNeeded()
         let items = model.listItems
         if items != lastListItems {
             lastListItems = items
             NSAccessibility.post(element: self, notification: .layoutChanged)
         }
+    }
+
+    private func invalidateCursorRectsIfNeeded() {
+        let state = (tool: model.tool, isSpaceDown: isSpaceDown)
+        guard lastCursorState?.tool != state.tool || lastCursorState?.isSpaceDown != state.isSpaceDown else { return }
+        lastCursorState = state
+        window?.invalidateCursorRects(for: self)
     }
 
     // MARK: - Layout
@@ -170,10 +193,15 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         resetTransientPan()
+        lastCursorState = nil
         NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
         if let window {
             NotificationCenter.default.addObserver(
                 self, selector: #selector(resetTransientPan), name: NSWindow.didResignKeyNotification, object: window)
+            invalidateCursorRectsIfNeeded()
+        } else {
+            baseBackingCache.invalidate()
+            outputBackingCache.invalidate()
         }
         reportViewport()
     }
@@ -189,7 +217,7 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
     @objc private func resetTransientPan() {
         isSpaceDown = false
         panAnchor = nil
-        window?.invalidateCursorRects(for: self)
+        invalidateCursorRectsIfNeeded()
     }
 
     private func reportViewport() {
@@ -227,7 +255,27 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
         // The preview renders at export scale 1; it covers the framed output, aspect expansion included.
         if model.showsOutputPreview { shownRect = document.framedRect(exportScale: 1) }
         let canvas = viewport.viewRect(shownRect).cg
-        drawCheckerboard(in: canvas, context)
+        let backingScale = max(Double(window?.backingScaleFactor ?? CGFloat(model.backingScale)), 1)
+        let targetPixelSize = PixelSize(
+            width: max(0, Int((canvas.width * backingScale).rounded())),
+            height: max(0, Int((canvas.height * backingScale).rounded())))
+        let baseInterpolation: CGInterpolationQuality = model.zoomPercent >= 100 ? .none : .high
+        let privacyEpoch = model.session.privacyEpoch
+        let renderSerial = model.renderSerial
+
+        let needsCheckerboard: Bool
+        if model.showsOutputPreview {
+            needsCheckerboard =
+                model.outputPreview.map {
+                    !outputBackingCache.isOpaque($0, renderSerial: renderSerial, privacyEpoch: privacyEpoch)
+                } ?? true
+        } else {
+            needsCheckerboard =
+                model.baseImage.map {
+                    !baseBackingCache.isOpaque($0, renderSerial: renderSerial, privacyEpoch: privacyEpoch)
+                } ?? true
+        }
+        if needsCheckerboard { drawCheckerboard(in: canvas, context) }
 
         var renderFailed = false
         context.saveGState()
@@ -235,8 +283,11 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
         context.scaleBy(x: viewport.zoom, y: viewport.zoom)
         if model.showsOutputPreview {
             if let output = model.outputPreview {
-                context.interpolationQuality = model.zoomPercent >= 100 ? .none : .high
-                DrawingPrimitives.drawUpright(output, in: shownRect.cg, context)
+                let resolved = outputBackingCache.resolvedImage(
+                    for: output, renderSerial: renderSerial, privacyEpoch: privacyEpoch,
+                    targetPixelSize: targetPixelSize, interpolation: baseInterpolation)
+                context.interpolationQuality = resolved.interpolation
+                DrawingPrimitives.drawUpright(resolved.image, in: shownRect.cg, context)
             }
         } else {
             var drawn = document
@@ -245,10 +296,15 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
             }
             var draftAnnotation: Annotation?
             if case .annotation(let annotation) = model.draft { draftAnnotation = annotation }
+            let resolvedBase = model.baseImage.map {
+                baseBackingCache.resolvedImage(
+                    for: $0, renderSerial: renderSerial, privacyEpoch: privacyEpoch, targetPixelSize: targetPixelSize,
+                    interpolation: baseInterpolation)
+            }
             do {
                 try EditorCanvasRenderer.draw(
-                    drawn, base: model.baseImage, calloutBase: model.calloutBaseImage, draft: draftAnnotation,
-                    baseInterpolation: model.zoomPercent >= 100 ? .none : .high, in: context)
+                    drawn, base: resolvedBase?.image, calloutBase: model.calloutBaseImage, draft: draftAnnotation,
+                    baseInterpolation: resolvedBase?.interpolation ?? baseInterpolation, in: context)
             } catch {
                 renderFailed = true
             }
@@ -336,6 +392,25 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
         text.draw(at: CGPoint(x: visible.midX - size.width / 2, y: visible.midY - size.height / 2))
     }
 
+    private static let lightCheckerboardColor = makeCheckerboardPatternColor(dark: false)
+    private static let darkCheckerboardColor = makeCheckerboardPatternColor(dark: true)
+
+    private static func makeCheckerboardPatternColor(dark: Bool) -> NSColor? {
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        let bitmapInfo = CGImageAlphaInfo.noneSkipLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        guard
+            let tileContext = CGContext(
+                data: nil, width: 16, height: 16, bitsPerComponent: 8, bytesPerRow: 16 * 4, space: space,
+                bitmapInfo: bitmapInfo)
+        else { return nil }
+        tileContext.setFillColor(NSColor(white: dark ? 0.22 : 0.93, alpha: 1).cgColor)
+        tileContext.fill(CGRect(x: 0, y: 0, width: 16, height: 16))
+        tileContext.setFillColor(NSColor(white: dark ? 0.15 : 0.82, alpha: 1).cgColor)
+        tileContext.fill([CGRect(x: 0, y: 0, width: 8, height: 8), CGRect(x: 8, y: 8, width: 8, height: 8)])
+        guard let tileImage = tileContext.makeImage() else { return nil }
+        return NSColor(patternImage: NSImage(cgImage: tileImage, size: NSSize(width: 16, height: 16)))
+    }
+
     private func drawCheckerboard(in rect: CGRect, _ context: CGContext) {
         let visible = rect.intersection(bounds)
         guard !visible.isNull else { return }
@@ -344,20 +419,13 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
         // On screen only, in the view's appearance: exports, pins and the color picker read the
         // document's pixels, never this view.
         let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-        NSColor(white: dark ? 0.22 : 0.93, alpha: 1).setFill()
-        visible.fill()
-        NSColor(white: dark ? 0.15 : 0.82, alpha: 1).setFill()
-        let size: CGFloat = 8
-        var y = (visible.minY / size).rounded(.down) * size
-        while y < visible.maxY {
-            var x = (visible.minX / size).rounded(.down) * size
-            while x < visible.maxX {
-                if Int((x / size).rounded() + (y / size).rounded()).isMultiple(of: 2) {
-                    CGRect(x: x, y: y, width: size, height: size).fill()
-                }
-                x += size
-            }
-            y += size
+        if let pattern = dark ? Self.darkCheckerboardColor : Self.lightCheckerboardColor {
+            context.setPatternPhase(.zero)
+            pattern.setFill()
+            visible.fill()
+        } else {
+            NSColor(white: dark ? 0.22 : 0.93, alpha: 1).setFill()
+            visible.fill()
         }
         context.restoreGState()
     }
@@ -663,6 +731,7 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
         case 49:  // Space: hold to pan
             if !isSpaceDown {
                 isSpaceDown = true
+                invalidateCursorRectsIfNeeded()
                 cursor().set()
             }
             return
@@ -706,6 +775,7 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
     override func keyUp(with event: NSEvent) {
         if event.keyCode == 49 {
             isSpaceDown = false
+            invalidateCursorRectsIfNeeded()
             cursor().set()
             return
         }

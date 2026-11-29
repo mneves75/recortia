@@ -268,7 +268,9 @@
             let url = try context.unwrap(
                 "fixture URL", URL(string: "https://github.com/fixture/private/blob/main/a.png"))
             let uploaded = ExportOutcome.uploaded(url)
-            func shown(_ route: (editorNotices: [ExportOutcome], messages: [ExportFailure])) -> [String] {
+            func shown(
+                _ route: (editorNotices: [ExportOutcome], messages: [ExportFailure], uploadAlerts: [URL])
+            ) -> [String] {
                 // The editor keeps only its last notice; every message is shown.
                 (route.editorNotices.last.map { ["\($0)"] } ?? []) + route.messages.map { "message \($0)" }
             }
@@ -292,6 +294,47 @@
                 "\(shown(double))")
             let closed = AppModel.routeAutomaticExport([.failed(.diskFull)], editorOpen: false)
             context.check("without an editor a failure is an alert", closed.messages == [.diskFull], "\(closed)")
+            let canceled = AppModel.routeAutomaticExport([.canceled], editorOpen: true)
+            context.check(
+                "canceled automatic exports stay silent",
+                canceled.editorNotices.isEmpty && canceled.messages.isEmpty, "\(canceled)")
+            let uncertain = AppModel.routeAutomaticExport([.failed(.upload(.completionUnknown))], editorOpen: true)
+            context.check(
+                "post-commit uncertain upload failure is still reported",
+                uncertain.editorNotices == [.failed(.upload(.completionUnknown))], "\(uncertain)")
+            let alreadyUploaded = AppModel.routeAutomaticExport([.alreadyCompleted(uploaded)], editorOpen: true)
+            context.check(
+                "already-completed upload link is still routed",
+                alreadyUploaded.editorNotices == [.alreadyCompleted(uploaded)] && alreadyUploaded.uploadAlerts.isEmpty,
+                "\(alreadyUploaded)")
+            let unheldLink = AppModel.routeAutomaticExport(
+                [.alreadyCompleted(uploaded)], editorOpen: false, thumbnailHoldsLink: false)
+            context.check(
+                "confirmed upload link without editor or thumbnail surfaces as an alert once (ADR-006)",
+                unheldLink.uploadAlerts == [url] && unheldLink.messages.isEmpty, "\(unheldLink)")
+            let heldByThumbnail = AppModel.routeAutomaticExport(
+                [uploaded], editorOpen: false, thumbnailHoldsLink: true)
+            context.check(
+                "upload link held by the quick-action thumbnail raises no duplicate alert",
+                heldByThumbnail.uploadAlerts.isEmpty && heldByThumbnail.messages.isEmpty, "\(heldByThumbnail)")
+            let automaticPin = AppModel.routeAutomaticExport(
+                [uploaded], editorOpen: false, thumbnailHoldsLink: false, preservesForeground: true)
+            context.check(
+                "ordinary Automatic Pin preserves foreground focus with zero modal upload alerts",
+                automaticPin.uploadAlerts.isEmpty && automaticPin.messages.isEmpty, "\(automaticPin)")
+            let linkMessage = UserMessage.uploadedToGitHub(url)
+            let linkButtons = MessagePresenter.makeSheet(linkMessage).buttons.map(\.title)
+            context.check(
+                "upload alert puts OK first (Return default) and Open Link second for validated links",
+                linkMessage.externalLink == url
+                    && linkButtons == [String(localized: "OK"), String(localized: "Open Link")],
+                "\(linkMessage) buttons=\(linkButtons)")
+            let unsafeLinkMessage = UserMessage.uploadedToGitHub(URL(fileURLWithPath: "/etc/passwd"))
+            context.check(
+                "upload alert refuses non-web links",
+                unsafeLinkMessage.externalLink == nil
+                    && MessagePresenter.makeSheet(unsafeLinkMessage).buttons.count == 1,
+                "\(unsafeLinkMessage)")
 
             // The pipeline is the one admission point for export options: refused options reach
             // the coordinator through the live exporter as an encode failure.

@@ -242,6 +242,78 @@ struct RegionPrecisionCaptureTests {
         await waitFor("freeze timers released") { h.clock.pendingSleepCount == 0 }
     }
 
+    @Test("Early timer wakeup re-sleeps until the monotonic freeze deadline (SEC-11)")
+    func freezeExpiryLoopsOnEarlyWakeup() async throws {
+        @MainActor
+        final class EarlyWakeClock: FeatureClock {
+            let inner = ManualClock()
+            private var wokeEarly = false
+
+            func now() -> Date { inner.now() }
+            func uptime() -> Duration { inner.uptime() }
+
+            func sleep(for duration: Duration) async throws {
+                if !wokeEarly, duration == .seconds(60) {
+                    wokeEarly = true
+                    inner.stall(bySeconds: 10)
+                    return
+                }
+                try await inner.sleep(for: duration)
+            }
+        }
+
+        let clock = EarlyWakeClock()
+        let permission = FakeScreenPermission(isGranted: true)
+        let capture = FakeCaptureService()
+        let assets = FakeAssetService()
+        let settings = SettingsStore(storage: MemoryPreferenceStorage())
+        let coordinator = CaptureCoordinator(
+            capture: capture, permission: permission, assets: assets, clock: clock, settings: settings, sound: nil,
+            elements: nil)
+        let (display, frame, geometry) = try frozenFixture()
+        capture.displayList = [display]
+        let read = Pending<Result<(CGImage, CaptureGeometry), CaptureError>>()
+        capture.pendingCapture = read
+        coordinator.start(.region)
+        coordinator.toggleRegionFreeze(on: display)
+        await waitFor("display read") { read.waiterCount == 1 }
+        #expect(read.resolve(.success((frame, geometry))))
+        await waitFor("frozen preview") {
+            if case .frozen = coordinator.regionFreeze { return true }
+            return false
+        }
+        await drain()
+        // Early wakeup at +10s must not expire early, and must arm a second sleep for the remaining 50s.
+        #expect(coordinator.regionFreeze != nil)
+        clock.inner.advance(bySeconds: 49)
+        await drain()
+        #expect(coordinator.regionFreeze != nil)
+        clock.inner.advance(bySeconds: 1)
+        await waitFor("expired at monotonic deadline") { coordinator.regionFreeze == nil }
+    }
+
+    @Test("A hung frozen display read cannot wedge commitSelection indefinitely (SEC-11)")
+    func hungDrainingReadTimesOut() async throws {
+        let h = CaptureHarness()
+        let (display, _, _) = try frozenFixture()
+        h.capture.displayList = [display]
+        let hungRead = Pending<Result<(CGImage, CaptureGeometry), CaptureError>>()
+        h.capture.pendingCapture = hungRead
+        h.coordinator.start(.region)
+        h.coordinator.toggleRegionFreeze(on: display)
+        await waitFor("display read suspended") { hungRead.waiterCount == 1 }
+
+        h.coordinator.toggleRegionFreeze(on: display)
+        #expect(h.coordinator.state == .selecting)
+        let region = Rect<DesktopSpace>(x: -29, y: -15, width: 2, height: 2)
+        #expect(h.coordinator.commitRegion(region, on: display))
+        await waitFor("drain timeout armed") { h.clock.pendingSleepCount == 1 }
+        h.clock.advance(bySeconds: 5)
+        await waitFor("commit fails closed after drain deadline") { h.coordinator.state == .canceled }
+        #expect(h.completions.isEmpty)
+        hungRead.resolve(.failure(.canceled))
+    }
+
     private func frozenFixture() throws -> (DisplayInfo, CGImage, CaptureGeometry) {
         let display = DisplayInfo(
             id: 9, frame: Rect(x: -30, y: -16, width: 8, height: 6), pointPixelScale: 2, fingerprint: "negative")

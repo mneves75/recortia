@@ -214,11 +214,12 @@ public final class CaptureCoordinator {
         freezeDeadline = deadline
         regionFreeze = .preparing(display)
         freezeExpiry = Task { [weak self, clock] in
-            let remaining = deadline - clock.uptime()
-            if remaining > .zero {
+            while !Task.isCancelled {
+                let remaining = deadline - clock.uptime()
+                if remaining <= .zero { break }
                 do { try await clock.sleep(for: remaining) } catch { return }
             }
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, clock.uptime() >= deadline else { return }
             self?.expireFrozenRegion()
         }
         freezeRead = Task { [weak self] in
@@ -312,12 +313,77 @@ public final class CaptureCoordinator {
         apply(.selectionCommitted(delaySeconds: active.delaySeconds))
         let id = active.id
         task = Task { [weak self] in
-            // ScreenCaptureKit can complete a canceled read later. The next capture waits for it
-            // to return before starting a new one.
-            await drainingRead?.value
-            await self?.run(target, id: id)
+            // ScreenCaptureKit can complete a canceled read later. Wait up to a bounded deadline
+            // before failing closed so a hung read never wedges the next capture indefinitely.
+            guard let self else { return }
+            let drained = await self.drainFrozenRead(drainingRead)
+            guard !Task.isCancelled, self.isCurrent(id) else { return }
+            guard drained else {
+                self.handle(.canceled)
+                return
+            }
+            await self.run(target, id: id)
         }
         return true
+    }
+
+    static let freezeDrainTimeout: Duration = .seconds(5)
+
+    @MainActor
+    private final class DrainRace {
+        private var outcome: Bool?
+        private var continuation: CheckedContinuation<Bool, Never>?
+
+        func resolve(_ value: Bool) {
+            guard outcome == nil else { return }
+            outcome = value
+            let waiter = continuation
+            continuation = nil
+            waiter?.resume(returning: value)
+        }
+
+        func wait() async -> Bool {
+            await withCheckedContinuation { cont in
+                if let outcome {
+                    cont.resume(returning: outcome)
+                } else {
+                    continuation = cont
+                }
+            }
+        }
+    }
+
+    private func drainFrozenRead(_ read: Task<Void, Never>?) async -> Bool {
+        guard let read else { return true }
+        let clock = self.clock
+        let deadline = clock.uptime() + Self.freezeDrainTimeout
+        let race = DrainRace()
+        let readWaiter = Task { @MainActor in
+            await read.value
+            race.resolve(true)
+        }
+        let timerWaiter = Task { @MainActor in
+            while !Task.isCancelled {
+                let remaining = deadline - clock.uptime()
+                if remaining <= .zero { break }
+                do { try await clock.sleep(for: remaining) } catch { return }
+            }
+            guard !Task.isCancelled else { return }
+            race.resolve(false)
+        }
+        defer {
+            readWaiter.cancel()
+            timerWaiter.cancel()
+        }
+        return await withTaskCancellationHandler {
+            await race.wait()
+        } onCancel: {
+            Task { @MainActor in
+                readWaiter.cancel()
+                timerWaiter.cancel()
+                race.resolve(false)
+            }
+        }
     }
 
     /// Space during a region selection, as in the macOS Screenshot app: the same request (and its

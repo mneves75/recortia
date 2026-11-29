@@ -61,6 +61,7 @@ final class QuickActionsHarness {
 @MainActor
 final class QuickUpload: GitHubUploadService {
     private(set) var uploaded: [DocumentID] = []
+    var putPending: Pending<Void>?
 
     func upload(
         _ snapshot: ShareSnapshot, to destination: GitHubDestination, intent: UUID,
@@ -68,6 +69,7 @@ final class QuickUpload: GitHubUploadService {
         isCurrent: @escaping @MainActor @Sendable () -> Bool
     ) async throws(GitHubUploadFailure) -> URL {
         guard isCurrent() else { throw .staleDocument }
+        if let putPending { await putPending.wait() }
         uploaded.append(snapshot.documentID)
         return Self.link(for: snapshot.documentID)
     }
@@ -497,5 +499,34 @@ struct QuickActionsModelTests {
         h.exporter.pending = nil
         gate.resolve(.success(()))
         _ = await blocker.value
+    }
+
+    @Test(
+        "Canceling schedulePresentation after an automatic upload PUT commits returns the confirmed link without showing the thumbnail (ADR-006)"
+    )
+    func cancelAfterUploadCommitReturnsConfirmedLinkWithNoThumbnail() async {
+        let h = QuickActionsHarness()
+        let destination = GitHubDestination(owner: "fixture", repository: "captures")
+        h.settings.update {
+            $0.githubUpload = GitHubUploadPreferences(destination: destination, automatic: true)
+        }
+        let pending = Pending<Void>()
+        h.upload.putPending = pending
+        let plan = h.export.automaticExportPlan()
+        let presentation = h.model.schedulePresentation(h.session, after: plan)
+        await waitFor("PUT committed and in flight") { pending.waiterCount == 1 }
+
+        // Mirrors AppModel `.screenLocked`: cancel presentation + coordinator after PUT handoff.
+        presentation.cancel()
+        h.export.cancel()
+        pending.resolve(())
+
+        let outcome = await presentation.value
+        let expectedLink = QuickUpload.link(for: h.session.document.id)
+        #expect(outcome.exports == [.alreadyCompleted(.uploaded(expectedLink))])
+        #expect(outcome.exports.compactMap(\.uploadedURL) == [expectedLink])
+        #expect(h.upload.uploaded == [h.session.document.id])
+        #expect(!h.model.isShown && h.model.capture == nil)
+        #expect(h.assets.released == h.assetIDs)
     }
 }

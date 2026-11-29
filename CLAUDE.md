@@ -107,6 +107,14 @@ candidate is recorded.
 - Import admission and canvas keyboard ownership follow the corrective contract in `AGENTS.md`.
   `ImageImporter` is shared by the app and every editor; drop providers run only after admission.
   Keep the real-app synthetic `import-admission` and `canvas-focus` scenarios in EN/PT-BR runs.
+- 0.16.1 performance & security invariants (`AGENTS.md`, `docs/specs/performance-2026-11/results.md`,
+  `docs/specs/security-audit-2026-11/REPORT.md`): `DirectPNGEncoder` opaque streaming RGB24/palette
+  PNG path; `EditorCanvasBackingCache` keyed by monotonic `renderSerial` + `privacyEpoch` (never
+  `ObjectIdentifier(CGImage)`); `DecodePNGStructure` chunk allowlist + 4 MiB `iCCP` cap +
+  `ImportLimits.maxSide = 32_768`; sealed `grantsSideEffects` + `hasActiveSeal`; `FileSink` stage
+  validation & `DragOutProvider` delegation; `GitHubUploader` `visibility == "private"` +
+  `uploadTask` cancellation; and `AppModel` lock-time pending auto-export cancellation preserving
+  ADR-006 post-PUT alerts (`"OK"` Return default, `"Open Link"` second) and Automatic Pin focus.
 
 ## Repository facts
 

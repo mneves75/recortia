@@ -62,7 +62,15 @@ final class FakeCaptureBackend: ScreenCaptureBackend {
         return content
     }
 
-    func captureImage(_ plan: CapturePlan) async throws -> BackendImage {
+    func captureImage(
+        using buildPlan: @Sendable (ShareableContentSnapshot) throws(CaptureError) -> CapturePlan
+    ) async throws -> BackendImage {
+        let (planContent, contentFailure) = state.withLock { state in
+            state.contentCalls += 1
+            return (state.content, state.contentFailure)
+        }
+        if let contentFailure { throw contentFailure.error }
+        let plan = try buildPlan(planContent)
         let (failure, size, scale, gated, content) = state.withLock { state in
             state.plans.append(plan)
             return (
@@ -481,5 +489,19 @@ struct ScreenCaptureServiceTests {
             return try await service.windows()
         }
         await #expect(throws: CaptureError.canceled) { _ = try await task.value }
+    }
+
+    @Test("Each capture reads shareable content once and configures sRGB 32BGRA output (H12)")
+    func singleContentIPCAndSRGBConfiguration() async throws {
+        let (service, backend) = makeService()
+        _ = try await service.capture(
+            .display(retina), showsCursor: false, includesShadow: true, excludingWindowNumbers: [])
+        #expect(backend.state.withLock { $0.contentCalls } == 1)
+
+        let plan = try #require(backend.plans.first)
+        let configuration = LiveScreenCaptureBackend.makeConfiguration(
+            for: plan, size: PixelSize(width: 2880, height: 1800))
+        #expect(configuration.colorSpaceName == CGColorSpace.sRGB)
+        #expect(configuration.pixelFormat == kCVPixelFormatType_32BGRA)
     }
 }

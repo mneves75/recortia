@@ -1,12 +1,15 @@
 import AppKit
 import Domain
 import Features
+import MacPlatform
 
 /// A user-facing message: plain text, never an icon or color alone (UX-01).
 struct UserMessage: Equatable {
     var title: String
     var detail: String
     var offersScreenRecordingSettings = false
+    /// A validated external link offered for explicit click only (ADR-006).
+    var externalLink: URL? = nil
 }
 
 /// Where a message is shown: an app-modal alert on the current Space, or a sheet on one editor's
@@ -44,6 +47,10 @@ enum MessagePresenter {
             let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
         {
             NSWorkspace.shared.open(url)
+        } else if let link = message.externalLink, response == .alertSecondButtonReturn,
+            ExternalLinkPolicy.canOpen(link)
+        {
+            NSWorkspace.shared.open(link)
         }
     }
 
@@ -161,6 +168,10 @@ enum MessagePresenter {
         if message.offersScreenRecordingSettings {
             alert.addButton(withTitle: String(localized: "Open System Settings"))
             alert.addButton(withTitle: String(localized: "Not Now"))
+        } else if let link = message.externalLink, ExternalLinkPolicy.canOpen(link) {
+            // Keep OK as the Return-key default so an unrelated Return never opens a private link.
+            alert.addButton(withTitle: String(localized: "OK"))
+            alert.addButton(withTitle: String(localized: "Open Link"))
         } else {
             alert.addButton(withTitle: String(localized: "OK"))
         }
@@ -306,6 +317,17 @@ extension UserMessage {
             failure == .upload(.completionUnknown)
             ? String(localized: "Check the GitHub upload") : String(localized: "An automatic export step failed")
         return UserMessage(title: title, detail: detail)
+    }
+
+    /// Confirmed GitHub upload surfaced as an alert when neither an open editor nor the
+    /// quick-action thumbnail holds the link (e.g. after screen lock or editor close, ADR-006).
+    static func uploadedToGitHub(_ url: URL) -> UserMessage {
+        let validated = ExternalLinkPolicy.canOpen(url) ? url : nil
+        return UserMessage(
+            title: String(localized: "Uploaded to GitHub"),
+            detail: validated?.absoluteString
+                ?? String(localized: "The capture was uploaded to your GitHub repository."),
+            externalLink: validated)
     }
 
     static func scroll(_ failure: ScrollFailure) -> UserMessage {

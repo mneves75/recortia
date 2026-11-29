@@ -474,6 +474,51 @@ struct EditorAutoRedactionTests {
         #expect(!capture.model.canUndo && capture.model.notice == .sensitiveTextMasked(0))
         #expect(capture.harness.sensitiveText.requests.map(\.id) == capture.model.document.layers.map(\.assetID))
     }
+
+    @Test("Canceling a pending automatic export while waiting for masking or an export slot writes nothing (SEC-07)")
+    func pendingAutomaticExportCancellationWritesNothing() async throws {
+        // Case 1: waiting for automatic masking to settle when screen lock cancels the task.
+        let upload = MaskingUpload()
+        let capture = try await MaskingCapture(upload: upload, configure: enableEverything)
+        defer { capture.model.close() }
+        let plan = capture.harness.export.automaticExportPlan()
+        let batch = Task { await capture.model.runAutomaticExports(plan) }
+        await capture.waitForDetection()
+        await waitFor("batch waiting for masking") { capture.model.autoRedactionWaiters.count == 1 }
+        // Mirrors AppModel `.screenLocked`: cancel tracked automatic-export tasks and coordinator.
+        batch.cancel()
+        capture.harness.export.cancel()
+        await capture.finishDetection()
+        #expect(await batch.value == [ExportOutcome.canceled])
+        #expect(capture.harness.exporter.snapshotCount == 0)
+        #expect(capture.harness.clipboard.writes.isEmpty)
+        #expect(capture.harness.files.uniqueSaves.isEmpty)
+        #expect(upload.received.isEmpty && upload.written.isEmpty)
+
+        // Case 2: waiting for the shared export slot when screen lock cancels the task.
+        let slotUpload = MaskingUpload()
+        let slotCapture = try await MaskingCapture(upload: slotUpload, configure: enableEverything)
+        defer { slotCapture.model.close() }
+        await slotCapture.waitForDetection()
+        await slotCapture.finishDetection()
+        let pendingExport = Pending<Result<Void, ExportServiceError>>()
+        slotCapture.harness.exporter.pending = pendingExport
+        let blocker = Task { await slotCapture.harness.model.export(.copy) }
+        await waitFor("export slot busy") {
+            slotCapture.harness.export.isBusy && pendingExport.waiterCount == 1
+        }
+        let slotPlan = slotCapture.harness.export.automaticExportPlan()
+        let waitingBatch = Task { await slotCapture.model.runAutomaticExports(slotPlan) }
+        await waitFor("batch waiting for export slot") { slotCapture.model.exportSlotWaiters.count == 1 }
+        waitingBatch.cancel()
+        slotCapture.harness.export.cancel()
+        pendingExport.resolve(.success(()))
+        _ = await blocker.value
+        #expect(await waitingBatch.value == [ExportOutcome.canceled])
+        #expect(slotCapture.harness.clipboard.writes.isEmpty)
+        #expect(slotCapture.harness.files.uniqueSaves.isEmpty)
+        #expect(slotUpload.received.isEmpty && slotUpload.written.isEmpty)
+    }
 }
 
 extension SecretExport {

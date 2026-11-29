@@ -15,6 +15,79 @@ On 2026-10-16 the repository history was squashed into one commit and the releas
 
 ## [Unreleased]
 
+## [0.16.1] - 2026-11-28
+
+Source candidate, build 32: not yet tagged or published. Requires macOS 26 or later. Combines a
+15-hypothesis multi-layer performance hillclimb (verified via 19-scenario interleaved Release A/B
+with 19/19 bit-identical SHA-256 digests; [docs/specs/performance-2026-11/results.md](docs/specs/performance-2026-11/results.md))
+and a full six-phase security audit + four-round cross-model adversarial review closing 17 confirmed
+vulnerabilities and 5 hardening items ([docs/specs/security-audit-2026-11/REPORT.md](docs/specs/security-audit-2026-11/REPORT.md)).
+Final unsigned/signed gate, bilingual E2E, and physical desktop checks remain tracked in
+[BACKLOG.json](BACKLOG.json).
+
+### Performance
+
+- **Render & effects (`H5`, `H6`, `H7`):** Zero-copy unmasked `RenderEngine.sanitizedLayerImages`,
+  `memset_pattern4` fills, 64-bit opacity/bounds scans, `SIMD4<Int32>` blur/pixelate with bounded
+  transparency layers, and $O(1)$ canonical byte sampling in `PixelSampler` cut `render_base_5k`
+  by **−86.5% CPU / −154.8 MB RAM**, `render_base_5k_masked` by **−70.7% CPU / −42.2 MB RAM**,
+  `render_effects_5k` by **−44.7% CPU / −90.3 MB RAM**, and `pixel_sample_5k` by **−55.5% CPU**.
+- **Decode & direct PNG export (`H1`–`H4`):** Vectorized `zlib` PNG checksums and `memchr` JPEG
+  scan checks, zero-copy/vImage `ImageDecoder.canonicalize` fast paths, zero-copy opaque exports,
+  and a streaming 64-row `DirectPNGEncoder` (RGB24 + lossless color-type-3 palette for ≤256-color
+  opaque screens) cut `decode_png_5k` by **−63.8% CPU**, `decode_jpeg_5k` by **−24.7% CPU**,
+  `canonicalize_5k` by **−81.8% CPU**, `export_png_photo` by **−63.3% CPU / −19.8% bytes**,
+  `export_png_5k` & `export_auto_5k` by **−21.6% bytes**, and 5K UI palette PNG size by **−52.8%**.
+- **Interactive canvas & drag responsiveness (`H8`, `H9`):** Cached display-scaled base backing
+  (`EditorCanvasBackingCache`, keyed by monotonic `renderSerial` + `privacyEpoch`), 16×16 pattern
+  checkerboard (skipped under opaque bases), MainActor `TextLayoutMetrics`/curved-arrow memoization,
+  and narrowed SwiftUI observation cut standalone 5K opaque redraws by **21.4×** (43.11 → 2.02 ms)
+  and drag-tick Core Text work by **26.7×** (28.25 → 1.06 ms), while reducing `canvas_draw_5k` peak
+  RAM by **−20.8 MB**.
+- **Scrolling capture (`H10`):** Zero-copy `ScrollFrame`, `SIMD4<Float>` luma/signatures/bands/zero-alloc
+  `changedCount`, 32×32 tiled raw-unaligned transpose, single-allocation `assemble()`, and GPU sRGB
+  `SCStream` output cut `scroll_stitch_vertical` by **−65.1% CPU / −42.1 MB RAM** and
+  `scroll_stitch_horizontal` by **−62.8% CPU / −24.9 MB RAM** with byte-identical stitch digests.
+- **Auto-redaction, batch exports, capture & upload (`H11`–`H15`):** Process-cached Vision languages,
+  tightly packed opaque tiles, exact constant-tile skipping, and linear byte regex pre-filters cut
+  `scan_sensitive_5k_sparse` by **−32.3% CPU** with 100% region parity; identical-option automatic
+  export snapshot reuse cuts `export_auto_batch_5k` by **−71.9% CPU / −68.1% wall**; direct Base64
+  JSON framing + per-upload ephemeral `URLSession` reuse cuts `github_upload_payload_8m` by
+  **−33.0% CPU / −76.0% wall / −11.1 MB RAM / −56.6 KB wire bloat**; single-IPC `SCShareableContent`
+  and batched `CopySymbolicHotKeys` reduce capture and launch overhead.
+
+### Security & Fixed
+
+- **Import hardening (`SEC-02`, `SEC-16`):** Enforced an explicit PNG chunk allowlist, 4 MiB
+  streaming zlib `iCCP` decompression bound, fail-closed unknown critical chunks, non-IDAT chunk cap
+  (1,024), and `ImportLimits.maxSide = 32_768` (closing `THREAT_MODEL.md:110`).
+- **Preferences seal integrity (`SEC-01`, `SEC-14`, `SEC-18`):** Extended HMAC consent sealing to
+  `snapsToInterfaceElements`, `writesDiagnosticsFile`, and non-automatic `githubUpload`; added
+  `hasActiveSeal` detection so tampering, stripping the seal, or deleting the preferences blob
+  surfaces `.unverifiedConsent`; logged unexpected Keychain `SecItemDelete` errors.
+- **File, drag-out & export container boundaries (`SEC-04`, `SEC-05`, `SEC-06`, `SEC-09`, `SEC-22`):**
+  Verified `FileSink` staging directories are `0700` and empty before and after ACL clearing and
+  reported non-`ENOENT` `unlinkat` leftovers; routed `DragOutProvider` through `FileSink` and
+  preserved late `.leftover(name:)` errors past drag-chip dismissal; disabled `allowsCutCopyPaste`
+  on preview `NSImageView`s; enforced exact 14-byte thumbnail-free JPEG JFIF APP0 and rejected HEIC
+  `auxC` / non-empty `infe` `item_name` / mismatched `iinf` counts.
+- **GitHub upload & lock/sleep lifecycle (`SEC-03`, `SEC-07`, `SEC-21`, adversarial review):**
+  Required `repository.private && repository.visibility == "private"` (rejecting GHE `internal`
+  repos); forwarded caller cancellation to `uploadTask`; subscribed to `com.apple.screenIsLocked`
+  with `.deliverImmediately`; cancelled tracked pending automatic exports, OCR, and Quick Actions on
+  lock (and scrolling + OCR on sleep) while preserving ADR-006 post-PUT `.completionUnknown` and
+  validated confirmed-link alerts (`"OK"` Return default, explicit `"Open Link"` second button) and
+  ordinary Automatic Pin foreground focus.
+- **AX, QR/links, capture, scrolling, updater & release scripts (`SEC-08`, `SEC-10`, `SEC-11`, `SEC-12`, `SEC-13`, `SEC-15`, `SEC-17`, `SEC-19`, `SEC-20`):**
+  Moved `LiveAutoScroll.isAtEnd` AX walk `@concurrent` with 50 ms/250 ms timeouts, live trust and
+  bound `ownerPID` checks, and capped AX child iteration; rejected percent-encoded/non-ASCII hosts
+  across `QRPayloadClassifier`, `ExternalLinkPolicy`, and inspector display; looped monotonic freeze
+  expiry and bounded `drainingRead`; stopped `autoScroller` on pause and guarded pause/resume epochs;
+  validated Sparkle `displayVersionString`; stored and cancelled OCR/QR tasks; clipped magnifier
+  sources to `content` identically in preview and export; hardened `release.sh`, `check.sh`, and
+  `e2e.sh` tag/ancestry/signature/SwiftPM-lock checks; fixed blur scratch budget accounting and
+  eliminated `ScrollFrame.transposeRaw` typed-pointer UB.
+
 ## [0.16.0] - 2026-11-24
 
 Build 31, including the Program 2026-11 follow-on trains. Published as a Developer ID signed and

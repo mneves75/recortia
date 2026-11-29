@@ -122,7 +122,9 @@ struct EditorExportLifecycleTests {
         } else {
             #expect(outcomes == [.canceled])
         }
-        #expect(h.exporter.snapshotCount == (otherDocument ? 3 : 1))
+        // H13 reuses one immutable PNG snapshot across all three identical-option batch steps when
+        // unaffected, and cancels the first snapshot before any sink runs when this editor closes.
+        #expect(h.exporter.snapshotCount == 1)
         #expect(h.exporter.snapshotCancellationCount == (otherDocument ? 0 : 1))
         #expect(h.clipboard.writes.count == (otherDocument ? 1 : 0))
         #expect(h.files.uniqueSaves.count == (otherDocument ? 1 : 0))

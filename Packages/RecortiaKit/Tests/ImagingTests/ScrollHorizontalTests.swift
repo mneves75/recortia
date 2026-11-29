@@ -189,6 +189,44 @@ struct ScrollHorizontalTests {
         #expect(stitcher.preview(maxLength: 0) == nil)
     }
 
+    @Test("transposeRaw matches the byte-by-byte oracle across aligned and unaligned raw pointers (H10)")
+    func transposeRawMatchesOracleAcrossAlignments() {
+        let width = 73
+        let height = 41
+        let columnOffset = 5
+        let destinationWidth = height + columnOffset + 3
+        let srcBytes = (0..<(width * height * 4)).map { UInt8(($0 * 37 + 13) & 0xFF) }
+        var expected = [UInt8](repeating: 0xAA, count: width * destinationWidth * 4)
+        for y in 0..<height {
+            for x in 0..<width {
+                let s = (y * width + x) * 4
+                let d = (x * destinationWidth + columnOffset + y) * 4
+                for c in 0..<4 { expected[d + c] = srcBytes[s + c] }
+            }
+        }
+
+        // Aligned slice via ScrollFrame.transpose
+        var alignedDst = [UInt8](repeating: 0xAA, count: width * destinationWidth * 4)
+        ScrollFrame.transpose(
+            srcBytes[...], width: width, height: height, into: &alignedDst, destinationWidth: destinationWidth,
+            columnOffset: columnOffset)
+        #expect(alignedDst == expected)
+
+        // Intentionally 1-byte-misaligned source and destination raw pointers
+        let paddedSrc = [UInt8(0x55)] + srcBytes
+        var paddedDst = [UInt8(0x55)] + [UInt8](repeating: 0xAA, count: width * destinationWidth * 4)
+        paddedSrc.withUnsafeBytes { sBuf in
+            paddedDst.withUnsafeMutableBytes { dBuf in
+                guard let s = sBuf.baseAddress, let d = dBuf.baseAddress else { return }
+                ScrollFrame.transposeRaw(
+                    s.advanced(by: 1), width: width, height: height, into: d.advanced(by: 1),
+                    destinationWidth: destinationWidth, columnOffset: columnOffset)
+            }
+        }
+        #expect(paddedDst[0] == 0x55)
+        #expect(Array(paddedDst.dropFirst()) == expected)
+    }
+
     private static func downscale(_ image: CGImage, width: Int, height: Int) -> ScrollPageBuffer? {
         guard let space = CGColorSpace(name: CGColorSpace.sRGB),
             let context = CGContext(

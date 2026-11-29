@@ -241,4 +241,169 @@ struct EditorRecognitionTests {
         #expect(h.model.notice == .noQRCodeFound)
         #expect(!h.model.canUndo)
     }
+
+    @Test(
+        "Clearing, closing, or superseding recognition cancels in-flight render and OCR tasks (SEC-17)",
+        arguments: ["clear", "close", "supersede"])
+    func recognitionCancellation(trigger: String) async {
+        let renderer = CancellationTrackingRenderer()
+        let recognizer = CancellationTrackingRecognizer()
+        let qr = CancellationTrackingQRDecoder()
+        let model = Self.makeModel(renderer: renderer, recognizer: recognizer, qr: qr)
+        await model.settlePreviews()
+
+        let gate = Pending<Void>()
+        renderer.baseGate = gate
+        let first = Task { await model.recognizeText() }
+        await waitFor("first recognition render started") { gate.waiterCount == 1 }
+
+        var second: Task<Void, Never>?
+        switch trigger {
+        case "clear":
+            model.clearRecognition()
+        case "close":
+            model.close()
+        default:
+            renderer.baseGate = nil
+            recognizer.lines = [
+                OCRResult.Line(text: "fresh", confidence: 1, box: Rect(x: 0, y: 0, width: 10, height: 10))
+            ]
+            second = Task { await model.recognizeText() }
+        }
+
+        await waitFor("in-flight renderBase cancelled") { renderer.cancelledCount == 1 }
+        gate.resolve(())
+        await first.value
+        await second?.value
+
+        #expect(renderer.cancelledCount == 1)
+        if trigger == "supersede" {
+            #expect(recognizer.callCount == 1)
+            #expect(model.recognizedText(mode: .raw) == "fresh")
+        } else {
+            #expect(recognizer.callCount == 0)
+            #expect(model.recognition == .idle)
+        }
+    }
+
+    @Test(
+        "Clearing, closing, or superseding QR decode cancels in-flight render and decode tasks (SEC-17)",
+        arguments: ["clear", "close", "supersede"])
+    func qrCancellation(trigger: String) async {
+        let renderer = CancellationTrackingRenderer()
+        let recognizer = CancellationTrackingRecognizer()
+        let qr = CancellationTrackingQRDecoder()
+        let model = Self.makeModel(renderer: renderer, recognizer: recognizer, qr: qr)
+        await model.settlePreviews()
+
+        let gate = Pending<Void>()
+        qr.gate = gate
+        let first = Task { await model.decodeQR() }
+        await waitFor("first QR decode started") { gate.waiterCount == 1 }
+
+        var second: Task<Void, Never>?
+        switch trigger {
+        case "clear":
+            model.clearQR()
+        case "close":
+            model.close()
+        default:
+            qr.gate = nil
+            qr.payloads = [Self.payloads[0]]
+            second = Task { await model.decodeQR() }
+        }
+
+        await waitFor("in-flight QR decode cancelled") { qr.cancelledCount == 1 }
+        gate.resolve(())
+        await first.value
+        await second?.value
+
+        #expect(qr.cancelledCount == 1)
+        if trigger == "supersede" {
+            #expect(model.qrPayloads == [Self.payloads[0]])
+        } else {
+            #expect(model.qr == .idle)
+        }
+    }
+
+    private static func makeModel(
+        renderer: any RenderService, recognizer: any TextRecognitionService, qr: any QRDecodingService
+    ) -> EditorModel {
+        let settings = SettingsStore(storage: MemoryPreferenceStorage())
+        let clock = ManualClock()
+        let export = ExportCoordinator(
+            exporter: FakeExportService(), clipboard: FakeClipboard(), files: FakeFileSink(), drag: FakeDragSink(),
+            printer: FakePrinter(), folders: FakeSaveFolders(), clock: clock, settings: settings)
+        let pins = PinsModel(renderer: renderer, settings: settings, export: export)
+        let environment = EditorEnvironment(
+            renderer: renderer, export: export, folders: FakeSaveFolders(), textRecognition: recognizer, qrDecoder: qr,
+            sensitiveText: FakeSensitiveText(), assets: FakeAssetService(), input: FakeImageInput(), pins: pins,
+            textClipboard: FakeTextClipboard(), links: FakeLinkOpener(), settings: settings, clock: clock)
+        return EditorModel(session: EditorFixtures.session(), environment: environment)
+    }
+}
+
+@MainActor
+private final class CancellationTrackingRenderer: RenderService {
+    var baseGate: Pending<Void>?
+    private(set) var cancelledCount = 0
+
+    func render(_ document: Document, scale: Double) async throws -> CGImage {
+        try make(document)
+    }
+
+    func renderBase(_ document: Document, scale: Double) async throws -> CGImage {
+        if let gate = baseGate {
+            await withTaskCancellationHandler {
+                await gate.wait()
+            } onCancel: {
+                Task { @MainActor [weak self] in self?.cancelledCount += 1 }
+            }
+            if Task.isCancelled { throw CancellationError() }
+        }
+        return try make(document)
+    }
+
+    private func make(_ document: Document) throws -> CGImage {
+        guard
+            let image = makeImage(
+                width: max(1, Int(document.canvasSize.width.rounded())),
+                height: max(1, Int(document.canvasSize.height.rounded())))
+        else { throw TestError() }
+        return image
+    }
+}
+
+@MainActor
+private final class CancellationTrackingRecognizer: TextRecognitionService {
+    var lines: [OCRResult.Line] = []
+    private(set) var callCount = 0
+
+    func supportedLanguages() async -> [Locale.Language] {
+        [Locale.Language(identifier: "en-US"), Locale.Language(identifier: "pt-BR")]
+    }
+
+    func recognize(_ image: CGImage, languages: [Locale.Language]) async throws -> OCRResult {
+        callCount += 1
+        return OCRResult(lines: lines, revision: 3, languages: languages.map(\.minimalIdentifier))
+    }
+}
+
+@MainActor
+private final class CancellationTrackingQRDecoder: QRDecodingService {
+    var gate: Pending<Void>?
+    var payloads: [QRPayload] = []
+    private(set) var cancelledCount = 0
+
+    func decode(_ image: CGImage) async throws -> [QRPayload] {
+        if let gate {
+            await withTaskCancellationHandler {
+                await gate.wait()
+            } onCancel: {
+                Task { @MainActor [weak self] in self?.cancelledCount += 1 }
+            }
+            if Task.isCancelled { throw CancellationError() }
+        }
+        return payloads
+    }
 }
