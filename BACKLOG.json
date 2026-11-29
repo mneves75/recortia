@@ -235,13 +235,14 @@
       "security_audit": "Six-phase audit validated: 17/17 confirmed + 5/5 hardening remediated, 5 needs_validation documented (SEC-23..27); validate-findings.cjs PASS (22 records), validate-coverage-ledger.cjs PASS (23 units).",
       "adversarial_review": "4 cross-model rounds with gpt-6.2-astra (high, read-only Codex sandbox) + independent reviewer: 0 introduced P0/P1 on 162ec5b (5 original P1s, 8 P2s, and 3 follow-ups closed). gpt-6.2-astra retains BLOCK solely on pre-existing ad980f5 Automatic Pin nonactivating GitHub link gap (plus narrow Close All Pins inference edge), requiring owner decision or waiver prior to production tag.",
       "project_freshness": "scripts/xcodegen.sh generate + scripts/check-project-fresh.sh PASS on 0.16.1 (build 32).",
-      "final_gate_unsigned": "PASS on e3606d0 (./init.sh check --unsigned exit 0, 1037s: Xcode 27.2 27B52 / Swift 6.4.2, 12/12 script gate tests, 14 gates/3 suites/12 tests inventory, strict swift format lint, project freshness, 1,176/1,176 SwiftPM tests in 190 suites [MacPlatform 204, Imaging 274, Features 584, Domain 114], Debug Recortia + RecortiaE2E builds, 824/824 pt-BR localizations, E2E isolation guard); exact-commit gate on docs/release-0-16-1 running next.",
-      "release_build_check": "PASS on e3606d0 (scripts/check-release-build.sh exit 0, 200s: Release Recortia + RecortiaE2E builds, 0 test-only markers across 6 Mach-O files each, updater Info.plist contract PASS, RecortiaE2EForegroundHost absent).",
-      "secret_and_vuln_scans": "PASS on e3606d0 (trivy fs --scanners vuln,misconfig,secret --exit-code 1: 0 vulnerabilities, 0 misconfigurations, 0 secrets; gitleaks dir --no-banner: 0 leaks).",
+      "final_gate_signed": "PASS on 9899330 (./init.sh check exit 0: Xcode 27.2 27B52 / Swift 6.4.2, 12/12 script gate tests, 14 gates/3 suites/12 tests inventory, strict swift format lint, project freshness, 1,176/1,176 SwiftPM tests in 190 suites [MacPlatform 204, Imaging 274, Features 584, Domain 114], signed Debug Recortia + RecortiaE2E builds, 824/824 pt-BR localizations, E2E isolation guard; log: /Volumes/MARCUS_S7/ARCHIVE/dev-scratch/recortia/swarm-perf-2026-11/final-check-0-16-1.log).",
+      "release_build_check": "PASS on 9899330 (scripts/check-release-build.sh exit 0: Release Recortia + RecortiaE2E builds, 0 test-only markers across 6 Mach-O files each, updater Info.plist contract PASS, RecortiaE2EForegroundHost absent; log: /Volumes/MARCUS_S7/ARCHIVE/dev-scratch/recortia/swarm-perf-2026-11/final-release-build-0-16-1.log).",
+      "secret_and_vuln_scans": "PASS on 9899330 and e3606d0 (trivy fs --scanners vuln,misconfig,secret --exit-code 1: 0 vulnerabilities, 0 misconfigurations, 0 secrets; gitleaks dir --no-banner: 0 leaks).",
+      "dry_run_developer_id": "PASS on 9899330 (scripts/release.sh --dry-run exit 0 from clean detached worktree: label 0.16.1-dev-20261129T015957Z-84773, Recortia.app + DMG valid on disk & satisfies Designated Requirement, distribution entitlement checks passed, 0 test-only markers across 6 Mach-O files, updater-plist PASS, DMG SHA-256 65c3a399fec54002df8a178d4082f7e51626ca8c4d61414269cab76b2c70d0f4; archived at /Volumes/MARCUS_S7/ARCHIVE/dev-scratch/recortia/swarm-perf-2026-11/release-0.16.1-dev-20261129T015957Z-84773).",
       "bilingual_e2e": "e3606d0 (./init.sh e2e --lang all --unsigned under e2e.lock, console unlocked HIDIdleTime 39.0s, 1446s): 68/73 en (238 screenshots) + 66/73 pt-BR (228 screenshots), 0 product failures. All 5 en failures (colour-tools, framing-presets, heic-and-print, automatic-save-settings, diagnostics) and 5/7 pt-BR failures (inspector-context, colour-tools, framing-presets, diagnostics, quick-actions) hit desktop foreground-activation readiness controls (foregroundPID 2021 Herdr.app, 38638 Google Chrome.app, 760 Drafts.app / unoccluded: false); editor-menu and automatic-save-settings passed in en and lost focus mid-interaction in pt-BR. All changed core scenarios passed; undisturbed 73/73 bilingual E2E remains required before production release."
     },
-    "installation": "Not installed; /Applications/Recortia.app remains notarized 0.16.0 (build 31).",
-    "release": "Source candidate only; not tagged, merged, signed for release, notarized, or published.",
+    "installation": "Verified Developer ID 0.16.1 (build 32, unnotarized dry-run export from 9899330) installed in /Applications/Recortia.app on 2026-11-28. Strict codesign, Hardened Runtime, TeamIdentifier Q96FUTC5G8, Keychain access group Q96FUTC5G8.dev.mvneves.Recortia, absence of get-task-allow, and bundle parity with export verified. Running 0.16.0 process (PID 3403) preserved untouched; previous notarized 0.16.0 (31) backed up to /Volumes/MARCUS_S7/ARCHIVE/dev-scratch/recortia/swarm-perf-2026-11/previous-Recortia.app.",
+    "release": "Source candidate installed locally (unnotarized Developer ID); production tag v0.16.1, notarization, GitHub Release, and Homebrew cask remain held pending undisturbed 73/73 bilingual E2E, owner decision/waiver on pre-existing Automatic Pin link gap + SEC-11/17/18 renewal, and explicit owner release approval.",
     "limitations": [
       "Full 73/73 undisturbed bilingual native E2E remains open (68/73 en and 66/73 pt-BR on e3606d0 had 0 product failures; remaining failures were foreground-activation contention from desktop apps).",
       "Pre-existing ad980f5 Automatic Pin + GitHub auto-upload nonactivating link display gap (and Close All Pins inference edge) remains open for owner decision or explicit waiver.",
@@ -273,6 +274,22 @@
     "release": "A private dry run verified signing and the disk image. Exact-commit release security, notarization, live update, physical desktop checks, minimum macOS, merge and tag remain open."
   },
   "current_local_installation": {
+    "candidate": "0.16.1 Developer ID local candidate (unnotarized)",
+    "app_version": "0.16.1",
+    "build": 32,
+    "date": "2026-11-28",
+    "source_commit": "9899330793155bb773e410bbbd428e07b99ba1c9",
+    "installed_path": "/Applications/Recortia.app",
+    "installed_from": "Verified Developer ID export of scripts/release.sh --dry-run (0.16.1-dev-20261129T015957Z-84773), archived at /Volumes/MARCUS_S7/ARCHIVE/dev-scratch/recortia/swarm-perf-2026-11/release-0.16.1-dev-20261129T015957Z-84773.",
+    "backup_path": "/Volumes/MARCUS_S7/ARCHIVE/dev-scratch/recortia/swarm-perf-2026-11/previous-Recortia.app (previous notarized 0.16.0 build 31)",
+    "executable_sha256": "c73314733053af1de40b1128fb25186e84c36d5e7474d09d2262b81ce555c67c",
+    "dmg_sha256": "65c3a399fec54002df8a178d4082f7e51626ca8c4d61414269cab76b2c70d0f4",
+    "installed_equals_developer_id_export": true,
+    "launched": false,
+    "notarized": false,
+    "verification": "Installed bundle matches export (diff -rq). codesign --verify --deep --strict PASS; TeamIdentifier=Q96FUTC5G8, Authority=Developer ID Application: Marcus Neves (Q96FUTC5G8), flags=0x10000(runtime) Hardened Runtime, keychain-access-groups=[Q96FUTC5G8.dev.mvneves.Recortia], no get-task-allow; Info.plist CFBundleShortVersionString=0.16.1, CFBundleVersion=32. Previous running process PID 3403 (0.16.0) preserved untouched via APFS /usr/bin/trash + ditto."
+  },
+  "previous_local_installation_0_16_0_notarized": {
     "candidate": "0.16.0 notarized release",
     "app_version": "0.16.0",
     "build": 31,
