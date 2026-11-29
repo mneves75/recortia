@@ -199,39 +199,48 @@ struct EditorCanvasRendererTests {
     }
 
     @Test(
-        "Backing cache reuses downscaled image, detects opacity, and invalidates on epoch/identity/clear (H8, RED-03)")
+        "Backing cache reuses downscaled image, detects opacity, and invalidates on renderSerial/epoch/clear (H8, RED-03)"
+    )
     func backingCacheLifecycleAndPrivacy() throws {
         var cache = EditorCanvasBackingCache()
         let opaqueBase = try ImageDecoder.canonicalize(try ChartFixture.geometryChart(width: 256, height: 128)).image
-        let opaqueCheck = cache.isOpaque(opaqueBase, privacyEpoch: 0)
+        let opaqueCheck = cache.isOpaque(opaqueBase, renderSerial: 1, privacyEpoch: 0)
         #expect(opaqueCheck)
         #expect(cache.hasCachedOpacity)
 
         // Downscaling caches a target-sized backing image and reuses it on repeated draws.
         let target = PixelSize(width: 128, height: 64)
         let first = cache.resolvedImage(
-            for: opaqueBase, privacyEpoch: 0, targetPixelSize: target, interpolation: .high)
+            for: opaqueBase, renderSerial: 1, privacyEpoch: 0, targetPixelSize: target, interpolation: .high)
         #expect(first.image.width == 128 && first.image.height == 64)
         #expect(first.image.alphaInfo == .noneSkipLast)
         #expect(first.interpolation == .low)
         #expect(cache.hasCachedBacking)
 
         let second = cache.resolvedImage(
-            for: opaqueBase, privacyEpoch: 0, targetPixelSize: target, interpolation: .high)
+            for: opaqueBase, renderSerial: 1, privacyEpoch: 0, targetPixelSize: target, interpolation: .high)
         #expect(second.image === first.image)
+
+        // Advancing renderSerial invalidates both backing and opacity even when privacyEpoch and
+        // CGImage address are identical (prevents ABA pointer-reuse cache poisoning on non-privacy edits).
+        cache.sync(base: opaqueBase, renderSerial: 2, privacyEpoch: 0)
+        #expect(!cache.hasCachedBacking && !cache.hasCachedOpacity)
+        let nextSerial = cache.resolvedImage(
+            for: opaqueBase, renderSerial: 2, privacyEpoch: 0, targetPixelSize: target, interpolation: .high)
+        #expect(nextSerial.image !== first.image)
 
         // Privacy epoch advance (RED-03) strictly invalidates the cached backing.
         let nextEpoch = cache.resolvedImage(
-            for: opaqueBase, privacyEpoch: 1, targetPixelSize: target, interpolation: .high)
-        #expect(nextEpoch.image !== first.image)
+            for: opaqueBase, renderSerial: 2, privacyEpoch: 1, targetPixelSize: target, interpolation: .high)
+        #expect(nextEpoch.image !== nextSerial.image)
 
         // sync(base: nil, ...) and invalidate() drop retained images immediately.
-        cache.sync(base: nil, privacyEpoch: 1)
+        cache.sync(base: nil, renderSerial: 3, privacyEpoch: 1)
         #expect(!cache.hasCachedBacking && !cache.hasCachedOpacity)
 
         // Zoom >= 100% returns base directly without allocating an upscaled bitmap.
         let full = cache.resolvedImage(
-            for: opaqueBase, privacyEpoch: 1, targetPixelSize: PixelSize(width: 256, height: 128),
+            for: opaqueBase, renderSerial: 3, privacyEpoch: 1, targetPixelSize: PixelSize(width: 256, height: 128),
             interpolation: .none)
         #expect(full.image === opaqueBase && full.interpolation == .none && !cache.hasCachedBacking)
 
@@ -244,11 +253,30 @@ struct EditorCanvasRendererTests {
         ctx.setFillColor(CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1))
         ctx.fill(CGRect(x: 0, y: 0, width: 32, height: 33))
         let halfTransparent = try #require(ctx.makeImage())
-        let translucentCheck = cache.isOpaque(halfTransparent, privacyEpoch: 2)
+        let translucentCheck = cache.isOpaque(halfTransparent, renderSerial: 4, privacyEpoch: 2)
         #expect(!translucentCheck)
         let scaledTranslucent = cache.resolvedImage(
-            for: halfTransparent, privacyEpoch: 2, targetPixelSize: PixelSize(width: 32, height: 16),
+            for: halfTransparent, renderSerial: 4, privacyEpoch: 2, targetPixelSize: PixelSize(width: 32, height: 16),
             interpolation: .high)
         #expect(scaledTranslucent.image.alphaInfo == .premultipliedLast)
+    }
+
+    @MainActor
+    @Test("EditorModel advances renderSerial on non-privacy base and output preview updates (H8)")
+    func editorModelRenderSerialAdvances() async {
+        let h = EditorHarness()
+        await h.settle()
+        let initialSerial = h.model.renderSerial
+        let initialEpoch = h.model.session.privacyEpoch
+        #expect(initialSerial > 0)
+
+        // Non-privacy edit (cosmetic blur) keeps privacyEpoch unchanged but must bump renderSerial.
+        h.model.selectTool(.blur)
+        h.model.pointerDown(at: Point(x: 10, y: 10))
+        h.model.pointerDragged(to: Point(x: 40, y: 40))
+        h.model.pointerUp(at: Point(x: 40, y: 40))
+        await h.settle()
+        #expect(h.model.session.privacyEpoch == initialEpoch)
+        #expect(h.model.renderSerial > initialSerial)
     }
 }

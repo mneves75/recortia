@@ -43,9 +43,16 @@ public final class EditorModel {
     var textRedaction: PendingTextRedaction?
 
     // Preview (EditorModel+Preview.swift)
-    public internal(set) var baseImage: CGImage?
+    public internal(set) var baseImage: CGImage? {
+        didSet { renderSerial &+= 1 }
+    }
     public internal(set) var showsOutputPreview = false
-    public internal(set) var outputPreview: CGImage?
+    public internal(set) var outputPreview: CGImage? {
+        didSet { renderSerial &+= 1 }
+    }
+    /// Monotonically incremented on every `baseImage` or `outputPreview` write so display caches
+    /// cannot suffer ABA pointer-reuse collisions across non-privacy edits (H8).
+    public internal(set) var renderSerial: UInt64 = 0
     /// Asynchronous results discarded because the document changed meanwhile (diagnostics, tests).
     internal(set) var droppedResultCount = 0
 

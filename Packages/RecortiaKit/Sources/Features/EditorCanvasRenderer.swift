@@ -96,19 +96,21 @@ extension Rect {
 /// Caches a viewport-resolution display backing and opacity flag for a sanitized `baseImage`,
 /// avoiding repeated full-resolution resampling on every interactive redraw.
 ///
-/// Privacy invariant (RED-03): every cache entry is keyed by both `ObjectIdentifier(base)` and
-/// `privacyEpoch`, and callers must call `invalidate()` whenever `baseImage` clears,
-/// `privacyEpoch` advances, or the window closes so no pre-redaction pixels are ever retained.
+/// Privacy and staleness invariant (RED-03, H8): every cache entry is keyed by both a monotonic
+/// `renderSerial` (bumped on every `baseImage`/`outputPreview` write) and `privacyEpoch` rather
+/// than a raw `CGImage` pointer address (which can be recycled across renders), and callers must
+/// call `invalidate()` whenever `baseImage` clears, `privacyEpoch` advances, or the window closes
+/// so no pre-redaction pixels are ever retained.
 public struct EditorCanvasBackingCache {
     private struct BackingKey: Equatable {
-        let baseID: ObjectIdentifier
+        let renderSerial: UInt64
         let privacyEpoch: UInt64
         let targetSize: PixelSize
         let interpolation: CGInterpolationQuality
     }
 
     private struct OpacityKey: Equatable {
-        let baseID: ObjectIdentifier
+        let renderSerial: UInt64
         let privacyEpoch: UInt64
     }
 
@@ -130,24 +132,23 @@ public struct EditorCanvasBackingCache {
         opacity = nil
     }
 
-    /// Drops cached entries unless they match `base` and `privacyEpoch`.
-    public mutating func sync(base: CGImage?, privacyEpoch: UInt64) {
-        guard let base else {
+    /// Drops cached entries unless they match `renderSerial` and `privacyEpoch`.
+    public mutating func sync(base: CGImage?, renderSerial: UInt64, privacyEpoch: UInt64) {
+        guard base != nil else {
             invalidate()
             return
         }
-        let id = ObjectIdentifier(base)
-        if backing?.key.baseID != id || backing?.key.privacyEpoch != privacyEpoch {
+        if backing?.key.renderSerial != renderSerial || backing?.key.privacyEpoch != privacyEpoch {
             backing = nil
         }
-        if opacity?.key.baseID != id || opacity?.key.privacyEpoch != privacyEpoch {
+        if opacity?.key.renderSerial != renderSerial || opacity?.key.privacyEpoch != privacyEpoch {
             opacity = nil
         }
     }
 
-    /// Whether every pixel in `base` has alpha 255, cached per `(ObjectIdentifier(base), privacyEpoch)`.
-    public mutating func isOpaque(_ base: CGImage, privacyEpoch: UInt64) -> Bool {
-        let key = OpacityKey(baseID: ObjectIdentifier(base), privacyEpoch: privacyEpoch)
+    /// Whether every pixel in `base` has alpha 255, cached per `(renderSerial, privacyEpoch)`.
+    public mutating func isOpaque(_ base: CGImage, renderSerial: UInt64, privacyEpoch: UInt64) -> Bool {
+        let key = OpacityKey(renderSerial: renderSerial, privacyEpoch: privacyEpoch)
         if let opacity, opacity.key == key { return opacity.isOpaque }
         let result = Self.computeIsOpaque(base)
         opacity = (key, result)
@@ -158,23 +159,23 @@ public struct EditorCanvasBackingCache {
     /// or `base` itself when at or above 1:1 (where nearest-neighbor draws directly without
     /// allocating an upscaled bitmap).
     public mutating func resolvedImage(
-        for base: CGImage, privacyEpoch: UInt64, targetPixelSize: PixelSize,
+        for base: CGImage, renderSerial: UInt64, privacyEpoch: UInt64, targetPixelSize: PixelSize,
         interpolation: CGInterpolationQuality
     ) -> (image: CGImage, interpolation: CGInterpolationQuality) {
         guard targetPixelSize.width > 0, targetPixelSize.height > 0,
             targetPixelSize.width < base.width, targetPixelSize.height < base.height
         else {
             backing = nil
-            sync(base: base, privacyEpoch: privacyEpoch)
+            sync(base: base, renderSerial: renderSerial, privacyEpoch: privacyEpoch)
             return (base, interpolation)
         }
         let key = BackingKey(
-            baseID: ObjectIdentifier(base), privacyEpoch: privacyEpoch, targetSize: targetPixelSize,
+            renderSerial: renderSerial, privacyEpoch: privacyEpoch, targetSize: targetPixelSize,
             interpolation: interpolation)
         if let backing, backing.key == key {
             return (backing.image, .low)
         }
-        let opaque = isOpaque(base, privacyEpoch: privacyEpoch)
+        let opaque = isOpaque(base, renderSerial: renderSerial, privacyEpoch: privacyEpoch)
         if let scaled = Self.makeScaledBacking(
             base, targetSize: targetPixelSize, interpolation: interpolation, opaque: opaque)
         {

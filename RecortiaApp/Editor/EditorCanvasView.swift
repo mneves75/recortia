@@ -141,13 +141,15 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
         _ = model.redactionFill
         let isClosed = model.isClosed
         let privacyEpoch = model.session.privacyEpoch
+        let renderSerial = model.renderSerial
         let maskingPending = model.autoRedaction == .pending
         if isClosed || maskingPending {
             baseBackingCache.invalidate()
             outputBackingCache.invalidate()
         } else {
-            baseBackingCache.sync(base: baseImage, privacyEpoch: privacyEpoch)
-            outputBackingCache.sync(base: showsOutputPreview ? outputPreview : nil, privacyEpoch: privacyEpoch)
+            baseBackingCache.sync(base: baseImage, renderSerial: renderSerial, privacyEpoch: privacyEpoch)
+            outputBackingCache.sync(
+                base: showsOutputPreview ? outputPreview : nil, renderSerial: renderSerial, privacyEpoch: privacyEpoch)
         }
         syncMaskingIndicator(maskingPending)
         _ = model.tool
@@ -259,14 +261,19 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
             height: max(0, Int((canvas.height * backingScale).rounded())))
         let baseInterpolation: CGInterpolationQuality = model.zoomPercent >= 100 ? .none : .high
         let privacyEpoch = model.session.privacyEpoch
+        let renderSerial = model.renderSerial
 
         let needsCheckerboard: Bool
         if model.showsOutputPreview {
             needsCheckerboard =
-                model.outputPreview.map { !outputBackingCache.isOpaque($0, privacyEpoch: privacyEpoch) } ?? true
+                model.outputPreview.map {
+                    !outputBackingCache.isOpaque($0, renderSerial: renderSerial, privacyEpoch: privacyEpoch)
+                } ?? true
         } else {
             needsCheckerboard =
-                model.baseImage.map { !baseBackingCache.isOpaque($0, privacyEpoch: privacyEpoch) } ?? true
+                model.baseImage.map {
+                    !baseBackingCache.isOpaque($0, renderSerial: renderSerial, privacyEpoch: privacyEpoch)
+                } ?? true
         }
         if needsCheckerboard { drawCheckerboard(in: canvas, context) }
 
@@ -277,8 +284,8 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
         if model.showsOutputPreview {
             if let output = model.outputPreview {
                 let resolved = outputBackingCache.resolvedImage(
-                    for: output, privacyEpoch: privacyEpoch, targetPixelSize: targetPixelSize,
-                    interpolation: baseInterpolation)
+                    for: output, renderSerial: renderSerial, privacyEpoch: privacyEpoch,
+                    targetPixelSize: targetPixelSize, interpolation: baseInterpolation)
                 context.interpolationQuality = resolved.interpolation
                 DrawingPrimitives.drawUpright(resolved.image, in: shownRect.cg, context)
             }
@@ -291,7 +298,7 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
             if case .annotation(let annotation) = model.draft { draftAnnotation = annotation }
             let resolvedBase = model.baseImage.map {
                 baseBackingCache.resolvedImage(
-                    for: $0, privacyEpoch: privacyEpoch, targetPixelSize: targetPixelSize,
+                    for: $0, renderSerial: renderSerial, privacyEpoch: privacyEpoch, targetPixelSize: targetPixelSize,
                     interpolation: baseInterpolation)
             }
             do {
