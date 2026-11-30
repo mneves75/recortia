@@ -7,7 +7,12 @@
 - **Coverage:** **29 coverage units** (`23` baseline units re-verified + `6` new `v0.17.0` trust-boundary units), validated with `validate-coverage-ledger.cjs` (`EXIT 0`).
 - **Confirmed Findings:** **7/7 confirmed findings remediated (`SEC-28`–`SEC-34`)** — 0 Critical, 0 High, 4 Medium (`SEC-28`, `SEC-29`, `SEC-30`, `SEC-34`), 3 Low (`SEC-31`, `SEC-32`, `SEC-33`), validated with `validate-findings.cjs` (`EXIT 0`).
 - **Prior `v0.16.0` `BLOCK` Resolution:** **FULLY RESOLVED.** Ordinary Automatic Pin now displays a validated, nonactivating **Copy Link** control (`PinPanel` uses `.nonactivatingPanel` for passive pins), `Close All Pins` mid-render sets `pinCreated = false`, and `AppModel` suppresses upload receipts strictly while a live thumbnail or live pin holds the URL (`SEC-30`).
-- **Pre-Deploy Verdict:** **PASS** (pending final green `scripts/check.sh`, `scripts/check-release-build.sh`, and bilingual E2E gate on exact release commit).
+- **Pre-Deploy Verdict:** **SOURCE GATE PASS on `d30d444`** — hosted CI run
+  [46518735604](https://github.com/mneves75/recortia/actions/runs/46518735604) ran
+  `scripts/check.sh --unsigned` and `scripts/check-release-build.sh` green (1,205 package tests in
+  195 suites, 868/868 pt-BR strings, unsigned Debug and Release builds, test-only scan). Bilingual
+  native E2E and physical qualification were **not** run; no deploy, tag or release was performed.
+  This verdict is a source gate, not a release authorization.
 
 ## Findings Summary (`SEC-28`–`SEC-34`)
 
@@ -24,3 +29,21 @@
 ## Remaining Operational / Physical `needs_validation` Items
 
 See `NEEDS-VALIDATION.md` for runtime items that require physical desktop/external environment qualification rather than source fixes (sandboxed drag-receiver confinement, SMB/exFAT filesystem edge cases, CI runner isolation, and Sparkle active-key update verification once `SUPublicEDKey` is provisioned).
+
+
+## Verification Record (2026-11-30)
+
+- **Code head:** `c16382f` (parity + audit), **test/CI head:** `d30d444` (three exact-geometry
+  regressions where the new G-06 guides changed moves now use the documented Command bypass).
+- **Hosted gate:** CI run 46518735604, `scripts/check.sh --unsigned` and
+  `scripts/check-release-build.sh`, both exit 0. Gate evidence:
+  `/Volumes/MARCUS_S7/ARCHIVE/dev-scratch/recortia/rea-2026-11/ci-46518735604.log`.
+- **Targeted suite:** 32 parity/security tests across Domain, Imaging, MacPlatform and Features
+  passed locally on `c16382f`, including G-01, G-05, G-06, G-10, RED-01 and the render budget.
+- **Benchmark:** Release `-O` interleaved blur: `24.76 ms` → `12.33 ms` CPU (2.01×), deterministic,
+  maximum 1 LSB from the separable reference (the unit oracle allows 2 LSB).
+- **Environment note:** a full local gate was stopped in `ScrollCalibrationTests.heldOutValidation`
+  after 66 minutes wall / ~5 minutes CPU because the shared host held 28 GB of swap. That run is
+  neither a pass nor a failure; the hosted runner is authoritative.
+- **Not run:** bilingual native E2E, physical multi-display/Spaces/TCC/IME/VoiceOver checks,
+  external-volume FileSink checks, Sparkle key provisioning, notarization, installation.

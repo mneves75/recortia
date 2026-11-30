@@ -69,3 +69,25 @@
 
 - **Class C (excluded by `AGENTS.md`):** Screen/video/GIF recording, microphone/system audio, camera overlay, keystroke display, cloud accounts/comments/push, automatic background screenshot history/indexing, telemetry/crash SDKs, modifying macOS `com.apple.symbolichotkeys`, reading system desktop wallpaper files.
 - **Previously parked ADRs (unchanged until owner manual desktop spikes/signatures):** ADR-011 (App Intents / URL scheme), ADR-012 (Share extension), ADR-013 (Editable project files), ADR-014 (S3 upload provider).
+
+
+## 3. Verification Record (2026-11-30)
+
+- **Code head:** `c16382f`; **test/CI head:** `d30d444`; PR #55.
+- **Hosted gate PASS:** CI run 46518735604 ran `scripts/check.sh --unsigned` (1,205 package tests in
+  195 suites, 12/12 gate tests, format lint, project freshness, unsigned Debug builds, 868/868
+  pt-BR strings, E2E launch isolation) and `scripts/check-release-build.sh` (unsigned Release
+  builds, zero test-only markers, updater plist contract). Log:
+  `/Volumes/MARCUS_S7/ARCHIVE/dev-scratch/recortia/rea-2026-11/ci-46518735604.log`.
+- **Blur benchmark:** `vImageBoxConvolve_ARGB8888` `24.76 ms` → `12.33 ms` CPU (2.01×, −50.2%),
+  deterministic, maximum 1 LSB from the separable 1D reference over the 1600×900 3-pass case.
+- **Budget reconciliation:** the old magnifier estimate (3× area) was replaced by one magnified
+  plane plus the effect's real scratch. Two budget tests were recalibrated to keep proving the
+  384 MiB refusal with correct numbers.
+- **G-06 regressions found by CI:** three exact-geometry tests (mask handle band, zoom invariance,
+  sub-pixel mask-preserving move) now bypass magnetic snapping with Command, because those tests
+  measure geometry/mask contracts rather than snapping. The snap feature itself is covered by
+  `canvasSnappingAndCommandBypass`.
+- **Not run:** bilingual native E2E, physical multi-display/Spaces/TCC/IME/VoiceOver, HEIC/print
+  physical output, Sparkle provisioning, notarization, release, installation. A local full gate
+  attempt is recorded as environment-blocked by host swap, not as a pass.
