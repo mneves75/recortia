@@ -33,7 +33,10 @@ extension EditorModel {
             }
         case .step:
             let step = Annotation(
-                kind: .step(center: p, number: document.annotations.nextStepNumber), style: style.annotationStyle)
+                kind: .step(
+                    center: p, number: document.annotations.nextStepNumber(startingAt: style.stepStartNumber),
+                    style: style.stepStyle == .filled ? nil : style.stepStyle),
+                style: style.annotationStyle)
             // Placing a step and dragging it into position is one gesture and one undo step.
             session.beginGroup("Step")
             if edit("Step", { $0.annotations.append(step) }) {
@@ -52,10 +55,11 @@ extension EditorModel {
             gesture = .sample
         case .ruler:
             let anchor = Self.snapped(p)
+            edgeRuler = nil
             ruler = measurement(from: anchor, to: anchor)
-            gesture = .ruler(start: anchor)
-        case .crop, .arrow, .line, .rectangle, .ellipse, .freehand, .highlighter, .redact, .blur, .pixelate, .spotlight,
-            .magnifier:
+            gesture = .ruler(rawStart: p, anchor: anchor)
+        case .crop, .arrow, .line, .rectangle, .ellipse, .freehand, .highlighter, .redact, .blur, .pixelate, .erase,
+            .spotlight, .magnifier:
             gesture = .create(tool: tool, start: p, points: [p])
             updateDraft(tool: tool, start: p, points: [p], current: p, modifiers: modifiers)
         }
@@ -75,10 +79,38 @@ extension EditorModel {
             }
             updateDraft(tool: tool, start: start, points: points, current: p, modifiers: modifiers)
         case .move(let items, let start, let original):
-            guard !isWithinClick(p, of: start) else { return replaceDocumentInGesture("Move", with: original) }
+            guard !isWithinClick(p, of: start) else {
+                snapGuides = []
+                return replaceDocumentInGesture("Move", with: original)
+            }
             var dx = p.x - start.x, dy = p.y - start.y
+            let lockX: Bool
+            let lockY: Bool
             if modifiers.contains(.shift) {
-                if abs(dx) > abs(dy) { dy = 0 } else { dx = 0 }
+                if abs(dx) > abs(dy) {
+                    dy = 0
+                    lockX = false
+                    lockY = true
+                } else {
+                    dx = 0
+                    lockX = true
+                    lockY = false
+                }
+            } else {
+                lockX = false
+                lockY = false
+            }
+            if !modifiers.contains(.command), let movingFrame = combinedFrame(of: items, in: original) {
+                let siblings = siblingFrames(excluding: Set(items), in: original)
+                let snap = CanvasSnapping.snapMove(
+                    moving: movingFrame.offsetBy(dx: dx, dy: dy), canvasSize: original.canvasSize, siblings: siblings)
+                if !lockX { dx += snap.dx }
+                if !lockY { dy += snap.dy }
+                snapGuides = snap.guides.filter { guide in
+                    (guide.axis == .vertical && !lockX) || (guide.axis == .horizontal && !lockY)
+                }
+            } else {
+                snapGuides = []
             }
             let moved: Document
             do {
@@ -94,8 +126,29 @@ extension EditorModel {
         case .resize(let item, let handle, let frame, let original, let start, let anchor):
             // Back at the press point the resize minimum or snapping could still alter the object,
             // so the original snapshot is restored exactly (no re-bind, no history).
-            guard !isWithinClick(p, of: start) else { return replaceDocumentInGesture("Resize", with: original) }
-            let target = Point<DocumentSpace>(x: anchor.x + p.x - start.x, y: anchor.y + p.y - start.y)
+            guard !isWithinClick(p, of: start) else {
+                snapGuides = []
+                return replaceDocumentInGesture("Resize", with: original)
+            }
+            var target = Point<DocumentSpace>(x: anchor.x + p.x - start.x, y: anchor.y + p.y - start.y)
+            var candidateGuides: [CanvasSnapGuide] = []
+            if !modifiers.contains(.command), handle != .bend {
+                let siblings = siblingFrames(excluding: [item], in: original)
+                if handle != .top && handle != .bottom {
+                    let hit = CanvasSnapping.snapCoordinate(
+                        target.x, axis: .vertical, crossMin: frame.minY, crossMax: frame.maxY,
+                        canvasSize: original.canvasSize, siblings: siblings)
+                    target.x = hit.value
+                    if let g = hit.guide { candidateGuides.append(g) }
+                }
+                if handle != .left && handle != .right {
+                    let hit = CanvasSnapping.snapCoordinate(
+                        target.y, axis: .horizontal, crossMin: frame.minX, crossMax: frame.maxX,
+                        canvasSize: original.canvasSize, siblings: siblings)
+                    target.y = hit.value
+                    if let g = hit.guide { candidateGuides.append(g) }
+                }
+            }
             let resized: Document
             do {
                 resized = try Self.applying(
@@ -106,6 +159,19 @@ extension EditorModel {
                 if error is ArrowGeometryFailure { post(.arrowGeometryRefused) }
                 return
             }
+            // Only display resize guides that the constrained resulting frame actually reaches (P2-7).
+            if let finalFrame = combinedFrame(of: [item], in: resized) {
+                snapGuides = candidateGuides.filter { guide in
+                    switch guide.axis {
+                    case .vertical:
+                        abs(finalFrame.minX - guide.position) < 1e-3 || abs(finalFrame.maxX - guide.position) < 1e-3
+                    case .horizontal:
+                        abs(finalFrame.minY - guide.position) < 1e-3 || abs(finalFrame.maxY - guide.position) < 1e-3
+                    }
+                }
+            } else {
+                snapGuides = []
+            }
             replaceDocumentInGesture("Resize", with: resized)
         case .marquee(let start, let initial):
             let rect = Rect<DocumentSpace>(spanning: start, p)
@@ -113,8 +179,9 @@ extension EditorModel {
             let hits = listItems.filter { $0.frame.intersects(rect) }.map(\.id)
             selection = initial.union(hits)
             loadSelectedTextAppearance()
-        case .ruler(let start):
-            ruler = measurement(from: start, to: Self.snapped(p))
+        case .ruler(let rawStart, let anchor):
+            if !isWithinClick(p, of: rawStart) { edgeRuler = nil }
+            ruler = measurement(from: anchor, to: Self.snapped(p))
         case .sample:
             if tool == .loupe { inspect(at: p) } else if tool == .colorPicker { pickColor(at: p) }
         }
@@ -127,10 +194,15 @@ extension EditorModel {
         settleTransformGesture()
         gesture = .idle
         draft = nil
+        snapGuides = []
         switch finished {
         case .create(let tool, let start, let points):
             commitCreation(tool: tool, start: start, points: points, end: p.isFinite ? p : start, modifiers: modifiers)
-        case .move, .resize, .idle, .marquee, .ruler, .sample:
+        case .ruler(let rawStart, _):
+            if p.isFinite, isWithinClick(p, of: rawStart) {
+                measureEdges(at: p)
+            }
+        case .move, .resize, .idle, .marquee, .sample:
             break
         }
     }
@@ -154,6 +226,7 @@ extension EditorModel {
         case .move, .resize:
             gesture = .idle
             draft = nil
+            snapGuides = []
             if continuousChangeID == nil {
                 session.endGroup()
                 releaseUnreachableAssets()
@@ -162,6 +235,32 @@ extension EditorModel {
         case .idle, .create, .marquee, .ruler, .sample:
             break
         }
+    }
+
+    private func combinedFrame(of items: [EditorItemID], in document: Document) -> Rect<DocumentSpace>? {
+        let frames = items.compactMap { EditorGeometry.frame(of: $0, in: document) }
+        guard let first = frames.first else { return nil }
+        return frames.dropFirst().reduce(first) { $0.union($1) }
+    }
+
+    private func siblingFrames(excluding excluded: Set<EditorItemID>, in document: Document) -> [Rect<DocumentSpace>] {
+        var result: [Rect<DocumentSpace>] = []
+        for layer in document.layers where !excluded.contains(.layer(layer.id)) {
+            if let f = EditorGeometry.frame(of: .layer(layer.id), in: document) { result.append(f) }
+        }
+        for ann in document.annotations where !excluded.contains(.annotation(ann.id)) {
+            if let f = EditorGeometry.frame(of: .annotation(ann.id), in: document) { result.append(f) }
+        }
+        for mask in document.masks where !excluded.contains(.mask(mask.id)) {
+            result.append(mask.outputRect)
+        }
+        for obf in document.obfuscations where !excluded.contains(.obfuscation(obf.id)) {
+            result.append(obf.rect)
+        }
+        for callout in document.callouts where !excluded.contains(.callout(callout.id)) {
+            if let f = EditorGeometry.frame(of: .callout(callout.id), in: document) { result.append(f) }
+        }
+        return result
     }
 
     /// Hover (no button): drives the loupe.
@@ -175,6 +274,7 @@ extension EditorModel {
         let current = gesture
         gesture = .idle
         draft = nil
+        snapGuides = []
         switch current {
         case .move, .resize:
             guard continuousChangeID == nil else { return }
@@ -313,7 +413,7 @@ extension EditorModel {
             draft = .annotation(Annotation(kind: .highlighter(points, smoothed: nil), style: style.highlighterStyle))
         case .crop:
             draft = .region(tool, cropRect(from: start, to: current, modifiers: modifiers))
-        case .redact, .blur, .pixelate, .spotlight, .magnifier:
+        case .redact, .blur, .pixelate, .erase, .spotlight, .magnifier:
             draft = .region(
                 tool, EditorGeometry.constrainedRect(from: start, to: current, square: modifiers.contains(.shift)))
         default:
@@ -374,7 +474,15 @@ extension EditorModel {
                 tool == .freehand
                 ? Annotation(kind: .freehand(kept, smoothed: smoothed), style: style.annotationStyle)
                 : Annotation(kind: .highlighter(kept, smoothed: smoothed), style: style.highlighterStyle)
-            if edit(tool == .freehand ? "Draw" : "Highlight", { $0.annotations.append(stroke) }) {
+            if tool == .highlighter, style.snapsHighlighterToText, let strokeBounds = Rect.bounding(points),
+                let padded = strokeBounds.insetBy(
+                    dx: -style.highlighterStyle.lineWidth / 2, dy: -style.highlighterStyle.lineWidth / 2
+                )
+                .intersection(document.canvasRect),
+                !padded.isEmpty
+            {
+                created = addTextSnappedHighlight(covering: padded, fallback: stroke)
+            } else if edit(tool == .freehand ? "Draw" : "Highlight", { $0.annotations.append(stroke) }) {
                 created = .annotation(stroke.id)
             }
         case .crop:
@@ -384,13 +492,22 @@ extension EditorModel {
         case .redact:
             guard !isClick, let area = rect.intersection(document.canvasRect) else { return }
             created = redactsTextOnly ? addTextRedaction(covering: area) : addRedaction(covering: area)
-        case .blur, .pixelate:
+        case .blur, .pixelate, .erase:
             guard !isClick, let area = rect.intersection(document.canvasRect) else { return }
-            let effect = CosmeticObfuscation(
-                rect: area,
-                style: tool == .blur
-                    ? .blur(radius: Self.defaultBlurRadius) : .pixelate(blockSize: Self.defaultPixelBlock))
-            if edit(tool == .blur ? "Blur" : "Pixelate", { $0.obfuscations.append(effect) }) {
+            let effectStyle: CosmeticObfuscation.Style =
+                switch tool {
+                case .blur: .blur(radius: Self.defaultBlurRadius)
+                case .pixelate: .pixelate(blockSize: Self.defaultPixelBlock)
+                default: .erase
+                }
+            let label =
+                switch tool {
+                case .blur: "Blur"
+                case .pixelate: "Pixelate"
+                default: "Erase"
+                }
+            let effect = CosmeticObfuscation(rect: area, style: effectStyle)
+            if edit(label, { $0.obfuscations.append(effect) }) {
                 created = .obfuscation(effect.id)
             }
         case .spotlight:

@@ -16,7 +16,14 @@ public struct Annotation: Identifiable, Hashable, Sendable, Codable {
         /// nil is the polyline every stroke was before smoothing existed.
         case freehand([Point<DocumentSpace>], smoothed: Bool? = nil)
         case highlighter([Point<DocumentSpace>], smoothed: Bool? = nil)
-        case step(center: Point<DocumentSpace>, number: Int)
+        /// `style` nil is the filled circle every step had before step styles existed (G-09).
+        case step(center: Point<DocumentSpace>, number: Int, style: StepStyle? = nil)
+    }
+
+    /// How a numbered step marker is drawn (G-09). Nil decodes as `.filled`.
+    public enum StepStyle: String, Hashable, Sendable, Codable, CaseIterable {
+        case filled
+        case outlined
     }
 
     /// How an arrow ends. Stored on the arrow itself; an arrow decoded without one is `.filled`.
@@ -118,7 +125,7 @@ public struct Annotation: Identifiable, Hashable, Sendable, Codable {
             return rect
         case .freehand(let points, _), .highlighter(let points, _):
             return Rect.bounding(points) ?? Rect(origin: .zero, size: Size(width: 0, height: 0))
-        case .step(let center, _):
+        case .step(let center, _, _):
             let r = stepRadius
             return Rect(x: center.x - r, y: center.y - r, width: 2 * r, height: 2 * r)
         }
@@ -144,8 +151,8 @@ public struct Annotation: Identifiable, Hashable, Sendable, Codable {
             copy.kind = .freehand(points.map { $0.offset(dx: dx, dy: dy) }, smoothed: smoothed)
         case .highlighter(let points, let smoothed):
             copy.kind = .highlighter(points.map { $0.offset(dx: dx, dy: dy) }, smoothed: smoothed)
-        case .step(let center, let number):
-            copy.kind = .step(center: center.offset(dx: dx, dy: dy), number: number)
+        case .step(let center, let number, let style):
+            copy.kind = .step(center: center.offset(dx: dx, dy: dy), number: number, style: style)
         }
         return copy
     }
@@ -186,31 +193,36 @@ public struct Annotation: Identifiable, Hashable, Sendable, Codable {
             copy.kind = .freehand(points.map(map), smoothed: smoothed)
         case .highlighter(let points, let smoothed):
             copy.kind = .highlighter(points.map(map), smoothed: smoothed)
-        case .step(let center, let number):
-            copy.kind = .step(center: map(center), number: number)
+        case .step(let center, let number, let style):
+            copy.kind = .step(center: map(center), number: number, style: style)
         }
         return copy
     }
 }
 
 extension Array where Element == Annotation {
-    /// Renumbers step markers 1…n in z-order (explicit "Renumber" command, FR-05).
-    public func renumberingSteps() -> [Annotation] {
-        var next = 1
+    /// Renumbers step markers sequentially starting at `start` in z-order (FR-05, G-09).
+    public func renumberingSteps(startingAt start: Int = 1) -> [Annotation] {
+        var next = Swift.min(Swift.max(start, 1), 999)
         return map { annotation in
-            guard case .step(let center, _) = annotation.kind else { return annotation }
+            guard case .step(let center, _, let style) = annotation.kind else { return annotation }
             var copy = annotation
-            copy.kind = .step(center: center, number: next)
-            next += 1
+            copy.kind = .step(center: center, number: next, style: style)
+            if next < Int.max { next += 1 }
             return copy
         }
     }
 
-    public var nextStepNumber: Int {
+    public var nextStepNumber: Int { nextStepNumber(startingAt: 1) }
+
+    public func nextStepNumber(startingAt start: Int) -> Int {
+        let base = Swift.min(Swift.max(start, 1), 999)
         let numbers = compactMap { annotation -> Int? in
-            if case .step(_, let n) = annotation.kind { return n }
+            if case .step(_, let n, _) = annotation.kind { return n }
             return nil
         }
-        return (numbers.max() ?? 0) + 1
+        guard let highest = numbers.max() else { return base }
+        let incremented = highest < Int.max ? highest + 1 : highest
+        return Swift.max(incremented, base)
     }
 }

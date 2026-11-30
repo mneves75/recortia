@@ -1,5 +1,6 @@
 import Domain
 import Foundation
+import Imaging
 
 // Rotate, flip and crop presets (A-10). Every change goes through `edit`, the editor's single edit
 // path: a layer turn or mirror is a layer edit, so each mask first binds the pixels under its box
@@ -41,6 +42,28 @@ extension EditorModel {
 
     public func setCropAspect(_ aspect: CropAspect) {
         cropAspect = aspect
+    }
+
+    /// Automatically trims uniform outer margins from the sanitized base raster as one undoable crop (G-03).
+    @discardableResult
+    public func autoTrimCrop() -> Bool {
+        guard canTransformImage else { return false }
+        guard isBaseCurrent, let base = baseImage else {
+            post(.previewNotReady)
+            return false
+        }
+        guard let trimmed = AutoCrop.trimmedRect(of: base) else {
+            post(.autoTrimNoChange)
+            return false
+        }
+        let canvas = document.canvasSize
+        guard base.width > 0, base.height > 0, canvas.width > 0, canvas.height > 0 else { return false }
+        let sx = canvas.width / Double(base.width), sy = canvas.height / Double(base.height)
+        let cropRect = Rect<DocumentSpace>(
+            x: Double(trimmed.x) * sx, y: Double(trimmed.y) * sy,
+            width: Double(trimmed.width) * sx, height: Double(trimmed.height) * sy)
+        setCrop(cropRect)
+        return true
     }
 
     private static func undoName(_ transform: ImageTransform) -> String {
@@ -109,8 +132,8 @@ extension EditorModel {
             copy.kind = .freehand(points.map(map.apply), smoothed: smoothed)
         case .highlighter(let points, let smoothed):
             copy.kind = .highlighter(points.map(map.apply), smoothed: smoothed)
-        case .step(let center, let number):
-            copy.kind = .step(center: map.apply(center), number: number)
+        case .step(let center, let number, let style):
+            copy.kind = .step(center: map.apply(center), number: number, style: style)
         }
         return copy
     }

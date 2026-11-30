@@ -384,11 +384,13 @@ final class FakeExportService: ExportService {
     var pipeline: ExportPipeline?
     private(set) var snapshotCount = 0
     private(set) var snapshotCancellationCount = 0
+    private(set) var lastOptions: ExportOptions?
 
     func makeSnapshot(of session: DocumentSession, options: ExportOptions, date: Date) async throws(ExportServiceError)
         -> ShareSnapshot
     {
         snapshotCount += 1
+        lastOptions = options
         if let pending { try await pending.wait().get() }
         if Task.isCancelled { snapshotCancellationCount += 1 }
         if let failure { throw ExportServiceError(failure) }

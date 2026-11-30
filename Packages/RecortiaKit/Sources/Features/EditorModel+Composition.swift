@@ -269,6 +269,17 @@ extension EditorModel {
         edit("Balance", inPreview: true) { $0.presentation.balancesContent = balances }
     }
 
+    /// Aligns the content inside an aspect-constrained framed output (G-08).
+    public func setFramingAlignment(_ alignment: FramingAlignment) {
+        edit("Alignment", inPreview: true) { $0.presentation.alignment = alignment }
+    }
+
+    /// Adds or removes an inner mat around the content inside the rounded card (G-08).
+    public func setFramingInset(_ inset: Presentation.Inset?) {
+        guard inset?.isValid != false else { return }
+        edit("Inset", inPreview: true) { $0.presentation.inset = inset }
+    }
+
     public func setFramingBorder(_ border: Presentation.Border?) {
         guard border?.isValid != false else { return }
         edit("Border", inPreview: true) { $0.presentation.border = border }
@@ -351,6 +362,7 @@ extension EditorModel {
             switch document.obfuscations[index].style {
             case .blur: document.obfuscations[index].style = .blur(radius: value)
             case .pixelate: document.obfuscations[index].style = .pixelate(blockSize: value)
+            case .erase: break
             }
         }
     }

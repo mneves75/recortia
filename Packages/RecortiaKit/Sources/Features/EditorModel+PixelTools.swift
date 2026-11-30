@@ -22,7 +22,24 @@ extension EditorModel {
         EditorMeasurement(start: start, end: end, pointPixelScale: measurementPointScale)
     }
 
-    public func clearRuler() { ruler = nil }
+    public func clearRuler() {
+        ruler = nil
+        edgeRuler = nil
+    }
+
+    /// Scans outward from `p` on the current sanitized base raster to the nearest contrast edges (G-04).
+    public func measureEdges(at p: Point<DocumentSpace>) {
+        guard !isClosed, admitsAction(), let pixel = pixel(at: p) else { return }
+        guard isBaseCurrent, let base = baseImage else {
+            post(.previewNotReady)
+            return
+        }
+        guard let source = basePixel(x: pixel.x, y: pixel.y, in: base),
+            let measured = EdgeRuler.measure(in: base, atX: source.x, y: source.y)
+        else { return }
+        ruler = nil
+        edgeRuler = measured
+    }
 
     /// The document pixel containing `p`, when it lies on the canvas.
     func pixel(at p: Point<DocumentSpace>) -> (x: Int, y: Int)? {

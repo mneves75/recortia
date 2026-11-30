@@ -95,21 +95,39 @@ public actor ScreenCaptureService {
     private let backend: any ScreenCaptureBackend
     private let ownProcessID: pid_t
     private let now: @Sendable () -> Date
+    private let uptime: @Sendable () -> ContinuousClock.Instant
+    private let contentCacheTTL: Duration
     private var isCapturing = false
+    /// Short-lived cache for window-list queries (`windows()`), never used by `capture()` (G-05).
+    private var cachedContent: (snapshot: ShareableContentSnapshot, fetchedAt: ContinuousClock.Instant)?
 
     /// Tolerance for comparing display frames and scales reported at different times.
     private static let tolerance = 0.001
+    static let defaultContentCacheTTL: Duration = .seconds(2)
+    private var cacheGeneration: UInt64 = 0
 
     public init() {
         self.init(
             backend: LiveScreenCaptureBackend(), ownProcessID: ProcessInfo.processInfo.processIdentifier,
-            now: { Date() })
+            now: { Date() }, uptime: { ContinuousClock.now }, contentCacheTTL: Self.defaultContentCacheTTL)
     }
 
-    init(backend: any ScreenCaptureBackend, ownProcessID: pid_t, now: @escaping @Sendable () -> Date) {
+    init(
+        backend: any ScreenCaptureBackend, ownProcessID: pid_t, now: @escaping @Sendable () -> Date,
+        uptime: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now },
+        contentCacheTTL: Duration = ScreenCaptureService.defaultContentCacheTTL
+    ) {
         self.backend = backend
         self.ownProcessID = ownProcessID
         self.now = now
+        self.uptime = uptime
+        self.contentCacheTTL = contentCacheTTL
+    }
+
+    /// Drops any cached window-list snapshot (called on display change, screen lock, or sleep).
+    public func invalidateContentCache() {
+        cacheGeneration &+= 1
+        cachedContent = nil
     }
 
     /// On-screen, normal-layer windows of other applications, each assigned to the display that
@@ -135,6 +153,9 @@ public actor ScreenCaptureService {
         guard !isCapturing else { throw .canceled }
         try Self.checkCancellation()
         isCapturing = true
+        // A capture must never read a cached window list, and an in-flight list fetch must not
+        // repopulate it: bumping the generation rejects that late write too (G-05, SEC-31).
+        invalidateContentCache()
         defer { isCapturing = false }
 
         let ownPID = ownProcessID
@@ -298,8 +319,17 @@ public actor ScreenCaptureService {
     // MARK: Errors
 
     private func fetchContent() async throws(CaptureError) -> ShareableContentSnapshot {
+        let nowInstant = uptime()
+        if let cached = cachedContent, nowInstant - cached.fetchedAt < contentCacheTTL {
+            return cached.snapshot
+        }
+        let gen = cacheGeneration
         do {
-            return try await backend.shareableContent()
+            let snapshot = try await backend.shareableContent()
+            if gen == cacheGeneration {
+                cachedContent = (snapshot, uptime())
+            }
+            return snapshot
         } catch {
             throw Self.map(error)
         }

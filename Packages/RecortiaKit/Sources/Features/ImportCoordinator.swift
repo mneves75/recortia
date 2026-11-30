@@ -71,7 +71,7 @@ public final class ImportCoordinator {
             let info = try await imageImporter.importImage(admission, pixelBudget: pixelBudget)
             let session = DocumentSession(document: Document(asset: info))
             lastFailure = nil
-            onImported?(session, admission.fileName, settings.preferences.autoRedactsSensitiveText)
+            onImported?(session, admission.fileName, settings.autoRedactsSensitiveTextEffective)
             return .success((session, info.pixelSize.checkedArea ?? Int.max))
         } catch {
             lastFailure = error

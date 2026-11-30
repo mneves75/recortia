@@ -6,8 +6,8 @@ upload, and Recortia keeps no screenshot archive.
 
 The latest published release is **0.16.0** (build 31), signed with Developer ID and notarized,
 available as a DMG from the [0.16.0 release](https://github.com/mneves75/recortia/releases/tag/v0.16.0).
-Source on this branch targets **0.16.1** (build 32, unpublished candidate focused on multi-layer
-performance improvements and deep security hardening). The physical checks listed under
+Source on this branch targets **0.17.0** (build 33, an unpublished source candidate adding 11 editor,
+capture and export capabilities and the 2026-11-30 security audit). The physical checks listed under
 [Known limitations](#known-limitations) have not run. What changed in each version is in
 [CHANGELOG.md](CHANGELOG.md). Qualification and local installation records are in
 [BACKLOG.json](BACKLOG.json).
@@ -17,7 +17,7 @@ app.
 
 ## Install
 
-Recortia 0.16 requires macOS 26 or later on Apple Silicon.
+Recortia requires macOS 26 or later on Apple Silicon.
 
 Download `Recortia-0.16.0.dmg` from the
 [0.16.0 release](https://github.com/mneves75/recortia/releases/tag/v0.16.0), open it and drag
@@ -43,13 +43,13 @@ The Homebrew cask (`brew install --cask mneves75/tap/recortia`) still installs t
   - Seven text appearances: standard, rounded, monospaced, outlined, boxed, rounded box and
     monospaced box, with a background color for boxed text.
   - A saved palette of up to 12 annotation colors is shared by all editors.
-  - Tools and export actions sit in the window toolbar; blur, pixelate, spotlight and magnifier
+  - Tools and export actions sit in the window toolbar; blur, pixelate, erase, spotlight and magnifier
     are under Effects, and the pixel tools under Measure. The inspector's Format tab shows only
     the options for the selected objects or the active tool; its Image tab holds size, crop,
     framing, added images, and text and QR recognition.
 - **Redact securely.** Solid redaction replaces source pixels before any resampling or effect,
-  so the exported image does not depend on what was underneath. Blur and pixelate are available
-  and labeled cosmetic, never secure, on both inspector tabs.
+  so the exported image does not depend on what was underneath. Blur, pixelate and
+  background-matched erase are available and labeled cosmetic, never secure, on both inspector tabs.
 - **Export deliberately.** Copy (one sanitized PNG), save (atomic, PNG, JPEG, HEIC or Automatic)
   or drag out through `FileSink`. Every export is freshly encoded with an allowlist of metadata
   (including fast streaming RGB24 and lossless palette PNG for opaque captures): no EXIF, GPS,
@@ -57,17 +57,19 @@ The Homebrew cask (`brew install --cask mneves75/tap/recortia`) still installs t
   capture only to the folder you choose in Settings; removing the folder turns it off.
 - **Read text and QR codes on device** with Vision, in English and Portuguese. QR payloads are
   shown as untrusted data; only http and https links open, and only when you click.
-- **Pin** up to five images with adjustable opacity and zoom, then copy or drag a pin out. Pins
+- **Pin** up to five images with adjustable opacity and 50/100/200% zoom, then copy or drag a pin
+  out, reopen its sanitized pixels in the editor, or copy a validated automatic-upload link. Pins
   are ordinary windows, so window switchers list them, and Recortia appears in ⌘Tab and the Dock
   while any of its windows is open. It keeps running in the menu bar after the last window
   closes unless you turn that off in Settings › General.
 - **Scrolling capture**, manual by default. Automatic scrolling is opt-in, scrolls downward and
   asks for Accessibility only when you turn it on. Ambiguous matches pause instead of producing a
   wrong stitch, and a session stops if its window, the foreground app or the display changes.
-- **Pixel tools**: nearest-neighbor loupe, ruler and sRGB color picker (HEX/RGB), which can
-  average a 3×3 or 5×5 area.
+- **Pixel tools**: nearest-neighbor loupe, ruler with edge-to-edge span measurement, and an sRGB
+  color picker (HEX/RGB), which can average a 3×3 or 5×5 area.
 - **Compose and present** several images on one canvas: side by side, background, padding,
-  rounded corners, shadow, spotlight and magnifier callouts.
+  rounded corners, shadow, nine-position alignment, an inner mat, spotlight and magnifier callouts.
+  Auto-Trim removes uniform outer margins in one undoable crop.
 - **Works on every desktop**: windows open on the Space you are using, including another app's
   fullscreen Space, and on the display you captured.
 - A skippable first-run tour, one line per feature, which you can replay from **Feature Tour** in

@@ -324,7 +324,7 @@ public final class ScrollSessionModel {
         // A scrolling capture is a capture: it opens with the saved default framing.
         let document = Document(
             capture: info, windowBackground: .transparent, defaultFraming: preferences.defaultFraming)
-        onAccepted?(DocumentSession(document: document), preferences.autoRedactsSensitiveText)
+        onAccepted?(DocumentSession(document: document), settings.autoRedactsSensitiveTextEffective)
     }
 
     func clearNotice() { notice = nil }

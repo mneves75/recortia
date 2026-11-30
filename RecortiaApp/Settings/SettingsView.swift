@@ -137,6 +137,15 @@ struct CaptureSettingsTab: View {
                 }
                 .help(Text("Captures open in the editor while automatic masking is on."))
                 .accessibilityIdentifier("settings.afterCapture")
+                if settings.preferences.afterCapture == .showQuickActions {
+                    Picker("Quick Actions auto-dismiss", selection: settings.binding(\.quickActionsTimeoutSeconds)) {
+                        Text("5 seconds").tag(5)
+                        Text("8 seconds").tag(8)
+                        Text("15 seconds").tag(15)
+                        Text("Never (manual)").tag(0)
+                    }
+                    .accessibilityIdentifier("settings.quickActionsTimeout")
+                }
             }
             Section {
                 Stepper(value: settings.binding(\.captureDelaySeconds), in: 0...CaptureRequest.maxDelaySeconds) {
@@ -248,6 +257,12 @@ struct ExportSettingsTab: View {
                     Text(1.0, format: .percent).tag(1.0)
                     Text(2.0, format: .percent).tag(2.0)
                 }
+                Toggle(
+                    "Downscale Retina captures to 1×",
+                    isOn: settings.binding(\.downscalesRetinaExports)
+                )
+                .help(Text("Halves 2× Retina captures when exporting at 100%."))
+                .accessibilityIdentifier("settings.downscalesRetinaExports")
             }
             FilenameTemplateSection(settings: settings)
             Section {

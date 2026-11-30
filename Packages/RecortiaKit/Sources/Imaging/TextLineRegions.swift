@@ -44,7 +44,18 @@ extension SensitiveTextScanner {
         let margin = (Self.lineContextPoints * density).rounded(.up)
         let read = target.insetBy(dx: -margin, dy: -margin).intersection(bounds)
         guard let cropped = image.cropping(to: read) else { throw SensitiveTextError.tileUnavailable }
-        let crop = try Self.filling(hidden, in: cropped, readFrom: read)
+        // Materialize an owned canonical raster for off-origin sub-crops so no downstream tile
+        // fast path can ever read a parent-backed data provider from byte 0.
+        let ownedCrop: CGImage
+        if read != bounds {
+            guard let materialized = (try? RenderRaster(image: cropped))?.makeImage() else {
+                throw SensitiveTextError.tileUnavailable
+            }
+            ownedCrop = materialized
+        } else {
+            ownedCrop = cropped
+        }
+        let crop = try Self.filling(hidden, in: ownedCrop, readFrom: read)
         let size = CGSize(width: crop.width, height: crop.height)
         let jobs = try Self.tileJobs(
             for: size, pixelsPerPoint: density, fineTileSide: fineTileSide,

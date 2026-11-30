@@ -106,7 +106,7 @@ struct EditorNoticePresentation {
         case .exported(let outcome): persists(outcome)
         case .noTextFound, .recognitionLanguagesUnavailable, .textCopied, .recognitionDiscarded,
             .recognitionInvalidated, .noQRCodeFound, .payloadCopied, .colorCopied, .previewNotReady, .pinned,
-            .pinsInvalidated, .undoHistoryTrimmed, .maskingInProgress:
+            .pinsInvalidated, .undoHistoryTrimmed, .maskingInProgress, .autoTrimNoChange:
             false
         }
     }
@@ -239,7 +239,7 @@ enum ToolMenuGroup: CaseIterable {
 
     var tools: [EditorTool] {
         switch self {
-        case .effects: [.blur, .pixelate, .spotlight, .magnifier]
+        case .effects: [.blur, .pixelate, .erase, .spotlight, .magnifier]
         case .measure: [.loupe, .ruler, .colorPicker]
         }
     }
@@ -260,7 +260,7 @@ enum ToolMenuGroup: CaseIterable {
 
     var help: String {
         switch self {
-        case .effects: String(localized: "Effects: blur, pixelate, spotlight and magnifier", table: "Editor")
+        case .effects: String(localized: "Effects: blur, pixelate, erase, spotlight and magnifier", table: "Editor")
         case .measure: String(localized: "Measure: loupe, ruler and color picker", table: "Editor")
         }
     }

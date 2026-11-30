@@ -15,6 +15,34 @@ On 2026-10-16 the repository history was squashed into one commit and the releas
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-11-30
+
+Source candidate, build 33: not yet tagged or published. Requires macOS 26 or later. Adds 11 cohesive editor, framing, capture, pin, and export capabilities (`G-01`–`G-11`, [docs/specs/reference-gap-2026-11/spec.md](docs/specs/reference-gap-2026-11/spec.md)) alongside a full six-phase security audit + cross-model adversarial review (`gpt-6.2-sol` + `gpt-6.2-astra`) closing 7 confirmed findings (`SEC-28`–`SEC-34`) and fully resolving the prior `v0.16.0` Automatic Pin upload-link block ([docs/specs/security-audit-2026-11-30/REPORT.md](docs/specs/security-audit-2026-11-30/REPORT.md)).
+
+### Added
+
+- **Background-matched cosmetic Erase (`G-02`):** New `Erase` tool (`E`, inside the Effects toolbar group, labeled cosmetic and never secure) interpolates surrounding sanitized perimeter pixels smoothly across the erased box (with a sanitized 4-corner average fallback for full-canvas erases).
+- **Auto-Trim uniform margins (`G-03`):** `AutoCrop.trimmedRect` trims uniform outer margins from the sanitized base image in one undoable Crop step via **Format › Auto-Trim Margins**.
+- **Smart Edge-to-Edge Pixel Ruler (`G-04`):** Clicking with the Ruler tool scans outward from the click point on the sanitized base raster to the nearest contrasting edges and overlays horizontal/vertical spans in image pixels (and points when capture scale is known).
+- **Magnetic Canvas Alignment & Snapping Guides (`G-06`):** Moving or resizing annotations, shapes, layers, and callouts snaps to canvas edges, centerlines, and sibling edges/centers with transient alignment guides (hold ⌘ to bypass).
+- **Smart Highlighter (`G-07`):** Highlighter strokes render with `CGBlendMode.multiply` to keep dark text readable, with an opt-in **Snap to Text** toggle aligning strokes to Vision-detected text lines (hiding securely masked regions).
+- **Framing Alignment & Inner Mat Inset (`G-08`):** 9-position content alignment within aspect-locked canvases plus optional inner mat inset (adjustable width, automatic perimeter color matching on sanitized pixels, or custom color).
+- **Numbered Step Style & Custom Start (`G-09`):** Filled and Outlined step badge styles plus custom start number (`1…999`) for new steps and **Renumber Steps**.
+- **Pin Copy Link, Open in Editor & Zoom Presets + Keep Editor Window on Top (`G-10`, `G-11`):** Pinned screenshots gain **Open in Editor** (reopening sanitized pixels safely in a fresh editor), **50% / 100% / 200%** zoom presets, and a nonactivating **Copy Link** control for validated automatic GitHub upload URLs on passive pins; editor windows gain an opt-in **View › Keep Window on Top** toggle (off by default, preserving Space policy and window switchability).
+- **Retina 2×→1× Export Downscale, Configurable Quick Actions Timeout & Tall-Capture Multi-Page Print (`G-11`):** Settings › Export adds **Downscale Retina captures to 1×** (synchronized with Output Preview); Settings › Capture adds **Quick Actions auto-dismiss** (`5 s`, `8 s`, `15 s`, or `Never (manual)`, still cleared on lock and sleep); `PrintSink` paginates tall scrolling captures vertically across pages while keeping normal captures single-page fit.
+
+### Performance
+
+- **Accelerate `vImage` Gaussian Box Blur (`G-01`):** Replaced the scalar/SIMD 1D box blur in `RenderEffects.blur` with `vImageBoxConvolve_ARGB8888`, achieving **2.01× faster CPU (−50.2%: `24.76 ms` → `12.33 ms`)** on 1600×900 3-pass blur in Release `-O` interleaved A/B testing with 100% determinism and ≤1 LSB difference vs the 1D reference.
+- **Bounded ScreenCaptureKit Window-List Cache (`G-05`):** Added a 2-second monotonic TTL cache for `ScreenCaptureService.windows()` with generation-guarded invalidation on display changes, lock, sleep, and live captures (never used by `capture()`).
+
+### Security & Fixed
+
+- **Pin Reopen Privacy Epoch Guard (`SEC-28`):** `PinsModel.reopenSession` rechecks cancellation, `requestGeneration`, live pin identity, `privacyEpoch`, and `exportID` after async asset registration and releases the asset on any mismatch.
+- **Unverified Preferences Automatic-Redaction Fail-Closed (`SEC-29`):** On `.unverifiedConsent`, `SettingsStore.autoRedactsSensitiveTextEffective` fails closed to enabled across capture, scroll, and import flows, and routine edits refuse to reseal the blob until the owner explicitly reviews automatic redaction or resets to defaults.
+- **Automatic Pin Upload Receipt & Focus (`SEC-30`):** Resolves the prior `v0.16.0` `BLOCK`: upload-link alerts are suppressed strictly while a live thumbnail or live pin holds the validated URL (never from historical `pinCreated` after `Close All Pins`), and passive automatic pins use `.nonactivatingPanel` so clicking Copy Link never steals foreground focus.
+- **Cache, Budget, Sleep & Subimage Hardening (`SEC-31`–`SEC-34`):** Guarded `ScreenCaptureService` cache writes with `cacheGeneration`; unified `RenderEngine.checkBudget` across outer and magnified `blur`/`pixelate`/`erase` transforms; dismissed Quick Actions on `.sleeping`; enforced exact tight packing and overflow-checked strides in `RenderRaster`/`EdgeRuler` (plus `.premultipliedLast` for `EdgeRuler` direct scans) and materialized owned canonical crops for off-origin `TextLineRegions` sub-crops.
+
 ## [0.16.1] - 2026-11-28
 
 Source candidate, build 32: not yet tagged or published. Requires macOS 26 or later. Combines a

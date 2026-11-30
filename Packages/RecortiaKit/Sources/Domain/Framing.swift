@@ -22,6 +22,31 @@ public enum FramingAspect: String, Hashable, Sendable, Codable, CaseIterable {
     }
 }
 
+/// Where the content sits inside a framed output with a fixed aspect preset (FR-13, G-08).
+public enum FramingAlignment: String, Hashable, Sendable, Codable, CaseIterable {
+    case topLeft, top, topRight
+    case left, center, right
+    case bottomLeft, bottom, bottomRight
+
+    /// Horizontal anchor in `0...1` (0 = left, 0.5 = centered, 1 = right).
+    public var horizontalFraction: Double {
+        switch self {
+        case .topLeft, .left, .bottomLeft: 0
+        case .top, .center, .bottom: 0.5
+        case .topRight, .right, .bottomRight: 1
+        }
+    }
+
+    /// Vertical anchor in `0...1` (0 = top, 0.5 = centered, 1 = bottom).
+    public var verticalFraction: Double {
+        switch self {
+        case .topLeft, .top, .topRight: 0
+        case .left, .center, .right: 0.5
+        case .bottomLeft, .bottom, .bottomRight: 1
+        }
+    }
+}
+
 /// Where the content sits in the framed output (FR-13), in output pixels.
 public struct OutputFrame: Hashable, Sendable {
     public let pixelSize: PixelSize
@@ -41,7 +66,8 @@ extension Presentation {
     public var validSavedFraming: Presentation? {
         let range = 0.0...512
         guard range.contains(padding), range.contains(cornerRadius),
-            border?.isValid != false, watermark?.isValid != false
+            border?.isValid != false, watermark?.isValid != false,
+            inset?.isValid != false
         else { return nil }
         if let shadow {
             guard shadow.radius.isFinite, shadow.radius >= 0, shadow.offsetY.isFinite, shadow.opacity.isFinite else {

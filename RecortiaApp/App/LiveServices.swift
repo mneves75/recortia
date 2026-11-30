@@ -28,6 +28,11 @@ final class LiveCaptureService: CaptureService {
         try await service.capture(
             target, showsCursor: showsCursor, includesShadow: includesShadow, excludingWindowNumbers: [])
     }
+
+    func invalidateContentCache() {
+        let service = self.service
+        Task { await service.invalidateContentCache() }
+    }
 }
 
 final class LiveScreenPermission: ScreenPermissionService {
@@ -71,6 +76,11 @@ final class LiveImageAssets: ImageAssetService {
         let decoded = try await Self.canonicalize(image)
         return await store.insert(
             decoded, origin: .scrollCapture(partialReason: partialReason, pointPixelScale: pointPixelScale))
+    }
+
+    func registerSanitized(_ image: CGImage) async throws(ImportError) -> ImageAssetInfo {
+        let decoded = try await Self.canonicalize(image)
+        return await store.insert(decoded, origin: .pasted)
     }
 
     func release(_ id: AssetID) {

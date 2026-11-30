@@ -206,7 +206,8 @@ private struct EditingTourStep: View {
         )
         TourFeature(
             symbol: "lock.shield", title: "Redact with solid masks",
-            detail: "Redact replaces the covered pixels in every export. Blur and Pixelate are cosmetic, not secure."
+            detail:
+                "Redact replaces the covered pixels in every export. Blur, Pixelate and Erase are cosmetic, not secure."
         )
         TourFeature(
             symbol: "square.on.square", title: "Multiple images on one canvas",

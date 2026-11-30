@@ -1,0 +1,569 @@
+[
+  {
+    "verdict": "confirmed",
+    "fingerprint": "SEC-28",
+    "title": "Pin reopen could expose pixels invalidated by a newer secure mask while suspended",
+    "description": "PinsModel.reopenSession read pin.image and awaited async asset registration without rechecking cancellation, requestGeneration, live pin presence, privacyEpoch, or exportID after resuming, allowing a newer mask invalidation or Close All Pins during registration to still open the stale raster in a fresh editor.",
+    "root_cause": "Missing post-await liveness and privacy-epoch verification in PinsModel.reopenSession.",
+    "intended_behavior": "Reopening a pin must fail closed and release the newly registered asset if the pin was closed, cleared, or privacy-invalidated while registration was suspended.",
+    "trace": [
+      {
+        "kind": "entrypoint",
+        "file": "RecortiaApp/App/AppModel.swift",
+        "line": 558,
+        "scope": "AppModel.openPinInEditor",
+        "description": "User triggers Open in Editor from a pin panel."
+      },
+      {
+        "kind": "propagation",
+        "file": "Packages/RecortiaKit/Sources/Features/PinsModel.swift",
+        "line": 124,
+        "scope": "PinsModel.reopenSession",
+        "description": "Suspends on await assets.registerSanitized(pin.image) while source editor applies a secure mask and invalidates the pin."
+      },
+      {
+        "kind": "sink",
+        "file": "RecortiaApp/App/AppModel.swift",
+        "line": 562,
+        "scope": "AppModel.openPinInEditor",
+        "description": "Opened stale DocumentSession in a new editor window with pre-invalidation pixels."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "Packages/RecortiaKit/Sources/Features/PinsModel.swift",
+        "line": 124,
+        "description": "Original implementation returned DocumentSession immediately after await without rechecking live pin identity or privacyEpoch."
+      }
+    ],
+    "conditions": [
+      {
+        "kind": "timing_dependency",
+        "description": "Source editor adds a secure mask or user runs Close All Pins while registerSanitized is suspended."
+      }
+    ],
+    "execution": {
+      "attacker_perspective": "Concurrent privacy edit invalidating a pin during async Open in Editor.",
+      "payloads": [
+        "Suspended ImageAssetService.registerSanitized overlapped by PinsModel.invalidate(documentID:epoch:2)."
+      ],
+      "instructions": [
+        "Run ReferenceParityFeaturesTests.pinReopenRefusesInvalidatedPin."
+      ],
+      "observed_result": "Remediated: reopenSession returns nil and calls assets.release(info.id) on invalidation."
+    },
+    "remediation": {
+      "strategy": "Capture requestGeneration, privacyEpoch, and exportID before suspension; reverify !Task.isCancelled and exact live pin match after await, releasing the registered asset on mismatch.",
+      "code_changes": [
+        {
+          "file_name": "Packages/RecortiaKit/Sources/Features/PinsModel.swift",
+          "fixed_code": "Rechecks generation, cancellation, live pin, privacyEpoch, and exportID; releases asset on rejection."
+        }
+      ]
+    },
+    "severity": {
+      "likelihood": {
+        "score": "low",
+        "reason": "Requires overlap between async pin reopen and a concurrent redaction or Close All Pins."
+      },
+      "impact": {
+        "score": "high",
+        "reason": "Re-exposes pixels that a newer secure redaction invalidated under RED-03."
+      },
+      "overall_severity": "medium"
+    },
+    "confidence": {
+      "score": "high",
+      "reason": "Independently confirmed by gpt-6.2-sol and gpt-6.2-astra and covered by pinReopenRefusesInvalidatedPin."
+    }
+  },
+  {
+    "verdict": "confirmed",
+    "fingerprint": "SEC-29",
+    "title": "Unverified preferences could disable automatic redaction and be resealed by unrelated edits",
+    "description": "When SettingsStore loaded a tampered preferences blob failing HMAC verification, withoutSideEffectConsent cleared automatic export grants but kept the tampered autoRedactsSensitiveTextChoice, and any subsequent routine SettingsStore.update sealed the tampered privacy downgrade with a valid Keychain HMAC.",
+    "root_cause": "SettingsStore did not fail closed on autoRedactsSensitiveText during unverifiedConsent or prevent unrelated updates from sealing an unverified privacy state.",
+    "intended_behavior": "On unverifiedConsent, effective automatic redaction fails closed to enabled and unrelated updates leave the seal cleared until the owner explicitly reviews automatic redaction or resets preferences to defaults.",
+    "trace": [
+      {
+        "kind": "entrypoint",
+        "file": "Packages/RecortiaKit/Sources/Features/SettingsStore.swift",
+        "line": 171,
+        "scope": "SettingsStore.load",
+        "description": "Detects HMAC verification failure and sets loadIssue = .unverifiedConsent."
+      },
+      {
+        "kind": "propagation",
+        "file": "Packages/RecortiaKit/Sources/Features/SettingsStore.swift",
+        "line": 81,
+        "scope": "SettingsStore.update",
+        "description": "Routine update of an unrelated preference persisted and resealed the unverified blob."
+      },
+      {
+        "kind": "sink",
+        "file": "RecortiaApp/App/AppModel.swift",
+        "line": 485,
+        "scope": "AppModel.handleCapture",
+        "description": "Routed capture without automatic masking using the tampered preference."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "Packages/RecortiaKit/Sources/Features/SettingsStore.swift",
+        "line": 171,
+        "description": "unverifiedConsent preserved decoded autoRedactsSensitiveTextChoice and allowed persist() to re-seal it."
+      }
+    ],
+    "conditions": [
+      {
+        "kind": "authentication_level",
+        "description": "Unsandboxed same-user process rewrites Recortia's defaults plist without Keychain HMAC secret."
+      }
+    ],
+    "execution": {
+      "attacker_perspective": "Same-user process flips autoRedactsSensitiveTextChoice to false in defaults plist.",
+      "payloads": [
+        "Tampered Preferences JSON with autoRedactsSensitiveTextChoice: false and stale/missing seal."
+      ],
+      "instructions": [
+        "Run ReferenceParityFeaturesTests.unverifiedPreferencesFailClosedOnMasking."
+      ],
+      "observed_result": "Remediated: autoRedactsSensitiveTextEffective stays true, CaptureFollowUp forces masking, and unrelated updates keep sealKey nil until explicit owner review."
+    },
+    "remediation": {
+      "strategy": "Track unverifiedPrivacyChoice on SettingsStore; expose autoRedactsSensitiveTextEffective failing closed to true; refuse to seal in persist() while unverifiedPrivacyChoice is true until explicit autoRedactsSensitiveText change or resetToDefaults().",
+      "code_changes": [
+        {
+          "file_name": "Packages/RecortiaKit/Sources/Features/SettingsStore.swift",
+          "fixed_code": "Added unverifiedPrivacyChoice fail-closed guard and seal suppression."
+        },
+        {
+          "file_name": "RecortiaApp/App/AppModel.swift",
+          "fixed_code": "Passed settings.autoRedactsSensitiveTextEffective into CaptureFollowUp.decide."
+        }
+      ]
+    },
+    "severity": {
+      "likelihood": {
+        "score": "medium",
+        "reason": "Any same-user process can edit an unsandboxed macOS app's defaults domain."
+      },
+      "impact": {
+        "score": "medium",
+        "reason": "Disables opt-in automatic PII masking on subsequent captures."
+      },
+      "overall_severity": "medium"
+    },
+    "confidence": {
+      "score": "high",
+      "reason": "Confirmed by gpt-6.2-astra and verified via unverifiedPreferencesFailClosedOnMasking."
+    }
+  },
+  {
+    "verdict": "confirmed",
+    "fingerprint": "SEC-30",
+    "title": "Close All Pins after pin insertion could suppress confirmed GitHub upload receipt",
+    "description": "AppModel.presentCapture previously passed preservesForeground from historical outcome.pinCreated, suppressing the ADR-006 confirmed upload alert even if Close All Pins removed the pin before result reporting; passive automatic pins also lacked .nonactivatingPanel when clicking Copy Link.",
+    "root_cause": "Historical pinCreated flag suppressed upload alerts independently of live link-holder liveness.",
+    "intended_behavior": "Suppress upload alerts only while a live thumbnail or live pin holds the validated upload URL, and make passive automatic pin panels nonactivating so Copy Link preserves foreground focus.",
+    "trace": [
+      {
+        "kind": "entrypoint",
+        "file": "Packages/RecortiaKit/Sources/Features/QuickActionsModel.swift",
+        "line": 186,
+        "scope": "QuickActionsModel.finishPresentation",
+        "description": "Inserts automatic pin carrying validated uploadedURL and returns pinCreated = true."
+      },
+      {
+        "kind": "propagation",
+        "file": "RecortiaApp/App/AppModel.swift",
+        "line": 548,
+        "scope": "AppModel.presentCapture",
+        "description": "Close All Pins removes the pin before AppModel resumes; historical pinCreated still set preservesForeground = true."
+      },
+      {
+        "kind": "sink",
+        "file": "RecortiaApp/App/AppModel.swift",
+        "line": 642,
+        "scope": "AppModel.routeAutomaticExport",
+        "description": "Suppressed uploadAlerts leaving no surface displaying the confirmed remote URL."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "RecortiaApp/App/AppModel.swift",
+        "line": 548,
+        "description": "Prior code passed preservesForeground = outcome.pinCreated && !Task.isCancelled."
+      }
+    ],
+    "conditions": [
+      {
+        "kind": "timing_dependency",
+        "description": "Automatic Pin with GitHub auto-upload followed immediately by Close All Pins before outcome reporting."
+      }
+    ],
+    "execution": {
+      "attacker_perspective": "User loses the sole receipt for a confirmed external GitHub upload.",
+      "payloads": [
+        "Automatic Pin + GitHub upload + Close All Pins between pin insertion and AppModel reporting."
+      ],
+      "instructions": [
+        "Verify AppModel.presentCapture passes preservesForeground: false and thumbnailHoldsLink: thumbnailHoldsLink || pinHoldsLink."
+      ],
+      "observed_result": "Remediated: receipt suppressed strictly while live thumbnail or live pin holds the URL; resolves prior v0.16.0 BLOCK."
+    },
+    "remediation": {
+      "strategy": "Gate alert suppression exclusively on live thumbnailHoldsLink || pinHoldsLink, and configure passive automatic PinPanel with .nonactivatingPanel.",
+      "code_changes": [
+        {
+          "file_name": "RecortiaApp/App/AppModel.swift",
+          "fixed_code": "Pass preservesForeground: false and thumbnailHoldsLink: thumbnailHoldsLink || pinHoldsLink."
+        },
+        {
+          "file_name": "RecortiaApp/Pins/PinPanels.swift",
+          "fixed_code": "Insert .nonactivatingPanel for passive (takesFocus == false) automatic pins."
+        }
+      ]
+    },
+    "severity": {
+      "likelihood": {
+        "score": "low",
+        "reason": "Requires closing all pins in the brief interval between insertion and result reporting."
+      },
+      "impact": {
+        "score": "medium",
+        "reason": "Hides the only URL receipt for an already-committed remote upload."
+      },
+      "overall_severity": "medium"
+    },
+    "confidence": {
+      "score": "high",
+      "reason": "Confirmed by both gpt-6.2-sol and gpt-6.2-astra."
+    }
+  },
+  {
+    "verdict": "confirmed",
+    "fingerprint": "SEC-31",
+    "title": "In-flight ScreenCaptureKit enumeration could repopulate invalidated window-list cache",
+    "description": "ScreenCaptureService.fetchContent awaited backend.shareableContent() and unconditionally stored the snapshot into cachedContent even if invalidateContentCache() ran on display change, screen lock, or sleep while the query was suspended.",
+    "root_cause": "Missing monotonic invalidation generation check before writing cachedContent.",
+    "intended_behavior": "Any invalidation during an in-flight enumeration must prevent the stale snapshot from populating cachedContent.",
+    "trace": [
+      {
+        "kind": "entrypoint",
+        "file": "Packages/RecortiaKit/Sources/MacPlatform/ScreenCaptureService.swift",
+        "line": 317,
+        "scope": "ScreenCaptureService.fetchContent",
+        "description": "Starts backend.shareableContent() enumeration."
+      },
+      {
+        "kind": "propagation",
+        "file": "Packages/RecortiaKit/Sources/MacPlatform/ScreenCaptureService.swift",
+        "line": 127,
+        "scope": "ScreenCaptureService.invalidateContentCache",
+        "description": "Clears cachedContent on lock, sleep, or display change while query is in flight."
+      },
+      {
+        "kind": "sink",
+        "file": "Packages/RecortiaKit/Sources/MacPlatform/ScreenCaptureService.swift",
+        "line": 324,
+        "scope": "ScreenCaptureService.fetchContent",
+        "description": "Wrote stale pre-lock snapshot back into cachedContent with a fresh timestamp."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "Packages/RecortiaKit/Sources/MacPlatform/ScreenCaptureService.swift",
+        "line": 323,
+        "description": "cachedContent = (snapshot, uptime()) ran unconditionally after await."
+      }
+    ],
+    "conditions": [
+      {
+        "kind": "timing_dependency",
+        "description": "Screen lock, sleep, or display reconfiguration overlaps an active window-list query."
+      }
+    ],
+    "execution": {
+      "attacker_perspective": "Stale window titles or display geometry survive lock/sleep for up to 2 seconds in the window chooser.",
+      "payloads": [
+        "Suspended shareableContent() overlapped by invalidateContentCache()."
+      ],
+      "instructions": [
+        "Inspect cacheGeneration guard in ScreenCaptureService.swift."
+      ],
+      "observed_result": "Remediated: cacheGeneration increments on every invalidation and stale fetches never populate cachedContent."
+    },
+    "remediation": {
+      "strategy": "Add monotonic cacheGeneration incremented in invalidateContentCache() and require gen == cacheGeneration before caching.",
+      "code_changes": [
+        {
+          "file_name": "Packages/RecortiaKit/Sources/MacPlatform/ScreenCaptureService.swift",
+          "fixed_code": "Added cacheGeneration guard around cachedContent assignment."
+        }
+      ]
+    },
+    "severity": {
+      "likelihood": {
+        "score": "low",
+        "reason": "Requires overlap between chooser enumeration and lock/sleep/display change."
+      },
+      "impact": {
+        "score": "low",
+        "reason": "Exposes stale window metadata in chooser for at most 2 seconds; still capture never uses the cache."
+      },
+      "overall_severity": "low"
+    },
+    "confidence": {
+      "score": "high",
+      "reason": "Independently confirmed by gpt-6.2-sol and gpt-6.2-astra."
+    }
+  },
+  {
+    "verdict": "confirmed",
+    "fingerprint": "SEC-32",
+    "title": "Magnified cosmetic erase or blur understated peak render memory budget",
+    "description": "RenderEngine.checkBudget estimated magnifier scratch at 2 destination planes without accounting for RenderEffects.erase's simultaneous ring + output buffers or the magnifier's magnified transform factor for blur, allowing a 5K document with a large magnified erase to exceed the 384 MiB budget cap.",
+    "root_cause": "checkBudget computed effect scratch only at the outer render transform instead of evaluating obfuscations under the magnifier transform.",
+    "intended_behavior": "checkBudget must charge the live magnifier raster plus the peak obfuscation scratch under the exact magnifier transform and destination bounds.",
+    "trace": [
+      {
+        "kind": "entrypoint",
+        "file": "Packages/RecortiaKit/Sources/Imaging/RenderEngine.swift",
+        "line": 257,
+        "scope": "RenderEngine.checkBudget",
+        "description": "Admits document containing a large magnifier over an erase obfuscation."
+      },
+      {
+        "kind": "propagation",
+        "file": "Packages/RecortiaKit/Sources/Imaging/RenderEngine.swift",
+        "line": 470,
+        "scope": "RenderEngine.drawMagnifier",
+        "description": "Allocates live magnified raster and calls composeBase."
+      },
+      {
+        "kind": "sink",
+        "file": "Packages/RecortiaKit/Sources/Imaging/RenderEffects.swift",
+        "line": 175,
+        "scope": "RenderEffects.erase",
+        "description": "Simultaneously allocates expanded ring and output buffers exceeding 384 MiB."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "Packages/RecortiaKit/Sources/Imaging/RenderEngine.swift",
+        "line": 257,
+        "description": "Magnifier branch charged 2 * areaPixels without erase ring+out or magnified blur transform."
+      }
+    ],
+    "conditions": [
+      {
+        "kind": "user_interaction",
+        "description": "Large admitted 5K image with a near-full-canvas magnifier over an erase or blur region."
+      }
+    ],
+    "execution": {
+      "attacker_perspective": "Resource exhaustion past declared 384 MiB render cap.",
+      "payloads": [
+        "5000x5000 document with 4500x4000 magnifier over 4500x4000 erase."
+      ],
+      "instructions": [
+        "Run ReferenceParityImagingTests.vImageBlurDeterminismAndRedactionInvariance."
+      ],
+      "observed_result": "Remediated: checkBudget rejects the oversized magnified erase with RenderError.budgetExceeded."
+    },
+    "remediation": {
+      "strategy": "Factor maxEffectScratch(in:transform:) and invoke it for both outer outputBounds and each magnifier's magnifiedBounds/magnifiedMap, adding areaPixels + effectScratch.",
+      "code_changes": [
+        {
+          "file_name": "Packages/RecortiaKit/Sources/Imaging/RenderEngine.swift",
+          "fixed_code": "Unified maxEffectScratch(in:transform:) across outer and magnified renders."
+        }
+      ]
+    },
+    "severity": {
+      "likelihood": {
+        "score": "low",
+        "reason": "Requires extreme image and magnifier dimensions."
+      },
+      "impact": {
+        "score": "low",
+        "reason": "Exceeds declared 384 MiB budget cap by ~14 MiB on 5K inputs."
+      },
+      "overall_severity": "low"
+    },
+    "confidence": {
+      "score": "high",
+      "reason": "Independently confirmed by gpt-6.2-sol and gpt-6.2-astra and verified with unit test."
+    }
+  },
+  {
+    "verdict": "confirmed",
+    "fingerprint": "SEC-33",
+    "title": "System sleep left Quick Actions capture alive when auto-dismiss was set to Never",
+    "description": "Policies.swift documented that system sleep clears a persistent Quick Actions thumbnail, but AppModel's .sleeping handler canceled capture, scrolling, and text copy without dismissing quickActionsUI.",
+    "root_cause": "Missing quickActionsUI?.dismiss() call in AppModel's .sleeping branch.",
+    "intended_behavior": "System sleep must dismiss and discard any held Quick Actions thumbnail and preview even when timeout is set to Never (manual).",
+    "trace": [
+      {
+        "kind": "entrypoint",
+        "file": "RecortiaApp/App/SystemEventMonitor.swift",
+        "line": 29,
+        "scope": "SystemEventMonitor",
+        "description": "Delivers .sleeping on NSWorkspace.willSleepNotification."
+      },
+      {
+        "kind": "propagation",
+        "file": "RecortiaApp/App/AppModel.swift",
+        "line": 449,
+        "scope": "AppModel.wire",
+        "description": "Handled .sleeping without dismissing quickActionsUI."
+      },
+      {
+        "kind": "sink",
+        "file": "Packages/RecortiaKit/Sources/Features/QuickActionsModel.swift",
+        "line": 511,
+        "scope": "QuickActionsModel.armTimer",
+        "description": "With timeout == 0, thumbnail remained alive across sleep/wake."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "RecortiaApp/App/AppModel.swift",
+        "line": 449,
+        "description": "Missing self?.quickActionsUI?.dismiss() in .sleeping case."
+      }
+    ],
+    "conditions": [
+      {
+        "kind": "system_configuration",
+        "description": "Quick Actions auto-dismiss set to Never (0) and machine sleeps without lock notification."
+      }
+    ],
+    "execution": {
+      "attacker_perspective": "Stale Quick Actions thumbnail remains visible upon wake from sleep.",
+      "payloads": [
+        "quickActionsTimeoutSeconds = 0 followed by system sleep event."
+      ],
+      "instructions": [
+        "Inspect .sleeping handler in RecortiaApp/App/AppModel.swift."
+      ],
+      "observed_result": "Remediated: .sleeping now calls self?.quickActionsUI?.dismiss()."
+    },
+    "remediation": {
+      "strategy": "Call self?.quickActionsUI?.dismiss() inside the .sleeping handler in AppModel.swift.",
+      "code_changes": [
+        {
+          "file_name": "RecortiaApp/App/AppModel.swift",
+          "fixed_code": "Added self?.quickActionsUI?.dismiss() in case .sleeping."
+        }
+      ]
+    },
+    "severity": {
+      "likelihood": {
+        "score": "low",
+        "reason": "Requires manual Never timeout and sleep without lock."
+      },
+      "impact": {
+        "score": "low",
+        "reason": "Retains held Quick Actions preview across sleep."
+      },
+      "overall_severity": "low"
+    },
+    "confidence": {
+      "score": "high",
+      "reason": "Confirmed in source by gpt-6.2-astra."
+    }
+  },
+  {
+    "verdict": "confirmed",
+    "fingerprint": "SEC-34",
+    "title": "Direct-byte pixel readers accepted padded/subimage providers and RGBX alpha in EdgeRuler",
+    "description": "RenderRaster.copyCanonicalPixels and EdgeRuler.measure checked bytesPerRow >= width * 4 and CFDataGetLength >= needed rather than exact tight packing (bytesPerRow == width * 4 && CFDataGetLength == width * height * 4), which could misread parent byte 0 on an off-origin CGImage.cropping(to:) subimage; EdgeRuler also read the ignored alpha byte of .noneSkipLast RGBX images.",
+    "root_cause": "Loose length/stride comparison and .noneSkipLast inclusion on raw CFData fast paths.",
+    "intended_behavior": "Direct CFData fast paths must require exact tight packing and explicit .premultipliedLast alpha (overflow-checked), falling back to CGContext draw on subimages or RGBX; TextLineRegions must materialize an owned canonical crop for off-origin sub-crops.",
+    "trace": [
+      {
+        "kind": "entrypoint",
+        "file": "Packages/RecortiaKit/Sources/Imaging/TextLineRegions.swift",
+        "line": 46,
+        "scope": "SensitiveTextScanner.textLineRegions",
+        "description": "Creates an off-origin CGImage.cropping(to: read) subimage."
+      },
+      {
+        "kind": "propagation",
+        "file": "Packages/RecortiaKit/Sources/Imaging/RenderRaster.swift",
+        "line": 125,
+        "scope": "RenderRaster.copyCanonicalPixels",
+        "description": "Checked >= instead of == on stride and CFData length."
+      },
+      {
+        "kind": "sink",
+        "file": "Packages/RecortiaKit/Sources/Imaging/EdgeRuler.swift",
+        "line": 41,
+        "scope": "EdgeRuler.measure",
+        "description": "Direct scan could read parent byte 0 or uninitialized RGBX fourth byte."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "Packages/RecortiaKit/Sources/Imaging/RenderRaster.swift",
+        "line": 129,
+        "description": "Prior check used >= instead of exact equality proven in DecodeImage.fastCanonical."
+      },
+      {
+        "file": "Packages/RecortiaKit/Sources/Imaging/EdgeRuler.swift",
+        "line": 41,
+        "description": "Prior check accepted .noneSkipLast and used unchecked stride arithmetic."
+      }
+    ],
+    "conditions": [
+      {
+        "kind": "data_state",
+        "description": "Off-origin CGImage.cropping(to:) subimage backed by parent CFData or RGBX image with varying padding byte."
+      }
+    ],
+    "execution": {
+      "attacker_perspective": "Incorrect pixel reads on off-origin crops or false contrast edges in EdgeRuler.",
+      "payloads": [
+        "Off-origin CGImage.cropping(to:) passed to RenderRaster/TextLineRegions or RGBX image passed to EdgeRuler."
+      ],
+      "instructions": [
+        "Inspect tightened exact-packing checks in RenderRaster.swift, EdgeRuler.swift, and owned-crop materialization in TextLineRegions.swift."
+      ],
+      "observed_result": "Remediated: exact tight-packing + overflow-checked arithmetic + .premultipliedLast requirement + owned canonical crop in TextLineRegions."
+    },
+    "remediation": {
+      "strategy": "Require bytesPerRow == width * 4 and CFDataGetLength == width * height * 4 (overflow-checked) in RenderRaster and EdgeRuler, restrict EdgeRuler direct path to .premultipliedLast, and materialize owned canonical crops in TextLineRegions.",
+      "code_changes": [
+        {
+          "file_name": "Packages/RecortiaKit/Sources/Imaging/RenderRaster.swift",
+          "fixed_code": "Enforced exact stride and exact byte-length match with overflow checking."
+        },
+        {
+          "file_name": "Packages/RecortiaKit/Sources/Imaging/EdgeRuler.swift",
+          "fixed_code": "Required .premultipliedLast, exact stride, and exact overflow-checked length."
+        },
+        {
+          "file_name": "Packages/RecortiaKit/Sources/Imaging/TextLineRegions.swift",
+          "fixed_code": "Materialized owned canonical crop via RenderRaster when read != bounds."
+        }
+      ]
+    },
+    "severity": {
+      "likelihood": {
+        "score": "low",
+        "reason": "Requires parent-backed CoreGraphics subimage or non-255 RGBX padding bytes."
+      },
+      "impact": {
+        "score": "medium",
+        "reason": "Could read wrong pixel region during off-origin OCR crops or report false EdgeRuler spans."
+      },
+      "overall_severity": "medium"
+    },
+    "confidence": {
+      "score": "high",
+      "reason": "Confirmed by gpt-6.2-sol and gpt-6.2-astra."
+    }
+  }
+]

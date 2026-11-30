@@ -184,7 +184,11 @@ extension EditorModel {
         waitingNotice = nil
         environment.export.cancel(documentID: session.document.id)
         invalidateColorPick()
+        highlightSnapTask?.cancel()
+        highlightSnapTask = nil
         clearContrastColors()
+        clearRuler()
+        snapGuides = []
         baseTask?.cancel()
         outputTask?.cancel()
         baseTask = nil

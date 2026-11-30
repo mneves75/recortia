@@ -9,12 +9,18 @@ import SwiftUI
 /// pass; Unlock All Pins in the menus ends click-through, since such a pin cannot be clicked.
 final class PinsUIController {
     private let model: PinsModel
+    private let onCopyLink: ((URL) -> Bool)?
+    private let onOpenInEditor: ((PinID) -> Void)?
     private var panels: [PinID: PinPanel] = [:]
     private var lastBringForward = 0
     private var loop: ObservationLoop?
 
-    init(model: PinsModel) {
+    init(
+        model: PinsModel, onCopyLink: ((URL) -> Bool)? = nil, onOpenInEditor: ((PinID) -> Void)? = nil
+    ) {
         self.model = model
+        self.onCopyLink = onCopyLink
+        self.onOpenInEditor = onOpenInEditor
         lastBringForward = model.bringForwardRequest
         loop = ObservationLoop { [weak self] in self?.render() }
     }
@@ -27,7 +33,8 @@ final class PinsUIController {
             panels[id] = nil
         }
         for pin in pins where panels[pin.id] == nil {
-            let panel = PinPanel(pinID: pin.id, model: model)
+            let panel = PinPanel(
+                pinID: pin.id, model: model, onCopyLink: onCopyLink, onOpenInEditor: onOpenInEditor)
             panels[pin.id] = panel
             panel.presentNearPointer(takesFocus: pin.takesFocus)
         }
@@ -45,9 +52,14 @@ final class PinPanel: NSPanel, SwitchableAtAnyLevel {
     private var layering: ObservationLoop?
     private var fittedImageSize: CGSize?
 
-    init(pinID: PinID, model: PinsModel) {
-        super.init(
-            contentRect: .zero, styleMask: [.borderless, .resizable], backing: .buffered, defer: false)
+    init(
+        pinID: PinID, model: PinsModel, onCopyLink: ((URL) -> Bool)? = nil, onOpenInEditor: ((PinID) -> Void)? = nil
+    ) {
+        var style: NSWindow.StyleMask = [.borderless, .resizable]
+        if model.pin(for: pinID)?.takesFocus == false {
+            style.insert(.nonactivatingPanel)
+        }
+        super.init(contentRect: .zero, styleMask: style, backing: .buffered, defer: false)
         isReleasedWhenClosed = false
         // An ordinary window, not a floating one, so window switchers list it (ADR-007).
         isFloatingPanel = false
@@ -64,7 +76,8 @@ final class PinPanel: NSPanel, SwitchableAtAnyLevel {
         setAccessibilityLabel(String(localized: "Pinned screenshot"))
         let fit = Self.fitScale(for: model.pin(for: pinID), visibleFrame: targetScreen?.visibleFrame)
         let controller = NSHostingController(
-            rootView: PinContentView(pinID: pinID, model: model, fitScale: fit))
+            rootView: PinContentView(
+                pinID: pinID, model: model, fitScale: fit, onCopyLink: onCopyLink, onOpenInEditor: onOpenInEditor))
         // Preferred-size tracking can reenter AppKit layout while a pin is ordered passively.
         controller.sizingOptions = []
         contentViewController = controller
@@ -125,6 +138,10 @@ struct PinContentView: View {
     let fitScale: Double
     /// The strip appears on hover by default; scenarios that render or press it show it always.
     var controlsAlwaysVisible = false
+    /// Copies a validated upload URL without stealing focus (G-10).
+    var onCopyLink: ((URL) -> Bool)?
+    /// Reopens the pin's sanitized raster in a new editor window (G-10).
+    var onOpenInEditor: ((PinID) -> Void)?
     /// How long a success notice stays: returns when it should go. Scenarios release it themselves.
     var successNoticeTimer: @MainActor () async -> Void = { try? await Task.sleep(for: .seconds(4)) }
     /// The latest copy or drag-out outcome, in the editor's words (PIN-02).
@@ -139,8 +156,25 @@ struct PinContentView: View {
                 onKeepOnTop: { model.setKeepsOnTop($0, for: pinID) },
                 onClickThrough: { model.setClickThrough($0, for: pinID) },
                 onExport: { action in Task { await export(action) } },
+                onCopyLink: onCopyLink.map { copy in { url in Task { await copyUploadedLink(url, using: copy) } } },
+                onOpenInEditor: onOpenInEditor.map { open in { open(pinID) } },
                 onClose: { model.close(pinID) })
         }
+    }
+
+    private func copyUploadedLink(_ url: URL, using copy: (URL) -> Bool) async {
+        status = nil
+        let wrote = copy(url)
+        let text =
+            wrote
+            ? String(localized: "Link copied.", table: "Editor")
+            : String(localized: "Could not copy the link.", table: "Editor")
+        let notice = PinNotice(text: text)
+        status = notice
+        AccessibilityNotification.Announcement(notice.text).post()
+        guard wrote else { return }
+        await successNoticeTimer()
+        if status?.id == notice.id { status = nil }
     }
 
     private func export(_ action: PinExportAction) async {
@@ -174,6 +208,8 @@ struct PinView: View {
     let onKeepOnTop: (Bool) -> Void
     let onClickThrough: (Bool) -> Void
     let onExport: (PinExportAction) -> Void
+    var onCopyLink: ((URL) -> Void)?
+    var onOpenInEditor: (() -> Void)?
     let onClose: () -> Void
     @State private var isHovering = false
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
@@ -216,6 +252,19 @@ struct PinView: View {
         }
         .onHover { isHovering = $0 }
         .contextMenu {
+            if let onOpenInEditor {
+                Button("Open in Editor", action: onOpenInEditor)
+            }
+            if let url = pin.uploadedURL, let onCopyLink {
+                Button("Copy Link") { onCopyLink(url) }
+            }
+            if onOpenInEditor != nil || (pin.uploadedURL != nil && onCopyLink != nil) {
+                Divider()
+            }
+            Button("50%") { onZoom(0.5) }
+            Button("100%") { onZoom(1) }
+            Button("200%") { onZoom(2) }
+            Divider()
             Toggle("Keep on Top", isOn: keepOnTop)
             Toggle("Click Through", isOn: clickThrough)
                 .disabled(!pin.keepsOnTop)
@@ -294,6 +343,24 @@ struct PinView: View {
                 }
                 .labelStyle(.iconOnly)
                 .help(Text(String(localized: "Drag Out", table: "Editor")))
+            }
+            if let url = pin.uploadedURL, let onCopyLink {
+                Button {
+                    onCopyLink(url)
+                } label: {
+                    Label("Copy Link", systemImage: "link")
+                }
+                .labelStyle(.iconOnly)
+                .help(Text("Copy Link"))
+                .accessibilityIdentifier("pin.copyLink")
+            }
+            if let onOpenInEditor {
+                Button(action: onOpenInEditor) {
+                    Label("Open in Editor", systemImage: "pencil")
+                }
+                .labelStyle(.iconOnly)
+                .help(Text("Open in Editor"))
+                .accessibilityIdentifier("pin.edit")
             }
             Divider().frame(height: 16)
             Button {

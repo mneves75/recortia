@@ -23,10 +23,11 @@ public enum PrintSink {
         view.imageFrameStyle = .none
 
         let info = (NSPrintInfo.shared.copy() as? NSPrintInfo) ?? NSPrintInfo()
+        let paginatesVertically = size.height >= size.width * 3 && size.height >= 1_200
         info.horizontalPagination = .fit
-        info.verticalPagination = .fit
+        info.verticalPagination = paginatesVertically ? .automatic : .fit
         info.isHorizontallyCentered = true
-        info.isVerticallyCentered = true
+        info.isVerticallyCentered = !paginatesVertically
         info.orientation = size.width > size.height ? .landscape : .portrait
         let operation = NSPrintOperation(view: view, printInfo: info)
         operation.showsPrintPanel = true

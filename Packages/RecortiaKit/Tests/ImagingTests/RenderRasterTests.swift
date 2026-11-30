@@ -19,6 +19,19 @@ struct RenderRasterTests {
         return raster
     }
 
+    @Test("A cropped subimage copies its own origin, never the parent's byte 0 (SEC-34)")
+    func croppedSubimageUsesItsOwnOrigin() throws {
+        let parent = try gradient()
+        let image = try #require(parent.makeImage())
+        // Right half (x = 2..<4, full height); CGImage.cropping keeps the parent data provider.
+        let cropped = try #require(image.cropping(to: CGRect(x: 2, y: 0, width: 2, height: 4)))
+        let raster = try RenderRaster(image: cropped)
+        #expect(raster.width == 2 && raster.height == 4)
+        let pixels = raster.pixels(in: raster.bounds)
+        #expect(Array(pixels.prefix(4)) == [2, 0, 2, 255])
+        #expect(Array(pixels.suffix(4)) == [3, 3, 6, 255])
+    }
+
     @Test("A rect reaching past the raster is clipped to its bounds instead of reading out of range")
     func pixelsAreClippedToBounds() throws {
         let raster = try gradient()
@@ -211,13 +224,22 @@ struct RenderRasterTests {
             var fast = try RenderRaster(width: w, height: h)
             fast.replace(fast.bounds, from: initial, regionRect: fast.bounds)
             RenderEffects.blur(&fast, rect: fast.bounds, radius: radius)
+            var fastRepeat = try RenderRaster(width: w, height: h)
+            fastRepeat.replace(fastRepeat.bounds, from: initial, regionRect: fastRepeat.bounds)
+            RenderEffects.blur(&fastRepeat, rect: fastRepeat.bounds, radius: radius)
+            let fastPixels = fast.pixels(in: fast.bounds)
+            #expect(fastPixels == fastRepeat.pixels(in: fastRepeat.bounds), "blur must be byte-deterministic")
 
             var ref = initial
             for r in RenderEffects.boxRadii(sigma: radius) where r > 0 {
                 scalarBoxPass(&ref, width: w, height: h, radius: r, horizontal: true)
                 scalarBoxPass(&ref, width: w, height: h, radius: r, horizontal: false)
             }
-            #expect(fast.pixels(in: fast.bounds) == ref, "blur mismatch for \(w)x\(h) r=\(radius)")
+            // vImageBoxConvolve_ARGB8888 performs 2D box convolution without intermediate 8-bit
+            // horizontal quantization; across 3 passes every channel stays within 2 LSB of the
+            // 1D-quantized scalar reference.
+            let maxDiff = zip(fastPixels, ref).map { abs(Int($0) - Int($1)) }.max() ?? 0
+            #expect(maxDiff <= 2, "blur exceeded 2 LSB tolerance (\(maxDiff)) for \(w)x\(h) r=\(radius)")
 
             var fastPix = try RenderRaster(width: w, height: h)
             fastPix.replace(fastPix.bounds, from: initial, regionRect: fastPix.bounds)

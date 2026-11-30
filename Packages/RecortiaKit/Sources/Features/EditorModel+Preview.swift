@@ -14,10 +14,11 @@ struct BaseKey: Equatable {
     let obfuscations: [CosmeticObfuscation]
 }
 
-/// The whole document plus the privacy epoch, for the full output preview.
+/// The whole document plus the privacy epoch and resolved output scale, for the full output preview.
 struct OutputKey: Equatable {
     let document: Document
     let privacyEpoch: UInt64
+    let scale: Double
 }
 
 // Sanitized preview pipeline (FR-04, RED-03). At most one render of each kind runs at a time; a
@@ -35,7 +36,12 @@ extension EditorModel {
             layers: d.layers, masks: d.masks, obfuscations: d.obfuscations)
     }
 
-    var currentOutputKey: OutputKey { OutputKey(document: session.document, privacyEpoch: session.privacyEpoch) }
+    var currentOutputKey: OutputKey {
+        let prefs = environment.settings.preferences
+        let scale = ExportCoordinator.resolvedExportScale(
+            baseScale: 1, document: session.document, downscalesRetina: prefs.downscalesRetinaExports)
+        return OutputKey(document: session.document, privacyEpoch: session.privacyEpoch, scale: scale)
+    }
 
     /// True when the installed base shows exactly the current layers, masks, and effects. Pixel
     /// tools sample only a current base.
@@ -140,7 +146,7 @@ extension EditorModel {
         outputTask = Task { [weak self] in
             let result: Result<CGImage, any Error>
             do {
-                result = .success(try await renderer.render(key.document, scale: 1))
+                result = .success(try await renderer.render(key.document, scale: key.scale))
             } catch {
                 result = .failure(error)
             }
