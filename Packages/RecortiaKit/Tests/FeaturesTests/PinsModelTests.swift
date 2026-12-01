@@ -1,6 +1,7 @@
 import CoreGraphics
 import Domain
 import Foundation
+import Observation
 import Testing
 
 @testable import Features
@@ -203,5 +204,24 @@ struct PinsModelTests {
         #expect(pin.zoom == PinsModel.zoomRange.upperBound)
         h.model.setOpacity(.nan, for: id)
         #expect(h.model.pins.first?.opacity == PinsModel.opacityRange.lowerBound)
+    }
+
+    @Test("Toggling click-through notifies Observation trackers on hasClickThroughPin")
+    func hasClickThroughPinNotifiesObservation() async throws {
+        let h = PinsHarness()
+        let session = TestFixtures.session()
+        let id = try await h.model.pin(session, currentSession: { session })
+        h.model.setKeepsOnTop(true, for: id)
+
+        nonisolated(unsafe) var invalidated = false
+        let initial = withObservationTracking {
+            h.model.hasClickThroughPin
+        } onChange: {
+            invalidated = true
+        }
+        #expect(initial == false)
+        h.model.setClickThrough(true, for: id)
+        #expect(h.model.hasClickThroughPin == true)
+        #expect(invalidated == true, "hasClickThroughPin must be backed by observed state")
     }
 }

@@ -222,7 +222,8 @@ public final class PinsModel {
     }
 
     /// True while a pin ignores the mouse: Unlock All Pins is enabled exactly then.
-    public var hasClickThroughPin: Bool { slotMachine.hasClickThroughPin }
+    /// Reads the observable `pins` array so SwiftUI menu bindings invalidate when toggled.
+    public var hasClickThroughPin: Bool { pins.contains(where: \.isClickThrough) }
 
     /// Unlock All Pins: every pin takes clicks again and keeps its level.
     public func unlockAll() {

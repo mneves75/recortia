@@ -174,4 +174,36 @@ struct TrackAPerfGuardTests {
             width: 2, height: 1, colorType: 2, includeSRGB: true, filteredRows: [5, 1, 2, 3, 4, 5, 6])
         #expect(throws: ImportError.corrupt) { try ImageDecoder.decode(badFilterPNG) }
     }
+
+    @Test("Translucent framing backgrounds zero-initialize padding and huge layer translations do not trap")
+    func translucentBackgroundZeroedAndHugeTranslationSafe() async throws {
+        var raster = try RenderRaster(width: 16, height: 16)
+        raster.fill(raster.bounds, with: RGBA(r: 20, g: 40, b: 60, a: 255))
+        let img = try #require(raster.makeImage())
+        let h = ImagingHarness()
+        let asset = try await h.add(img)
+
+        // Translucent solid and gradient backgrounds must blend over zeroed pixels, never stale heap bytes.
+        let backgrounds: [Presentation.Background] = [
+            .solid(RGBA(r: 200, g: 100, b: 50, a: 128)),
+            .linearGradient(
+                from: RGBA(r: 255, g: 0, b: 0, a: 128), to: RGBA(r: 0, g: 0, b: 255, a: 255), angleDegrees: 45),
+            .radialGradient(center: RGBA(r: 0, g: 255, b: 0, a: 255), edge: RGBA(r: 0, g: 0, b: 0, a: 64)),
+        ]
+        for bg in backgrounds {
+            var doc = Document(asset: asset)
+            doc.presentation = Presentation(background: bg, padding: 12, cornerRadius: 4, shadow: nil)
+            let first = try pixels(try await h.renderer.render(doc, scale: 1)).bytes
+            let second = try pixels(try await h.renderer.render(doc, scale: 1)).bytes
+            #expect(first == second, "translucent background render must be deterministic with zero heap noise")
+            // Top-left padding pixel at (0,0) must have translucent alpha matching the background (not 255).
+            #expect(first[3] < 255, "translucent framing padding must not carry opaque heap garbage")
+        }
+
+        // Huge finite integral translation outside Int range must take clipped draw path instead of trapping.
+        var hugeDoc = Document(asset: asset)
+        hugeDoc.layers[0].placement.translation = Point<DocumentSpace>(x: 1e30, y: 1e30)
+        let rendered = try await h.renderer.render(hugeDoc, scale: 1)
+        #expect(rendered.width == 16 && rendered.height == 16)
+    }
 }

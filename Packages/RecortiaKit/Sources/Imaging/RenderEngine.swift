@@ -388,7 +388,12 @@ enum RenderEngine {
             let totalTransform = imageToDocument.cg.concatenating(map)
             if index == 0, layer.opacity == 1, totalTransform.b == 0, totalTransform.c == 0,
                 totalTransform.a == 1, totalTransform.d == 1,
-                totalTransform.tx == totalTransform.tx.rounded(), totalTransform.ty == totalTransform.ty.rounded()
+                totalTransform.tx.isFinite, totalTransform.ty.isFinite,
+                totalTransform.tx == totalTransform.tx.rounded(), totalTransform.ty == totalTransform.ty.rounded(),
+                image.width <= raster.width, image.height <= raster.height,
+                totalTransform.tx >= 0, totalTransform.ty >= 0,
+                totalTransform.tx <= CGFloat(raster.width - image.width),
+                totalTransform.ty <= CGFloat(raster.height - image.height)
             {
                 let dx = Int(totalTransform.tx)
                 let dy = Int(totalTransform.ty)
@@ -572,7 +577,9 @@ enum RenderEngine {
         let overwritesAll: Bool =
             switch presentation.background {
             case .none: false
-            case .solid, .linearGradient, .radialGradient: true
+            case .solid(let color): color.a == 255
+            case .linearGradient(let from, let to, _): from.a == 255 && to.a == 255
+            case .radialGradient(let center, let edge): center.a == 255 && edge.a == 255
             }
         var output =
             overwritesAll
@@ -613,7 +620,12 @@ enum RenderEngine {
             let x1 = Int(cardRect.maxX), y1 = Int(cardRect.maxY)
             let r = Int(ceil(radius))
             let ix0 = x0 + r, iy0 = y0 + r, ix1 = x1 - r, iy1 = y1 - r
-            if ix1 > ix0 && iy1 > iy0 {
+            // Cap the 4 corner snapshots at 4 MiB total so extreme radii/scales stay within
+            // `checkBudget`'s memory accounting and fall back to the bounded redraw path.
+            let maxCornerSnapshotBytes = 4 * 1024 * 1024
+            let (cornerPixels, pOverflow) = r.multipliedReportingOverflow(by: r)
+            let (cornerBytes, bOverflow) = cornerPixels.multipliedReportingOverflow(by: 16)
+            if ix1 > ix0 && iy1 > iy0 && !pOverflow && !bOverflow && cornerBytes <= maxCornerSnapshotBytes {
                 let mask = CGMutablePath()
                 mask.addRect(full)
                 mask.addRect(CGRect(x: ix0, y: y0, width: ix1 - ix0, height: r))
