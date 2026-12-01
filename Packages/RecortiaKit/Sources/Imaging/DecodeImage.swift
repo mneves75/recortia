@@ -19,6 +19,9 @@ public enum ImageDecoder {
         case .png:
             let layout = try DecodePNGStructure.layout(data)
             if layout.header.isAnimated { throw ImportError.multiFrame }
+            if let direct = try DecodePNGDirect.decodeIfEligible(data, layout: layout) {
+                return direct
+            }
             try DecodePNGStructure.verifyImageData(data, layout: layout)
             header = layout.header
             decodable = DecodePNGStructure.decodableBytes(data, layout: layout)
