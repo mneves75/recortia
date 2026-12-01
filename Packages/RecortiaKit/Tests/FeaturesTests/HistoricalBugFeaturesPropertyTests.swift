@@ -1,0 +1,384 @@
+import CoreGraphics
+import CryptoKit
+import Domain
+import Foundation
+import Imaging
+import RecortiaFixtures
+import Testing
+
+@testable import Features
+
+@Suite("Historical bug property tests (Features)")
+@MainActor
+struct HistoricalBugFeaturesPropertyTests {
+    @MainActor
+    private final class MutableSealIntegrity: PreferenceIntegrityService {
+        private let key = SymmetricKey(data: Data(repeating: 11, count: 32))
+        var hasActiveSeal = false
+        var available = true
+
+        func seal(_ data: Data) -> Data? {
+            guard available else { return nil }
+            hasActiveSeal = true
+            return Data(HMAC<SHA256>.authenticationCode(for: data, using: key))
+        }
+
+        func verify(_ data: Data, seal: Data) -> Bool {
+            available && HMAC<SHA256>.isValidAuthenticationCode(seal, authenticating: data, using: key)
+        }
+    }
+
+    @MainActor
+    private final class SuspendingPinAssets: ImageAssetService {
+        let pending = Pending<Void>()
+        private(set) var registered: [AssetID] = []
+        private(set) var released: [AssetID] = []
+
+        func importImage(_ data: Data, origin: AssetOrigin) async throws(ImportError) -> ImageAssetInfo {
+            throw .corrupt
+        }
+        func registerCapture(_ image: CGImage, geometry: CaptureGeometry) async throws(ImportError) -> ImageAssetInfo {
+            throw .corrupt
+        }
+        func registerCapture(_ image: DecodedImage, geometry: CaptureGeometry) async -> ImageAssetInfo {
+            ImageAssetInfo(id: AssetID(), pixelSize: PixelSize(width: 1, height: 1), origin: .imported)
+        }
+        func registerStitched(_ image: CGImage, partialReason: ScrollPartialReason?, pointPixelScale: Double)
+            async throws(ImportError) -> ImageAssetInfo
+        {
+            throw .corrupt
+        }
+        func registerSanitized(_ image: CGImage) async throws(ImportError) -> ImageAssetInfo {
+            await pending.wait()
+            let id = AssetID()
+            registered.append(id)
+            return ImageAssetInfo(
+                id: id, pixelSize: PixelSize(width: image.width, height: image.height), origin: .pasted)
+        }
+        func release(_ id: AssetID) { released.append(id) }
+    }
+
+    @Test(
+        "SettingsStore (SEC-01/14/29/35): randomized tampering/corruption sequences always fail closed on masking and consent"
+    )
+    func settingsStoreFailClosedStateSequenceFuzzer() throws {
+        var rng = SeededGenerator(seed: 0x5E77_0001)
+        for trial in 0..<40 {
+            let storage = MemoryPreferenceStorage()
+            let integrity = MutableSealIntegrity()
+            var store = SettingsStore(storage: storage, integrity: integrity)
+            var expectUnverified = false
+
+            for step in 0..<20 {
+                let op = Int.random(in: 0...8, using: &rng)
+                switch op {
+                case 0:
+                    // Valid consenting update when currently verified (or clearing when unverified).
+                    let wasUnverified = expectUnverified
+                    let isUnsupported: Bool
+                    if case .unsupportedSchema = store.loadIssue {
+                        isUnsupported = true
+                    } else {
+                        isUnsupported = false
+                    }
+                    let delay = Int.random(in: 0...10, using: &rng)
+                    store.update {
+                        $0.autoCopy = true
+                        $0.autoSave = true
+                        $0.automaticScrollingEnabled = true
+                        $0.snapsToInterfaceElements = true
+                        $0.writesDiagnosticsFile = true
+                        $0.githubUpload = GitHubUploadPreferences(
+                            destination: GitHubDestination(owner: "fixture", repository: "private"),
+                            automatic: false)
+                        $0.captureDelaySeconds = delay
+                    }
+                    if wasUnverified {
+                        #expect(store.autoRedactsSensitiveTextEffective)
+                        if !isUnsupported {
+                            #expect(storage.values[SettingsStore.sealKey] == nil)
+                        }
+                    }
+                case 1:
+                    // Routine unrelated update must NEVER clear unverifiedPrivacyChoice or reseal.
+                    let beforeUnsupported: Bool
+                    if case .unsupportedSchema = store.loadIssue {
+                        beforeUnsupported = true
+                    } else {
+                        beforeUnsupported = false
+                    }
+                    let beforeBytes = storage.values[SettingsStore.storageKey]
+                    let nextDelay = (store.preferences.captureDelaySeconds + 1) % 11
+                    store.update { $0.captureDelaySeconds = nextDelay }
+                    if beforeUnsupported {
+                        #expect(storage.values[SettingsStore.storageKey] == beforeBytes)
+                    }
+                    if expectUnverified {
+                        #expect(
+                            store.autoRedactsSensitiveTextEffective,
+                            "trial \(trial) step \(step): routine update dropped fail-closed masking")
+                        #expect(
+                            storage.values[SettingsStore.sealKey] == nil || beforeUnsupported,
+                            "trial \(trial) step \(step): routine update resealed unverified preferences")
+                    }
+                case 2:
+                    // Tamper stored preferences bytes without updating seal.
+                    var tampered = store.preferences
+                    tampered.autoRedactsSensitiveText = false
+                    tampered.autoCopy = true
+                    tampered.snapsToInterfaceElements = true
+                    let hadSeal = storage.values[SettingsStore.sealKey] != nil || integrity.hasActiveSeal
+                    storage.values[SettingsStore.storageKey] = try JSONEncoder().encode(tampered)
+                    store = SettingsStore(storage: storage, integrity: integrity)
+                    #expect(!store.preferences.grantsSideEffects)
+                    #expect(store.loadIssue == .unverifiedConsent)
+                    expectUnverified = true
+                    #expect(store.autoRedactsSensitiveTextEffective)
+                    if hadSeal { #expect(store.autoRedactsSensitiveTextEffective) }
+                case 3:
+                    // Corrupt JSON bytes while seal or active keychain seal exists.
+                    let sealPresent = storage.values[SettingsStore.sealKey] != nil || integrity.hasActiveSeal
+                    storage.values[SettingsStore.storageKey] = Data("{corrupt-\(trial)-\(step)".utf8)
+                    store = SettingsStore(storage: storage, integrity: integrity)
+                    #expect(store.loadIssue == .corrupted)
+                    #expect(!store.preferences.grantsSideEffects)
+                    expectUnverified = sealPresent
+                    if sealPresent { #expect(store.autoRedactsSensitiveTextEffective) }
+                case 4:
+                    // Future schema version while seal exists.
+                    let sealPresent = storage.values[SettingsStore.sealKey] != nil || integrity.hasActiveSeal
+                    var future = Preferences()
+                    future.schemaVersion = Preferences.currentSchemaVersion + 1
+                    future.autoRedactsSensitiveText = false
+                    storage.values[SettingsStore.storageKey] = try JSONEncoder().encode(future)
+                    store = SettingsStore(storage: storage, integrity: integrity)
+                    #expect(store.loadIssue == .unsupportedSchema(Preferences.currentSchemaVersion + 1))
+                    #expect(!store.preferences.grantsSideEffects)
+                    expectUnverified = sealPresent
+                    if sealPresent { #expect(store.autoRedactsSensitiveTextEffective) }
+                case 5:
+                    // Delete stored preferences blob (SEC-14).
+                    let sealPresent = storage.values[SettingsStore.sealKey] != nil || integrity.hasActiveSeal
+                    storage.values.removeValue(forKey: SettingsStore.storageKey)
+                    store = SettingsStore(storage: storage, integrity: integrity)
+                    if sealPresent {
+                        #expect(store.loadIssue == .unverifiedConsent)
+                        #expect(store.autoRedactsSensitiveTextEffective)
+                        expectUnverified = true
+                    } else {
+                        #expect(store.loadIssue == nil)
+                        #expect(!store.autoRedactsSensitiveTextEffective)
+                        expectUnverified = false
+                    }
+                case 6:
+                    // Strip stored seal only and reload.
+                    let activeSealBefore = integrity.hasActiveSeal
+                    storage.values.removeValue(forKey: SettingsStore.sealKey)
+                    store = SettingsStore(storage: storage, integrity: integrity)
+                    if let issue = store.loadIssue {
+                        // Either .unverifiedConsent (valid JSON with side effects or active seal)
+                        // or .corrupted / .unsupportedSchema left in storage from an earlier step.
+                        if issue == .unverifiedConsent || activeSealBefore {
+                            #expect(store.autoRedactsSensitiveTextEffective)
+                            expectUnverified = true
+                        } else {
+                            expectUnverified = false
+                        }
+                    } else {
+                        expectUnverified = false
+                    }
+                case 7:
+                    // Explicit owner review clears unverified privacy state in this session
+                    // (while unsupportedSchema still leaves the future-schema blob untouched on disk).
+                    let target = (rng.next() & 1) == 1
+                    store.setAutoRedactsSensitiveText(target)
+                    expectUnverified = false
+                    #expect(store.autoRedactsSensitiveTextEffective == target)
+                default:
+                    // Explicit resetToDefaults always recovers cleanly.
+                    store.resetToDefaults()
+                    integrity.hasActiveSeal = false
+                    storage.values.removeValue(forKey: SettingsStore.sealKey)
+                    expectUnverified = false
+                    #expect(store.loadIssue == nil)
+                    #expect(!store.autoRedactsSensitiveTextEffective)
+                    #expect(!store.preferences.grantsSideEffects)
+                }
+            }
+        }
+    }
+
+    @Test(
+        "EditorModel (MaskingAdmission R-4): random mutations, exports, and OCR/QR are refused while masking is pending"
+    )
+    func editorMaskingPendingAdmissionFuzzer() async throws {
+        var rng = SeededGenerator(seed: 0x0A54_0002)
+        for trial in 0..<12 {
+            let h = EditorHarness()
+            h.sensitiveText.pending = Pending<Void>()
+            let model = EditorModel(
+                session: EditorFixtures.session(width: 400, height: 300),
+                environment: h.model.environment,
+                autoRedacts: true)
+            await waitFor("detection pending") { h.sensitiveText.pending?.waiterCount == 1 }
+            #expect(model.isMaskingPending)
+
+            let initialDoc = model.document
+            let initialRev = model.session.revision
+            let initialEpoch = model.session.privacyEpoch
+
+            for step in 0..<25 {
+                let action = Int.random(in: 0...14, using: &rng)
+                let p = Point<DocumentSpace>(
+                    x: Double(Int.random(in: 10...350, using: &rng)),
+                    y: Double(Int.random(in: 10...250, using: &rng)))
+                let rect = Rect<DocumentSpace>(x: p.x, y: p.y, width: 40, height: 30)
+                switch action {
+                case 0:
+                    model.selectTool(.rectangle)
+                    model.pointerDown(at: p)
+                    model.pointerDragged(to: p.offset(dx: 30, dy: 20))
+                    model.pointerUp(at: p.offset(dx: 30, dy: 20))
+                case 1: model.setCrop(rect)
+                case 2: model.setResizeScale(0.5)
+                case 3: model.transformImage(.rotateRight)
+                case 4: model.deleteSelection()
+                case 5: model.duplicateSelection()
+                case 6: model.nudgeSelection(dx: 5, dy: -5)
+                case 7: model.undo()
+                case 8: model.redo()
+                case 9: model.setShowsOutputPreview(true)
+                case 10: _ = model.autoTrimCrop()
+                case 11: model.measureEdges(at: p)
+                case 12: await model.recognizeText()
+                case 13: await model.decodeQR()
+                default: _ = await model.export(.copy)
+                }
+
+                #expect(model.document == initialDoc, "trial \(trial) step \(step): document changed while pending")
+                #expect(model.session.revision == initialRev)
+                #expect(model.session.privacyEpoch == initialEpoch)
+                #expect(model.baseImage == nil)
+                #expect(model.outputPreview == nil)
+                #expect(h.exporter.snapshotCount == 0)
+                #expect(h.clipboard.writes.isEmpty)
+                #expect(h.pins.pins.isEmpty)
+                #expect(h.recognizer.recognizedSizes.isEmpty)
+                #expect(h.qr.decodeCount == 0)
+            }
+
+            if trial % 2 == 0 {
+                h.sensitiveText.regions = [PixelRect(x: 10, y: 10, width: 40, height: 20)]
+                h.sensitiveText.error = nil
+            } else {
+                h.sensitiveText.regions = []
+                h.sensitiveText.error = TestError()
+            }
+            h.sensitiveText.pending?.resolve(())
+            await waitFor("masking settled") { !model.isMaskingPending }
+            if trial % 2 == 1 {
+                model.dismissNotice()
+                #expect(!model.isKeptOnClose, "failed masking must never become reopenable after notice dismissal")
+            }
+            model.close()
+            h.model.close()
+        }
+    }
+
+    @Test(
+        "PinsModel (SEC-28/SEC-30): privacy-epoch invalidation and reopen TOCTOU sequences never leak assets or stale pins"
+    )
+    func pinsModelEpochInvalidationAndReopenFuzzer() async throws {
+        var rng = SeededGenerator(seed: 0x091A_0003)
+        for trial in 0..<20 {
+            let h = EditorHarness()
+            defer { h.model.close() }
+            let pins = h.pins
+            var session = EditorFixtures.session(width: 120, height: 80)
+
+            // Perform random pin adds, secure mask additions (advancing privacyEpoch), and invalidations.
+            for step in 0..<12 {
+                let op = Int.random(in: 0...4, using: &rng)
+                switch op {
+                case 0, 1:
+                    let badURL = URL(string: "https://user:pass@evil.example/a")
+                    let goodURL = URL(string: "https://github.com/fixture/repo/blob/main/shot.png")
+                    let url = (rng.next() & 1) == 0 ? badURL : goodURL
+                    _ = try? await pins.pin(session, uploadedURL: url) { session }
+                    for pin in pins.pins {
+                        if let u = pin.uploadedURL {
+                            #expect(ExternalLinkPolicy.canOpen(u))
+                        }
+                    }
+                case 2:
+                    _ = try session.addSecureMask(covering: Rect(x: 10, y: 10, width: 20, height: 20))
+                    pins.invalidate(documentID: session.document.id, epoch: session.privacyEpoch)
+                    for pin in pins.pins where pin.sourceDocumentID == session.document.id {
+                        #expect(
+                            pin.privacyEpoch >= session.privacyEpoch,
+                            "trial \(trial) step \(step): stale pin survived invalidation")
+                    }
+                case 3:
+                    if let first = pins.pins.first { pins.close(first.id) }
+                default:
+                    pins.closeAll()
+                    #expect(pins.pins.isEmpty)
+                }
+                #expect(pins.pins.count <= PinLimits.maxPins)
+                #expect(pins.retainedPixelCount <= PinLimits.maxTotalPixels)
+            }
+
+            // Reopen TOCTOU: start reopenSession suspended in registerSanitized, invalidate/close before resuming.
+            pins.closeAll()
+            let pinID = try await pins.pin(session) { session }
+            let assets = SuspendingPinAssets()
+            let reopenTask = Task { await pins.reopenSession(for: pinID, assets: assets) }
+            await waitFor("registerSanitized waiting") { assets.pending.waiterCount == 1 }
+            switch trial % 3 {
+            case 0: pins.invalidate(documentID: session.document.id, epoch: session.privacyEpoch + 1)
+            case 1: pins.close(pinID)
+            default: pins.closeAll()
+            }
+            assets.pending.resolve(())
+            let reopened = await reopenTask.value
+            #expect(reopened == nil, "trial \(trial): stale pin reopened across concurrent invalidation")
+            #expect(assets.released == assets.registered, "trial \(trial): leaked registered sanitized asset")
+        }
+    }
+
+    @Test("EditorModel (G-06): Command bypasses CanvasSnapping during drags")
+    func editorCommandBypassSnappingProperty() {
+        var rng = SeededGenerator(seed: 0x0606_0004)
+        for _ in 0..<25 {
+            let h = EditorHarness(session: EditorFixtures.session(width: 400, height: 300))
+            defer { h.model.close() }
+            h.model.selectTool(.rectangle)
+            h.drag((20, 20), (80, 80))
+            let id = try? #require(h.model.document.annotations.first?.id)
+            guard let id else { continue }
+            let item = EditorItemID.annotation(id)
+            let initialFrame = h.model.frame(of: item)
+            h.model.select(item)
+            h.model.selectTool(.select)
+            // Drag on the left border away from corner/midpoint handles so it moves rather than resizes.
+            // Center starts at (50, 50); dragging by delta near (150, 100) puts center within 2 pt of (200, 150).
+            let deltaX = 148.5 + Double(Int.random(in: -1...1, using: &rng))
+            let deltaY = 98.5 + Double(Int.random(in: -1...1, using: &rng))
+            h.drag((20, 35), (20 + deltaX, 35 + deltaY), modifiers: [.command])
+            let movedFrame = h.model.frame(of: item)
+            if let initialFrame, let movedFrame {
+                #expect(abs((movedFrame.minX - initialFrame.minX) - deltaX) < 1e-6)
+                #expect(abs((movedFrame.minY - initialFrame.minY) - deltaY) < 1e-6)
+            }
+            #expect(h.model.snapGuides.isEmpty)
+
+            // Positive control: without Command, the same drag snaps center to (200, 150).
+            h.model.undo()
+            h.drag((20, 35), (20 + deltaX, 35 + deltaY))
+            if let snappedFrame = h.model.frame(of: item) {
+                #expect(abs(snappedFrame.midX - 200) < 1e-6)
+                #expect(abs(snappedFrame.midY - 150) < 1e-6)
+            }
+        }
+    }
+}
