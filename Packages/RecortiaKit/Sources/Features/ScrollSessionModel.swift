@@ -43,8 +43,8 @@ public final class ScrollSessionModel {
     /// Longest side of the review's preview, along the scroll direction.
     static let previewMaxLength = 2_000
 
-    public private(set) var state: ScrollState = .idle
-    public private(set) var mode: ScrollMode = .manual
+    public var state: ScrollState { machine.phase }
+    public var mode: ScrollMode { machine.isAutomaticMode ? .automatic : .manual }
     public private(set) var direction: ScrollCaptureDirection = .vertical
     public private(set) var notice: Notice?
     public private(set) var target: CaptureTarget?
@@ -76,35 +76,13 @@ public final class ScrollSessionModel {
     @ObservationIgnored private let clock: any FeatureClock
     @ObservationIgnored private let settings: SettingsStore
     @ObservationIgnored private let diagnostics: (any DiagnosticsSink)?
-    @ObservationIgnored private var sessionID: UUID?
-    @ObservationIgnored private var streamStarted = false
-    /// The session that last started the frame source; a stale session stops only its own stream.
-    @ObservationIgnored private var streamOwner: UUID?
+    private var machine = ScrollSessionStateMachine<UUID>()
     /// `clock.uptime()` at Start; durations never use the wall clock.
     @ObservationIgnored private var startedAt: Duration?
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var deadlineTask: Task<Void, Never>?
     @ObservationIgnored private var settleTask: Task<Void, Never>?
     @ObservationIgnored private var unansweredSteps = 0
-    @ObservationIgnored private var autoStepOwner: UUID?
-    /// True while the collection loop awaits `stitcher.append`; the stitcher may still mutate.
-    @ObservationIgnored private var appendInFlight = false
-    /// Monotonic counter incremented on pause and resume so an in-flight `collect()` end-of-page
-    /// query never finishes after pause+resume.
-    @ObservationIgnored private var collectPauseEpoch: UInt64 = 0
-    /// A Stop (or other ending) that arrived while an append was in flight. The stream is already
-    /// stopped; the review is frozen once that append settles, so its rows, seam, and counters
-    /// land in one snapshot.
-    @ObservationIgnored private var pendingFinish: PendingFinish?
-    /// The session whose Accept is assembling; admitted before the first await, so a repeated
-    /// Accept cannot start a second full-size assembly.
-    private var acceptingSession: UUID?
-
-    /// How collection is to end once the admitted append settles.
-    private struct PendingFinish {
-        var partial: ScrollPartialReason?
-        var event: ScrollEvent
-    }
 
     public init(
         frames: any ScrollFrameSourceService, stitcher: any ScrollStitchService, autoScroller: (any AutoScrollService)?,
@@ -128,24 +106,21 @@ public final class ScrollSessionModel {
     /// Accept needs a shown preview (the person reviews the seams first), no Accept in progress,
     /// and no failed assembly: a stitch over its budget fails the same way again, so the person
     /// discards instead of retrying.
-    public var canAccept: Bool {
-        state == .reviewing && preview != nil && acceptingSession == nil && notice != .assemblyFailed
-    }
+    public var canAccept: Bool { machine.canAccept }
 
     /// An Accept in progress makes Discard unavailable until it settles: a confirmed Discard never
     /// races an assembly that may already be opening an editor.
-    public var canDiscard: Bool { state == .reviewing && acceptingSession == nil }
+    public var canDiscard: Bool { machine.canDiscard }
 
     /// The review is still drawing its preview.
-    public var isPreparingPreview: Bool { state == .reviewing && preview == nil && notice != .assemblyFailed }
+    public var isPreparingPreview: Bool { machine.isPreparingPreview }
 
     // MARK: Commands
 
     /// Checks screen permission just in time and moves to target selection.
     @discardableResult
     public func begin() async -> Bool {
-        guard state == .idle || !state.isActive else { return false }
-        if state != .idle { apply(.reset) }
+        guard machine.prepareBeginReset() else { return false }
         // A step in flight when the last session ended may have left a scroller for its target.
         autoScroller?.stop()
         resetProgress()
@@ -161,26 +136,24 @@ public final class ScrollSessionModel {
             }
             guard state == .idle else { return false }
         }
-        sessionID = UUID()
-        apply(.begin)
-        return true
+        return machine.beginSession(id: UUID())
     }
 
     public func chooseTarget(_ target: CaptureTarget) {
         guard state == .selecting else { return }
         self.target = target
-        mode = .manual
+        var isAutomatic = false
         direction = settings.preferences.scrollCaptureDirection
         if settings.preferences.automaticScrollingEnabled {
             let isTrusted = accessibility.isTrusted
             diagnostics?.record(.permissionStatus(permission: .accessibility, granted: isTrusted))
             if isTrusted, autoScroller != nil {
-                mode = .automatic
+                isAutomatic = true
             } else {
                 notice = .automaticNeedsAccessibility
             }
         }
-        apply(.targetChosen)
+        machine.chooseTarget(isAutomatic: isAutomatic)
     }
 
     /// Picks the scroll direction before Start and remembers it for the next session.
@@ -191,9 +164,9 @@ public final class ScrollSessionModel {
     }
 
     public func start() {
-        guard state == .armed, let target, let id = sessionID else { return }
+        guard state == .armed, let target, let id = machine.sessionID else { return }
         autoScroller?.stop()  // every session scrolls with a scroller made for its own target
-        apply(.start)
+        guard machine.startCollection() else { return }
         let started = clock.uptime()
         startedAt = started
         let deadline = started + Self.maxDuration
@@ -211,20 +184,16 @@ public final class ScrollSessionModel {
 
     /// Pauses appending. The stream keeps running; frames that arrive while paused are dropped.
     public func pause() {
-        guard state == .collecting, pendingFinish == nil else { return }
-        collectPauseEpoch &+= 1
+        guard machine.pause() else { return }
         settleTask?.cancel()
         autoScroller?.stop()
-        apply(.pause(.userPaused))
     }
 
     /// Resumes appending; in automatic mode Recortia scrolls again rather than waiting for the
     /// page to change by itself.
     public func resume() {
-        guard isPausedState, pendingFinish == nil else { return }
-        collectPauseEpoch &+= 1
-        apply(.resume)
-        guard mode == .automatic, let target, let id = sessionID else { return }
+        guard machine.resume() else { return }
+        guard mode == .automatic, let target, let id = machine.sessionID else { return }
         unansweredSteps = 0
         settleTask?.cancel()
         settleTask = Task { [weak self] in await self?.autoStep(target, id: id) }
@@ -245,13 +214,13 @@ public final class ScrollSessionModel {
 
     public func cancel() {
         guard state.isActive else { return }
-        tearDown()
-        apply(.cancel)
+        let (_, shouldStopStream) = machine.cancel()
+        tearDown(shouldStopStream: shouldStopStream)
     }
 
     /// Discards the review, or an active capture; refused while an Accept assembles (`canDiscard`).
     public func discard() {
-        guard acceptingSession == nil else { return }
+        guard canDiscard else { return }
         cancel()
     }
 
@@ -274,52 +243,41 @@ public final class ScrollSessionModel {
 
     /// Cancels a session that is selecting or capturing when the Mac sleeps, preserving `.reviewing`.
     public func cancelForSleep() {
-        switch state {
-        case .selecting, .armed, .collecting, .paused:
-            tearDown()
-            apply(.cancel)
-        default:
-            break
-        }
+        let (canceled, shouldStopStream) = machine.cancelForSleep()
+        guard canceled else { return }
+        tearDown(shouldStopStream: shouldStopStream)
     }
 
     /// Reported by the app when the target window or display went away.
     public func targetLost() {
-        switch state {
-        case .armed, .collecting, .paused:
-            tearDown()
-            apply(.targetLost)
-        default:
-            break
-        }
+        let (failed, shouldStopStream) = machine.targetLost()
+        guard failed else { return }
+        tearDown(shouldStopStream: shouldStopStream)
     }
 
     public func accept() async {
-        guard canAccept, let id = sessionID else { return }
-        acceptingSession = id
-        defer { if acceptingSession == id { acceptingSession = nil } }
+        guard let id = machine.beginAccept() else { return }
+        defer { machine.clearAccepting(for: id) }
         let reason = partialReason
         let image: CGImage
         let info: ImageAssetInfo
         do {
             image = try await stitcher.assemble()
-            guard sessionID == id, state == .reviewing else { return }
+            guard machine.sessionID == id, state == .reviewing else { return }
             info = try await assets.registerStitched(
                 image, partialReason: reason,
                 pointPixelScale: Self.pointPixelScale(of: image, on: target, direction: direction))
         } catch {
-            guard sessionID == id else { return }
+            guard machine.markAssemblyFailed(for: id) else { return }
             notice = .assemblyFailed
             return
         }
-        guard sessionID == id, state == .reviewing else {
+        guard machine.completeAccept(for: id, succeeded: true) else {
             assets.release(info.id)
             return
         }
-        apply(.accept)
         stitcher.reset(direction: direction)
         preview = nil
-        sessionID = nil
         let preferences = settings.preferences
         // A scrolling capture is a capture: it opens with the saved default framing.
         let document = Document(
@@ -327,7 +285,12 @@ public final class ScrollSessionModel {
         onAccepted?(DocumentSession(document: document), settings.autoRedactsSensitiveTextEffective)
     }
 
-    func clearNotice() { notice = nil }
+    func clearNotice() {
+        if notice == .assemblyFailed {
+            machine.clearAssemblyFailed()
+        }
+        notice = nil
+    }
 
     /// Pixels per point of the stitched image, measured across the scroll direction (its width, or
     /// its height when it scrolled sideways): every frame spans the target at its display's scale.
@@ -359,23 +322,22 @@ public final class ScrollSessionModel {
         guard isCurrent(id) else { return }
         do throws(CaptureError) {
             stitcher.reset(direction: direction)
-            streamOwner = id
+            machine.setStreamOwner(id)
             try await frames.start(target)
             guard isCurrent(id) else {
                 // A newer session's start replaced this stream; stopping now would stop that one.
-                if streamOwner == id {
+                if machine.releaseLateStreamStartIfOwner(id) {
                     frames.stop()
-                    streamOwner = nil
                 }
                 return
             }
-            streamStarted = true
+            machine.markStreamStarted()
         } catch {
             guard isCurrent(id) else { return }
             handle(error)
             return
         }
-        while isCurrent(id), state == .collecting || isPausedState {
+        while isCurrent(id), state == .collecting || machine.isPaused {
             let frame: CGImage
             do throws(CaptureError) {
                 frame = try await frames.nextFrame()
@@ -391,9 +353,9 @@ public final class ScrollSessionModel {
 
             let elapsed = elapsedSinceStart()
             let lengthBefore = stitchedLength
-            appendInFlight = true
+            machine.beginAppend()
             let result = await stitcher.append(frame, elapsed: elapsed)
-            if sessionID == id { appendInFlight = false }  // a replacement session owns the flag now
+            machine.finishAppend(for: id)
             guard isCurrent(id) else { return }
 
             if case .accepted = result {
@@ -401,10 +363,9 @@ public final class ScrollSessionModel {
                 acceptedFrames = stitcher.acceptedFrameCount
                 outputSize = stitcher.outputSize
             }
-            if let finish = pendingFinish {
+            if let finish = machine.consumePendingFinish() {
                 // Stop landed during the append: its result is recorded above, so freeze now. A
                 // rejected viewport is missing from the review, so its reason labels it partial.
-                pendingFinish = nil
                 var partial = finish.partial
                 if partial == nil {
                     switch result {
@@ -423,7 +384,7 @@ public final class ScrollSessionModel {
             case .stationary:
                 break
             case .ambiguous(let reason):
-                if state == .collecting { apply(.pause(reason)) }
+                _ = machine.pauseAmbiguous(reason)
                 continue
             case .limitReached(let limit):
                 finishCollecting(partial: .limit(limit), event: .limitReached(limit))
@@ -436,15 +397,15 @@ public final class ScrollSessionModel {
                 if mode == .automatic {
                     // Stationary frames are also what a stalled, lazy-loading page produces:
                     // complete only when the target confirms its scroll area is at its end.
-                    let epoch = collectPauseEpoch
+                    let epoch = machine.pauseEpoch
                     let atEnd: Bool? =
                         if settings.preferences.automaticScrollingEnabled && accessibility.isTrusted {
                             await autoScroller?.isAtEnd(target, direction: direction)
                         } else {
                             nil
                         }
-                    guard isCurrent(id), pendingFinish == nil else { return }
-                    guard state == .collecting, mode == .automatic, collectPauseEpoch == epoch else { continue }
+                    guard isCurrent(id), machine.pendingFinish == nil else { return }
+                    guard state == .collecting, mode == .automatic, machine.pauseEpoch == epoch else { continue }
                     finishCollecting(partial: atEnd == true ? nil : .stoppedMoving)
                     return
                 }
@@ -459,35 +420,42 @@ public final class ScrollSessionModel {
     /// Sends one scroll step and, once it was sent, waits `automaticSettleInterval` for a frame.
     /// Runs from the collection loop, the settle timer, or Resume; one step at a time.
     private func autoStep(_ target: CaptureTarget, id: UUID) async {
-        guard isCurrent(id), state == .collecting, pendingFinish == nil, mode == .automatic, autoStepOwner != id
+        guard isCurrent(id), state == .collecting, machine.pendingFinish == nil, mode == .automatic,
+            machine.autoStepOwner != id
         else { return }
         guard settings.preferences.automaticScrollingEnabled else {
-            mode = .manual
+            machine.fallbackToManual()
             autoScroller?.stop()
             return
         }
         guard accessibility.isTrusted, let autoScroller else {
-            mode = .manual
+            machine.fallbackToManual()
             notice = .accessibilityRevoked
             return
         }
-        let epoch = collectPauseEpoch
-        autoStepOwner = id
+        guard
+            let epoch = machine.beginAutoStep(
+                for: id, automaticScrollingEnabled: true, accessibilityTrusted: true)
+        else { return }
         let step = await autoScroller.step(target, direction: direction)
-        if autoStepOwner == id { autoStepOwner = nil }
-        guard sessionID == id, state == .collecting, pendingFinish == nil, mode == .automatic else { return }
-        guard settings.preferences.automaticScrollingEnabled else {
-            mode = .manual
+        switch machine.completeAutoStep(
+            for: id, startedEpoch: epoch,
+            automaticScrollingEnabled: settings.preferences.automaticScrollingEnabled)
+        {
+        case .ignore:
+            return
+        case .disableAutomatic:
             autoScroller.stop()
             return
-        }
-        if collectPauseEpoch != epoch {
+        case .rescheduleAfterPauseResume:
             // A Pause/Resume ran while the pre-pause step was unwinding: ignore its result
             // (stopping the scroller on Pause can report `.targetLost`) and schedule a fresh step.
             // Checked before `!Task.isCancelled` because `pause()` cancels a Resume-spawned `settleTask`.
             settleTask?.cancel()
             settleTask = Task { [weak self] in await self?.autoStep(target, id: id) }
             return
+        case .applyOutcome:
+            break
         }
         guard !Task.isCancelled else { return }
         switch step {
@@ -506,20 +474,20 @@ public final class ScrollSessionModel {
 
     /// No frame answered the last scroll step: the page did not move.
     private func settleElapsed(_ target: CaptureTarget, id: UUID) async {
-        guard isCurrent(id), state == .collecting, pendingFinish == nil, mode == .automatic else { return }
+        guard isCurrent(id), state == .collecting, machine.pendingFinish == nil, mode == .automatic else { return }
         unansweredSteps += 1
         if unansweredSteps >= ScrollStitcher.endOfPageStationaryFrames, stitcher.acceptedFrameCount > 0 {
             // No frame is also what a stalled, lazy-loading page looks like: complete only when
             // the target confirms its scroll area is at its end.
-            let epoch = collectPauseEpoch
+            let epoch = machine.pauseEpoch
             let atEnd: Bool? =
                 if settings.preferences.automaticScrollingEnabled && accessibility.isTrusted {
                     await autoScroller?.isAtEnd(target, direction: direction)
                 } else {
                     nil
                 }
-            guard isCurrent(id), state == .collecting, pendingFinish == nil, mode == .automatic,
-                collectPauseEpoch == epoch
+            guard isCurrent(id), state == .collecting, machine.pendingFinish == nil, mode == .automatic,
+                machine.pauseEpoch == epoch
             else { return }
             finishCollecting(partial: atEnd == true ? nil : .stoppedMoving)
             return
@@ -529,7 +497,7 @@ public final class ScrollSessionModel {
 
     /// The 2-minute limit, independent of frame arrival; paused time counts.
     private func deadlineReached(id: UUID) {
-        guard sessionID == id else { return }
+        guard machine.sessionID == id else { return }
         switch state {
         case .collecting:
             finishCollecting(partial: .limit(.duration), event: .limitReached(.duration))
@@ -541,15 +509,18 @@ public final class ScrollSessionModel {
     }
 
     private func finishCollecting(partial: ScrollPartialReason?, event: ScrollEvent = .stop) {
-        guard pendingFinish == nil else { return }
-        stopStream()
-        cancelTimers()
-        if appendInFlight {
-            // Keep the collection task: it settles the admitted append, then calls `completeFinish`.
-            pendingFinish = PendingFinish(partial: partial, event: event)
+        switch machine.requestFinish(partial: partial, event: event) {
+        case .alreadyPending:
             return
+        case .deferred(let shouldStopStream):
+            // Keep the collection task: it settles the admitted append, then calls `completeFinish`.
+            stopStream(shouldStopFrames: shouldStopStream)
+            cancelTimers()
+        case .immediate(let shouldStopStream):
+            stopStream(shouldStopFrames: shouldStopStream)
+            cancelTimers()
+            completeFinish(partial: partial, event: event)
         }
-        completeFinish(partial: partial, event: event)
     }
 
     private func completeFinish(partial: ScrollPartialReason?, event: ScrollEvent) {
@@ -557,33 +528,34 @@ public final class ScrollSessionModel {
         task = nil
         pageEndLikely = false
         partialReason = partial
-        apply(event)
-        guard stitcher.acceptedFrameCount > 0 else {
+        let count = stitcher.acceptedFrameCount
+        guard machine.completeFinish(event: event, acceptedFrameCount: count) else {
             partialReason = nil
             stitcher.reset(direction: direction)
-            apply(.fail(.noFrames))
             diagnostics?.record(.scrollCaptureFailed(failure: .noFrames, frames: 0))
-            sessionID = nil
             return
         }
-        acceptedFrames = stitcher.acceptedFrameCount
+        acceptedFrames = count
         diagnostics?.record(
             .scrollCaptureFinished(
                 frames: acceptedFrames, automatic: mode == .automatic, partial: partial != nil,
                 duration: elapsedSinceStart()))
         outputSize = stitcher.outputSize
-        guard let id = sessionID else { return }
+        guard let id = machine.sessionID else { return }
         task = Task { [weak self] in
             guard let self else { return }
             let image = await self.stitcher.preview(maxLength: Self.previewMaxLength)
-            guard self.sessionID == id, self.state == .reviewing else { return }
+            guard self.machine.sessionID == id, self.state == .reviewing else { return }
             // No preview means the stitch cannot be drawn within its budget: say so, rather than
             // leave the review waiting with Accept unavailable.
             guard let image else {
+                _ = self.machine.markAssemblyFailed(for: id)
                 self.notice = .assemblyFailed
                 return
             }
-            self.preview = image
+            if self.machine.markPreviewReady(for: id) {
+                self.preview = image
+            }
         }
     }
 
@@ -603,25 +575,22 @@ public final class ScrollSessionModel {
     }
 
     private func fail(_ failure: ScrollFailure) {
-        guard state.isActive else { return }
-        diagnostics?.record(
-            .scrollCaptureFailed(failure: DiagnosticScrollFailure(failure), frames: stitcher.acceptedFrameCount))
-        tearDown()
-        apply(.fail(failure))
+        let framesCount = stitcher.acceptedFrameCount
+        let (failed, shouldStopStream) = machine.interrupt(because: failure)
+        guard failed else { return }
+        diagnostics?.record(.scrollCaptureFailed(failure: DiagnosticScrollFailure(failure), frames: framesCount))
+        tearDown(shouldStopStream: shouldStopStream)
     }
 
     // MARK: Bookkeeping
 
-    private func tearDown() {
-        pendingFinish = nil
-        appendInFlight = false
+    private func tearDown(shouldStopStream: Bool) {
         cancelTimers()
         task?.cancel()
         task = nil
-        stopStream()
+        stopStream(shouldStopFrames: shouldStopStream)
         stitcher.reset(direction: direction)
         resetProgress()
-        sessionID = nil
     }
 
     private func cancelTimers() {
@@ -632,23 +601,15 @@ public final class ScrollSessionModel {
         unansweredSteps = 0
     }
 
-    private func stopStream() {
+    private func stopStream(shouldStopFrames: Bool) {
         autoScroller?.stop()
-        if streamStarted || state == .collecting || isPausedState {
+        if shouldStopFrames {
             frames.stop()
-            streamStarted = false
         }
     }
 
-    private var isPausedState: Bool {
-        if case .paused = state { return true }
-        return false
-    }
-
     private func resetProgress() {
-        pendingFinish = nil
-        acceptingSession = nil
-        appendInFlight = false
+        machine.resetProgress()
         acceptedFrames = 0
         outputSize = PixelSize(width: 0, height: 0)
         seams = []
@@ -669,14 +630,6 @@ public final class ScrollSessionModel {
     }
 
     private func isCurrent(_ id: UUID) -> Bool {
-        sessionID == id && !Task.isCancelled
-    }
-
-    private func apply(_ event: ScrollEvent) {
-        do {
-            state = try state.next(event)
-        } catch {
-            assertionFailure("\(error)")
-        }
+        machine.sessionID == id && !Task.isCancelled
     }
 }
