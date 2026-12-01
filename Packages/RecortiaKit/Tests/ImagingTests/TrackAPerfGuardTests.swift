@@ -1,0 +1,177 @@
+import CoreGraphics
+import Domain
+import Foundation
+import ImageIO
+import RecortiaFixtures
+import Testing
+import UniformTypeIdentifiers
+
+@testable import Imaging
+
+@Suite("Track A performance & bit-exactness guards")
+struct TrackAPerfGuardTests {
+    private static func zlibCompress(_ raw: Data) throws -> [UInt8] {
+        try ContainerCrafting.zlibStream(raw)
+    }
+
+    private static func makePNG(
+        width: Int, height: Int, colorType: UInt8, palette: [UInt8]? = nil, includeSRGB: Bool = true,
+        filteredRows: [UInt8]
+    ) throws -> Data {
+        var bytes = ContainerCrafting.pngSignature
+        bytes += ContainerCrafting.pngChunk(
+            "IHDR",
+            ContainerCrafting.bigEndian32(UInt32(width)) + ContainerCrafting.bigEndian32(UInt32(height))
+                + [8, colorType, 0, 0, 0])
+        if includeSRGB {
+            bytes += ContainerCrafting.pngChunk("sRGB", [0])
+        }
+        if let palette {
+            bytes += ContainerCrafting.pngChunk("PLTE", palette)
+        }
+        let compressed = try zlibCompress(Data(filteredRows))
+        let mid = compressed.count / 2
+        bytes += ContainerCrafting.pngChunk("IDAT", Array(compressed[..<mid]))
+        bytes += ContainerCrafting.pngChunk("IDAT", Array(compressed[mid...]))
+        bytes += ContainerCrafting.pngChunk("IEND", [])
+        return Data(bytes)
+    }
+
+    /// Reference ImageIO + canonicalize path (the fallback path when direct decode is bypassed).
+    private static func imageIOCanonicalPixels(_ png: Data) throws -> [UInt8] {
+        let layout = try DecodePNGStructure.layout(png)
+        try DecodePNGStructure.verifyImageData(png, layout: layout)
+        let decodable = DecodePNGStructure.decodableBytes(png, layout: layout)
+        let noCache = [kCGImageSourceShouldCache: false] as CFDictionary
+        let source = try #require(CGImageSourceCreateWithData(decodable as CFData, noCache))
+        let image = try #require(CGImageSourceCreateImageAtIndex(source, 0, noCache))
+        let canonical = try ImageDecoder.canonicalize(image)
+        let decoded = try pixels(canonical.image)
+        return decoded.bytes
+    }
+
+    private static func filterRows(raw: [UInt8], width: Int, height: Int, bpp: Int) -> [UInt8] {
+        let rowBytes = width * bpp
+        var out: [UInt8] = []
+        out.reserveCapacity(height * (1 + rowBytes))
+        let zeroRow = [UInt8](repeating: 0, count: rowBytes)
+        for y in 0..<height {
+            let filter = UInt8(y % 5)
+            out.append(filter)
+            let curStart = y * rowBytes
+            let prevStart = (y - 1) * rowBytes
+            for i in 0..<rowBytes {
+                let x = raw[curStart + i]
+                let a = i >= bpp ? raw[curStart + i - bpp] : 0
+                let b = y > 0 ? raw[prevStart + i] : zeroRow[i]
+                let c = (y > 0 && i >= bpp) ? raw[prevStart + i - bpp] : 0
+                let pred: UInt8
+                switch filter {
+                case 0: pred = 0
+                case 1: pred = a
+                case 2: pred = b
+                case 3: pred = UInt8((Int(a) + Int(b)) >> 1)
+                default:
+                    let p = Int(a) + Int(b) - Int(c)
+                    let pa = abs(p - Int(a)), pb = abs(p - Int(b)), pc = abs(p - Int(c))
+                    pred = (pa <= pb && pa <= pc) ? a : (pb <= pc ? b : c)
+                }
+                out.append(x &- pred)
+            }
+        }
+        return out
+    }
+
+    @Test("Direct PNG decoder is bit-identical to ImageIO across color types 2, 3, 6 and all 5 PNG filters")
+    func directPNGMatchesImageIOBitExact() throws {
+        let width = 19, height = 15
+
+        // 1) ColorType 2 (RGB24) with and without sRGB chunk, all 5 filters across rows
+        var rgb = [UInt8](repeating: 0, count: width * height * 3)
+        for i in 0..<(width * height) {
+            rgb[i * 3] = UInt8((i * 37) & 0xFF)
+            rgb[i * 3 + 1] = UInt8((i * 73 + 11) & 0xFF)
+            rgb[i * 3 + 2] = UInt8((i * 19 + 53) & 0xFF)
+        }
+        let rgbFiltered = Self.filterRows(raw: rgb, width: width, height: height, bpp: 3)
+        for includeSRGB in [true, false] {
+            let png = try Self.makePNG(
+                width: width, height: height, colorType: 2, includeSRGB: includeSRGB, filteredRows: rgbFiltered)
+            let direct = try ImageDecoder.decode(png)
+            let directBytes = try pixels(direct.image).bytes
+            let refBytes = try Self.imageIOCanonicalPixels(png)
+            #expect(directBytes == refBytes, "RGB24 mismatch (includeSRGB=\(includeSRGB))")
+        }
+
+        // 2) ColorType 3 (Palette < 256 colors) with all 5 filters
+        var palette: [UInt8] = []
+        for i in 0..<40 {
+            palette.append(contentsOf: [UInt8(i * 6), UInt8(255 - i * 5), UInt8((i * 17) & 0xFF)])
+        }
+        var indices = [UInt8](repeating: 0, count: width * height)
+        for i in 0..<indices.count { indices[i] = UInt8((i * 13) % 40) }
+        let palFiltered = Self.filterRows(raw: indices, width: width, height: height, bpp: 1)
+        let palPNG = try Self.makePNG(
+            width: width, height: height, colorType: 3, palette: palette, includeSRGB: true, filteredRows: palFiltered)
+        let palDirect = try pixels(try ImageDecoder.decode(palPNG).image).bytes
+        let palRef = try Self.imageIOCanonicalPixels(palPNG)
+        #expect(palDirect == palRef, "Palette PNG mismatch")
+
+        // 3) ColorType 6 (RGBA32) with opaque, alpha=0 (nonzero hidden RGB), and translucent pixels
+        var rgba = [UInt8](repeating: 0, count: width * height * 4)
+        for i in 0..<(width * height) {
+            let a: UInt8 =
+                switch i % 5 {
+                case 0: 255
+                case 1: 0
+                case 2: 128
+                case 3: 64
+                default: 200
+                }
+            rgba[i * 4] = UInt8((i * 29 + 10) & 0xFF)
+            rgba[i * 4 + 1] = UInt8((i * 59 + 20) & 0xFF)
+            rgba[i * 4 + 2] = UInt8((i * 89 + 30) & 0xFF)
+            rgba[i * 4 + 3] = a
+        }
+        let rgbaFiltered = Self.filterRows(raw: rgba, width: width, height: height, bpp: 4)
+        let rgbaPNG = try Self.makePNG(
+            width: width, height: height, colorType: 6, includeSRGB: true, filteredRows: rgbaFiltered)
+        let rgbaDirect = try pixels(try ImageDecoder.decode(rgbaPNG).image).bytes
+        let rgbaRef = try Self.imageIOCanonicalPixels(rgbaPNG)
+        #expect(rgbaDirect == rgbaRef, "RGBA32 mismatch")
+    }
+
+    @Test("Direct PNG decoder rejects out-of-range palette index")
+    func directPNGRejectsOutOfRangePalette() throws {
+        let palette: [UInt8] = [10, 20, 30, 40, 50, 60]
+        let badPaletteRows: [UInt8] = [0, 0, 1, 0, 2, 0]
+        let badPalPNG = try Self.makePNG(
+            width: 2, height: 2, colorType: 3, palette: palette, includeSRGB: true, filteredRows: badPaletteRows)
+        #expect(throws: ImportError.corrupt) { try ImageDecoder.decode(badPalPNG) }
+    }
+
+    @Test("Direct PNG decoder rejects trailing IDAT bytes")
+    func directPNGRejectsTrailingIDAT() throws {
+        let goodRows: [UInt8] = [0, 1, 2, 3, 4, 5, 6]
+        let stream = try Self.zlibCompress(Data(goodRows))
+        var bytes = ContainerCrafting.pngSignature
+        bytes += ContainerCrafting.pngChunk(
+            "IHDR", ContainerCrafting.bigEndian32(2) + ContainerCrafting.bigEndian32(1) + [8, 2, 0, 0, 0])
+        bytes += ContainerCrafting.pngChunk("IDAT", stream)
+        bytes += ContainerCrafting.pngChunk("IDAT", [0xDE, 0xAD])
+        bytes += ContainerCrafting.pngChunk("IEND", [])
+        do {
+            _ = try ImageDecoder.decode(Data(bytes))
+            Issue.record("expected corrupt")
+        } catch {
+            #expect(error == .corrupt)
+        }
+    }
+
+    @Test("Direct PNG decoder rejects invalid filter byte")
+    func directPNGRejectsInvalidFilter() throws {
+        let badFilterPNG = try Self.makePNG(
+            width: 2, height: 1, colorType: 2, includeSRGB: true, filteredRows: [5, 1, 2, 3, 4, 5, 6])
+        #expect(throws: ImportError.corrupt) { try ImageDecoder.decode(badFilterPNG) }
+    }
+}
