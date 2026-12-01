@@ -241,21 +241,9 @@ final class QuickActionsUIController: NSObject, NSWindowDelegate {
     /// The editor's Save panel, app-modal because the thumbnail has no window to attach a sheet to.
     private static func chooseDestination(options: ExportOptions) async -> (url: URL, format: ExportFormatChoice)? {
         guard !Task.isCancelled else { return nil }
-        let format = options.formatChoice
-        let panel = NSSavePanel()
-        // Automatic offers the PNG name; the save then takes the extension of the format chosen.
-        panel.allowedContentTypes =
-            switch format {
-            case .fixed(.png): [.png]
-            case .fixed(.jpeg): [.jpeg]
-            case .fixed(.heic): [.heic]
-            case .automatic: [.png, .jpeg]
-            }
-        panel.nameFieldStringValue = options.filenameTemplate.name(for: Date(), format: options.format).name(attempt: 1)
-        panel.canCreateDirectories = true
-        panel.isExtensionHidden = false
+        let panel = FilePanelPresenter.exportSavePanel(options: options)
         guard let url = await FilePanelPresenter.present(panel) else { return nil }
-        return (url, format)
+        return (url, options.formatChoice)
     }
 
     private static func chooseOptimizedDestination(_ details: OptimizedSaveDetails) async -> URL? {

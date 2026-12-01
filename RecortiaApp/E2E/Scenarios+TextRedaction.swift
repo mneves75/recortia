@@ -32,7 +32,8 @@
                 "the native Text Only control turns it on", await E2EWait.until { model.redactsTextOnly })
             let before = try E2EActions.canvasPixels(model, context)
             context.check(
-                "positive control: the canvas shows the line before it is redacted", uncovered(line, in: before) > 0)
+                "positive control: the canvas shows the line before it is redacted",
+                E2EActions.uncovered(line, in: before) > 0)
 
             // Pending: the cover hides the whole rectangle at once and every export waits.
             recognition.lines = [line]
@@ -51,8 +52,9 @@
                 "\(model.document.masks)")
             let pending = try E2EActions.canvasPixels(model, context)
             context.check(
-                "pending: the canvas covers every pixel of the rectangle", uncovered(drawn, in: pending) == 0,
-                "\(uncovered(drawn, in: pending)) uncovered pixels")
+                "pending: the canvas covers every pixel of the rectangle",
+                E2EActions.uncovered(drawn, in: pending) == 0,
+                "\(E2EActions.uncovered(drawn, in: pending)) uncovered pixels")
             let copy = await model.export(.copy)
             context.check(
                 "Copy is refused while the lines are pending",
@@ -79,19 +81,19 @@
             try await harness.editors.waitForBase(model)
             let copied = try await E2EActions.copiedPixels(controller, harness, context, "the text-only redaction")
             context.check(
-                "the exported copy covers every pixel of the line", uncovered(line, in: copied) == 0,
-                "\(uncovered(line, in: copied)) uncovered pixels of the planted line")
+                "the exported copy covers every pixel of the line", E2EActions.uncovered(line, in: copied) == 0,
+                "\(E2EActions.uncovered(line, in: copied)) uncovered pixels of the planted line")
             context.check(
                 "only the text is covered: the rest of the rectangle is exported",
-                uncovered(drawn, in: copied) > 0)
+                E2EActions.uncovered(drawn, in: copied) > 0)
             await E2EActions.snapshotEditor(controller, context, shot: "text-redaction-lines")
             model.undo()
             context.check("one Undo removes the line masks", model.document.masks.isEmpty)
             try await harness.editors.waitForBase(model)
             let undone = try await E2EActions.copiedPixels(controller, harness, context, "the image after Undo")
             context.check(
-                "positive control: after Undo the line is exported", uncovered(line, in: undone) > 0,
-                "\(uncovered(line, in: undone)) visible pixels")
+                "positive control: after Undo the line is exported", E2EActions.uncovered(line, in: undone) > 0,
+                "\(E2EActions.uncovered(line, in: undone)) visible pixels")
 
             // No line found, or recognition failed: the whole rectangle stays covered.
             for (name, fails) in [("no line found", false), ("recognition failed", true)] {
@@ -109,8 +111,8 @@
                 try await harness.editors.waitForBase(model)
                 let kept = try await E2EActions.copiedPixels(controller, harness, context, name)
                 context.check(
-                    "\(name): the exported copy covers the whole rectangle", uncovered(drawn, in: kept) == 0,
-                    "\(uncovered(drawn, in: kept)) uncovered pixels")
+                    "\(name): the exported copy covers the whole rectangle", E2EActions.uncovered(drawn, in: kept) == 0,
+                    "\(E2EActions.uncovered(drawn, in: kept)) uncovered pixels")
                 model.undo()
             }
         }
@@ -119,18 +121,6 @@
             E2EActions.drag(
                 model, .redact, from: E2EActions.point(Double(rect.x), Double(rect.y)),
                 to: E2EActions.point(Double(rect.maxX), Double(rect.maxY)))
-        }
-
-        /// Pixels in `rect` that are not the black mask fill.
-        private static func uncovered(_ rect: PixelRect, in pixels: DecodedPixels) -> Int {
-            var count = 0
-            for y in max(0, rect.y)..<min(pixels.height, rect.maxY) {
-                for x in max(0, rect.x)..<min(pixels.width, rect.maxX) {
-                    let p = pixels.pixel(x: x, y: y)
-                    if max(p.r, p.g, p.b) > 30 { count += 1 }
-                }
-            }
-            return count
         }
     }
 #endif

@@ -54,7 +54,7 @@ public final class EditorModel {
     /// cannot suffer ABA pointer-reuse collisions across non-privacy edits (H8).
     public internal(set) var renderSerial: UInt64 = 0
     /// Asynchronous results discarded because the document changed meanwhile (diagnostics, tests).
-    internal(set) var droppedResultCount = 0
+    var droppedResultCount = 0
 
     // Recognition (EditorModel+Recognition.swift)
     public internal(set) var recognition: EditorRecognitionState = .idle
@@ -409,24 +409,21 @@ public final class EditorModel {
     }
 
     public func undo() {
-        guard !isClosed, admitsAction(), !showsOutputPreview, textEditing == nil else { return }
-        // During a drag, Undo cancels only that drag and never reaches the history past it.
-        if case .idle = gesture {} else { return cancelGesture() }
-        guard canUndo else { return }
-        endContinuousChange()
-        let before = session.document, epoch = session.privacyEpoch
-        session.undo()
-        didChange(from: before, epoch: epoch)
+        performHistoryStep(available: canUndo) { session.undo() }
     }
 
     public func redo() {
+        performHistoryStep(available: canRedo) { session.redo() }
+    }
+
+    private func performHistoryStep(available: Bool, _ step: () -> Void) {
         guard !isClosed, admitsAction(), !showsOutputPreview, textEditing == nil else { return }
-        // During a drag, Redo cancels only that drag and never reaches the history past it.
+        // During a drag, Undo/Redo cancels only that drag and never reaches the history past it.
         if case .idle = gesture {} else { return cancelGesture() }
-        guard canRedo else { return }
+        guard available else { return }
         endContinuousChange()
         let before = session.document, epoch = session.privacyEpoch
-        session.redo()
+        step()
         didChange(from: before, epoch: epoch)
     }
 

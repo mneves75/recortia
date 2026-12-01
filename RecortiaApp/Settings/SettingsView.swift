@@ -19,7 +19,7 @@ struct GeneralSettingsTab: View {
     let settings: SettingsStore
     let loginItem: LoginItemModel?
     /// `AppModel.setShowsMenuBarIcon`, which explains the first hiding.
-    let setShowsMenuBarIcon: (Bool) -> Void
+    let setShowsMenuBarIcon: @MainActor (Bool) -> Void
     /// Nil in previews; its toggle shows only in a build that can verify updates (FP-024).
     var updater: UpdaterModel? = nil
 

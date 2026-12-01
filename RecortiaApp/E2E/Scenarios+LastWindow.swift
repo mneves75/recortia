@@ -38,13 +38,7 @@
             let pane = try context.unwrap("the selected Settings pane", tabs.selectedTabViewItem?.view)
             // A runner that is active and frontmost keeps its focus; otherwise it reacquires it
             // through the host. Either way the same visible/key/active/frontmost requirement follows.
-            func activateSettings() async throws {
-                if !E2EForegroundFixture.runnerIsForeground {
-                    try await foreground.restore()
-                    try await foreground.yieldToRunner()
-                }
-                try await E2EAccessibilityControl.showAndActivate(settings, context)
-            }
+            func activateSettings() async throws { try await foreground.activate(settings, context) }
             try await activateSettings()
             await E2ESnapshot.settle(root, for: .milliseconds(400))
             context.check(
@@ -593,30 +587,16 @@
         static let pinMarker = "still running after the window closed while a pin remains"
 
         static func check(_ kind: Kind, _ context: ScenarioContext) async {
-            let logURL = context.output.workDirectory.appending(path: "probe-\(kind.rawValue).log")
-            let process = Process()
-            process.executableURL = Bundle.main.executableURL
-            process.arguments = [argument, kind.rawValue, "-AppleLanguages", "(\(context.output.language))"]
-            do {
-                FileManager.default.createFile(atPath: logURL.path(percentEncoded: false), contents: nil)
-                let log = try FileHandle(forWritingTo: logURL)
-                process.standardOutput = log
-                process.standardError = log
-                try process.run()
-            } catch {
-                context.check("\(kind.rawValue) probe starts", false, "\(error)")
-                return
-            }
-            let finished = await E2EWait.until(timeout: .seconds(30), poll: .milliseconds(50)) { !process.isRunning }
-            if !finished { process.terminate() }
-            let log = (try? String(contentsOf: logURL, encoding: .utf8)) ?? ""
+            guard let result = await E2EPanelProbe.runChildProbe(argument: argument, name: kind.rawValue, context)
+            else { return }
+            let log = (try? String(contentsOf: result.logURL, encoding: .utf8)) ?? ""
             let expected = kind == .quits ? 0 : stillRunning
-            let exited = finished && process.terminationReason == .exit
+            let exited = result.finished && result.terminationReason == .exit
             context.check(
                 "\(kind.rawValue): the child \(kind == .quits ? "quits through normal termination" : "keeps running")",
-                exited && process.terminationStatus == expected && (kind != .quits || log.contains(pinMarker)),
-                finished
-                    ? "status \(process.terminationStatus), expected \(expected); log work/\(logURL.lastPathComponent)"
+                exited && result.exitStatus == expected && (kind != .quits || log.contains(pinMarker)),
+                result.finished
+                    ? "status \(result.exitStatus), expected \(expected); log work/\(result.logURL.lastPathComponent)"
                     : "child timed out")
         }
 

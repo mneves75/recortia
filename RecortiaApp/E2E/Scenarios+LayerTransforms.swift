@@ -26,17 +26,17 @@
             }
 
             try await harness.editors.waitForBase(model)
-            let plain = try await copiedPixels(controller, harness, context, "the capture")
+            let plain = try await E2EActions.copiedPixels(controller, harness, context, "the capture")
             context.check(
-                "positive control: the capture exports the line", uncovered(line, in: plain) > 0,
-                "\(uncovered(line, in: plain)) visible pixels")
+                "positive control: the capture exports the line", E2EActions.uncovered(line, in: plain) > 0,
+                "\(E2EActions.uncovered(line, in: plain)) visible pixels")
             E2EActions.drag(
                 model, .redact, from: E2EActions.point(Double(line.x), Double(line.y)),
                 to: E2EActions.point(Double(line.maxX), Double(line.maxY)))
             let box = try context.unwrap("the redaction over the line", model.document.masks.first?.outputRect)
             try await harness.editors.waitForBase(model)
-            let masked = try await copiedPixels(controller, harness, context, "the redacted capture")
-            context.check("the redaction covers the line", uncovered(line, in: masked) == 0)
+            let masked = try await E2EActions.copiedPixels(controller, harness, context, "the redacted capture")
+            context.check("the redaction covers the line", E2EActions.uncovered(line, in: masked) == 0)
 
             // The whole image, from the Image tab.
             model.selectTool(.select)
@@ -51,7 +51,7 @@
                 "\(model.document.canvasSize)")
             context.check("the turn is one undo step", model.session.undoCount == undoCount + 1)
             try await harness.editors.waitForBase(model)
-            let turned = try await copiedPixels(controller, harness, context, "the turned image")
+            let turned = try await E2EActions.copiedPixels(controller, harness, context, "the turned image")
             try context.require(
                 "the turned export swaps its sides", turned.width == h && turned.height == w,
                 "\(turned.width) × \(turned.height)")
@@ -66,8 +66,8 @@
                 "\(mismatched) pixels differ")
             let turnedLine = PixelRect(x: h - line.maxY, y: line.x, width: line.height, height: line.width)
             context.check(
-                "the turned export covers every pixel of the line", uncovered(turnedLine, in: turned) == 0,
-                "\(uncovered(turnedLine, in: turned)) uncovered pixels")
+                "the turned export covers every pixel of the line", E2EActions.uncovered(turnedLine, in: turned) == 0,
+                "\(E2EActions.uncovered(turnedLine, in: turned)) uncovered pixels")
             await E2EActions.snapshotEditor(controller, context, shot: "layer-transforms-turned")
             model.undo()
             try context.require(
@@ -101,10 +101,11 @@
                 mapped.intersection(model.document.canvasRect) == mapped && !mapped.intersects(box),
                 "line \(mapped), box \(box)")
             try await harness.editors.waitForBase(model)
-            let duplicated = try await copiedPixels(controller, harness, context, "the mirrored copy")
+            let duplicated = try await E2EActions.copiedPixels(controller, harness, context, "the mirrored copy")
             context.check(
-                "the copy exports no pixel of the protected line", uncovered(copiedLine, in: duplicated) == 0,
-                "\(uncovered(copiedLine, in: duplicated)) uncovered pixels")
+                "the copy exports no pixel of the protected line",
+                E2EActions.uncovered(copiedLine, in: duplicated) == 0,
+                "\(E2EActions.uncovered(copiedLine, in: duplicated)) uncovered pixels")
             await E2EActions.snapshotEditor(controller, context, shot: "layer-transforms-copy")
         }
 
@@ -118,29 +119,6 @@
                 if E2EAccessibilityControl.exists(identifier, in: root) { break }
             }
             try E2EAccessibilityControl.pressCheckingEffect(identifier, in: root, context)
-        }
-
-        /// A manual Copy Image of `editor`, decoded from the pasteboard.
-        private static func copiedPixels(
-            _ editor: EditorWindowController, _ harness: E2EHarness, _ context: ScenarioContext, _ name: String
-        ) async throws -> DecodedPixels {
-            let outcome = await editor.model.export(.copy)
-            try context.require("Copy of \(name) succeeds", outcome == .copied, "\(outcome)")
-            let data = try context.unwrap(
-                "\(name) PNG on the pasteboard", harness.clipboard.pasteboard.data(forType: .png))
-            return try E2EActions.decode(data, name, context)
-        }
-
-        /// Pixels in `rect` that are not the black mask fill.
-        private static func uncovered(_ rect: PixelRect, in pixels: DecodedPixels) -> Int {
-            var count = 0
-            for y in max(0, rect.y)..<min(pixels.height, rect.maxY) {
-                for x in max(0, rect.x)..<min(pixels.width, rect.maxX) {
-                    let p = pixels.pixel(x: x, y: y)
-                    if max(p.r, p.g, p.b) > 30 { count += 1 }
-                }
-            }
-            return count
         }
     }
 #endif

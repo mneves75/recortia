@@ -162,12 +162,12 @@
                 selection, in: window, shot: "region-with-space-hint", over: harness.desktop, light: lightHint)
 
             let point = CGPoint(x: 400, y: 300)
-            selection.mouseDown(with: try CaptureScenarios.mouseEvent(.leftMouseDown, at: point, in: selection))
+            selection.mouseDown(with: try E2EActions.mouseEvent(.leftMouseDown, at: point, in: selection))
             selection.keyDown(with: try space(in: selection))
             context.check(
                 "Space during a drag keeps the region selection", coordinator.mode == .region,
                 "\(String(describing: coordinator.mode))")
-            selection.mouseUp(with: try CaptureScenarios.mouseEvent(.leftMouseUp, at: point, in: selection))
+            selection.mouseUp(with: try E2EActions.mouseEvent(.leftMouseUp, at: point, in: selection))
 
             selection.keyDown(with: try space(in: selection))
             context.check(
@@ -192,13 +192,8 @@
         }
 
         private static func space(in view: NSView) throws -> NSEvent {
-            guard let window = view.window,
-                let event = NSEvent.keyEvent(
-                    with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                    windowNumber: window.windowNumber, context: nil, characters: " ", charactersIgnoringModifiers: " ",
-                    isARepeat: false, keyCode: 49)
-            else { throw E2EAbort("could not synthesize Space") }
-            return event
+            guard let window = view.window else { throw E2EAbort("could not synthesize Space") }
+            return try E2EActions.keyEvent(keyCode: 49, characters: " ", windowNumber: window.windowNumber)
         }
     }
 #endif

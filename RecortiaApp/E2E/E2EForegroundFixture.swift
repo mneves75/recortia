@@ -85,6 +85,14 @@
             _ = try await request("yield", requireReady: false)
         }
 
+        func activate(_ window: NSWindow, _ context: ScenarioContext) async throws {
+            if !Self.runnerIsForeground {
+                try await restore()
+                try await yieldToRunner()
+            }
+            try await E2EAccessibilityControl.showAndActivate(window, context)
+        }
+
         func requestStop() {
             if !application.isTerminated { application.terminate() }
         }

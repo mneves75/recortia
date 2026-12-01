@@ -487,10 +487,7 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
         case .region(let tool, let rect):
             let view = viewport.viewRect(rect).cg
             if tool == .redact {
-                let fill = model.redactionFill
-                NSColor(
-                    srgbRed: CGFloat(fill.r) / 255, green: CGFloat(fill.g) / 255, blue: CGFloat(fill.b) / 255, alpha: 1
-                ).setFill()
+                model.redactionFill.nsColor(alpha: 1).setFill()
                 view.fill()
             }
             strokeDashed(view, color: .controlAccentColor)
@@ -908,13 +905,10 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
             editingSnapshot = editing
             positionTextView()
             if editing.appearance == .outlined, !view.isHidden, let font = view.font {
-                let color = editing.color
                 let attributes: [NSAttributedString.Key: Any] = [
                     .font: font,
                     .foregroundColor: NSColor.white,
-                    .strokeColor: NSColor(
-                        srgbRed: CGFloat(color.r) / 255, green: CGFloat(color.g) / 255,
-                        blue: CGFloat(color.b) / 255, alpha: CGFloat(color.a) / 255),
+                    .strokeColor: editing.color.nsColor(),
                     .strokeWidth: -editing.annotationStyle.lineWidth / editing.fontSize * 100,
                 ]
                 // Initialize once before input; replacing attributes during zoom would disturb IME composition.
@@ -933,7 +927,6 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
         guard let textView, let editing = editingSnapshot else { return }
         let viewport = model.viewport
         let zoom = viewport.zoom
-        let color = editing.color
         let wrappingWidth = editing.maxWidth.map { $0 * zoom }
         do {
             if let wrappingWidth, !wrappingWidth.isFinite || wrappingWidth <= 0 {
@@ -954,11 +947,7 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
         }
         textView.isHidden = false
         textView.isEditable = true
-        textView.textColor =
-            editing.appearance == .outlined
-            ? .white
-            : NSColor(
-                srgbRed: CGFloat(color.r) / 255, green: CGFloat(color.g) / 255, blue: CGFloat(color.b) / 255, alpha: 1)
+        textView.textColor = editing.appearance == .outlined ? .white : editing.color.nsColor(alpha: 1)
         textView.insertionPointColor = .labelColor
         let origin = viewport.viewPoint(editing.origin)
         let height = editing.fontSize * zoom * 1.3
@@ -1152,8 +1141,4 @@ enum ClosureMenuItem {
         item.representedObject = target
         return item
     }
-}
-
-extension Rect {
-    var cg: CGRect { CGRect(x: origin.x, y: origin.y, width: size.width, height: size.height) }
 }

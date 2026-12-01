@@ -129,7 +129,7 @@ actor SCStreamFrameProducer: ScrollFrameProducer {
         configuration.showsCursor = false
         configuration.captureResolution = .best
         configuration.pixelFormat = kCVPixelFormatType_32BGRA
-        configuration.colorSpaceName = CGColorSpace.sRGB
+        unsafe configuration.colorSpaceName = CGColorSpace.sRGB
         configuration.queueDepth = surfaceQueueDepth
         configuration.minimumFrameInterval = CMTime(value: 1, timescale: framesPerSecond)
 

@@ -1,4 +1,6 @@
 import AppKit
+import Domain
+import UniformTypeIdentifiers
 
 /// Presents `NSOpenPanel` and `NSSavePanel` dialogs with Recortia's Space policy and Dock presence
 /// rules (FR-01, ADR-007).
@@ -34,6 +36,22 @@ enum FilePanelPresenter {
             AppPresence.shared.setNeedsRefresh()
         }
         return panel.runModal() == .OK ? panel.url : nil
+    }
+
+    static func exportSavePanel(options: ExportOptions) -> NSSavePanel {
+        let panel = NSSavePanel()
+        // Automatic offers the PNG name; the save then takes the extension of the format chosen.
+        panel.allowedContentTypes =
+            switch options.formatChoice {
+            case .fixed(.png): [.png]
+            case .fixed(.jpeg): [.jpeg]
+            case .fixed(.heic): [.heic]
+            case .automatic: [.png, .jpeg]
+            }
+        panel.nameFieldStringValue = options.filenameTemplate.name(for: Date(), format: options.format).name(attempt: 1)
+        panel.canCreateDirectories = true
+        panel.isExtensionHidden = false
+        return panel
     }
 }
 

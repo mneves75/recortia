@@ -1,3 +1,5 @@
+import AppKit
+import Domain
 import SwiftUI
 
 /// The chrome's one set of shape, spacing and notice values (program 2026-11 design direction).
@@ -28,5 +30,17 @@ extension View {
         padding(.horizontal, DesignTokens.Space.s)
             .padding(.vertical, DesignTokens.Space.xs)
             .background(.quaternary, in: RoundedRectangle(cornerRadius: DesignTokens.Radius.container))
+    }
+}
+
+extension Rect {
+    var cg: CGRect { CGRect(x: origin.x, y: origin.y, width: size.width, height: size.height) }
+}
+
+extension RGBA {
+    func nsColor(alpha: CGFloat? = nil) -> NSColor {
+        NSColor(
+            srgbRed: CGFloat(r) / 255, green: CGFloat(g) / 255, blue: CGFloat(b) / 255,
+            alpha: alpha ?? CGFloat(a) / 255)
     }
 }

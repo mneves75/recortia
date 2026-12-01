@@ -163,11 +163,7 @@
             let foreground = try await E2EForegroundFixture.start(context)
             defer { foreground.requestStop() }
             window.center(on: ScreenChoice.screen())
-            if !E2EForegroundFixture.runnerIsForeground {
-                try await foreground.restore()
-                try await foreground.yieldToRunner()
-            }
-            try await E2EAccessibilityControl.showAndActivate(window, context)
+            try await foreground.activate(window, context)
             await E2ESnapshot.settle(frameView, for: .milliseconds(300))
             try context.require("the canvas owns the keyboard", window.makeFirstResponder(canvas))
             try E2EAccessibilityControl.pressCheckingEffect("tool.rectangle", in: frameView, context)
@@ -177,16 +173,7 @@
             await E2ESnapshot.settle(frameView)
             try context.require("clicking toolbar Line selects it", await E2EWait.until { model.tool == .line })
             context.check("a clicked toolbar tool leaves the canvas first responder", window.firstResponder === canvas)
-            for type in [NSEvent.EventType.keyDown, .keyUp] {
-                let event = try context.unwrap(
-                    "Ellipse shortcut event",
-                    NSEvent.keyEvent(
-                        with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                        windowNumber: window.windowNumber, context: nil, characters: "o",
-                        charactersIgnoringModifiers: "o",
-                        isARepeat: false, keyCode: 31))
-                NSApp.postEvent(event, atStart: false)
-            }
+            try E2EActions.postKey(characters: "o", keyCode: 31, in: window)
             await E2ESnapshot.settle(frameView)
             context.check(
                 "after a toolbar click the canvas still receives keys (O selects Ellipse)",
@@ -226,16 +213,8 @@
                 context.check("the \(hide) menu item collapses the column", item.isCollapsed)
                 checkAllVisible(toolbar, width: window.contentLayoutRect.width, context)
                 context.check("the View menu then offers \(show)", viewCommand(show) != nil)
-                for type in [NSEvent.EventType.keyDown, .keyUp] {
-                    let event = try context.unwrap(
-                        "\(show) shortcut event",
-                        NSEvent.keyEvent(
-                            with: type, location: .zero, modifierFlags: [.control, .command],
-                            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-                            context: nil, characters: key, charactersIgnoringModifiers: key, isARepeat: false,
-                            keyCode: keyCode))
-                    NSApp.postEvent(event, atStart: false)
-                }
+                try E2EActions.postKey(
+                    characters: key, keyCode: keyCode, modifiers: [.control, .command], in: window)
                 await E2ESnapshot.settle(frameView, for: .milliseconds(600))
                 context.check("⌃⌘\(key.uppercased()) restores the column", !item.isCollapsed)
             }

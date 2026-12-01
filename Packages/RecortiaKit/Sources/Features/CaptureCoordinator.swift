@@ -713,13 +713,8 @@ public final class CaptureCoordinator {
     #endif
 
     private func abortActive() {
-        abandonOverlayInterval()
         task?.cancel()
-        task = nil
-        active = nil
-        selectionContext = nil
-        discardFrozenRegion()
-        forgetSnapFrames()
+        finish()
         apply(.cancel)
     }
 

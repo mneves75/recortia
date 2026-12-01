@@ -30,12 +30,19 @@
         static let argument = "-RecortiaE2EProbe"
         static let settleTime: Duration = .milliseconds(1_500)
 
-        /// Parent side: runs the probe and records whether the child survived.
-        static func check(_ kind: Kind, _ context: ScenarioContext) async {
-            let logURL = context.output.workDirectory.appending(path: "probe-\(kind.rawValue).log")
+        struct ChildProbeResult {
+            let finished: Bool
+            let exitStatus: Int32
+            let terminationReason: Process.TerminationReason
+            let logURL: URL
+        }
+
+        static func runChildProbe(argument: String, name: String, _ context: ScenarioContext) async -> ChildProbeResult?
+        {
+            let logURL = context.output.workDirectory.appending(path: "probe-\(name).log")
             let process = Process()
             process.executableURL = Bundle.main.executableURL
-            process.arguments = [argument, kind.rawValue, "-AppleLanguages", "(\(context.output.language))"]
+            process.arguments = [argument, name, "-AppleLanguages", "(\(context.output.language))"]
             do {
                 FileManager.default.createFile(atPath: logURL.path(percentEncoded: false), contents: nil)
                 let log = try FileHandle(forWritingTo: logURL)
@@ -43,17 +50,25 @@
                 process.standardError = log
                 try process.run()
             } catch {
-                context.check("\(kind.rawValue) probe starts", false, "\(error)")
-                return
+                context.check("\(name) probe starts", false, "\(error)")
+                return nil
             }
             let finished = await E2EWait.until(timeout: .seconds(30), poll: .milliseconds(50)) { !process.isRunning }
             if !finished { process.terminate() }
-            let survived = finished && process.terminationReason == .exit && process.terminationStatus == 0
-            let how = process.terminationReason == .exit ? "exited" : "killed by signal"
+            return ChildProbeResult(
+                finished: finished, exitStatus: finished ? process.terminationStatus : -1,
+                terminationReason: finished ? process.terminationReason : .uncaughtSignal, logURL: logURL)
+        }
+
+        /// Parent side: runs the probe and records whether the child survived.
+        static func check(_ kind: Kind, _ context: ScenarioContext) async {
+            guard let result = await runChildProbe(argument: argument, name: kind.rawValue, context) else { return }
+            let survived = result.finished && result.terminationReason == .exit && result.exitStatus == 0
+            let how = result.terminationReason == .exit ? "exited" : "killed by signal"
             context.check(
                 "\(kind.rawValue): \(kind.assertion)", survived,
-                finished
-                    ? "child \(how) \(process.terminationStatus); log work/\(logURL.lastPathComponent)"
+                result.finished
+                    ? "child \(how) \(result.exitStatus); log work/\(result.logURL.lastPathComponent)"
                     : "child timed out")
         }
 

@@ -42,13 +42,7 @@
             let pane = try context.unwrap("the selected Settings pane", tabs.selectedTabViewItem?.view)
             // A runner that is active and frontmost keeps its focus; otherwise it reacquires it
             // through the host. Either way the same visible/key/active/frontmost requirement follows.
-            func activate() async throws {
-                if !E2EForegroundFixture.runnerIsForeground {
-                    try await foreground.restore()
-                    try await foreground.yieldToRunner()
-                }
-                try await E2EAccessibilityControl.showAndActivate(window, context)
-            }
+            func activate() async throws { try await foreground.activate(window, context) }
             try await activate()
             await E2ESnapshot.settle(root, for: .milliseconds(400))
             func press(_ identifier: String) async throws {
