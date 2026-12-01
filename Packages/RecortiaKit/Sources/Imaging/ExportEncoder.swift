@@ -626,50 +626,47 @@ enum DirectPNGEncoder {
         else { return nil }
         var strip = [UInt8](repeating: 0, count: stripBytes)
 
-        guard
-            let idat = unsafe deflateStreaming(
-                level: 3, strategy: Z_DEFAULT_STRATEGY,
-                feed: { write in
-                    unsafe rgba.withUnsafeBytes { src -> Bool in
-                        strip.withUnsafeMutableBufferPointer { dst -> Bool in
-                            guard let dstBase = dst.baseAddress else { return false }
-                            var lastRGB: UInt32 = 0xFFFF_FFFF
-                            var lastIdx: UInt8 = 0
-                            var y0 = 0
-                            while y0 < height {
-                                let y1 = min(y0 + stripRows, height)
-                                let rows = y1 - y0
-                                for r in 0..<rows {
-                                    let rowOffset = (y0 + r) * width * 4
-                                    let dstRow = unsafe dstBase + r * stride
-                                    unsafe dstRow[0] = 0
-                                    for x in 0..<width {
-                                        let rgb =
-                                            unsafe src.loadUnaligned(
-                                                fromByteOffset: rowOffset + x * 4, as: UInt32.self
-                                            )
-                                            .littleEndian & 0x00FF_FFFF
-                                        if rgb == lastRGB {
-                                            unsafe dstRow[1 + x] = lastIdx
-                                            continue
-                                        }
-                                        var slot = Int(((rgb &* 0x9E37_79B1) >> 23) & 511)
-                                        while tableRGB[slot] != rgb { slot = (slot + 1) & 511 }
-                                        lastRGB = rgb
-                                        lastIdx = tableIdx[slot]
+        return unsafe streamZlibPNG(
+            width: width, height: height, colorType: 3, palette: palette, level: 3, strategy: Z_DEFAULT_STRATEGY,
+            feed: { write in
+                unsafe rgba.withUnsafeBytes { src -> Bool in
+                    strip.withUnsafeMutableBufferPointer { dst -> Bool in
+                        guard let dstBase = dst.baseAddress else { return false }
+                        var lastRGB: UInt32 = 0xFFFF_FFFF
+                        var lastIdx: UInt8 = 0
+                        var y0 = 0
+                        while y0 < height {
+                            let y1 = min(y0 + stripRows, height)
+                            let rows = y1 - y0
+                            for r in 0..<rows {
+                                let rowOffset = (y0 + r) * width * 4
+                                let dstRow = unsafe dstBase + r * stride
+                                unsafe dstRow[0] = 0
+                                for x in 0..<width {
+                                    let rgb =
+                                        unsafe src.loadUnaligned(
+                                            fromByteOffset: rowOffset + x * 4, as: UInt32.self
+                                        )
+                                        .littleEndian & 0x00FF_FFFF
+                                    if rgb == lastRGB {
                                         unsafe dstRow[1 + x] = lastIdx
+                                        continue
                                     }
+                                    var slot = Int(((rgb &* 0x9E37_79B1) >> 23) & 511)
+                                    while tableRGB[slot] != rgb { slot = (slot + 1) & 511 }
+                                    lastRGB = rgb
+                                    lastIdx = tableIdx[slot]
+                                    unsafe dstRow[1 + x] = lastIdx
                                 }
-                                let flush = y1 == height ? Z_FINISH : Z_NO_FLUSH
-                                guard unsafe write(dstBase, rows * stride, flush) else { return false }
-                                y0 = y1
                             }
-                            return true
+                            let flush = y1 == height ? Z_FINISH : Z_NO_FLUSH
+                            guard unsafe write(dstBase, rows * stride, flush) else { return false }
+                            y0 = y1
                         }
+                        return true
                     }
-                })
-        else { return nil }
-        return assemblePNG(width: width, height: height, colorType: 3, palette: palette, idat: idat)
+                }
+            })
     }
 
     private static func encodeRGB24(_ rgba: Data, width: Int, height: Int, profile: PNGRowFilter.Profile) -> Data? {
@@ -680,77 +677,142 @@ enum DirectPNGEncoder {
         let (filtStripBytes, filtOverflow) = maxStrip.multipliedReportingOverflow(by: dstStride)
         guard !r3Overflow, !rgbOverflow, !filtOverflow else { return nil }
 
-        let level: Int32
-        let strategy: Int32
-        switch profile {
-        case .interface:
-            level = 3
-            strategy = Z_DEFAULT_STRATEGY
-        case .photographic:
-            level = 1
-            strategy = Z_HUFFMAN_ONLY
-        case .mixed:
-            level = 3
-            strategy = Z_FILTERED
-        }
-
-        let useUp = profile != .interface
-        var rgbStrip = [UInt8](repeating: 0, count: rgbStripBytes)
-        var filteredStrip = [UInt8](repeating: 0, count: filtStripBytes)
-        var prevRow = [UInt8](repeating: 0, count: useUp ? rowBytes3 : 1)
-
-        guard
-            let idat = unsafe deflateStreaming(
-                level: level, strategy: strategy,
+        if profile == .interface {
+            var filteredStrip = [UInt8](repeating: 0, count: filtStripBytes)
+            return unsafe streamZlibPNG(
+                width: width, height: height, colorType: 2, palette: nil, level: 3, strategy: Z_DEFAULT_STRATEGY,
                 feed: { write in
                     unsafe rgba.withUnsafeBytes { srcRaw -> Bool in
-                        rgbStrip.withUnsafeMutableBufferPointer { rgbBuf -> Bool in
-                            filteredStrip.withUnsafeMutableBufferPointer { filtBuf -> Bool in
-                                prevRow.withUnsafeMutableBufferPointer { prevBuf -> Bool in
-                                    guard let srcBase = srcRaw.baseAddress, let rgbBase = rgbBuf.baseAddress,
-                                        let filtBase = filtBuf.baseAddress, let prevBase = prevBuf.baseAddress
-                                    else { return false }
-                                    var y0 = 0
-                                    while y0 < height {
-                                        let y1 = min(y0 + stripRows, height)
-                                        let rows = y1 - y0
-                                        // `vImageConvert_RGBA8888toRGB888` reads `src` without mutating it.
-                                        var src = unsafe vImage_Buffer(
-                                            data: UnsafeMutableRawPointer(mutating: srcBase + y0 * width * 4),
-                                            height: vImagePixelCount(rows), width: vImagePixelCount(width),
-                                            rowBytes: width * 4)
-                                        var dst = unsafe vImage_Buffer(
-                                            data: rgbBase, height: vImagePixelCount(rows),
-                                            width: vImagePixelCount(width), rowBytes: rowBytes3)
-                                        let err = unsafe vImageConvert_RGBA8888toRGB888(
-                                            &src, &dst, vImage_Flags(kvImageNoFlags))
-                                        guard err == kvImageNoError else { return false }
+                        filteredStrip.withUnsafeMutableBufferPointer { filtBuf -> Bool in
+                            guard let srcBase = srcRaw.baseAddress, let filtBase = filtBuf.baseAddress else {
+                                return false
+                            }
+                            var y0 = 0
+                            while y0 < height {
+                                let y1 = min(y0 + stripRows, height)
+                                let rows = y1 - y0
+                                // Write RGB24 directly at stride `rowBytes3 + 1`, leaving byte 0 of each row for filter 0.
+                                var src = unsafe vImage_Buffer(
+                                    data: UnsafeMutableRawPointer(mutating: srcBase + y0 * width * 4),
+                                    height: vImagePixelCount(rows), width: vImagePixelCount(width),
+                                    rowBytes: width * 4)
+                                var dst = unsafe vImage_Buffer(
+                                    data: filtBase + 1, height: vImagePixelCount(rows),
+                                    width: vImagePixelCount(width), rowBytes: dstStride)
+                                let err = unsafe vImageConvert_RGBA8888toRGB888(
+                                    &src, &dst, vImage_Flags(kvImageNoFlags))
+                                guard err == kvImageNoError else { return false }
+                                for r in 0..<rows {
+                                    unsafe filtBase[r * dstStride] = 0
+                                }
+                                let flush = y1 == height ? Z_FINISH : Z_NO_FLUSH
+                                guard unsafe write(filtBase, rows * dstStride, flush) else { return false }
+                                y0 = y1
+                            }
+                            return true
+                        }
+                    }
+                })
+        }
 
-                                        for r in 0..<rows {
-                                            let y = y0 + r
-                                            let sRow = unsafe rgbBase + r * rowBytes3
-                                            let dRow = unsafe filtBase + r * dstStride
-                                            if !useUp {
-                                                unsafe dRow[0] = 0
-                                                _ = unsafe memcpy(dRow + 1, sRow, rowBytes3)
-                                            } else if y == 0 {
-                                                unsafe dRow[0] = 2
+        let level: Int32 = profile == .photographic ? 1 : 3
+        let strategy: Int32 = profile == .photographic ? Z_HUFFMAN_ONLY : Z_FILTERED
+        let useAverage = profile == .photographic
+        var rgbStrip = [UInt8](repeating: 0, count: rgbStripBytes)
+        var filteredStrip = [UInt8](repeating: 0, count: filtStripBytes)
+        var prevRow = [UInt8](repeating: 0, count: rowBytes3)
+
+        return unsafe streamZlibPNG(
+            width: width, height: height, colorType: 2, palette: nil, level: level, strategy: strategy,
+            feed: { write in
+                unsafe rgba.withUnsafeBytes { srcRaw -> Bool in
+                    rgbStrip.withUnsafeMutableBufferPointer { rgbBuf -> Bool in
+                        filteredStrip.withUnsafeMutableBufferPointer { filtBuf -> Bool in
+                            prevRow.withUnsafeMutableBufferPointer { prevBuf -> Bool in
+                                guard let srcBase = srcRaw.baseAddress, let rgbBase = rgbBuf.baseAddress,
+                                    let filtBase = filtBuf.baseAddress, let prevBase = prevBuf.baseAddress
+                                else { return false }
+                                var y0 = 0
+                                while y0 < height {
+                                    let y1 = min(y0 + stripRows, height)
+                                    let rows = y1 - y0
+                                    var src = unsafe vImage_Buffer(
+                                        data: UnsafeMutableRawPointer(mutating: srcBase + y0 * width * 4),
+                                        height: vImagePixelCount(rows), width: vImagePixelCount(width),
+                                        rowBytes: width * 4)
+                                    var dst = unsafe vImage_Buffer(
+                                        data: rgbBase, height: vImagePixelCount(rows),
+                                        width: vImagePixelCount(width), rowBytes: rowBytes3)
+                                    let err = unsafe vImageConvert_RGBA8888toRGB888(
+                                        &src, &dst, vImage_Flags(kvImageNoFlags))
+                                    guard err == kvImageNoError else { return false }
+
+                                    for r in 0..<rows {
+                                        let y = y0 + r
+                                        let sRow = unsafe rgbBase + r * rowBytes3
+                                        let dRow = unsafe filtBase + r * dstStride
+                                        if useAverage {
+                                            unsafe dRow[0] = 3
+                                            let dstRaw = UnsafeMutableRawPointer(dRow + 1)
+                                            if y == 0 {
+                                                for x in 0..<min(3, rowBytes3) {
+                                                    unsafe dRow[1 + x] = unsafe sRow[x]
+                                                }
+                                                var x = 3
+                                                while x + 16 <= rowBytes3 {
+                                                    let cur = unsafe UnsafeRawPointer(sRow + x)
+                                                        .loadUnaligned(as: SIMD16<UInt8>.self)
+                                                    let left = unsafe UnsafeRawPointer(sRow + x - 3)
+                                                        .loadUnaligned(as: SIMD16<UInt8>.self)
+                                                    unsafe dstRaw.storeBytes(
+                                                        of: cur &- (left &>> 1), toByteOffset: x,
+                                                        as: SIMD16<UInt8>.self)
+                                                    x += 16
+                                                }
+                                                while x < rowBytes3 {
+                                                    unsafe dRow[1 + x] = unsafe sRow[x] &- (sRow[x - 3] >> 1)
+                                                    x += 1
+                                                }
+                                            } else {
+                                                let pRow = unsafe (r == 0 ? prevBase : rgbBase + (r - 1) * rowBytes3)
+                                                for x in 0..<min(3, rowBytes3) {
+                                                    unsafe dRow[1 + x] = unsafe sRow[x] &- (pRow[x] >> 1)
+                                                }
+                                                var x = 3
+                                                while x + 16 <= rowBytes3 {
+                                                    let cur = unsafe UnsafeRawPointer(sRow + x)
+                                                        .loadUnaligned(as: SIMD16<UInt8>.self)
+                                                    let a = unsafe UnsafeRawPointer(sRow + x - 3)
+                                                        .loadUnaligned(as: SIMD16<UInt8>.self)
+                                                    let b = unsafe UnsafeRawPointer(pRow + x)
+                                                        .loadUnaligned(as: SIMD16<UInt8>.self)
+                                                    let avg = (a & b) &+ ((a ^ b) &>> 1)
+                                                    unsafe dstRaw.storeBytes(
+                                                        of: cur &- avg, toByteOffset: x, as: SIMD16<UInt8>.self)
+                                                    x += 16
+                                                }
+                                                while x < rowBytes3 {
+                                                    let avg = UInt8(
+                                                        (Int(unsafe sRow[x - 3]) + Int(unsafe pRow[x])) >> 1)
+                                                    unsafe dRow[1 + x] = unsafe sRow[x] &- avg
+                                                    x += 1
+                                                }
+                                            }
+                                        } else {
+                                            unsafe dRow[0] = 2
+                                            if y == 0 {
                                                 _ = unsafe memcpy(dRow + 1, sRow, rowBytes3)
                                             } else {
-                                                unsafe dRow[0] = 2
                                                 let pRow = unsafe (r == 0 ? prevBase : rgbBase + (r - 1) * rowBytes3)
+                                                let dstRaw = UnsafeMutableRawPointer(dRow + 1)
                                                 var x = 0
                                                 while x + 16 <= rowBytes3 {
                                                     let cur = unsafe UnsafeRawPointer(sRow + x)
                                                         .loadUnaligned(as: SIMD16<UInt8>.self)
                                                     let up = unsafe UnsafeRawPointer(pRow + x)
                                                         .loadUnaligned(as: SIMD16<UInt8>.self)
-                                                    let diff = cur &- up
-                                                    withUnsafeBytes(of: diff) { raw in
-                                                        if let base = raw.baseAddress {
-                                                            _ = unsafe memcpy(dRow + 1 + x, base, 16)
-                                                        }
-                                                    }
+                                                    unsafe dstRaw.storeBytes(
+                                                        of: cur &- up, toByteOffset: x, as: SIMD16<UInt8>.self)
                                                     x += 16
                                                 }
                                                 while x < rowBytes3 {
@@ -759,40 +821,76 @@ enum DirectPNGEncoder {
                                                 }
                                             }
                                         }
-                                        if useUp, y1 < height {
-                                            _ = unsafe memcpy(prevBase, rgbBase + (rows - 1) * rowBytes3, rowBytes3)
-                                        }
-                                        let flush = y1 == height ? Z_FINISH : Z_NO_FLUSH
-                                        guard unsafe write(filtBase, rows * dstStride, flush) else { return false }
-                                        y0 = y1
                                     }
-                                    return true
+                                    if y1 < height {
+                                        _ = unsafe memcpy(prevBase, rgbBase + (rows - 1) * rowBytes3, rowBytes3)
+                                    }
+                                    let flush = y1 == height ? Z_FINISH : Z_NO_FLUSH
+                                    guard unsafe write(filtBase, rows * dstStride, flush) else { return false }
+                                    y0 = y1
                                 }
+                                return true
                             }
                         }
                     }
-                })
-        else { return nil }
-        return assemblePNG(width: width, height: height, colorType: 2, palette: nil, idat: idat)
+                }
+            })
     }
 
-    /// Runs streaming zlib deflate with a single stable `z_stream` pointer across `deflateInit2_`,
-    /// every `deflate` call, and `deflateEnd` (zlib's `deflateStateCheck` requires `state->strm == strm`).
-    private static func deflateStreaming(
-        level: Int32, strategy: Int32,
+    private static func startPNGHeader(width: Int, height: Int, colorType: UInt8, palette: [UInt8]?) -> (
+        png: Data, idatLengthOffset: Int, idatPayloadStart: Int
+    ) {
+        let paletteBytes = palette.map { 12 + $0.count } ?? 0
+        var png = Data(capacity: 8 + 25 + 13 + paletteBytes + 12 + 256 * 1024 + 12)
+        png.append(contentsOf: DecodeFormat.pngSignature)
+        var ihdr = Data(capacity: 13)
+        appendBigEndian32(UInt32(width), to: &ihdr)
+        appendBigEndian32(UInt32(height), to: &ihdr)
+        ihdr.append(contentsOf: [8, colorType, 0, 0, 0])
+        appendChunk("IHDR", payload: ihdr, to: &png)
+        appendChunk("sRGB", payload: Data([0]), to: &png)
+        if let palette { appendChunk("PLTE", payload: Data(palette), to: &png) }
+        let idatLengthOffset = png.count
+        png.append(contentsOf: [0, 0, 0, 0, 0x49, 0x44, 0x41, 0x54])
+        return (png, idatLengthOffset, png.count)
+    }
+
+    private static func finishPNG(_ png: inout Data, idatLengthOffset: Int, idatPayloadStart: Int) -> Data? {
+        let idatCount = png.count - idatPayloadStart
+        guard idatCount > 0, idatCount <= 0x7FFF_FFFF else { return nil }
+        let len = UInt32(idatCount)
+        png[idatLengthOffset] = UInt8(truncatingIfNeeded: len >> 24)
+        png[idatLengthOffset + 1] = UInt8(truncatingIfNeeded: len >> 16)
+        png[idatLengthOffset + 2] = UInt8(truncatingIfNeeded: len >> 8)
+        png[idatLengthOffset + 3] = UInt8(truncatingIfNeeded: len)
+        let idatCRC: UInt32 = unsafe png.withUnsafeBytes { raw in
+            guard let base = raw.baseAddress else { return 0 }
+            let crc = unsafe crc32_z(
+                0, base.advanced(by: idatLengthOffset + 4).assumingMemoryBound(to: UInt8.self), 4 + idatCount)
+            return UInt32(truncatingIfNeeded: crc)
+        }
+        appendBigEndian32(idatCRC, to: &png)
+        appendChunk("IEND", payload: Data(), to: &png)
+        return png
+    }
+
+    /// Streams zlib deflate directly into the output PNG `Data`.
+    private static func streamZlibPNG(
+        width: Int, height: Int, colorType: UInt8, palette: [UInt8]?, level: Int32, strategy: Int32,
         feed: ((UnsafePointer<UInt8>, Int, Int32) -> Bool) -> Bool
     ) -> Data? {
+        var (png, idatLengthOffset, idatPayloadStart) = startPNGHeader(
+            width: width, height: height, colorType: colorType, palette: palette)
         var stream = unsafe z_stream()
-        return withUnsafeMutablePointer(to: &stream) { strm in
+        let ok: Bool = withUnsafeMutablePointer(to: &stream) { strm in
             let initStatus = unsafe deflateInit2_(
                 strm, level, Z_DEFLATED, 15, 8, strategy, zlibVersion(), Int32(MemoryLayout<z_stream>.size))
-            guard initStatus == Z_OK else { return nil }
+            guard initStatus == Z_OK else { return false }
             defer { _ = unsafe deflateEnd(strm) }
 
             let chunkSize = 256 * 1024
             var chunk = [UInt8](repeating: 0, count: chunkSize)
-            var output = Data(capacity: chunkSize)
-            let ok = unsafe feed { input, count, flush in
+            return unsafe feed { input, count, flush in
                 guard count <= Int(UInt32.max) else { return false }
                 // `deflate` reads at most `avail_in` bytes from `next_in` without mutating it.
                 unsafe strm.pointee.next_in = UnsafeMutablePointer(mutating: input)
@@ -806,8 +904,9 @@ enum DirectPNGEncoder {
                         guard status == Z_OK || status == Z_STREAM_END || status == Z_BUF_ERROR else { return false }
                         let produced = chunkSize - Int(unsafe strm.pointee.avail_out)
                         if produced > 0 {
-                            guard output.count <= 0x7FFF_FFFF - produced else { return false }
-                            unsafe output.append(dstBase, count: produced)
+                            let idatCount = png.count - idatPayloadStart
+                            guard idatCount <= 0x7FFF_FFFF - produced else { return false }
+                            unsafe png.append(dstBase, count: produced)
                         }
                         if flush == Z_FINISH {
                             if status == Z_STREAM_END { return true }
@@ -818,8 +917,9 @@ enum DirectPNGEncoder {
                     }
                 }
             }
-            return ok && !output.isEmpty && output.count <= 0x7FFF_FFFF ? output : nil
         }
+        guard ok else { return nil }
+        return finishPNG(&png, idatLengthOffset: idatLengthOffset, idatPayloadStart: idatPayloadStart)
     }
 
     static func assemblePNG(
