@@ -56,54 +56,25 @@ package struct ScrollFrame: Sendable {
         self.pixels = pixels
 
         let pixelCount = width * height
-        let luma = unsafe [Float](unsafeUninitializedCapacity: pixelCount) { dst, initializedCount in
-            pixels.withUnsafeBufferPointer { src in
-                guard let s = src.baseAddress, let d = dst.baseAddress else { return }
-                let wR = SIMD4<Float>(repeating: 0.299)
-                let wG = SIMD4<Float>(repeating: 0.587)
-                let wB = SIMD4<Float>(repeating: 0.114)
-                var i = 0
-                while i + 4 <= pixelCount {
-                    let p = i * 4
-                    let r = SIMD4<Float>(
-                        Float(unsafe s[p]), Float(unsafe s[p + 4]), Float(unsafe s[p + 8]), Float(unsafe s[p + 12]))
-                    let g = SIMD4<Float>(
-                        Float(unsafe s[p + 1]), Float(unsafe s[p + 5]), Float(unsafe s[p + 9]), Float(unsafe s[p + 13]))
-                    let b = SIMD4<Float>(
-                        Float(unsafe s[p + 2]), Float(unsafe s[p + 6]), Float(unsafe s[p + 10]), Float(unsafe s[p + 14])
-                    )
-                    let y = (wR * r + wG * g) + wB * b
-                    unsafe d[i] = y[0]
-                    unsafe d[i + 1] = y[1]
-                    unsafe d[i + 2] = y[2]
-                    unsafe d[i + 3] = y[3]
-                    i += 4
-                }
-                while i < pixelCount {
-                    let p = i * 4
-                    let r = Float(unsafe s[p])
-                    let g = Float(unsafe s[p + 1])
-                    let b = Float(unsafe s[p + 2])
-                    unsafe d[i] = 0.299 * r + 0.587 * g + 0.114 * b
-                    i += 1
-                }
-            }
-            initializedCount = pixelCount
-        }
-        self.luma = luma
-
         let (blockWidth, blocks) = Self.blockLayout(width: width)
-        var signature = [Float](repeating: 0, count: height * blocks)
-        var color = [Float](repeating: 0, count: height * blocks * 3)
-        // Each block covers a contiguous x-span, avoiding per-pixel division while keeping exact
-        // left-to-right Float accumulation and division order.
-        pixels.withUnsafeBufferPointer { pixBuf in
-            luma.withUnsafeBufferPointer { lumaBuf in
-                signature.withUnsafeMutableBufferPointer { sigBuf in
-                    color.withUnsafeMutableBufferPointer { colBuf in
-                        guard let pixPtr = pixBuf.baseAddress, let lumaPtr = lumaBuf.baseAddress,
-                            let sigPtr = sigBuf.baseAddress, let colPtr = colBuf.baseAddress
+        var luma = [Float]()
+        var signature = [Float]()
+        var color = [Float]()
+        // Single pass over `pixels`: computes `luma`, row-block `signature`, and `colorSignature`
+        // while keeping exact left-to-right Float accumulation order for luma block sums.
+        luma = unsafe [Float](unsafeUninitializedCapacity: pixelCount) { lumaDst, lumaInitCount in
+            signature = unsafe [Float](unsafeUninitializedCapacity: height * blocks) { sigDst, sigInitCount in
+                color = unsafe [Float](unsafeUninitializedCapacity: height * blocks * 3) { colDst, colInitCount in
+                    pixels.withUnsafeBytes { pixRaw in
+                        guard let pixBase = pixRaw.baseAddress,
+                            let lumaPtr = lumaDst.baseAddress,
+                            let sigPtr = sigDst.baseAddress,
+                            let colPtr = colDst.baseAddress
                         else { return }
+                        let wR = SIMD4<Float>(repeating: 0.299)
+                        let wG = SIMD4<Float>(repeating: 0.587)
+                        let wB = SIMD4<Float>(repeating: 0.114)
+                        let mask8 = SIMD4<UInt32>(repeating: 0xFF)
                         for y in 0..<height {
                             let rowStart = y * width
                             let sigRow = y * blocks
@@ -112,29 +83,64 @@ package struct ScrollFrame: Sendable {
                                 let xEnd = b + 1 < blocks ? xStart + blockWidth : width
                                 let count = Float(xEnd - xStart)
                                 var sigSum: Float = 0
-                                var rSum: Float = 0
-                                var gSum: Float = 0
-                                var bSum: Float = 0
-                                for x in xStart..<xEnd {
+                                var rAcc = SIMD4<UInt32>.zero
+                                var gAcc = SIMD4<UInt32>.zero
+                                var bAcc = SIMD4<UInt32>.zero
+                                var x = xStart
+                                while x + 4 <= xEnd {
                                     let idx = rowStart + x
-                                    sigSum += unsafe lumaPtr[idx]
-                                    let p = idx * 4
-                                    rSum += Float(unsafe pixPtr[p])
-                                    gSum += Float(unsafe pixPtr[p + 1])
-                                    bSum += Float(unsafe pixPtr[p + 2])
+                                    let q = unsafe pixRaw.loadUnaligned(
+                                        fromByteOffset: idx &* 4, as: SIMD4<UInt32>.self)
+                                    let rU = q & mask8
+                                    let gU = (q &>> 8) & mask8
+                                    let bU = (q &>> 16) & mask8
+                                    rAcc &+= rU
+                                    gAcc &+= gU
+                                    bAcc &+= bU
+                                    let ly = (wR * SIMD4<Float>(rU) + wG * SIMD4<Float>(gU)) + wB * SIMD4<Float>(bU)
+                                    unsafe lumaPtr[idx] = ly[0]
+                                    unsafe lumaPtr[idx &+ 1] = ly[1]
+                                    unsafe lumaPtr[idx &+ 2] = ly[2]
+                                    unsafe lumaPtr[idx &+ 3] = ly[3]
+                                    sigSum = (((sigSum + ly[0]) + ly[1]) + ly[2]) + ly[3]
+                                    x &+= 4
                                 }
-                                let cell = sigRow + b
+                                var rTail: UInt32 = 0
+                                var gTail: UInt32 = 0
+                                var bTail: UInt32 = 0
+                                while x < xEnd {
+                                    let idx = rowStart + x
+                                    let p = idx &* 4
+                                    let rv = UInt32(unsafe pixBase.load(fromByteOffset: p, as: UInt8.self))
+                                    let gv = UInt32(unsafe pixBase.load(fromByteOffset: p &+ 1, as: UInt8.self))
+                                    let bv = UInt32(unsafe pixBase.load(fromByteOffset: p &+ 2, as: UInt8.self))
+                                    let ly = 0.299 * Float(rv) + 0.587 * Float(gv) + 0.114 * Float(bv)
+                                    unsafe lumaPtr[idx] = ly
+                                    sigSum += ly
+                                    rTail &+= rv
+                                    gTail &+= gv
+                                    bTail &+= bv
+                                    x &+= 1
+                                }
+                                let rSum = Float(rAcc[0] &+ rAcc[1] &+ rAcc[2] &+ rAcc[3] &+ rTail)
+                                let gSum = Float(gAcc[0] &+ gAcc[1] &+ gAcc[2] &+ gAcc[3] &+ gTail)
+                                let bSum = Float(bAcc[0] &+ bAcc[1] &+ bAcc[2] &+ bAcc[3] &+ bTail)
+                                let cell = sigRow &+ b
                                 unsafe sigPtr[cell] = sigSum / count
-                                let cIdx = cell * 3
+                                let cIdx = cell &* 3
                                 unsafe colPtr[cIdx] = rSum / count
-                                unsafe colPtr[cIdx + 1] = gSum / count
-                                unsafe colPtr[cIdx + 2] = bSum / count
+                                unsafe colPtr[cIdx &+ 1] = gSum / count
+                                unsafe colPtr[cIdx &+ 2] = bSum / count
                             }
                         }
                     }
+                    colInitCount = height * blocks * 3
                 }
+                sigInitCount = height * blocks
             }
+            lumaInitCount = pixelCount
         }
+        self.luma = luma
         self.blockCount = blocks
         self.signature = signature
         self.colorSignature = color
@@ -203,7 +209,8 @@ package struct ScrollFrame: Sendable {
         }
     }
 
-    /// 32×32 cache-tiled raw RGBA32 transpose; callers validate buffer bounds before invoking.
+    /// 32×32 cache-tiled raw RGBA32 transpose with 4×4 SIMD register blocks; callers validate buffer
+    /// bounds before invoking.
     static func transposeRaw(
         _ srcBase: UnsafeRawPointer, width: Int, height: Int, into dstBase: UnsafeMutableRawPointer,
         destinationWidth: Int, columnOffset: Int = 0
@@ -216,7 +223,59 @@ package struct ScrollFrame: Sendable {
             var tx = 0
             while tx < width {
                 let xEnd = min(tx + tile, width)
-                for y in ty..<yEnd {
+                var y = ty
+                while y + 4 <= yEnd {
+                    let dstCol = columnOffset + y
+                    let srcRow0 = y * width
+                    let srcRow1 = srcRow0 + width
+                    let srcRow2 = srcRow1 + width
+                    let srcRow3 = srcRow2 + width
+                    var x = tx
+                    while x + 4 <= xEnd {
+                        let r0 = unsafe srcBase.loadUnaligned(fromByteOffset: (srcRow0 + x) * 4, as: SIMD4<UInt32>.self)
+                        let r1 = unsafe srcBase.loadUnaligned(fromByteOffset: (srcRow1 + x) * 4, as: SIMD4<UInt32>.self)
+                        let r2 = unsafe srcBase.loadUnaligned(fromByteOffset: (srcRow2 + x) * 4, as: SIMD4<UInt32>.self)
+                        let r3 = unsafe srcBase.loadUnaligned(fromByteOffset: (srcRow3 + x) * 4, as: SIMD4<UInt32>.self)
+                        let c0 = SIMD4<UInt32>(r0[0], r1[0], r2[0], r3[0])
+                        let c1 = SIMD4<UInt32>(r0[1], r1[1], r2[1], r3[1])
+                        let c2 = SIMD4<UInt32>(r0[2], r1[2], r2[2], r3[2])
+                        let c3 = SIMD4<UInt32>(r0[3], r1[3], r2[3], r3[3])
+                        let dstOff0 = (x * destinationWidth + dstCol) * 4
+                        let dstStep = destinationWidth * 4
+                        withUnsafeBytes(of: c0) {
+                            unsafe dstBase.advanced(by: dstOff0).copyMemory(from: $0.baseAddress!, byteCount: 16)
+                        }
+                        withUnsafeBytes(of: c1) {
+                            unsafe dstBase.advanced(by: dstOff0 + dstStep).copyMemory(
+                                from: $0.baseAddress!, byteCount: 16)
+                        }
+                        withUnsafeBytes(of: c2) {
+                            unsafe dstBase.advanced(by: dstOff0 + dstStep * 2).copyMemory(
+                                from: $0.baseAddress!, byteCount: 16)
+                        }
+                        withUnsafeBytes(of: c3) {
+                            unsafe dstBase.advanced(by: dstOff0 + dstStep * 3).copyMemory(
+                                from: $0.baseAddress!, byteCount: 16)
+                        }
+                        x += 4
+                    }
+                    while x < xEnd {
+                        for dy in 0..<4 {
+                            let srcOffset = ((y + dy) * width + x) * 4
+                            let dstOffset = (x * destinationWidth + dstCol + dy) * 4
+                            if dstAligned {
+                                let pixel = unsafe srcBase.loadUnaligned(fromByteOffset: srcOffset, as: UInt32.self)
+                                unsafe dstBase.storeBytes(of: pixel, toByteOffset: dstOffset, as: UInt32.self)
+                            } else {
+                                unsafe dstBase.advanced(by: dstOffset).copyMemory(
+                                    from: srcBase.advanced(by: srcOffset), byteCount: 4)
+                            }
+                        }
+                        x += 1
+                    }
+                    y += 4
+                }
+                while y < yEnd {
                     let srcRow = y * width
                     let dstCol = columnOffset + y
                     for x in tx..<xEnd {
@@ -230,6 +289,7 @@ package struct ScrollFrame: Sendable {
                                 from: srcBase.advanced(by: srcOffset), byteCount: 4)
                         }
                     }
+                    y += 1
                 }
                 tx += tile
             }
