@@ -56,19 +56,32 @@ root = pathlib.Path(__file__).resolve().parent.parent
 args = sys.argv[1:]
 if args[:2] == ['rev-parse', 'HEAD']:
     print('a' * 40)
-elif args[:3] == ['rev-parse', '--verify', 'refs/remotes/origin/main']:
-    print('b' * 40)
-elif args[:3] == ['ls-remote', 'origin', 'refs/heads/main']:
-    sha = 'c' * 40 if (root / 'stale-origin-main').exists() else 'b' * 40
-    print(f'{sha}\\trefs/heads/main')
-elif args[:2] == ['cat-file', '-t']:
-    print('commit' if (root / 'lightweight-tag').exists() else 'tag')
-elif args[:2] == ['merge-base', '--is-ancestor']:
-    sys.exit(1 if (root / 'off-main').exists() else 0)
+elif args[0] == 'ls-remote':
+    # A pattern matches any ref ending in it; without refs/heads/main only a lookalike answers.
+    ref = 'refs/remotes/x/refs/heads/main' if (root / 'no-remote-main').exists() else 'refs/heads/main'
+    print('c' * 40 + '\t' + ref)
+elif args[:2] == ['rev-parse', '--verify']:
+    # The tracking ref the fetch wrote; main moving after ls-remote leaves another commit there.
+    if (root / 'fetched-main').exists():
+        print(('d' if (root / 'moved-main').exists() else 'c') * 40)
+    else:
+        sys.exit(1)
 elif args[0] == 'show':
     print('MARKETING_VERSION: 0.12.2\\nCURRENT_PROJECT_VERSION: 21')
 elif args[0] == 'describe':
     print('v0.12.2')
+elif args[0] == 'cat-file':
+    print((root / 'tag-type').read_text().strip() if (root / 'tag-type').exists() else 'tag')
+elif args[0] == 'fetch':
+    # Only an explicit refspec refreshes the fully qualified tracking ref the gate reads. Git's
+    # fetch falls back to another advertised name when refs/heads/main is absent (DP-07), so it
+    # succeeds in the no-remote-main fixture too.
+    if args[-1] == '+refs/heads/main:refs/remotes/origin/main':
+        (root / 'fetched-main').touch()
+elif args[0] == 'merge-base':
+    # A shorthand such as origin/main can resolve to a local tag or branch, or a stale tracking ref.
+    exact = args[-1] == 'c' * 40 or (args[-1] == 'refs/remotes/origin/main' and (root / 'fetched-main').exists())
+    sys.exit(1 if (root / 'off-main').exists() or not exact else 0)
 elif args[:2] == ['worktree', 'add']:
     target = pathlib.Path(args[-2])
     shutil.copytree(root / 'gate', target)
@@ -128,6 +141,25 @@ class ReleaseContractTests(unittest.TestCase):
                 self.assertEqual(content, path.read_bytes())
             self.assertFalse((out / "src").exists(), "reservation must fail before the gate")
             self.assertFalse((fixture.root / "archive-reached").exists())
+
+    def test_release_needs_an_annotated_tag_on_origin_main(self) -> None:
+        for marker, content, message in (
+            ("tag-type", "commit", "lightweight tag"),
+            ("off-main", "", "not on origin/main"),
+            ("no-remote-main", "", "not on origin/main"),
+            ("moved-main", "", "not on origin/main"),
+        ):
+            with self.subTest(marker):
+                fixture = self.fixture()
+                (fixture.root / marker).write_text(content)
+                result = fixture.run()
+                self.assertNotEqual(0, result.returncode)
+                self.assertIn(message, result.stderr)
+                self.assertFalse((fixture.root / ".build/release/0.12.2").exists(), "refused before reserving")
+                self.assertFalse((fixture.root / "gate-reached").exists())
+        control = self.fixture()
+        control.run()
+        self.assertTrue(any(control.root.rglob("gate-reached")), "control: an annotated tag on main reaches the gate")
 
     def test_concurrent_invocations_reserve_the_tag_exactly_once(self) -> None:
         fixture = self.fixture()
@@ -375,20 +407,6 @@ class ReleaseContractTests(unittest.TestCase):
         check = 'python3 "$src/scripts/check-updater-plist.py" --app-plist "$app/Contents/Info.plist"'
         self.assertEqual(1, script.count(check), "release.sh must check the exported app's Info.plist")
         self.assertLess(script.index(check), notarize, "updater Info.plist check must precede notarization")
-
-    def test_release_requires_annotated_tag_and_fresh_origin_main_ancestry(self) -> None:
-        for flag, expected in (
-            ("lightweight-tag", "annotated tag"),
-            ("stale-origin-main", "refs/remotes/origin/main"),
-            ("off-main", "not an ancestor"),
-        ):
-            with self.subTest(flag=flag):
-                fixture = self.fixture()
-                (fixture.root / flag).write_text("")
-                result = fixture.run()
-                self.assertNotEqual(0, result.returncode)
-                self.assertIn(expected, result.stderr)
-                self.assertFalse((fixture.root / ".build").exists())
 
     def test_release_verifies_source_binary_check_team_authority_and_dmg_signature(self) -> None:
         script = RELEASE.read_text()

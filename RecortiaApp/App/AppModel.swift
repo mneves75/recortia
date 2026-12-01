@@ -409,7 +409,16 @@ final class AppModel: AppActions {
         }
         captureUI = CaptureUIController(coordinator: features.capture)
         scrollUI = ScrollUIController(model: features.scroll, displays: { features.services.capture.displays() })
-        pinsUI = PinsUIController(model: features.pins)
+        pinsUI = PinsUIController(
+            model: features.pins,
+            onCopyLink: { [weak self] url in
+                guard let self, ExternalLinkPolicy.canOpen(url) else { return false }
+                return features.textClipboard.writePlainText(url.absoluteString)
+            },
+            onOpenInEditor: { [weak self] pinID in
+                guard let self else { return }
+                Task { await self.openPinInEditor(pinID) }
+            })
         _ = makeQuickActionsUI()
         features.quickActions.onOpenInEditor = { [weak self] session in
             _ = self?.openDocument?(session, .none, nil)
@@ -433,10 +442,12 @@ final class AppModel: AppActions {
             features.quickActions.cancelAutomaticPin()
             switch event {
             case .displaysChanged:
+                features.services.capture.invalidateContentCache()
                 features.capture.displayConfigurationChanged()
                 features.scroll.interrupt(because: .displayChanged)
                 self?.prepareCaptureWindows()
             case .screenLocked:
+                features.services.capture.invalidateContentCache()
                 features.capture.interrupt(because: .screenLocked)
                 features.scroll.interrupt(because: .screenLocked)
                 features.quickActions.cancelTextCopy()
@@ -444,9 +455,13 @@ final class AppModel: AppActions {
                 self?.cancelPendingAutomaticExports()
                 features.export.cancel()
             case .sleeping:
+                features.services.capture.invalidateContentCache()
                 features.capture.cancel()
                 features.scroll.cancelForSleep()
                 features.quickActions.cancelTextCopy()
+                self?.quickActionsUI?.dismiss()
+                self?.cancelPendingAutomaticExports()
+                features.export.cancel()
             }
         }
         monitor.start()
@@ -470,7 +485,9 @@ final class AppModel: AppActions {
     func handleCapture(_ completion: CaptureCompletion) {
         // Decided here, synchronously, before anything else can run on the main actor: a setting
         // changed by a job queued after this belongs to the next capture (R-3, ADR-009).
-        let followUp = CaptureFollowUp.decide(purpose: completion.purpose, preferences: settings.preferences)
+        let followUp = CaptureFollowUp.decide(
+            purpose: completion.purpose, preferences: settings.preferences,
+            forcesMasking: settings.autoRedactsSensitiveTextEffective)
         // Retire the old capture before the visibility observer can restore its suspended panels.
         quickActionsUI?.dismiss()
         switch followUp {
@@ -529,13 +546,26 @@ final class AppModel: AppActions {
                         && $0.features.quickActions.capture?.session.document.id == session.document.id
                         && $0.features.quickActions.capture?.uploadedURL != nil
                 } ?? false
-            // Ordinary Automatic Pin preserves the foreground app and keyboard focus (AGENTS.md):
-            // never steal focus with an upload-link alert when Pin succeeded uncancelled.
-            let preservesForeground = permission != nil && !Task.isCancelled && !thumbnailHoldsLink
+            // Ordinary Automatic Pin preserves the foreground app and keyboard focus (AGENTS.md) and
+            // carries the validated upload URL on the pin's nonactivating Copy Link control (G-10).
+            // Use `outcome.pinCreated` directly rather than inferring from `!thumbnailHoldsLink`, so
+            // closing all pins mid-render never suppresses an unheld upload-link alert.
+            let pinHoldsLink =
+                outcome.pinCreated && (self?.features.pins.holdsUploadedLink(for: session.document.id) ?? false)
+            // Suppress upload-link alerts ONLY while a live thumbnail or live pin holds the URL
+            // (never from historical `pinCreated` alone after `Close All Pins`, G-10).
             self?.reportAutomaticExport(
-                outcome.exports, from: nil, thumbnailHoldsLink: thumbnailHoldsLink,
-                preservesForeground: preservesForeground)
+                outcome.exports, from: nil, thumbnailHoldsLink: thumbnailHoldsLink || pinHoldsLink,
+                preservesForeground: false)
         }
+    }
+
+    /// Reopens a pin's sanitized raster in a new editor window (G-10).
+    private func openPinInEditor(_ pinID: PinID) async {
+        guard let session = await features.pins.reopenSession(for: pinID, assets: features.services.assets) else {
+            return
+        }
+        _ = openDocument?(session, .none, nil)
     }
 
     /// Auto-copy/auto-save run on the fresh capture, before any later edit, and only when enabled.

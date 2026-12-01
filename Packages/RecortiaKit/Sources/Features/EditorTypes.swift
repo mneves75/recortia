@@ -25,6 +25,8 @@ public enum EditorTool: String, CaseIterable, Hashable, Sendable {
     case blur
     /// Cosmetic pixelation. Never secure: pixelation can keep recoverable text (RED-04).
     case pixelate
+    /// Cosmetic background-matched erase. Never secure (RED-04, G-02).
+    case erase
     case spotlight
     case magnifier
     case loupe
@@ -48,6 +50,7 @@ public enum EditorTool: String, CaseIterable, Hashable, Sendable {
         case .redact: "x"
         case .blur: "b"
         case .pixelate: "k"
+        case .erase: "e"
         case .spotlight: "s"
         case .magnifier: "g"
         case .loupe: "l"
@@ -61,8 +64,8 @@ public enum EditorTool: String, CaseIterable, Hashable, Sendable {
         return allCases.first { $0.shortcutKey == lowered }
     }
 
-    /// Blur and pixelation: obfuscation that must always be labeled as not secure.
-    public var isCosmeticObfuscation: Bool { self == .blur || self == .pixelate }
+    /// Blur, pixelation, and background-matched erase: obfuscation that must always be labeled as not secure.
+    public var isCosmeticObfuscation: Bool { self == .blur || self == .pixelate || self == .erase }
 
     /// Whether the tool uses stroke/fill/width/opacity style controls.
     public var usesStyle: Bool {
@@ -98,15 +101,20 @@ public enum EditorItemKind: String, Hashable, Sendable, CaseIterable {
     case redaction
     case blur
     case pixelate
+    case erase
     case spotlight
     case magnifier
 
-    /// Only a redaction is secure; blur and pixelate are cosmetic (RED-04).
+    /// Only a redaction is secure; blur, pixelate, and erase are cosmetic (RED-04).
     public var isSecure: Bool { self == .redaction }
-    public var isCosmetic: Bool { self == .blur || self == .pixelate }
+    public var isCosmetic: Bool { self == .blur || self == .pixelate || self == .erase }
 
     init(_ style: CosmeticObfuscation.Style) {
-        if case .blur = style { self = .blur } else { self = .pixelate }
+        switch style {
+        case .blur: self = .blur
+        case .pixelate: self = .pixelate
+        case .erase: self = .erase
+        }
     }
 
     init(_ kind: Callout.Kind) {
@@ -180,11 +188,18 @@ public struct EditorStyle: Hashable, Sendable {
     public var arrowHead: Annotation.ArrowHead
     /// New freehand and highlighter strokes are simplified and drawn as curves when they end.
     public var smoothsStrokes: Bool
+    /// Visual style of newly placed numbered steps (G-09).
+    public var stepStyle: Annotation.StepStyle
+    /// Starting ordinal for the next numbered step and Renumber (G-09, `1...999`).
+    public var stepStartNumber: Int
+    /// When on, highlighter drags snap onto recognized sanitized text lines (G-07).
+    public var snapsHighlighterToText: Bool
 
     public init(
         stroke: RGBA = .red, fill: RGBA? = nil, lineWidth: Double = 4, opacity: Double = 1, fontSize: Double = 24,
         textAppearance: TextAppearance = .standard, textBackgroundColor: RGBA? = nil, curvedArrows: Bool = false,
-        arrowHead: Annotation.ArrowHead = .filled, smoothsStrokes: Bool = true
+        arrowHead: Annotation.ArrowHead = .filled, smoothsStrokes: Bool = true,
+        stepStyle: Annotation.StepStyle = .filled, stepStartNumber: Int = 1, snapsHighlighterToText: Bool = false
     ) {
         self.stroke = stroke
         self.fill = fill
@@ -196,6 +211,9 @@ public struct EditorStyle: Hashable, Sendable {
         self.curvedArrows = curvedArrows
         self.arrowHead = arrowHead
         self.smoothsStrokes = smoothsStrokes
+        self.stepStyle = stepStyle
+        self.stepStartNumber = min(max(stepStartNumber, 1), 999)
+        self.snapsHighlighterToText = snapsHighlighterToText
     }
 
     public static let lineWidthRange: ClosedRange<Double> = 1...40
@@ -355,6 +373,8 @@ public enum EditorNotice: Hashable, Sendable {
     /// A text-only redaction found no line, failed, timed out or went stale: the whole rectangle
     /// stays covered.
     case textRedactionKeptArea
+    /// Auto-trim found no uniform outer margin to crop (G-03).
+    case autoTrimNoChange
 }
 
 /// Automatic masking of a new capture (FR-06). While `pending` the editor shows no capture pixels

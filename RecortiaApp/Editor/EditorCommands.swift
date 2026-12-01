@@ -13,6 +13,8 @@ enum EditorPane {
 final class EditorPanes {
     var sidebarCollapsed = false
     var inspectorCollapsed = false
+    /// Per-editor opt-in Keep Window on Top (off by default, G-10).
+    var keepsOnTop = false
     /// The person's own choice (the tab control or View › Inspector), cleared whenever the
     /// selection or the tool changes.
     var chosenInspectorTab: EditorInspectorTab?
@@ -26,7 +28,7 @@ enum EditorInspectorTab: Hashable, CaseIterable {
     /// Tools whose options live in the Format tab.
     static let formatTools: Set<EditorTool> = [
         .text, .arrow, .line, .rectangle, .ellipse, .freehand, .highlighter, .step, .redact, .blur, .pixelate,
-        .loupe, .ruler, .colorPicker, .crop,
+        .erase, .loupe, .ruler, .colorPicker, .crop,
     ]
 
     var title: String {
@@ -264,6 +266,13 @@ struct EditorMenuCommands: Commands {
                             $0.model.setShowsOutputPreview(shows)
                         }
                     })
+            )
+            .disabled(editor == nil)
+            Toggle(
+                String(localized: "Keep Window on Top", table: "Editor"),
+                isOn: Binding(
+                    get: { editor?.panes.keepsOnTop == true },
+                    set: { on in onKeyEditor { $0.setKeepsOnTop(on) } })
             )
             .disabled(editor == nil)
         }

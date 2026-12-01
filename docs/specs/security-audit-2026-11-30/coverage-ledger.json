@@ -1,0 +1,1434 @@
+[
+  {
+    "coverage_id": "app-lifecycle::lock-sleep::app-model::teardown-bypass",
+    "canonical_refs": {
+      "surface": "app-lifecycle",
+      "boundary": "lock-sleep",
+      "subsystem": "app-model",
+      "attack_class": "teardown-bypass"
+    },
+    "surface": "System lock and sleep event monitor",
+    "boundary": "macOS screen lock and sleep to active Recortia operations",
+    "subsystem": "SystemEventMonitor / AppModel / QuickActionsModel / ScrollSessionModel",
+    "attack_class": "Incomplete teardown allowing unattended export, OCR, or scrolling",
+    "starting_paths": [
+      "RecortiaApp/App/SystemEventMonitor.swift",
+      "RecortiaApp/App/AppModel.swift"
+    ],
+    "ordinary_attack_class_block": "state-and-lifecycle-teardown",
+    "selected_companion_blocks": [
+      "macos-distributed-notifications",
+      "async-task-cancellation"
+    ],
+    "excluded_blocks": [
+      {
+        "block": "web-session-cookies",
+        "reason": "Native macOS desktop app with no web session cookies."
+      }
+    ],
+    "prior_status": "new",
+    "attempts": [],
+    "wave": 1,
+    "status": "candidate",
+    "agent_id": "sec-verifier",
+    "reviewed_paths": [
+      "Packages/RecortiaKit/Sources/Features/EditorModel+Export.swift",
+      "Packages/RecortiaKit/Sources/Features/QuickActionsModel.swift",
+      "Packages/RecortiaKit/Sources/Features/ScrollSessionModel.swift",
+      "RecortiaApp/App/AppModel.swift",
+      "RecortiaApp/App/SystemEventMonitor.swift"
+    ],
+    "local_checks": [
+      {
+        "agent_id": "sec-verifier",
+        "reviewed_paths": [
+          "Packages/RecortiaKit/Sources/Features/EditorModel+Export.swift",
+          "Packages/RecortiaKit/Sources/Features/QuickActionsModel.swift",
+          "Packages/RecortiaKit/Sources/Features/ScrollSessionModel.swift",
+          "RecortiaApp/App/AppModel.swift",
+          "RecortiaApp/App/SystemEventMonitor.swift"
+        ],
+        "invariant": "Screen lock uses .deliverImmediately and cancels pending exports/OCR/QuickActions; sleep cancels OCR and scrolling.",
+        "method": "source",
+        "result": "Confirmed SEC-07 on ad980f5; remediated in 155aead..162ec5b and verified across 4 adversarial review rounds.",
+        "artifact": null
+      }
+    ],
+    "result_fingerprints": [
+      "SEC-07"
+    ],
+    "unresolved": []
+  },
+  {
+    "coverage_id": "appkit-views::responder-chain::preview-image-views::pasteboard-bypass",
+    "canonical_refs": {
+      "surface": "appkit-views",
+      "boundary": "responder-chain",
+      "subsystem": "preview-image-views",
+      "attack_class": "pasteboard-bypass"
+    },
+    "surface": "AppKit NSImageView previews",
+    "boundary": "Responder chain Copy action to general pasteboard",
+    "subsystem": "DragChipView / QuickActionsPanel",
+    "attack_class": "ShareSnapshot export gate bypass via default allowsCutCopyPaste",
+    "starting_paths": [
+      "RecortiaApp/App/DragChip.swift",
+      "RecortiaApp/Capture/QuickActionsPanel.swift"
+    ],
+    "ordinary_attack_class_block": "export-boundary-enforcement",
+    "selected_companion_blocks": [
+      "macos-appkit-responder-chain"
+    ],
+    "excluded_blocks": [],
+    "prior_status": "new",
+    "attempts": [],
+    "wave": 1,
+    "status": "candidate",
+    "agent_id": "sec-verifier",
+    "reviewed_paths": [
+      "RecortiaApp/App/DragChip.swift",
+      "RecortiaApp/Capture/QuickActionsPanel.swift"
+    ],
+    "local_checks": [
+      {
+        "agent_id": "sec-verifier",
+        "reviewed_paths": [
+          "RecortiaApp/App/DragChip.swift",
+          "RecortiaApp/Capture/QuickActionsPanel.swift"
+        ],
+        "invariant": "All preview NSImageViews set allowsCutCopyPaste = false so Copy cannot bypass ShareSnapshot.",
+        "method": "source",
+        "result": "Confirmed SEC-06 on ad980f5; remediated in 155aead.",
+        "artifact": null
+      }
+    ],
+    "result_fingerprints": [
+      "SEC-06"
+    ],
+    "unresolved": []
+  },
+  {
+    "coverage_id": "ax-ipc::cross-process::live-scrolling::unbounded-ax-walk",
+    "canonical_refs": {
+      "surface": "ax-ipc",
+      "boundary": "cross-process",
+      "subsystem": "live-scrolling",
+      "attack_class": "unbounded-ax-walk"
+    },
+    "surface": "Accessibility AXUIElement IPC",
+    "boundary": "Foreign application AX server to Recortia MainActor",
+    "subsystem": "LiveScrolling / LiveInterfaceElements",
+    "attack_class": "MainActor DoS and cross-PID AX confusion",
+    "starting_paths": [
+      "RecortiaApp/App/LiveScrolling.swift",
+      "RecortiaApp/App/LiveInterfaceElements.swift"
+    ],
+    "ordinary_attack_class_block": "ipc-timeout-and-identity",
+    "selected_companion_blocks": [
+      "macos-accessibility-tcc"
+    ],
+    "excluded_blocks": [],
+    "prior_status": "new",
+    "attempts": [],
+    "wave": 1,
+    "status": "candidate",
+    "agent_id": "sec-verifier",
+    "reviewed_paths": [
+      "RecortiaApp/App/LiveInterfaceElements.swift",
+      "RecortiaApp/App/LiveScrolling.swift"
+    ],
+    "local_checks": [
+      {
+        "agent_id": "sec-verifier",
+        "reviewed_paths": [
+          "RecortiaApp/App/LiveInterfaceElements.swift",
+          "RecortiaApp/App/LiveScrolling.swift"
+        ],
+        "invariant": "AX walks run off MainActor with timeout/deadline, live trust check, bound ownerPID verification, and child prefix cap.",
+        "method": "source",
+        "result": "Confirmed SEC-08 on ad980f5; remediated in 9be6922 and 5d696b1.",
+        "artifact": null
+      }
+    ],
+    "result_fingerprints": [
+      "SEC-08"
+    ],
+    "unresolved": []
+  },
+  {
+    "coverage_id": "capture-freeze::monotonic-timer::capture-coordinator::expiry-and-stall",
+    "canonical_refs": {
+      "surface": "capture-freeze",
+      "boundary": "monotonic-timer",
+      "subsystem": "capture-coordinator",
+      "attack_class": "expiry-and-stall"
+    },
+    "surface": "Frozen region selection lifecycle",
+    "boundary": "Monotonic timer and SCK draining read to CaptureCoordinator",
+    "subsystem": "CaptureCoordinator",
+    "attack_class": "Premature timer wakeup retention and unbounded await stall",
+    "starting_paths": [
+      "Packages/RecortiaKit/Sources/Features/CaptureCoordinator.swift"
+    ],
+    "ordinary_attack_class_block": "resource-and-timer-bounds",
+    "selected_companion_blocks": [
+      "swift-structured-concurrency"
+    ],
+    "excluded_blocks": [],
+    "prior_status": "new",
+    "attempts": [],
+    "wave": 1,
+    "status": "candidate",
+    "agent_id": "sec-verifier",
+    "reviewed_paths": [
+      "Packages/RecortiaKit/Sources/Features/CaptureCoordinator.swift"
+    ],
+    "local_checks": [
+      {
+        "agent_id": "sec-verifier",
+        "reviewed_paths": [
+          "Packages/RecortiaKit/Sources/Features/CaptureCoordinator.swift"
+        ],
+        "invariant": "freezeExpiry loops until monotonic deadline and commitSelection bounds drainingRead wait.",
+        "method": "source",
+        "result": "Confirmed SEC-11 on ad980f5; remediated in 155aead.",
+        "artifact": null
+      }
+    ],
+    "result_fingerprints": [
+      "SEC-11"
+    ],
+    "unresolved": []
+  },
+  {
+    "coverage_id": "capture::content-cache::screen-capture-service::stale-cache-refill",
+    "canonical_refs": {
+      "surface": "capture",
+      "boundary": "content-cache",
+      "subsystem": "screen-capture-service",
+      "attack_class": "stale-cache-refill"
+    },
+    "surface": "ScreenCaptureKit 2s window-list metadata cache (G-05)",
+    "boundary": "In-flight SCShareableContent enumeration across lock/sleep/display-change invalidation",
+    "subsystem": "ScreenCaptureService / LiveCaptureService / AppModel",
+    "attack_class": "In-flight query refilling cache after lock/sleep invalidation",
+    "starting_paths": [
+      "Packages/RecortiaKit/Sources/MacPlatform/ScreenCaptureService.swift",
+      "RecortiaApp/App/LiveServices.swift",
+      "RecortiaApp/App/AppModel.swift"
+    ],
+    "ordinary_attack_class_block": "state-and-lifecycle-teardown",
+    "selected_companion_blocks": [
+      "macos-screencapturekit"
+    ],
+    "excluded_blocks": [],
+    "prior_status": "new",
+    "attempts": [],
+    "wave": 1,
+    "status": "candidate",
+    "agent_id": "sec-audit-2026-11-30",
+    "reviewed_paths": [
+      "Packages/RecortiaKit/Sources/MacPlatform/ScreenCaptureService.swift",
+      "RecortiaApp/App/LiveServices.swift",
+      "RecortiaApp/App/AppModel.swift"
+    ],
+    "local_checks": [
+      {
+        "agent_id": "sec-audit-2026-11-30",
+        "reviewed_paths": [
+          "Packages/RecortiaKit/Sources/MacPlatform/ScreenCaptureService.swift",
+          "RecortiaApp/App/LiveServices.swift",
+          "RecortiaApp/App/AppModel.swift"
+        ],
+        "invariant": "invalidateContentCache advances cacheGeneration so any earlier in-flight query cannot repopulate cachedContent; capture() always fetches fresh content.",
+        "method": "source",
+        "result": "Confirmed SEC-31 via gpt-6.2-sol and gpt-6.2-astra; remediated.",
+        "artifact": null
+      }
+    ],
+    "result_fingerprints": [
+      "SEC-31"
+    ],
+    "unresolved": []
+  },
+  {
+    "coverage_id": "ci-cd::external-control-plane::github-repo-settings::supply-chain-config",
+    "canonical_refs": {
+      "surface": "ci-cd",
+      "boundary": "external-control-plane",
+      "subsystem": "github-repo-settings",
+      "attack_class": "supply-chain-config"
+    },
+    "surface": "GitHub Actions and Pages distribution control plane",
+    "boundary": "External GitHub repo settings and self-hosted runner to release pipeline",
+    "subsystem": "ci.yml / SUFeedURL",
+    "attack_class": "Control-plane protection drift outside git tree",
+    "starting_paths": [
+      ".github/workflows/ci.yml",
+      "RecortiaApp/Info.plist"
+    ],
+    "ordinary_attack_class_block": "supply-chain-and-release",
+    "selected_companion_blocks": [
+      "github-actions-hardening"
+    ],
+    "excluded_blocks": [],
+    "prior_status": "new",
+    "attempts": [],
+    "wave": 1,
+    "status": "candidate",
+    "agent_id": "sec-verifier",
+    "reviewed_paths": [
+      ".github/workflows/ci.yml",
+      "RecortiaApp/Info.plist"
+    ],
+    "local_checks": [
+      {
+        "agent_id": "sec-verifier",
+        "reviewed_paths": [
+          ".github/workflows/ci.yml",
+          "RecortiaApp/Info.plist"
+        ],
+        "invariant": "Branch/tag rulesets, GitHub Pages source restrictions, and xcode-27 runner isolation are owner-verified.",
+        "method": "source",
+        "result": "Retained as needs_validation SEC-26; external GitHub control plane is outside repo tree.",
+        "artifact": null
+      }
+    ],
+    "result_fingerprints": [
+      "SEC-26"
+    ],
+    "unresolved": [
+      "Requires owner inspection of GitHub branch/tag rulesets, Pages settings, and xcode-27 runner isolation."
+    ]
+  },
+  {
+    "coverage_id": "drag-out::file-promise::drag-out-provider::sandbox-container-escape",
+    "canonical_refs": {
+      "surface": "drag-out",
+      "boundary": "file-promise",
+      "subsystem": "drag-out-provider",
+      "attack_class": "sandbox-container-escape"
+    },
+    "surface": "NSFilePromiseProvider drag-out IPC",
+    "boundary": "Sandboxed drop receiver URL to unsandboxed Recortia process",
+    "subsystem": "DragOutProvider",
+    "attack_class": "Sandboxed receiver supplying out-of-container destination path",
+    "starting_paths": [
+      "Packages/RecortiaKit/Sources/MacPlatform/DragOutProvider.swift"
+    ],
+    "ordinary_attack_class_block": "filesystem-trust-boundary",
+    "selected_companion_blocks": [
+      "macos-app-sandbox-ipc"
+    ],
+    "excluded_blocks": [],
+    "prior_status": "new",
+    "attempts": [],
+    "wave": 1,
+    "status": "candidate",
+    "agent_id": "sec-verifier",
+    "reviewed_paths": [
+      "Packages/RecortiaKit/Sources/MacPlatform/DragOutProvider.swift"
+    ],
+    "local_checks": [
+      {
+        "agent_id": "sec-verifier",
+        "reviewed_paths": [
+          "Packages/RecortiaKit/Sources/MacPlatform/DragOutProvider.swift"
+        ],
+        "invariant": "AppKit/pboard confines sandboxed NSFilePromiseReceiver destination URLs to the receiver container.",
+        "method": "source",
+        "result": "Retained as needs_validation SEC-23 pending local sandboxed receiver harness.",
+        "artifact": null
+      }
+    ],
+    "result_fingerprints": [
+      "SEC-23"
+    ],
+    "unresolved": [
+      "macOS 26/27 AppKit/pboard sandbox destination confinement is an OS-runtime property."
+    ]
+  },
+  {
+    "coverage_id": "drag-out::file-promise::drag-out-provider::staging-bypass",
+    "canonical_refs": {
+      "surface": "drag-out",
+      "boundary": "file-promise",
+      "subsystem": "drag-out-provider",
+      "attack_class": "staging-bypass"
+    },
+    "surface": "NSFilePromiseProvider file write",
+    "boundary": "Drop-receiver URL to local filesystem",
+    "subsystem": "DragOutProvider / DragChip",
+    "attack_class": "Direct Data.write bypassing FileSink O_NOFOLLOW and private staging",
+    "starting_paths": [
+      "Packages/RecortiaKit/Sources/MacPlatform/DragOutProvider.swift",
+      "RecortiaApp/App/DragChip.swift"
+    ],
+    "ordinary_attack_class_block": "filesystem-trust-boundary",
+    "selected_companion_blocks": [
+      "posix-symlink-and-toctou"
+    ],
+    "excluded_blocks": [],
+    "prior_status": "new",
+    "attempts": [],
+    "wave": 1,
+    "status": "candidate",
+    "agent_id": "sec-verifier",
+    "reviewed_paths": [
+      "Packages/RecortiaKit/Sources/MacPlatform/DragOutProvider.swift",
+      "RecortiaApp/App/DragChip.swift"
+    ],
+    "local_checks": [
+      {
+        "agent_id": "sec-verifier",
+        "reviewed_paths": [
+          "Packages/RecortiaKit/Sources/MacPlatform/DragOutProvider.swift",
+          "RecortiaApp/App/DragChip.swift"
+        ],
+        "invariant": "DragOutProvider delegates exclusively to FileSink().save(..., overwrite: false) and preserves leftover errors.",
+        "method": "source",
+        "result": "Confirmed SEC-05 on ad980f5; remediated in d0768a0, 23fd42e, and be96a52.",
+        "artifact": null
+      }
+    ],
+    "result_fingerprints": [
+      "SEC-05"
+    ],
+    "unresolved": []
+  },
+  {
+    "coverage_id": "editor-canvas::backing-cache::editor-canvas-renderer::stale-redaction-render",
+    "canonical_refs": {
+      "surface": "editor-canvas",
+      "boundary": "backing-cache",
+      "subsystem": "editor-canvas-renderer",
+      "attack_class": "stale-redaction-render"
+    },
+    "surface": "Interactive editor canvas backing cache",
+    "boundary": "Document privacyEpoch and baseImage updates to cached NSView display pixels",
+    "subsystem": "EditorCanvasBackingCache / EditorCanvasView / EditorModel",
+    "attack_class": "RED-03 stale cache or ABA pointer-reuse poisoning",
+    "starting_paths": [
+      "Packages/RecortiaKit/Sources/Features/EditorCanvasRenderer.swift",
+      "RecortiaApp/Editor/EditorCanvasView.swift"
+    ],
+    "ordinary_attack_class_block": "cache-invalidation-and-privacy",
+    "selected_companion_blocks": [
+      "redaction-privacy-epoch"
+    ],
+    "excluded_blocks": [],
+    "prior_status": "new",
+    "attempts": [],
+    "wave": 2,
+    "status": "covered",
+    "agent_id": "adversarial-reviewer",
+    "reviewed_paths": [
+      "Packages/RecortiaKit/Sources/Features/EditorCanvasRenderer.swift",
+      "Packages/RecortiaKit/Sources/Features/EditorModel.swift",
+      "RecortiaApp/Editor/EditorCanvasView.swift"
+    ],
+    "local_checks": [
+      {
+        "agent_id": "adversarial-reviewer",
+        "reviewed_paths": [
+          "Packages/RecortiaKit/Sources/Features/EditorCanvasRenderer.swift",
+          "Packages/RecortiaKit/Sources/Features/EditorModel.swift",
+          "RecortiaApp/Editor/EditorCanvasView.swift"
+        ],
+        "invariant": "Backing and opacity caches key on monotonic renderSerial + privacyEpoch and clear on close, nil base, or masking pending.",
+        "method": "source",
+        "result": "H8 ObjectIdentifier ABA collision discovered in Round 1 and closed in df5eabd; verified clean in Round 2.",
+        "artifact": null
+      }
+    ],
+    "result_fingerprints": [],
+    "unresolved": []
+  },
+  {
+    "coverage_id": "editor-recognition::async-lifecycle::editor-model-recognition::orphan-vision-task",
+    "canonical_refs": {
+      "surface": "editor-recognition",
+      "boundary": "async-lifecycle",
+      "subsystem": "editor-model-recognition",
+      "attack_class": "orphan-vision-task"
+    },
+    "surface": "Editor OCR and QR recognition",
+    "boundary": "Editor dismissal or supersede to background Vision recognition tasks",
+    "subsystem": "EditorModel+Recognition",
+    "attack_class": "Uncancelled background recognition work after close or clear",
+    "starting_paths": [
+      "Packages/RecortiaKit/Sources/Features/EditorModel+Recognition.swift"
+    ],
+    "ordinary_attack_class_block": "async-lifecycle-cancellation",
+    "selected_companion_blocks": [
+      "swift-structured-concurrency"
+    ],
+    "excluded_blocks": [],
+    "prior_status": "new",
+    "attempts": [],
+    "wave": 1,
+    "status": "candidate",
+    "agent_id": "sec-verifier",
+    "reviewed_paths": [
+      "Packages/RecortiaKit/Sources/Features/EditorModel+Recognition.swift"
+    ],
+    "local_checks": [
+      {
+        "agent_id": "sec-verifier",
+        "reviewed_paths": [
+          "Packages/RecortiaKit/Sources/Features/EditorModel+Recognition.swift"
+        ],
+        "invariant": "recognitionTask and qrTask are stored and cancelled on clear, supersede, close, and deinit.",
+        "method": "source",
+        "result": "Confirmed SEC-17 on ad980f5; remediated in 51aaacd.",
+        "artifact": null
+      }
+    ],
+    "result_fingerprints": [
+      "SEC-17"
+    ],
+    "unresolved": []
+  },
+  {
+    "coverage_id": "export-containers::metadata-allowlist::export-encoder::ancillary-leak",
+    "canonical_refs": {
+      "surface": "export-containers",
+      "boundary": "metadata-allowlist",
+      "subsystem": "export-encoder",
+      "attack_class": "ancillary-leak"
+    },
+    "surface": "Sanitized JPEG and HEIC export filters",
+    "boundary": "Encoded image container to external file/clipboard/network sink",
+    "subsystem": "ExportContainerFilter",
+    "attack_class": "RED-02 thumbnail or auxiliary box bypass in JPEG/HEIC allowlists",
+    "starting_paths": [
+      "Packages/RecortiaKit/Sources/Imaging/ExportEncoder.swift"
+    ],
+    "ordinary_attack_class_block": "container-sanitization",
+    "selected_companion_blocks": [
+      "redaction-metadata-allowlist"
+    ],
+    "excluded_blocks": [],
+    "prior_status": "new",
+    "attempts": [],
+    "wave": 1,
+    "status": "candidate",
+    "agent_id": "sec-verifier",
+    "reviewed_paths": [
+      "Packages/RecortiaKit/Sources/Imaging/ExportEncoder.swift"
+    ],
+    "local_checks": [
+      {
+        "agent_id": "sec-verifier",
+        "reviewed_paths": [
+          "Packages/RecortiaKit/Sources/Imaging/ExportEncoder.swift"
+        ],
+        "invariant": "JPEG APP0 is strictly 14 bytes with zero thumbnails; HEIC excludes auxC and enforces iinf/infe invariants.",
+        "method": "source",
+        "result": "Confirmed SEC-09 and hardening SEC-22 on ad980f5; remediated in 69353d8.",
+        "artifact": null
+      }
+    ],
+    "result_fingerprints": [
+      "SEC-09"
+    ],
+    "unresolved": []
+  },
+  {
+    "coverage_id": "export-containers::png-direct-encoder::export-encoder::redaction-and-chunk-integrity",
+    "canonical_refs": {
+      "surface": "export-containers",
+      "boundary": "png-direct-encoder",
+      "subsystem": "export-encoder",
+      "attack_class": "redaction-and-chunk-integrity"
+    },
+    "surface": "DirectPNGEncoder streaming RGB24 and palette PNG writer",
+    "boundary": "Sanitized canonical raster to PNG byte stream",
+    "subsystem": "DirectPNGEncoder",
+    "attack_class": "Pre-redaction pixel leak, chunk smuggling, or z_stream/IDAT overflow",
+    "starting_paths": [
+      "Packages/RecortiaKit/Sources/Imaging/ExportEncoder.swift"
+    ],
+    "ordinary_attack_class_block": "container-sanitization",
+    "selected_companion_blocks": [
+      "redaction-metadata-allowlist",
+      "c-ffi-memory-safety"
+    ],
+    "excluded_blocks": [],
+    "prior_status": "new",
+    "attempts": [],
+    "wave": 2,
+    "status": "covered",
+    "agent_id": "adversarial-reviewer",
+    "reviewed_paths": [
+      "Packages/RecortiaKit/Sources/Imaging/ExportEncoder.swift"
+    ],
+    "local_checks": [
+      {
+        "agent_id": "adversarial-reviewer",
+        "reviewed_paths": [
+          "Packages/RecortiaKit/Sources/Imaging/ExportEncoder.swift"
+        ],
+        "invariant": "DirectPNGEncoder runs only on sanitized opaque rasters, emits strictly IHDR/sRGB/[PLTE]/IDAT/IEND, pins z_stream lifetime, and caps IDAT <= 0x7FFF_FFFF.",
+        "method": "source",
+        "result": "Verified RED-01/02 parity across H4; scoped z_stream and IDAT cap hardened in fd84d0f.",
+        "artifact": null
+      }
+    ],
+    "result_fingerprints": [],
+    "unresolved": []
+  },
+  {
+    "coverage_id": "filesystem-sink::multi-account-and-os::file-sink::physical-isolation",
+    "canonical_refs": {
+      "surface": "filesystem-sink",
+      "boundary": "multi-account-and-os",
+      "subsystem": "file-sink",
+      "attack_class": "physical-isolation"
+    },
+    "surface": "Multi-account filesystem and live desktop WindowServer/TCC",
+    "boundary": "Cross-account APFS/exFAT/SMB permissions and macOS 26/27 Space/TCC",
+    "subsystem": "FileSink / SpacePolicy",
+    "attack_class": "Unverified cross-account and physical OS-runtime enforcement",
+    "starting_paths": [
+      "Packages/RecortiaKit/Sources/MacPlatform/FileSink.swift",
+      "RecortiaApp/App/SpacePolicy.swift"
+    ],
+    "ordinary_attack_class_block": "filesystem-trust-boundary",
+    "selected_companion_blocks": [
+      "macos-multiuser-and-tcc"
+    ],
+    "excluded_blocks": [],
+    "prior_status": "prior_needs_validation",
+    "attempts": [],
+    "wave": 1,
+    "status": "candidate",
+    "agent_id": "sec-verifier",
+    "reviewed_paths": [
+      "Packages/RecortiaKit/Sources/MacPlatform/FileSink.swift",
+      "RecortiaApp/App/SpacePolicy.swift"
+    ],
+    "local_checks": [
+      {
+        "agent_id": "sec-verifier",
+        "reviewed_paths": [
+          "Packages/RecortiaKit/Sources/MacPlatform/FileSink.swift",
+          "RecortiaApp/App/SpacePolicy.swift"
+        ],
+        "invariant": "Physical multi-account volume isolation and macOS 26/27 Space/TCC checks match synthetic guarantees.",
+        "method": "source",
+        "result": "Retained as needs_validation SEC-27 per THREAT_MODEL.md:69.",
+        "artifact": null
+      }
+    ],
+    "result_fingerprints": [
+      "SEC-27"
+    ],
+    "unresolved": [
+      "Requires two macOS user accounts, mounted exFAT/SMB volumes, and physical macOS 26.0/27.x hardware."
+    ]
+  },
+  {
+    "coverage_id": "filesystem-sink::shared-folder::file-sink::stage-substitution",
+    "canonical_refs": {
+      "surface": "filesystem-sink",
+      "boundary": "shared-folder",
+      "subsystem": "file-sink",
+      "attack_class": "stage-substitution"
+    },
+    "surface": "FileSink private staging directory",
+    "boundary": "Shared writable folder peer to FileSink.Stage",
+    "subsystem": "FileSink",
+    "attack_class": "Directory substitution TOCTOU and silent cleanup failure",
+    "starting_paths": [
+      "Packages/RecortiaKit/Sources/MacPlatform/FileSink.swift"
+    ],
+    "ordinary_attack_class_block": "filesystem-trust-boundary",
+    "selected_companion_blocks": [
+      "posix-symlink-and-toctou"
+    ],
+    "excluded_blocks": [],
+    "prior_status": "new",
+    "attempts": [],
+    "wave": 1,
+    "status": "candidate",
+    "agent_id": "sec-verifier",
+    "reviewed_paths": [
+      "Packages/RecortiaKit/Sources/MacPlatform/FileSink.swift"
+    ],
+    "local_checks": [
+      {
+        "agent_id": "sec-verifier",
+        "reviewed_paths": [
+          "Packages/RecortiaKit/Sources/MacPlatform/FileSink.swift"
+        ],
+        "invariant": "Stage verifies 0700 mode and emptiness before and after clearACL/changeMode and reports non-ENOENT unlinkat errors.",
+        "method": "source",
+        "result": "Confirmed SEC-04 on ad980f5; empirically refuted st_birthtimespec; remediated in d0768a0, 2f1efc2, and 523d789.",
+        "artifact": null
+      }
+    ],
+    "result_fingerprints": [
+      "SEC-04"
+    ],
+    "unresolved": []
+  },
+  {
+    "coverage_id": "github-upload::api-response::github-uploader::internal-visibility-bypass",
+    "canonical_refs": {
+      "surface": "github-upload",
+      "boundary": "api-response",
+      "subsystem": "github-uploader",
+      "attack_class": "internal-visibility-bypass"
+    },
+    "surface": "Optional GitHub upload repository check",
+    "boundary": "GitHub REST API metadata to ADR-006 private-only gate",
+    "subsystem": "GitHubUploader / ExportCoordinator",
+    "attack_class": "GHE internal repository admitted as private and uncancelled uploadTask",
+    "starting_paths": [
+      "Packages/RecortiaKit/Sources/MacPlatform/GitHubUploader.swift",
+      "Packages/RecortiaKit/Sources/Features/ExportCoordinator.swift"
+    ],
+    "ordinary_attack_class_block": "external-egress-authorization",
+    "selected_companion_blocks": [
+      "github-api-visibility-contract",
+      "async-task-cancellation"
+    ],
+    "excluded_blocks": [],
+    "prior_status": "new",
+    "attempts": [],
+    "wave": 1,
+    "status": "candidate",
+    "agent_id": "sec-verifier",
+    "reviewed_paths": [
+      "Packages/RecortiaKit/Sources/Features/ExportCoordinator.swift",
+      "Packages/RecortiaKit/Sources/MacPlatform/GitHubUploader.swift"
+    ],
+    "local_checks": [
+      {
+        "agent_id": "sec-verifier",
+        "reviewed_paths": [
+          "Packages/RecortiaKit/Sources/Features/ExportCoordinator.swift",
+          "Packages/RecortiaKit/Sources/MacPlatform/GitHubUploader.swift"
+        ],
+        "invariant": "Uploads require repository.private && repository.visibility == \"private\" and forward caller cancellation to uploadTask.",
+        "method": "source",
+        "result": "Confirmed SEC-03 and hardening SEC-21; remediated in 3fdfe90, fc5a396, and 7211535.",
+        "artifact": null
+      }
+    ],
+    "result_fingerprints": [
+      "SEC-03"
+    ],
+    "unresolved": []
+  },
+  {
+    "coverage_id": "image-import::dimension-limits::import-limits::extreme-aspect-ratio",
+    "canonical_refs": {
+      "surface": "image-import",
+      "boundary": "dimension-limits",
+      "subsystem": "import-limits",
+      "attack_class": "extreme-aspect-ratio"
+    },
+    "surface": "Imported image dimension pre-check",
+    "boundary": "Untrusted PNG/JPEG headers to ImageIO decode",
+    "subsystem": "ImportLimits / ImageDecoder",
+    "attack_class": "Missing 32,768 px maxSide cap permitting 160 MiB decode into unrenderable editor",
+    "starting_paths": [
+      "Packages/RecortiaKit/Sources/Domain/Policies.swift",
+      "Packages/RecortiaKit/Sources/Imaging/DecodeImage.swift"
+    ],
+    "ordinary_attack_class_block": "resource-exhaustion-and-parsing",
+    "selected_companion_blocks": [
+      "image-header-bounds"
+    ],
+    "excluded_blocks": [],
+    "prior_status": "new",
+    "attempts": [],
+    "wave": 1,
+    "status": "candidate",
+    "agent_id": "sec-verifier",
+    "reviewed_paths": [
+      "Packages/RecortiaKit/Sources/Domain/Policies.swift",
+      "Packages/RecortiaKit/Sources/Imaging/DecodeImage.swift"
+    ],
+    "local_checks": [
+      {
+        "agent_id": "sec-verifier",
+        "reviewed_paths": [
+          "Packages/RecortiaKit/Sources/Domain/Policies.swift",
+          "Packages/RecortiaKit/Sources/Imaging/DecodeImage.swift"
+        ],
+        "invariant": "ImportLimits checks maxPixelArea first (.tooManyPixels) then maxSide == 32_768 (.invalidDimensions).",
+        "method": "source",
+        "result": "Confirmed SEC-16 on ad980f5; remediated in ab5ceb5.",
+        "artifact": null
+      }
+    ],
+    "result_fingerprints": [
+      "SEC-16"
+    ],
+    "unresolved": []
+  },
+  {
+    "coverage_id": "image-import::png-chunks::decode-container-headers::metadata-bomb",
+    "canonical_refs": {
+      "surface": "image-import",
+      "boundary": "png-chunks",
+      "subsystem": "decode-container-headers",
+      "attack_class": "metadata-bomb"
+    },
+    "surface": "PNG container structural pre-decoder",
+    "boundary": "Untrusted PNG file bytes to ImageIO",
+    "subsystem": "DecodePNGStructure / ImageDecoder",
+    "attack_class": "Unbounded compressed ancillary metadata decompression (zTXt/iTXt/iCCP)",
+    "starting_paths": [
+      "Packages/RecortiaKit/Sources/Imaging/DecodeContainerHeaders.swift",
+      "Packages/RecortiaKit/Sources/Imaging/DecodeImage.swift"
+    ],
+    "ordinary_attack_class_block": "resource-exhaustion-and-parsing",
+    "selected_companion_blocks": [
+      "image-container-parsing"
+    ],
+    "excluded_blocks": [],
+    "prior_status": "prior_needs_validation",
+    "attempts": [],
+    "wave": 1,
+    "status": "candidate",
+    "agent_id": "sec-verifier",
+    "reviewed_paths": [
+      "Packages/RecortiaKit/Sources/Imaging/DecodeContainerHeaders.swift",
+      "Packages/RecortiaKit/Sources/Imaging/DecodeImage.swift"
+    ],
+    "local_checks": [
+      {
+        "agent_id": "sec-verifier",
+        "reviewed_paths": [
+          "Packages/RecortiaKit/Sources/Imaging/DecodeContainerHeaders.swift",
+          "Packages/RecortiaKit/Sources/Imaging/DecodeImage.swift"
+        ],
+        "invariant": "Strict PNG chunk allowlist, 4 MiB streaming zlib iCCP cap, critical-chunk fail-closed, non-IDAT cap 1,024.",
+        "method": "source",
+        "result": "Confirmed SEC-02 (closing THREAT_MODEL.md:110); remediated in f4a6aa4.",
+        "artifact": null
+      }
+    ],
+    "result_fingerprints": [
+      "SEC-02"
+    ],
+    "unresolved": []
+  },
+  {
+    "coverage_id": "imaging::render-budget::render-engine::magnifier-effect-undercharge",
+    "canonical_refs": {
+      "surface": "imaging",
+      "boundary": "render-budget",
+      "subsystem": "render-engine",
+      "attack_class": "magnifier-effect-undercharge"
+    },
+    "surface": "RenderEngine memory budget admission for vImage blur and erase (G-01, G-02)",
+    "boundary": "Magnifier composition transform to 384 MiB memory budget cap",
+    "subsystem": "RenderEngine / RenderEffects",
+    "attack_class": "Memory-budget bypass when magnified erase or blur exceeds 384 MiB",
+    "starting_paths": [
+      "Packages/RecortiaKit/Sources/Imaging/RenderEngine.swift",
+      "Packages/RecortiaKit/Sources/Imaging/RenderEffects.swift"
+    ],
+    "ordinary_attack_class_block": "resource-exhaustion",
+    "selected_companion_blocks": [
+      "image-memory-budget"
+    ],
+    "excluded_blocks": [],
+    "prior_status": "new",
+    "attempts": [],
+    "wave": 1,
+    "status": "candidate",
+    "agent_id": "sec-audit-2026-11-30",
+    "reviewed_paths": [
+      "Packages/RecortiaKit/Sources/Imaging/RenderEngine.swift",
+      "Packages/RecortiaKit/Sources/Imaging/RenderEffects.swift"
+    ],
+    "local_checks": [
+      {
+        "agent_id": "sec-audit-2026-11-30",
+        "reviewed_paths": [
+          "Packages/RecortiaKit/Sources/Imaging/RenderEngine.swift",
+          "Packages/RecortiaKit/Sources/Imaging/RenderEffects.swift"
+        ],
+        "invariant": "checkBudget evaluates peak blur/pixelate/erase scratch using the exact magnifier transform and destination bounds and adds the live magnifier raster.",
+        "method": "source",
+        "result": "Confirmed SEC-32 via gpt-6.2-sol and gpt-6.2-astra; remediated and covered by ReferenceParityImagingTests.",
+        "artifact": null
+      }
+    ],
+    "result_fingerprints": [
+      "SEC-32"
+    ],
+    "unresolved": []
+  },
+  {
+    "coverage_id": "imaging::subimage-crop::render-raster::parent-buffer-origin",
+    "canonical_refs": {
+      "surface": "imaging",
+      "boundary": "subimage-crop",
+      "subsystem": "render-raster",
+      "attack_class": "parent-buffer-origin"
+    },
+    "surface": "Canonical CGImage direct-byte fast paths (RenderRaster, EdgeRuler, TextLineRegions)",
+    "boundary": "CGImage.cropping(to:) parent-backed data provider to pixel readers and OCR",
+    "subsystem": "RenderRaster / EdgeRuler / TextLineRegions",
+    "attack_class": "Off-origin subimage reading parent byte 0 instead of cropped rectangle",
+    "starting_paths": [
+      "Packages/RecortiaKit/Sources/Imaging/RenderRaster.swift",
+      "Packages/RecortiaKit/Sources/Imaging/EdgeRuler.swift",
+      "Packages/RecortiaKit/Sources/Imaging/TextLineRegions.swift"
+    ],
+    "ordinary_attack_class_block": "memory-safety-and-bounds",
+    "selected_companion_blocks": [
+      "coregraphics-subimage-buffers"
+    ],
+    "excluded_blocks": [],
+    "prior_status": "new",
+    "attempts": [],
+    "wave": 1,
+    "status": "candidate",
+    "agent_id": "sec-audit-2026-11-30",
+    "reviewed_paths": [
+      "Packages/RecortiaKit/Sources/Imaging/RenderRaster.swift",
+      "Packages/RecortiaKit/Sources/Imaging/EdgeRuler.swift",
+      "Packages/RecortiaKit/Sources/Imaging/TextLineRegions.swift"
+    ],
+    "local_checks": [
+      {
+        "agent_id": "sec-audit-2026-11-30",
+        "reviewed_paths": [
+          "Packages/RecortiaKit/Sources/Imaging/RenderRaster.swift",
+          "Packages/RecortiaKit/Sources/Imaging/EdgeRuler.swift",
+          "Packages/RecortiaKit/Sources/Imaging/TextLineRegions.swift"
+        ],
+        "invariant": "Direct-byte readers require bytesPerRow == width * 4 and CFDataGetLength == width * height * 4 (overflow-checked); TextLineRegions materializes an owned canonical crop for off-origin sub-crops.",
+        "method": "source",
+        "result": "Confirmed SEC-33 and SEC-34 via gpt-6.2-sol and gpt-6.2-astra; remediated.",
+        "artifact": null
+      }
+    ],
+    "result_fingerprints": [
+      "SEC-33",
+      "SEC-34"
+    ],
+    "unresolved": []
+  },
+  {
+    "coverage_id": "pins::automatic-upload::app-model::confirmed-link-receipt-loss",
+    "canonical_refs": {
+      "surface": "pins",
+      "boundary": "automatic-upload",
+      "subsystem": "app-model",
+      "attack_class": "confirmed-link-receipt-loss"
+    },
+    "surface": "Automatic Pin with confirmed GitHub upload link (G-10)",
+    "boundary": "Async QuickActionsModel presentation outcome to AppModel receipt routing",
+    "subsystem": "AppModel / QuickActionsModel / PinsModel / PinPanels",
+    "attack_class": "Upload receipt suppression after Close All Pins races with reporting",
+    "starting_paths": [
+      "RecortiaApp/App/AppModel.swift",
+      "RecortiaApp/Pins/PinPanels.swift",
+      "Packages/RecortiaKit/Sources/Features/QuickActionsModel.swift"
+    ],
+    "ordinary_attack_class_block": "state-and-lifecycle-teardown",
+    "selected_companion_blocks": [
+      "macos-appkit-window-focus"
+    ],
+    "excluded_blocks": [],
+    "prior_status": "new",
+    "attempts": [],
+    "wave": 1,
+    "status": "candidate",
+    "agent_id": "sec-audit-2026-11-30",
+    "reviewed_paths": [
+      "RecortiaApp/App/AppModel.swift",
+      "RecortiaApp/Pins/PinPanels.swift",
+      "Packages/RecortiaKit/Sources/Features/QuickActionsModel.swift",
+      "Packages/RecortiaKit/Sources/Features/PinsModel.swift"
+    ],
+    "local_checks": [
+      {
+        "agent_id": "sec-audit-2026-11-30",
+        "reviewed_paths": [
+          "RecortiaApp/App/AppModel.swift",
+          "RecortiaApp/Pins/PinPanels.swift",
+          "Packages/RecortiaKit/Sources/Features/QuickActionsModel.swift",
+          "Packages/RecortiaKit/Sources/Features/PinsModel.swift"
+        ],
+        "invariant": "Confirmed upload URL alerts are suppressed only while a live thumbnail or live pin holds the validated URL; passive automatic pins use .nonactivatingPanel so Copy Link preserves foreground focus.",
+        "method": "source",
+        "result": "Confirmed SEC-30 (resolving prior v0.16.0 BLOCK completely) via gpt-6.2-sol and gpt-6.2-astra; remediated.",
+        "artifact": null
+      }
+    ],
+    "result_fingerprints": [
+      "SEC-30"
+    ],
+    "unresolved": []
+  },
+  {
+    "coverage_id": "pins::reopen-lifecycle::pins-model::stale-privacy-reopen",
+    "canonical_refs": {
+      "surface": "pins",
+      "boundary": "reopen-lifecycle",
+      "subsystem": "pins-model",
+      "attack_class": "stale-privacy-reopen"
+    },
+    "surface": "Pinned screenshot reopen to editor (G-10)",
+    "boundary": "Async sanitized asset registration across source-editor mask invalidation",
+    "subsystem": "PinsModel / AppModel / LiveImageAssets",
+    "attack_class": "Time-of-check/time-of-use privacy invalidation bypass on pin reopen",
+    "starting_paths": [
+      "Packages/RecortiaKit/Sources/Features/PinsModel.swift",
+      "RecortiaApp/App/AppModel.swift",
+      "RecortiaApp/App/LiveServices.swift"
+    ],
+    "ordinary_attack_class_block": "state-and-lifecycle-teardown",
+    "selected_companion_blocks": [
+      "async-task-cancellation",
+      "redaction-privacy-epoch"
+    ],
+    "excluded_blocks": [],
+    "prior_status": "new",
+    "attempts": [],
+    "wave": 1,
+    "status": "candidate",
+    "agent_id": "sec-audit-2026-11-30",
+    "reviewed_paths": [
+      "Packages/RecortiaKit/Sources/Features/PinsModel.swift",
+      "RecortiaApp/App/AppModel.swift",
+      "RecortiaApp/App/LiveServices.swift"
+    ],
+    "local_checks": [
+      {
+        "agent_id": "sec-audit-2026-11-30",
+        "reviewed_paths": [
+          "Packages/RecortiaKit/Sources/Features/PinsModel.swift",
+          "RecortiaApp/App/AppModel.swift",
+          "RecortiaApp/App/LiveServices.swift"
+        ],
+        "invariant": "PinsModel.reopenSession rechecks cancellation, requestGeneration, live pin identity, privacyEpoch, and exportID after async registration, releasing the registered asset on mismatch.",
+        "method": "source",
+        "result": "Confirmed SEC-28 via gpt-6.2-sol and gpt-6.2-astra; remediated and covered by pinReopenRefusesInvalidatedPin regression test.",
+        "artifact": null
+      }
+    ],
+    "result_fingerprints": [
+      "SEC-28"
+    ],
+    "unresolved": []
+  },
+  {
+    "coverage_id": "preferences-plist::keychain-fault::keychain-preference-integrity::dual-failure-replay",
+    "canonical_refs": {
+      "surface": "preferences-plist",
+      "boundary": "keychain-fault",
+      "subsystem": "keychain-preference-integrity",
+      "attack_class": "dual-failure-replay"
+    },
+    "surface": "Data-protection Keychain seal rotation",
+    "boundary": "Securityd SecItemUpdate and SecItemDelete errors to preferences replay",
+    "subsystem": "KeychainPreferenceIntegrity",
+    "attack_class": "Simultaneous update and delete failure preserving prior sealed blob",
+    "starting_paths": [
+      "Packages/RecortiaKit/Sources/MacPlatform/KeychainPreferenceIntegrity.swift"
+    ],
+    "ordinary_attack_class_block": "cryptographic-seal-and-replay",
+    "selected_companion_blocks": [
+      "macos-data-protection-keychain"
+    ],
+    "excluded_blocks": [],
+    "prior_status": "prior_needs_validation",
+    "attempts": [],
+    "wave": 1,
+    "status": "candidate",
+    "agent_id": "sec-verifier",
+    "reviewed_paths": [
+      "Packages/RecortiaKit/Sources/MacPlatform/KeychainPreferenceIntegrity.swift"
+    ],
+    "local_checks": [
+      {
+        "agent_id": "sec-verifier",
+        "reviewed_paths": [
+          "Packages/RecortiaKit/Sources/MacPlatform/KeychainPreferenceIntegrity.swift"
+        ],
+        "invariant": "Delete failures are logged (SEC-18); dual update+delete fault behavior awaits platform fault-injection test.",
+        "method": "source",
+        "result": "Hardening SEC-18 fixed in b704d49; retained SEC-25 as needs_validation per THREAT_MODEL.md:107.",
+        "artifact": null
+      }
+    ],
+    "result_fingerprints": [
+      "SEC-25"
+    ],
+    "unresolved": [
+      "Requires platform-level Keychain fault injection for simultaneous SecItemUpdate and SecItemDelete failure."
+    ]
+  },
+  {
+    "coverage_id": "preferences-plist::same-user-conf-deputy::settings-store::seal-bypass",
+    "canonical_refs": {
+      "surface": "preferences-plist",
+      "boundary": "same-user-conf-deputy",
+      "subsystem": "settings-store",
+      "attack_class": "seal-bypass"
+    },
+    "surface": "UserDefaults preferences blob and HMAC seal",
+    "boundary": "Untrusted same-user process to Recortia consent and privacy defaults",
+    "subsystem": "Policies / SettingsStore / KeychainPreferenceIntegrity",
+    "attack_class": "Unsealed side-effect preferences and stealth seal stripping/deletion",
+    "starting_paths": [
+      "Packages/RecortiaKit/Sources/Domain/Policies.swift",
+      "Packages/RecortiaKit/Sources/Features/SettingsStore.swift"
+    ],
+    "ordinary_attack_class_block": "confused-deputy-consent",
+    "selected_companion_blocks": [
+      "macos-defaults-integrity"
+    ],
+    "excluded_blocks": [],
+    "prior_status": "new",
+    "attempts": [],
+    "wave": 1,
+    "status": "candidate",
+    "agent_id": "sec-verifier",
+    "reviewed_paths": [
+      "Packages/RecortiaKit/Sources/Domain/Policies.swift",
+      "Packages/RecortiaKit/Sources/Features/SettingsStore.swift",
+      "Packages/RecortiaKit/Sources/MacPlatform/KeychainPreferenceIntegrity.swift",
+      "RecortiaApp/Settings/SettingsView.swift"
+    ],
+    "local_checks": [
+      {
+        "agent_id": "sec-verifier",
+        "reviewed_paths": [
+          "Packages/RecortiaKit/Sources/Domain/Policies.swift",
+          "Packages/RecortiaKit/Sources/Features/SettingsStore.swift",
+          "Packages/RecortiaKit/Sources/MacPlatform/KeychainPreferenceIntegrity.swift",
+          "RecortiaApp/Settings/SettingsView.swift"
+        ],
+        "invariant": "All side-effect preferences require valid Keychain HMAC seal and active-seal tampering/deletion surfaces unverifiedConsent.",
+        "method": "source",
+        "result": "Confirmed SEC-01 and SEC-14 on ad980f5; remediated in b704d49 and 3f9a939.",
+        "artifact": null
+      }
+    ],
+    "result_fingerprints": [
+      "SEC-01",
+      "SEC-14"
+    ],
+    "unresolved": []
+  },
+  {
+    "coverage_id": "preferences::hmac-seal::settings-store::unverified-masking-downgrade",
+    "canonical_refs": {
+      "surface": "preferences",
+      "boundary": "hmac-seal",
+      "subsystem": "settings-store",
+      "attack_class": "unverified-masking-downgrade"
+    },
+    "surface": "Preferences HMAC seal and automatic redaction recovery",
+    "boundary": "Unsandboxed same-user preferences plist to automatic masking decision",
+    "subsystem": "SettingsStore / CaptureFollowUp / ScrollSessionModel / ImportCoordinator",
+    "attack_class": "Tampered preferences disabling automatic redaction and being resealed by routine edit",
+    "starting_paths": [
+      "Packages/RecortiaKit/Sources/Features/SettingsStore.swift",
+      "Packages/RecortiaKit/Sources/Features/QuickActionsModel.swift",
+      "Packages/RecortiaKit/Sources/Features/ScrollSessionModel.swift",
+      "Packages/RecortiaKit/Sources/Features/ImportCoordinator.swift"
+    ],
+    "ordinary_attack_class_block": "authorization-and-consent",
+    "selected_companion_blocks": [
+      "macos-keychain-hmac"
+    ],
+    "excluded_blocks": [],
+    "prior_status": "new",
+    "attempts": [],
+    "wave": 1,
+    "status": "candidate",
+    "agent_id": "sec-audit-2026-11-30",
+    "reviewed_paths": [
+      "Packages/RecortiaKit/Sources/Features/SettingsStore.swift",
+      "Packages/RecortiaKit/Sources/Features/QuickActionsModel.swift",
+      "Packages/RecortiaKit/Sources/Features/ScrollSessionModel.swift",
+      "Packages/RecortiaKit/Sources/Features/ImportCoordinator.swift",
+      "RecortiaApp/App/AppModel.swift"
+    ],
+    "local_checks": [
+      {
+        "agent_id": "sec-audit-2026-11-30",
+        "reviewed_paths": [
+          "Packages/RecortiaKit/Sources/Features/SettingsStore.swift",
+          "Packages/RecortiaKit/Sources/Features/QuickActionsModel.swift",
+          "Packages/RecortiaKit/Sources/Features/ScrollSessionModel.swift",
+          "Packages/RecortiaKit/Sources/Features/ImportCoordinator.swift",
+          "RecortiaApp/App/AppModel.swift"
+        ],
+        "invariant": "On unverifiedConsent, autoRedactsSensitiveTextEffective fails closed to true and routine updates refuse to reseal until the owner explicitly reviews autoRedactsSensitiveText or resets to defaults.",
+        "method": "source",
+        "result": "Confirmed SEC-29 via gpt-6.2-astra; remediated and covered by unverifiedPreferencesFailClosedOnMasking regression test.",
+        "artifact": null
+      }
+    ],
+    "result_fingerprints": [
+      "SEC-29"
+    ],
+    "unresolved": []
+  },
+  {
+    "coverage_id": "qr-links::untrusted-url::external-link-policy::host-spoofing",
+    "canonical_refs": {
+      "surface": "qr-links",
+      "boundary": "untrusted-url",
+      "subsystem": "external-link-policy",
+      "attack_class": "host-spoofing"
+    },
+    "surface": "QR payload classifier, inspector display, and external link opener",
+    "boundary": "Untrusted screenshot QR text to NSWorkspace.open",
+    "subsystem": "QRPayloadClassifier / ExternalLinkPolicy / EditorInspectorView",
+    "attack_class": "Percent-encoded and non-ASCII hostname spoofing",
+    "starting_paths": [
+      "Packages/RecortiaKit/Sources/Imaging/QRPayloadClassifier.swift",
+      "Packages/RecortiaKit/Sources/MacPlatform/SystemIntegration.swift",
+      "RecortiaApp/Editor/EditorInspectorView.swift"
+    ],
+    "ordinary_attack_class_block": "url-validation-and-spoofing",
+    "selected_companion_blocks": [
+      "uri-host-normalization"
+    ],
+    "excluded_blocks": [],
+    "prior_status": "new",
+    "attempts": [],
+    "wave": 1,
+    "status": "candidate",
+    "agent_id": "sec-verifier",
+    "reviewed_paths": [
+      "Packages/RecortiaKit/Sources/Imaging/QRPayloadClassifier.swift",
+      "Packages/RecortiaKit/Sources/MacPlatform/SystemIntegration.swift",
+      "RecortiaApp/Editor/EditorInspectorView.swift"
+    ],
+    "local_checks": [
+      {
+        "agent_id": "sec-verifier",
+        "reviewed_paths": [
+          "Packages/RecortiaKit/Sources/Imaging/QRPayloadClassifier.swift",
+          "Packages/RecortiaKit/Sources/MacPlatform/SystemIntegration.swift",
+          "RecortiaApp/Editor/EditorInspectorView.swift"
+        ],
+        "invariant": "Hosts must be non-empty ASCII without '%', user/password, or control/whitespace scalars; inspector renders percent-encoded host.",
+        "method": "source",
+        "result": "Confirmed SEC-10 on ad980f5; remediated across all three files in b2b22f3, f1badaa, and fc5a396.",
+        "artifact": null
+      }
+    ],
+    "result_fingerprints": [
+      "SEC-10"
+    ],
+    "unresolved": []
+  },
+  {
+    "coverage_id": "redaction-pipeline::render-and-effects::render-engine::budget-and-pixel-isolation",
+    "canonical_refs": {
+      "surface": "redaction-pipeline",
+      "boundary": "render-and-effects",
+      "subsystem": "render-engine",
+      "attack_class": "budget-and-pixel-isolation"
+    },
+    "surface": "PrivacyRenderer, RenderEngine, RenderEffects, and ScrollFrame",
+    "boundary": "Raw pixels and effects to sanitized ShareSnapshot and memory budget",
+    "subsystem": "RenderEngine / RenderEffects / ScrollFrame",
+    "attack_class": "RED-01 pixel leakage, render-budget bypass, or pointer aliasing UB",
+    "starting_paths": [
+      "Packages/RecortiaKit/Sources/Imaging/RenderEngine.swift",
+      "Packages/RecortiaKit/Sources/Imaging/RenderEffects.swift",
+      "Packages/RecortiaKit/Sources/Imaging/ScrollFrame.swift"
+    ],
+    "ordinary_attack_class_block": "redaction-and-memory-safety",
+    "selected_companion_blocks": [
+      "swift-pointer-safety"
+    ],
+    "excluded_blocks": [],
+    "prior_status": "new",
+    "attempts": [],
+    "wave": 2,
+    "status": "covered",
+    "agent_id": "adversarial-reviewer",
+    "reviewed_paths": [
+      "Packages/RecortiaKit/Sources/Imaging/RenderEffects.swift",
+      "Packages/RecortiaKit/Sources/Imaging/RenderEngine.swift",
+      "Packages/RecortiaKit/Sources/Imaging/ScrollFrame.swift",
+      "Packages/RecortiaKit/Sources/Imaging/SensitiveText.swift"
+    ],
+    "local_checks": [
+      {
+        "agent_id": "adversarial-reviewer",
+        "reviewed_paths": [
+          "Packages/RecortiaKit/Sources/Imaging/RenderEffects.swift",
+          "Packages/RecortiaKit/Sources/Imaging/RenderEngine.swift",
+          "Packages/RecortiaKit/Sources/Imaging/ScrollFrame.swift",
+          "Packages/RecortiaKit/Sources/Imaging/SensitiveText.swift"
+        ],
+        "invariant": "Zero RED-01..04 disclosure, blur scratch + colSums charged in checkBudget, raw unaligned transposeRaw removes UB, and exact constant-tile detection preserves recall.",
+        "method": "source",
+        "result": "Round 1 P1s (blur budget, transposeRaw UB) and P2 (uniform tile threshold) closed in b0c17e9, 9a5ece7, and 18e4f8e; verified clean in Round 2.",
+        "artifact": null
+      }
+    ],
+    "result_fingerprints": [],
+    "unresolved": []
+  },
+  {
+    "coverage_id": "release-scripts::build-and-signing::release-sh::provenance-and-resolution",
+    "canonical_refs": {
+      "surface": "release-scripts",
+      "boundary": "build-and-signing",
+      "subsystem": "release-sh",
+      "attack_class": "provenance-and-resolution"
+    },
+    "surface": "Release and gate shell scripts",
+    "boundary": "Git tag, binary scanner, Developer ID signing, and SwiftPM lockfiles",
+    "subsystem": "release.sh / check.sh / e2e.sh",
+    "attack_class": "Tag/ancestry/signature bypass and dependency resolution drift",
+    "starting_paths": [
+      "scripts/release.sh",
+      "scripts/check.sh",
+      "scripts/e2e.sh"
+    ],
+    "ordinary_attack_class_block": "supply-chain-and-release",
+    "selected_companion_blocks": [
+      "macos-codesign-and-notary"
+    ],
+    "excluded_blocks": [],
+    "prior_status": "new",
+    "attempts": [],
+    "wave": 1,
+    "status": "candidate",
+    "agent_id": "sec-verifier",
+    "reviewed_paths": [
+      "scripts/check.sh",
+      "scripts/e2e.sh",
+      "scripts/release.sh"
+    ],
+    "local_checks": [
+      {
+        "agent_id": "sec-verifier",
+        "reviewed_paths": [
+          "scripts/check.sh",
+          "scripts/e2e.sh",
+          "scripts/release.sh"
+        ],
+        "invariant": "Annotated tag on origin/main, checked-out scanner, exact TeamIdentifier/Authority, DMG codesign verify, and locked SwiftPM versions.",
+        "method": "source",
+        "result": "Confirmed SEC-13 on ad980f5; remediated in b771b6b (17/17 test-release-contract.py).",
+        "artifact": null
+      }
+    ],
+    "result_fingerprints": [
+      "SEC-13"
+    ],
+    "unresolved": []
+  },
+  {
+    "coverage_id": "scroll-session::state-machine::scroll-session-model::consent-and-epoch-race",
+    "canonical_refs": {
+      "surface": "scroll-session",
+      "boundary": "state-machine",
+      "subsystem": "scroll-session-model",
+      "attack_class": "consent-and-epoch-race"
+    },
+    "surface": "Automatic scrolling state machine",
+    "boundary": "User pause, preference toggle, and Accessibility trust to synthetic scroll events",
+    "subsystem": "ScrollSessionModel",
+    "attack_class": "Continued scrolling after pause or revocation and pause/resume race",
+    "starting_paths": [
+      "Packages/RecortiaKit/Sources/Features/ScrollSessionModel.swift"
+    ],
+    "ordinary_attack_class_block": "state-and-lifecycle-teardown",
+    "selected_companion_blocks": [
+      "swift-structured-concurrency"
+    ],
+    "excluded_blocks": [],
+    "prior_status": "new",
+    "attempts": [],
+    "wave": 1,
+    "status": "candidate",
+    "agent_id": "sec-verifier",
+    "reviewed_paths": [
+      "Packages/RecortiaKit/Sources/Features/ScrollSessionModel.swift"
+    ],
+    "local_checks": [
+      {
+        "agent_id": "sec-verifier",
+        "reviewed_paths": [
+          "Packages/RecortiaKit/Sources/Features/ScrollSessionModel.swift"
+        ],
+        "invariant": "pause() stops autoScroller, autoStep/isAtEnd recheck consent and trust live, and collectPauseEpoch guards every await.",
+        "method": "source",
+        "result": "Confirmed SEC-12 on ad980f5; remediated in 155aead, 422ecc8, and cba803a.",
+        "artifact": null
+      }
+    ],
+    "result_fingerprints": [
+      "SEC-12"
+    ],
+    "unresolved": []
+  },
+  {
+    "coverage_id": "updater::appcast-and-sparkle::sparkle-update-service::version-spoof-and-binary-check",
+    "canonical_refs": {
+      "surface": "updater",
+      "boundary": "appcast-and-sparkle",
+      "subsystem": "sparkle-update-service",
+      "attack_class": "version-spoof-and-binary-check"
+    },
+    "surface": "Sparkle 2.10.1 updater integration",
+    "boundary": "Untrusted appcast.xml and Sparkle XCFramework to user alert and update flow",
+    "subsystem": "SparkleUpdateService / MessagePresenter",
+    "attack_class": "Unvalidated appcast version string and unverified binary XCFramework enforcement",
+    "starting_paths": [
+      "Packages/RecortiaKit/Sources/MacPlatform/SparkleUpdateService.swift",
+      "RecortiaApp/App/MessagePresenter.swift",
+      "RecortiaApp/Info.plist"
+    ],
+    "ordinary_attack_class_block": "supply-chain-and-release",
+    "selected_companion_blocks": [
+      "sparkle-eddsa-updater"
+    ],
+    "excluded_blocks": [],
+    "prior_status": "new",
+    "attempts": [],
+    "wave": 1,
+    "status": "candidate",
+    "agent_id": "sec-verifier",
+    "reviewed_paths": [
+      "Packages/RecortiaKit/Sources/MacPlatform/SparkleUpdateService.swift",
+      "RecortiaApp/App/MessagePresenter.swift",
+      "RecortiaApp/Info.plist"
+    ],
+    "local_checks": [
+      {
+        "agent_id": "sec-verifier",
+        "reviewed_paths": [
+          "Packages/RecortiaKit/Sources/MacPlatform/SparkleUpdateService.swift",
+          "RecortiaApp/App/MessagePresenter.swift",
+          "RecortiaApp/Info.plist"
+        ],
+        "invariant": "displayVersionString passes strict ASCII regex (<=32 chars); live Sparkle binary enforcement gated before SUPublicEDKey.",
+        "method": "source",
+        "result": "Confirmed SEC-15 (remediated in fc5a396); retained SEC-24 as needs_validation until SUPublicEDKey test harness.",
+        "artifact": null
+      }
+    ],
+    "result_fingerprints": [
+      "SEC-15",
+      "SEC-24"
+    ],
+    "unresolved": [
+      "Live Sparkle 2.10.1 binary XCFramework signature/redirect/WebView checks require a disposable EdDSA key and loopback HTTPS appcast."
+    ]
+  }
+]

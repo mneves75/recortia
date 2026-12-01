@@ -31,7 +31,7 @@ sha256="${pin[2]}"
 url="${pin[3]}"
 
 tools="$root/.build/tools"
-install="$tools/xcodegen-$version-${sha256[1,16]}"
+install="$tools/xcodegen-$version-${sha256[1,16]}-v2"
 binary="$install/bin/xcodegen"
 if [[ -L "$install" ]]; then
   echo "xcodegen: $install is a symbolic link; remove it so the verified zip can be installed" >&2
@@ -57,6 +57,9 @@ if [[ ! -x "$binary" ]]; then
     echo "xcodegen: the pinned zip has no xcodegen/bin/xcodegen" >&2
     exit 1
   fi
+  # Keep the verified archive inside bin/ so every cached reuse re-verifies the pinned zip hash
+  # and the unpacked files against it before executing the binary.
+  cp "$staging/xcodegen.zip" "$staging/unpacked/xcodegen/bin/.xcodegen.zip"
   # One rename publishes the complete entry. When a concurrent run published first, the rename
   # fails on the existing entry and this run uses it; its staging is discarded either way.
   python3 - "$staging/unpacked/xcodegen" "$install" <<'PY'
@@ -75,4 +78,28 @@ PY
     exit 1
   fi
 fi
+python3 - "$install" "$sha256" <<'PY'
+import hashlib, os, pathlib, sys, zipfile
+
+install = pathlib.Path(sys.argv[1])
+expected_sha = sys.argv[2]
+archive_path = install / "bin" / ".xcodegen.zip"
+if install.is_symlink() or (install / "bin").is_symlink() or archive_path.is_symlink() or not archive_path.is_file():
+    sys.exit(f"xcodegen: cached archive missing or invalid in {install}; remove it to reinstall")
+actual_sha = hashlib.sha256(archive_path.read_bytes()).hexdigest()
+if actual_sha != expected_sha:
+    sys.exit(f"xcodegen: cached archive sha256 {actual_sha} != pinned {expected_sha}; refusing cached binary")
+with zipfile.ZipFile(archive_path, "r") as zf:
+    for info in zf.infolist():
+        if info.is_dir() or not info.filename.startswith("xcodegen/"):
+            continue
+        rel = info.filename[len("xcodegen/"):]
+        if not rel or rel.startswith("/") or ".." in pathlib.PurePosixPath(rel).parts:
+            sys.exit(f"xcodegen: unsafe archive member {info.filename!r}")
+        target = install / rel
+        if target.is_symlink() or not target.is_file():
+            sys.exit(f"xcodegen: cached file missing or symlinked: {rel}")
+        if target.read_bytes() != zf.read(info):
+            sys.exit(f"xcodegen: cached file tampered: {rel}; refusing cached binary")
+PY
 exec "$binary" "$@"

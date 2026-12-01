@@ -182,6 +182,9 @@ struct MaskingAdmissionTests {
                 defer { model.selection = all }
                 #expect(!model.setArrowBend(Point(x: 140, y: 10)))
             },
+            Step(name: "setStepStyle", expectation: .refused) { model.setStepStyle(.outlined) },
+            Step(name: "setStepStartNumber", expectation: .refused) { model.setStepStartNumber(5) },
+            Step(name: "setSnapsHighlighterToText", expectation: .refused) { model.setSnapsHighlighterToText(true) },
             Step(name: "deleteSelection", expectation: .refused) { model.deleteSelection() },
             Step(name: "duplicateSelection", expectation: .refused) { model.duplicateSelection() },
             Step(name: "nudgeSelection", expectation: .refused) { model.nudgeSelection(dx: 10, dy: 0) },
@@ -192,6 +195,7 @@ struct MaskingAdmissionTests {
             Step(name: "setFrame", expectation: .refused) { model.setFrame(rect, for: .annotation(arrow)) },
             Step(name: "setMagnifierSource", expectation: .refused) { model.setMagnifierSource(rect, for: magnifier) },
             Step(name: "setCrop", expectation: .refused) { model.setCrop(rect) },
+            Step(name: "autoTrimCrop", expectation: .refused) { #expect(!model.autoTrimCrop()) },
             Step(name: "setResizeScale", expectation: .refused) { model.setResizeScale(2) },
             Step(name: "setLayerOpacity", expectation: .refused) { model.setLayerOpacity(0.5, for: layer) },
             Step(name: "setLayerScale", expectation: .refused) { model.setLayerScale(0.5, for: layer) },
@@ -209,6 +213,10 @@ struct MaskingAdmissionTests {
             Step(name: "setShadow", expectation: .refused) { model.setShadow(Presentation.Shadow()) },
             Step(name: "setAspect", expectation: .refused) { model.setAspect(.square) },
             Step(name: "setBalancesContent", expectation: .refused) { model.setBalancesContent(false) },
+            Step(name: "setFramingAlignment", expectation: .refused) { model.setFramingAlignment(.topLeft) },
+            Step(name: "setFramingInset", expectation: .refused) {
+                model.setFramingInset(Presentation.Inset(width: 16))
+            },
             Step(name: "setFramingBorder", expectation: .refused) { model.setFramingBorder(Presentation.Border()) },
             Step(name: "setFramingWatermark", expectation: .refused) {
                 #expect(!model.setFramingWatermark(Presentation.Watermark(text: "Draft")))
@@ -257,6 +265,7 @@ struct MaskingAdmissionTests {
             },
             // Pixel tools read the capture.
             Step(name: "inspect", expectation: .refused) { model.inspect(at: point) },
+            Step(name: "measureEdges", expectation: .refused) { model.measureEdges(at: point) },
             // Imports.
             Step(name: "addImageLayer", expectation: .explains) {
                 #expect(!(await model.addImageLayer(from: dropped)))

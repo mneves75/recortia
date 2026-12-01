@@ -1,6 +1,7 @@
 import CoreGraphics
 import Domain
 import Foundation
+import Imaging
 import Observation
 
 public typealias PinID = TypedID<PinTag>
@@ -34,6 +35,9 @@ public struct Pin: Identifiable, Sendable {
     public let displayScale: Double
     /// Whether the pin takes keyboard focus when it first appears.
     public let takesFocus: Bool
+    /// Validated GitHub upload link from the capture that created this pin, when uploaded (G-10).
+    /// Checked against `ExternalLinkPolicy.canOpen` at admission; never steals focus.
+    public let uploadedURL: URL?
     public var opacity: Double
     public var zoom: Double
     /// Floats above normal windows (ADR-007 amendment). Off for every new pin, so by default a pin
@@ -80,7 +84,8 @@ public final class PinsModel {
     /// session moved on while rendering.
     @discardableResult
     public func pin(
-        _ session: DocumentSession, takesFocus: Bool = true, currentSession: () -> DocumentSession?
+        _ session: DocumentSession, takesFocus: Bool = true, uploadedURL: URL? = nil,
+        currentSession: () -> DocumentSession?
     ) async throws(PinError) -> PinID {
         guard canAddPin else { throw .limitReached }
         // The slot stays reserved until the renderer returns, even if the caller is canceled or
@@ -98,31 +103,57 @@ public final class PinsModel {
         guard generation == requestGeneration else { throw .staleDocument }
         guard let current = currentSession(), current.accepts(identity) else { throw .staleDocument }
         let scale = session.document.assets.count == 1 ? session.document.assets.values.first?.pointPixelScale : nil
-        return try insert(image, source: identity, displayScale: scale ?? 1, exportable: true, takesFocus: takesFocus)
+        return try insert(
+            image, source: identity, displayScale: scale ?? 1, exportable: true, takesFocus: takesFocus,
+            uploadedURL: uploadedURL)
     }
 
     /// Adds an already rendered, sanitized image.
     @discardableResult
-    public func add(_ image: CGImage, source: RequestIdentity?, displayScale: Double) throws(PinError) -> PinID {
+    public func add(
+        _ image: CGImage, source: RequestIdentity?, displayScale: Double, uploadedURL: URL? = nil
+    ) throws(PinError) -> PinID {
         guard canAddPin else { throw .limitReached }
-        return try insert(image, source: source, displayScale: displayScale, exportable: false, takesFocus: true)
+        return try insert(
+            image, source: source, displayScale: displayScale, exportable: false, takesFocus: true,
+            uploadedURL: uploadedURL)
+    }
+
+    /// Reopens a pin's already sanitized pixels in a fresh editor document (G-10). Never exposes
+    /// any pre-redaction source asset and refuses if the pin was closed or invalidated while suspended.
+    public func reopenSession(for id: PinID, assets: any ImageAssetService) async -> DocumentSession? {
+        guard let pin = pin(for: id) else { return nil }
+        let generation = requestGeneration
+        let expectedEpoch = pin.privacyEpoch
+        let expectedExportID = pin.exportID
+        guard let info = try? await assets.registerSanitized(pin.image) else { return nil }
+        guard !Task.isCancelled, generation == requestGeneration, let current = self.pin(for: id),
+            current.privacyEpoch == expectedEpoch, current.exportID == expectedExportID
+        else {
+            assets.release(info.id)
+            return nil
+        }
+        return DocumentSession(document: Document(asset: info))
     }
 
     /// Appends a pin into a free slot. A rendering request calls this while still holding its own
     /// reservation, so it checks the committed pins only.
     private func insert(
-        _ image: CGImage, source: RequestIdentity?, displayScale: Double, exportable: Bool, takesFocus: Bool
+        _ image: CGImage, source: RequestIdentity?, displayScale: Double, exportable: Bool, takesFocus: Bool,
+        uploadedURL: URL?
     ) throws(PinError) -> PinID {
         guard pins.count < PinLimits.maxPins else { throw .limitReached }
         let (pixels, overflow) = image.width.multipliedReportingOverflow(by: image.height)
         guard !overflow, retainedPixelCount + pixels <= PinLimits.maxTotalPixels else {
             throw .memoryBudgetExceeded
         }
+        let validatedURL = uploadedURL.flatMap { ExternalLinkPolicy.canOpen($0) ? $0 : nil }
         let pin = Pin(
             id: PinID(), image: image, sourceDocumentID: source?.documentID, privacyEpoch: source?.privacyEpoch ?? 0,
             exportID: exportable ? DocumentID() : nil,
             displayScale: displayScale.isFinite && displayScale > 0 ? displayScale : 1,
             takesFocus: takesFocus,
+            uploadedURL: validatedURL,
             opacity: settings.preferences.pinDefaultOpacity, zoom: 1)
         pins.append(pin)
         return pin.id
@@ -140,6 +171,11 @@ public final class PinsModel {
     public func closeAll() {
         requestGeneration += 1
         remove { _ in true }
+    }
+
+    /// Whether an open pin currently holds a validated uploaded link for `documentID` (G-10).
+    public func holdsUploadedLink(for documentID: DocumentID) -> Bool {
+        pins.contains { $0.sourceDocumentID == documentID && $0.uploadedURL != nil }
     }
 
     /// Copies or drags out the pin's sanitized raster through the export pipeline (PIN-02). A pin

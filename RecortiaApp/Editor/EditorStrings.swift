@@ -47,6 +47,7 @@ enum EditorStrings {
         case .redact: String(localized: "Redact (secure, solid)", table: "Editor")
         case .blur: String(localized: "Blur (cosmetic, not secure)", table: "Editor")
         case .pixelate: String(localized: "Pixelate (cosmetic, not secure)", table: "Editor")
+        case .erase: String(localized: "Erase (cosmetic, not secure)", table: "Editor")
         case .spotlight: String(localized: "Spotlight", table: "Editor")
         case .magnifier: String(localized: "Magnifier", table: "Editor")
         case .loupe: String(localized: "Loupe", table: "Editor")
@@ -71,6 +72,7 @@ enum EditorStrings {
         case .redact: "rectangle.fill"
         case .blur: "drop"
         case .pixelate: "square.grid.3x3"
+        case .erase: "eraser"
         case .spotlight: "light.max"
         case .magnifier: "plus.magnifyingglass"
         case .loupe: "scope"
@@ -99,6 +101,7 @@ enum EditorStrings {
         case .redaction: String(localized: "Redaction", table: "Editor")
         case .blur: String(localized: "Blur", table: "Editor")
         case .pixelate: String(localized: "Pixelation", table: "Editor")
+        case .erase: String(localized: "Erase", table: "Editor")
         case .spotlight: String(localized: "Spotlight", table: "Editor")
         case .magnifier: String(localized: "Magnifier", table: "Editor")
         }
@@ -118,6 +121,7 @@ enum EditorStrings {
         case .redaction: "rectangle.fill"
         case .blur: "drop"
         case .pixelate: "square.grid.3x3"
+        case .erase: "eraser"
         case .spotlight: "light.max"
         case .magnifier: "plus.magnifyingglass"
         }
@@ -254,6 +258,29 @@ enum EditorStrings {
         case .textLinesCovered(let count): String(localized: "Covered \(count) lines of text.", table: "Editor")
         case .textRedactionKeptArea:
             String(localized: "No text lines were found, so the whole area stays covered.", table: "Editor")
+        case .autoTrimNoChange:
+            String(localized: "No uniform outer margin was found to trim.", table: "Editor")
+        }
+    }
+
+    static func name(_ stepStyle: Annotation.StepStyle) -> String {
+        switch stepStyle {
+        case .filled: String(localized: "Filled", table: "Editor")
+        case .outlined: String(localized: "Outlined", table: "Editor")
+        }
+    }
+
+    static func name(_ alignment: FramingAlignment) -> String {
+        switch alignment {
+        case .topLeft: String(localized: "Top Left", table: "Editor")
+        case .top: String(localized: "Top", table: "Editor")
+        case .topRight: String(localized: "Top Right", table: "Editor")
+        case .left: String(localized: "Left", table: "Editor")
+        case .center: String(localized: "Center", table: "Editor")
+        case .right: String(localized: "Right", table: "Editor")
+        case .bottomLeft: String(localized: "Bottom Left", table: "Editor")
+        case .bottom: String(localized: "Bottom", table: "Editor")
+        case .bottomRight: String(localized: "Bottom Right", table: "Editor")
         }
     }
 

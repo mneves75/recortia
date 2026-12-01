@@ -324,7 +324,7 @@ public final class ScrollSessionModel {
         // A scrolling capture is a capture: it opens with the saved default framing.
         let document = Document(
             capture: info, windowBackground: .transparent, defaultFraming: preferences.defaultFraming)
-        onAccepted?(DocumentSession(document: document), preferences.autoRedactsSensitiveText)
+        onAccepted?(DocumentSession(document: document), settings.autoRedactsSensitiveTextEffective)
     }
 
     func clearNotice() { notice = nil }
@@ -476,6 +476,11 @@ public final class ScrollSessionModel {
         let step = await autoScroller.step(target, direction: direction)
         if autoStepOwner == id { autoStepOwner = nil }
         guard sessionID == id, state == .collecting, pendingFinish == nil, mode == .automatic else { return }
+        guard settings.preferences.automaticScrollingEnabled else {
+            mode = .manual
+            autoScroller.stop()
+            return
+        }
         if collectPauseEpoch != epoch {
             // A Pause/Resume ran while the pre-pause step was unwinding: ignore its result
             // (stopping the scroller on Pause can report `.targetLost`) and schedule a fresh step.

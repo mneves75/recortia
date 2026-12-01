@@ -134,6 +134,8 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
         _ = model.viewport
         _ = model.inspection
         _ = model.ruler
+        _ = model.edgeRuler
+        _ = model.snapGuides
         _ = model.recognition
         let outputPreview = model.outputPreview
         let showsOutputPreview = model.showsOutputPreview
@@ -342,8 +344,10 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
             drawCropShade(document, viewport, context)
             drawRecognizedBoxes(viewport)
             drawSelection(viewport)
+            drawSnapGuides(viewport)
             drawDraft(viewport)
             drawRuler(viewport)
+            drawEdgeRuler(viewport)
             drawLoupe(viewport)
         }
     }
@@ -516,6 +520,56 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
             dot.fill()
         }
         drawLabel(EditorFormat.measurement(ruler), at: CGPoint(x: (a.x + b.x) / 2 + 8, y: (a.y + b.y) / 2 + 8))
+    }
+
+    private func drawSnapGuides(_ viewport: EditorViewport) {
+        guard !model.snapGuides.isEmpty else { return }
+        for guide in model.snapGuides {
+            let a = viewport.viewPoint(
+                guide.axis == .vertical
+                    ? Point(x: guide.position, y: guide.start) : Point(x: guide.start, y: guide.position))
+            let b = viewport.viewPoint(
+                guide.axis == .vertical
+                    ? Point(x: guide.position, y: guide.end) : Point(x: guide.end, y: guide.position))
+            let path = NSBezierPath()
+            path.move(to: CGPoint(x: a.x, y: a.y))
+            path.line(to: CGPoint(x: b.x, y: b.y))
+            path.lineWidth = increaseContrast ? 3 : 2
+            NSColor.white.withAlphaComponent(0.85).setStroke()
+            path.stroke()
+            path.lineWidth = increaseContrast ? 1.5 : 1
+            NSColor.controlAccentColor.setStroke()
+            path.stroke()
+        }
+    }
+
+    private func drawEdgeRuler(_ viewport: EditorViewport) {
+        guard let edge = model.edgeRuler, model.tool == .ruler else { return }
+        let left = viewport.viewPoint(Point(x: Double(edge.leftEdge), y: Double(edge.originY)))
+        let right = viewport.viewPoint(Point(x: Double(edge.rightEdge), y: Double(edge.originY)))
+        let top = viewport.viewPoint(Point(x: Double(edge.originX), y: Double(edge.topEdge)))
+        let bottom = viewport.viewPoint(Point(x: Double(edge.originX), y: Double(edge.bottomEdge)))
+        let path = NSBezierPath()
+        path.move(to: CGPoint(x: left.x, y: left.y))
+        path.line(to: CGPoint(x: right.x, y: right.y))
+        path.move(to: CGPoint(x: top.x, y: top.y))
+        path.line(to: CGPoint(x: bottom.x, y: bottom.y))
+        path.lineWidth = 3
+        NSColor.white.setStroke()
+        path.stroke()
+        path.lineWidth = 1
+        NSColor.controlAccentColor.setStroke()
+        path.stroke()
+        let label: String
+        if let scale = model.measurementPointScale, scale > 0 {
+            let wPt = Int((Double(edge.horizontalSpan) / scale).rounded())
+            let hPt = Int((Double(edge.verticalSpan) / scale).rounded())
+            label = "\(edge.horizontalSpan) × \(edge.verticalSpan) px (\(wPt) × \(hPt) pt)"
+        } else {
+            label = "\(edge.horizontalSpan) × \(edge.verticalSpan) px"
+        }
+        let origin = viewport.viewPoint(Point(x: Double(edge.originX), y: Double(edge.originY)))
+        drawLabel(label, at: CGPoint(x: origin.x + 8, y: origin.y + 8))
     }
 
     private func drawLoupe(_ viewport: EditorViewport) {

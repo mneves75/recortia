@@ -145,6 +145,41 @@ Performance & security audit invariants (2026-11, `docs/specs/performance-2026-1
   validated confirmed-link alerts (`"OK"` Return default first, `"Open Link"` second gated by
   `ExternalLinkPolicy.canOpen`), and preserves ordinary Automatic Pin nonactivating focus.
 
+Reference parity & 2026-11-30 security audit invariants (`docs/specs/reference-gap-2026-11/spec.md`,
+`docs/specs/security-audit-2026-11-30/REPORT.md`, `SEC-28`–`SEC-34`):
+- **vImage blur & cosmetic Erase (`G-01`, `G-02`, `SEC-32`):** `RenderEffects.blur` uses
+  `vImageBoxConvolve_ARGB8888` with exact `kvImageGetTempBufferSize` budget accounting;
+  `RenderEffects.erase` interpolates strictly from sanitized pixels (with a sanitized 4-corner
+  average fallback for full-canvas erases). `RenderEngine.checkBudget` evaluates peak effect
+  scratch under both outer and magnified transforms and adds the live magnifier raster.
+- **Subimage safety (`SEC-34`, `G-03`, `G-04`, `G-07`):** `RenderRaster.copyCanonicalPixels` and
+  `EdgeRuler.measure` require exact tight packing (`bytesPerRow == width * 4` and overflow-checked
+  `CFDataGetLength == width * height * 4`), and `EdgeRuler` restricts its direct path to
+  `.premultipliedLast`. `TextLineRegions` materializes an owned canonical raster for off-origin
+  crops. `AutoCrop`, `EdgeRuler`, and `perimeterColor` operate strictly on sanitized rasters.
+- **Cache, Pin Reopen & Receipt Lifecycle (`G-05`, `G-10`, `SEC-28`, `SEC-30`, `SEC-31`, `SEC-33`):**
+  `ScreenCaptureService.windows()` uses a 2 s TTL cache guarded by `cacheGeneration` (cleared on
+  displaysChanged/screenLocked/sleeping/capture; `capture()` never uses the cache).
+  `PinsModel.reopenSession` rechecks cancellation, `requestGeneration`, live pin identity,
+  `privacyEpoch`, and `exportID` after async registration, releasing the asset on rejection.
+  `AppModel.presentCapture` suppresses upload alerts strictly while a live thumbnail or live pin
+  holds the validated URL; passive automatic pins use `.nonactivatingPanel` for nonactivating
+  Copy Link. `.sleeping` dismisses `quickActionsUI` even when timeout is `0` (`Never`).
+- **Unverified preferences fail-closed masking (`SEC-29`):** On `.unverifiedConsent`,
+  `SettingsStore.autoRedactsSensitiveTextEffective` fails closed to `true` and routine edits
+  leave the seal cleared until the owner explicitly reviews `autoRedactsSensitiveText` or resets
+  to defaults. `ExportCoordinator.resolvedExportScale` is shared by Export and Output Preview.
+- **Editor Keep Window on Top (`G-11`):** `EditorWindow` conforms to `SwitchableAtAnyLevel` so
+  optional `.floating` level never drops the window from `AppPresence` or triggers quit-after-last-window.
+- **2026-12-01 audit hardening (`SEC-35`–`SEC-42`):** Invalid or future-schema preferences with a
+  stored seal force automatic masking on and refuse resealing; PNG `IEND` is zero-length and trailing
+  bytes never reach ImageIO; pasteboard reads reject TIFF-only payloads without materializing TIFF
+  bytes and enforce `ImportLimits`; automatic scrolling rechecks its preference around each step;
+  `.sleeping` cancels pending automatic exports; AX children and scrollbars verify
+  `AXUIElementGetPid`; `scripts/xcodegen.sh` re-verifies its cached zip and files; `scripts/release.sh`
+  requires an annotated tag on the exact advertised `origin/main`, TeamIdentifier/Authority and a
+  valid DMG signature.
+
 Full-source review invariants (2026-10, `docs/specs/full-source-review/plan.md`): every
 independent document edit settles an active move/resize first (`settleTransformGesture`), so a
 drag never overwrites it; a committed text edit closes an open adjustment, while beginning or

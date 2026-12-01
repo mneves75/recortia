@@ -98,19 +98,24 @@ enum DecodePNGStructure {
         var imageData: [Range<Int>]
         /// Whole-chunk ranges (length through CRC) that must never reach ImageIO.
         var withheldChunks: [Range<Int>] = []
+        /// Byte offset immediately after the zero-length IEND chunk; any trailing bytes are truncated.
+        var endOffset: Int = 0
     }
 
-    /// `data` without the withheld chunks. Other chunks keep their bytes and CRCs, so ImageIO
-    /// decodes exactly the IDAT stream `verifyImageData` checked.
+    /// `data` through IEND without the withheld chunks. Other chunks keep their bytes and CRCs, so
+    /// ImageIO decodes exactly the IDAT stream `verifyImageData` checked and never sees trailing bytes.
     static func decodableBytes(_ data: Data, layout: Layout) -> Data {
-        guard !layout.withheldChunks.isEmpty else { return data }
-        var output = Data(capacity: data.count)
+        let limit = data.startIndex + layout.endOffset
+        guard !layout.withheldChunks.isEmpty else {
+            return layout.endOffset < data.count ? Data(data[data.startIndex..<limit]) : data
+        }
+        var output = Data(capacity: layout.endOffset)
         var cursor = data.startIndex
         for range in layout.withheldChunks {
             output.append(data[cursor..<(data.startIndex + range.lowerBound)])
             cursor = data.startIndex + range.upperBound
         }
-        output.append(data[cursor...])
+        output.append(data[cursor..<limit])
         return output
     }
 
@@ -167,8 +172,10 @@ enum DecodePNGStructure {
             try verifyCRC(reader, chunkAt: offset, length: length)
             let type = String(decoding: reader.slice((offset + 4)..<(offset + 8)), as: UTF8.self)
             if type == "IEND" {
+                guard length == 0 else { throw ImportError.corrupt }
                 sawEnd = true
-                break  // bytes after IEND are ignored, never decoded
+                layout.endOffset = end
+                break  // bytes after IEND are truncated before ImageIO sees them
             }
             if type == "IDAT" {
                 guard !idatClosed, layout.imageData.count < maxImageDataChunks else { throw ImportError.corrupt }

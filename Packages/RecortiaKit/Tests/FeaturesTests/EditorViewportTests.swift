@@ -32,7 +32,8 @@ struct EditorViewportTests {
 
         // Select the rectangle by its top edge and move it; then nudge 1 and 10 document pixels.
         m.selectTool(.select)
-        h.dragInView(view(250, 40), view(270, 60))
+        // Exact geometry contract: bypass magnetic snapping with Command.
+        h.dragInView(view(250, 40), view(270, 60), modifiers: [.command])
         m.nudgeSelection(dx: 1, dy: 0)
         m.nudgeSelection(dx: 0, dy: 10)
         return m.document

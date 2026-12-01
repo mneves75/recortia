@@ -227,8 +227,10 @@ public final class ExportCoordinator {
         batchCache: BatchSnapshotCache? = nil
     ) async -> ExportOutcome {
         let exporter = self.exporter
+        let downscaled = downscaledExportScale(for: session)
         return await run(
             request, documentID: session.document.id, uploadConsentID: uploadConsentID, isAllowed: isAllowed,
+            fixedScale: downscaled,
             cachedSnapshot: { options in batchCache?.snapshot(for: session, options: options) },
             makeSnapshot: { options, date in
                 let snapshot = try await exporter.makeSnapshot(of: session, options: options, date: date)
@@ -236,6 +238,26 @@ public final class ExportCoordinator {
                 return snapshot
             },
             isCurrent: { snapshot in currentSession()?.accepts(snapshot) == true })
+    }
+
+    /// Resolves the effective export scale for `document`, applying "Downscale Retina captures to 1×"
+    /// (G-11) when enabled at 100% base scale for single-capture Retina documents. Shared by both
+    /// export and Output Preview so preview matches Copy and Save identically.
+    public static func resolvedExportScale(baseScale: Double, document: Document, downscalesRetina: Bool) -> Double {
+        guard downscalesRetina, abs(baseScale - 1.0) < 0.0001, document.assets.count == 1,
+            let pixelScale = document.assets.values.first?.pointPixelScale,
+            pixelScale.isFinite, pixelScale > 1
+        else { return baseScale }
+        let scaled = 1.0 / pixelScale
+        return min(max(scaled, ExportOptions.validScaleRange.lowerBound), ExportOptions.validScaleRange.upperBound)
+    }
+
+    private func downscaledExportScale(for session: DocumentSession) -> Double? {
+        let base = settings.preferences.defaultExportScale
+        let resolved = Self.resolvedExportScale(
+            baseScale: base, document: session.document,
+            downscalesRetina: settings.preferences.downscalesRetinaExports)
+        return abs(resolved - base) > 0.0001 ? resolved : nil
     }
 
     /// Exports a pin's sanitized raster (FR-09, ADR-007) at its own size. `isCurrent` is false once

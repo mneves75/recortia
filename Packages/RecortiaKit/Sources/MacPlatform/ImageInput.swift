@@ -55,18 +55,26 @@ public enum ImageInput {
         return data
     }
 
-    /// Image data from `pasteboard`, preferring PNG, then JPEG, then TIFF. Called only for an
-    /// explicit Paste or Open from Clipboard; nothing polls the pasteboard. Text, URLs, and file
-    /// references are ignored: no file or network content is fetched.
+    /// Image data from `pasteboard`, preferring PNG, then JPEG. Called only for an explicit Paste
+    /// or Open from Clipboard; nothing polls the pasteboard. Text, URLs, and file references are
+    /// ignored: no file or network content is fetched.
     ///
-    /// TIFF is read on purpose but never decoded: the bounded importer accepts only PNG and JPEG
-    /// (FR-03), so a TIFF-only clipboard reaches the decoder and is refused as an unsupported
-    /// format, which tells the user why, instead of "no image on the clipboard".
+    /// A TIFF-only clipboard is detected from its advertised pasteboard types and rejected as
+    /// `.unsupportedFormat` without fetching the uncompressed TIFF payload into memory, so the
+    /// user still gets the unsupported-format message instead of "no image on the clipboard".
+    /// AppKit's `NSPasteboard.data(forType:)` has no streaming/bounded-read API for PNG or JPEG,
+    /// so `ImportLimits` is enforced immediately on the returned buffer before decoding.
     @MainActor
-    public static func readPasteboard(_ pasteboard: NSPasteboard) -> Data? {
-        let accepted: [NSPasteboard.PasteboardType] = [.png, NSPasteboard.PasteboardType("public.jpeg"), .tiff]
-        for type in accepted {
-            if let data = pasteboard.data(forType: type) { return data }
+    public static func readPasteboard(_ pasteboard: NSPasteboard) throws(ImportError) -> Data? {
+        let supported: [NSPasteboard.PasteboardType] = [.png, NSPasteboard.PasteboardType("public.jpeg")]
+        for type in supported {
+            if let data = pasteboard.data(forType: type) {
+                if ImportLimits.check(byteCount: data.count) != nil { throw .tooManyBytes }
+                return data
+            }
+        }
+        if pasteboard.types?.contains(.tiff) == true {
+            throw .unsupportedFormat
         }
         return nil
     }

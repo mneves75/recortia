@@ -14,9 +14,11 @@ public enum CaptureFollowUp: Hashable, Sendable {
     /// Capture Text keeps its flow. With automatic masking on, the capture opens in the editor
     /// whatever "After a capture" says: nothing may show or export it before its masks land, and
     /// a failed masking leaves the person in the editor to review it (FR-06 amendment).
-    public static func decide(purpose: CapturePurpose, preferences: Preferences) -> CaptureFollowUp {
+    public static func decide(
+        purpose: CapturePurpose, preferences: Preferences, forcesMasking: Bool = false
+    ) -> CaptureFollowUp {
         guard purpose == .edit else { return .recognizeText }
-        if preferences.autoRedactsSensitiveText { return .editor(masksSensitiveText: true) }
+        if forcesMasking || preferences.autoRedactsSensitiveText { return .editor(masksSensitiveText: true) }
         return switch preferences.afterCapture {
         case .openEditor: .editor(masksSensitiveText: false)
         case .showQuickActions: .quickActions
@@ -56,8 +58,8 @@ public enum QuickTextCopyOutcome: Equatable, Sendable {
 @MainActor
 @Observable
 public final class QuickActionsModel {
-    public typealias PresentationOutcome = (exports: [ExportOutcome], permissionDenied: Bool)
-    /// How long a shown thumbnail waits for an action, counted again whenever the pointer leaves it.
+    public typealias PresentationOutcome = (exports: [ExportOutcome], permissionDenied: Bool, pinCreated: Bool)
+    /// Default time a shown thumbnail waits for an action, counted again whenever the pointer leaves it.
     public static let timeout: Duration = .seconds(8)
     /// The preview's longest side in pixels; the thumbnail shows it at most 240 pt wide on 2× displays.
     static let previewMaxPixels = 640
@@ -173,18 +175,20 @@ public final class QuickActionsModel {
         if !plan.isEmpty {
             guard await waitForExportSlot(id) else {
                 if Task.isCancelled { discardIfCurrent(id) }
-                return ([.canceled], false)
+                return ([.canceled], false, false)
             }
             if let ended = endedPresentation(id, exports: outcomes) { return ended }
             outcomes = await export.runAutomaticExports(plan, for: pending.session, currentSession: sessionIfCurrent)
         }
         if let ended = endedPresentation(id, exports: outcomes) { return ended }
+        let uploadedURL = outcomes.lazy.compactMap(\.uploadedURL).first
         var pinFailure: PinError?
         if isPreparingAutomaticPin {
             do {
-                try await pins.pin(pending.session, takesFocus: false, currentSession: sessionIfCurrent)
+                try await pins.pin(
+                    pending.session, takesFocus: false, uploadedURL: uploadedURL, currentSession: sessionIfCurrent)
                 discardIfCurrent(id)
-                return (outcomes, false)
+                return (outcomes, false, true)
             } catch {
                 if let ended = endedPresentation(id, exports: outcomes) { return ended }
                 pinFailure = error
@@ -196,23 +200,23 @@ public final class QuickActionsModel {
         if let ended = endedPresentation(id, exports: outcomes) { return ended }
         capture?.preview = preview
         // Only this batch's outcome, run under the consent identity fixed at capture.
-        capture?.uploadedURL = outcomes.lazy.compactMap(\.uploadedURL).first
+        capture?.uploadedURL = uploadedURL
         capture?.automaticPinFailure = pinFailure
         automaticPinPermission = nil
         isShown = true
         armTimer()
-        return (outcomes, false)
+        return (outcomes, false, false)
     }
 
     private func endedPresentation(_ id: UUID, exports: [ExportOutcome]) -> PresentationOutcome? {
-        guard capture?.id == id else { return (exports, false) }
+        guard capture?.id == id else { return (exports, false, false) }
         if Task.isCancelled {
             discard()
-            return (exports, false)
+            return (exports, false, false)
         }
         guard automaticPinPermission?.isGranted == false else { return nil }
         discard()
-        return (exports.filter { $0 != .failed(.staleDocument) }, true)
+        return (exports.filter { $0 != .failed(.staleDocument) }, true, false)
     }
 
     /// The pointer over the thumbnail stops its timer; leaving starts a full `timeout` again.
@@ -510,9 +514,12 @@ public final class QuickActionsModel {
         timer?.cancel()
         timer = nil
         guard canExpire, let id = capture?.id else { return }
+        let seconds = settings.preferences.quickActionsTimeoutSeconds
+        guard seconds > 0 else { return }
+        let duration: Duration = seconds == 8 ? Self.timeout : .seconds(seconds)
         let clock = self.clock
         timer = Task { [weak self] in
-            do { try await clock.sleep(for: Self.timeout) } catch { return }
+            do { try await clock.sleep(for: duration) } catch { return }
             guard !Task.isCancelled, let self, self.capture?.id == id, self.canExpire else { return }
             self.discard()
         }

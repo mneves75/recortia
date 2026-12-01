@@ -357,7 +357,7 @@
                 context.check("the first annotation is text", false)
             }
             let steps = model.document.annotations.compactMap { annotation -> Int? in
-                if case .step(_, let number) = annotation.kind { return number }
+                if case .step(_, let number, _) = annotation.kind { return number }
                 return nil
             }
             context.check("numbered steps count 1, 2", steps == [1, 2], "\(steps)")

@@ -263,7 +263,7 @@ struct EditorMaskInvariantTests {
                     m.nudgeSelection(dx: 0.45, dy: 0)
                 } else {
                     let a = m.viewport.viewPoint(Point(x: 50, y: 50))
-                    h.dragInView(a, Point(x: a.x + 3.6, y: a.y), steps: 1)
+                    h.dragInView(a, Point(x: a.x + 3.6, y: a.y), steps: 1, modifiers: [.command])
                 }
             }
             #expect((m.document.layers.last?.placement.translation.x ?? 0) > 1.3)
@@ -437,7 +437,7 @@ struct EditorMaskInvariantTests {
         m.selectTool(.select)
         m.select(.mask(mask.id))
         // (125, 110) is 5 pt from the right handle's center: inside its hit radius, outside its square.
-        h.drag((125, 110), (115, 110))
+        h.drag((125, 110), (115, 110), modifiers: [.command])
         #expect(m.document.masks.first == mask)
         #expect(m.frame(of: .callout(magnifier))?.minX == 108)
         let pixels = try await fixture.exported()

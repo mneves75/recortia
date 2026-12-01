@@ -168,4 +168,71 @@ extension EditorModel {
         }
         return landed ? ids : nil
     }
+
+    /// Commits `fallback` immediately and asynchronously snaps it to recognized sanitized text
+    /// lines within `rect` (G-07). Never reads pixels under existing secure masks; if recognition
+    /// finds no lines, fails, or the document moves on, `fallback` stays intact.
+    func addTextSnappedHighlight(covering rect: Rect<DocumentSpace>, fallback: Annotation) -> EditorItemID? {
+        guard !isClosed, admitsAction() else { return nil }
+        endContinuousChange()
+        guard edit("Highlight", { $0.annotations.append(fallback) }) else { return nil }
+        let created = EditorItemID.annotation(fallback.id)
+        guard let bound = try? document.sourceRegions(for: rect),
+            bound.count == 1, let (assetID, regions) = bound.first, regions.count == 1,
+            let asset = document.assets[assetID]
+        else { return created }
+        var hidden: [PixelRect] = []
+        do {
+            for mask in document.masks {
+                let under = try document.sourceRegions(for: mask.outputRect)[assetID] ?? []
+                for region in (mask.sourceRegions[assetID] ?? []) + under where !hidden.contains(region) {
+                    hidden.append(region)
+                }
+            }
+        } catch {
+            return created
+        }
+        let request = session.requestIdentity()
+        let sourceArea = regions[0]
+        let service = environment.sensitiveText
+        let baseStyle = fallback.style
+        highlightSnapTask?.cancel()
+        highlightSnapTask = Task { [weak self] in
+            guard let regions = try? await service.textLineRegions(in: asset, within: sourceArea, hiding: hidden),
+                !Task.isCancelled, !regions.isEmpty, let self, !self.isClosed, self.admitsAction(),
+                !self.showsOutputPreview, self.session.accepts(request)
+            else { return }
+            let wasSelected = self.selection.contains(.annotation(fallback.id))
+            let ids = regions.map { _ in AnnotationID() }
+            let replaced = self.performEdit("Highlight") { doc in
+                guard let index = doc.annotations.firstIndex(where: { $0.id == fallback.id }),
+                    let asset = doc.assets[assetID]
+                else { throw DocumentError.invalidGeometry }
+                let layers = doc.layers.filter { $0.assetID == assetID }
+                guard layers.count == 1 else { throw DocumentError.invalidGeometry }
+                let toDocument = layers[0].sourceToDocument(assetSize: asset.pixelSize)
+                var snapped: [Annotation] = []
+                for (id, line) in zip(ids, regions) {
+                    guard !line.isEmpty else { continue }
+                    let mapped = toDocument.apply(line.asRect)
+                    guard let clipped = mapped.intersection(rect), !clipped.isEmpty else { continue }
+                    var lineStyle = baseStyle
+                    lineStyle.lineWidth = min(max(clipped.height, 8), EditorStyle.lineWidthRange.upperBound)
+                    let y = clipped.midY
+                    snapped.append(
+                        Annotation(
+                            id: id,
+                            kind: .highlighter(
+                                [Point(x: clipped.minX, y: y), Point(x: clipped.maxX, y: y)], smoothed: nil),
+                            style: lineStyle))
+                }
+                guard !snapped.isEmpty else { throw DocumentError.invalidGeometry }
+                doc.annotations.replaceSubrange(index...index, with: snapped)
+            }
+            if replaced, wasSelected {
+                self.selection = Set(ids.map { .annotation($0) })
+            }
+        }
+        return created
+    }
 }

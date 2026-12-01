@@ -79,7 +79,7 @@
             return try await input.readFile(at: url)
         }
 
-        func readPasteboardImage() -> Data? {
+        func readPasteboardImage() throws(ImportError) -> Data? {
             pasteboardReads += 1
             return pastedImage
         }

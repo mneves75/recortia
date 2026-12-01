@@ -261,8 +261,24 @@ private struct AppearanceSection: View {
                 format: { EditorFormat.percent($0 * 100) }
             ) { model.setOpacity($0) }
             if usesSteps {
+                Picker(
+                    String(localized: "Step style", table: "Editor"),
+                    selection: Binding(get: { style.stepStyle }, set: { model.setStepStyle($0) })
+                ) {
+                    ForEach(Annotation.StepStyle.allCases, id: \.self) { stepStyle in
+                        Text(EditorStrings.name(stepStyle)).tag(stepStyle)
+                    }
+                }
+                .accessibilityIdentifier("step.style")
+                Stepper(
+                    value: Binding(get: { style.stepStartNumber }, set: { model.setStepStartNumber($0) }),
+                    in: 1...999
+                ) {
+                    Text(String(localized: "Start at: \(style.stepStartNumber)", table: "Editor"))
+                }
+                .accessibilityIdentifier("step.startNumber")
                 Button(String(localized: "Renumber Steps", table: "Editor")) { model.renumberSteps() }
-                    .help(String(localized: "Number steps 1, 2, 3… in their stacking order", table: "Editor"))
+                    .help(String(localized: "Number steps sequentially in their stacking order", table: "Editor"))
             }
         } header: {
             Text(String(localized: "Appearance", table: "Editor"))
@@ -503,6 +519,16 @@ private struct StrokeSmoothingSection: View {
             .toggleStyle(.switch)
             .help(String(localized: "Applies to new strokes.", table: "Editor"))
             .accessibilityIdentifier("stroke.smooth")
+            if model.tool == .highlighter {
+                Toggle(
+                    String(localized: "Snap to Text", table: "Editor"),
+                    isOn: Binding(
+                        get: { model.style.snapsHighlighterToText }, set: { model.setSnapsHighlighterToText($0) })
+                )
+                .toggleStyle(.switch)
+                .help(String(localized: "Align new highlights to recognized text lines.", table: "Editor"))
+                .accessibilityIdentifier("highlighter.snapToText")
+            }
         }
     }
 }
@@ -1000,14 +1026,20 @@ private struct ObjectDetails: View {
             EmptyView()
         case .obfuscation(let id):
             if let effect = document.obfuscations.first(where: { $0.id == id }) {
-                let amount: Double =
-                    switch effect.style {
-                    case .blur(let radius): radius
-                    case .pixelate(let block): block
-                    }
-                UndoableSlider(
-                    title: String(localized: "Strength", table: "Editor"), value: amount, range: 1...64, model: model
-                ) { model.setObfuscationAmount($0, for: id) }
+                switch effect.style {
+                case .blur(let radius):
+                    UndoableSlider(
+                        title: String(localized: "Strength", table: "Editor"), value: radius, range: 1...64,
+                        model: model
+                    ) { model.setObfuscationAmount($0, for: id) }
+                case .pixelate(let block):
+                    UndoableSlider(
+                        title: String(localized: "Strength", table: "Editor"), value: block, range: 1...64,
+                        model: model
+                    ) { model.setObfuscationAmount($0, for: id) }
+                case .erase:
+                    EmptyView()
+                }
             }
         case .callout(let id):
             if let callout = document.callouts.first(where: { $0.id == id }) {
@@ -1489,6 +1521,15 @@ private struct BackgroundSection: View {
                     isOn: Binding(get: { presentation.balancesContent }, set: { model.setBalancesContent($0) })
                 )
                 .accessibilityIdentifier("image.balance")
+                Picker(
+                    String(localized: "Alignment", table: "Editor"),
+                    selection: Binding(get: { presentation.alignment }, set: { model.setFramingAlignment($0) })
+                ) {
+                    ForEach(FramingAlignment.allCases, id: \.self) { alignment in
+                        Text(EditorStrings.name(alignment)).tag(alignment)
+                    }
+                }
+                .accessibilityIdentifier("image.alignment")
             }
             UndoableSlider(
                 title: String(localized: "Padding", table: "Editor"), value: presentation.padding, range: 0...256,
@@ -1498,6 +1539,48 @@ private struct BackgroundSection: View {
                 title: String(localized: "Corner radius", table: "Editor"), value: presentation.cornerRadius,
                 range: 0...128, model: model
             ) { model.setCornerRadius($0.rounded()) }
+            Toggle(
+                String(localized: "Inset", table: "Editor"),
+                isOn: Binding(
+                    get: { presentation.inset != nil },
+                    set: { model.setFramingInset($0 ? Presentation.Inset() : nil) })
+            )
+            .accessibilityIdentifier("image.inset")
+            if let inset = presentation.inset {
+                UndoableSlider(
+                    title: String(localized: "Inset width", table: "Editor"), value: inset.width,
+                    range: Presentation.Inset.widthRange, model: model
+                ) { width in
+                    var updated = inset
+                    updated.width = width.rounded()
+                    model.setFramingInset(updated)
+                }
+                Toggle(
+                    String(localized: "Match image edge", table: "Editor"),
+                    isOn: Binding(
+                        get: { inset.color == nil },
+                        set: { auto in
+                            var updated = inset
+                            updated.color = auto ? nil : .white
+                            model.setFramingInset(updated)
+                        })
+                )
+                .accessibilityIdentifier("image.insetAutoColor")
+                if let color = inset.color {
+                    ColorPicker(
+                        String(localized: "Inset color", table: "Editor"),
+                        selection: colorBinding(
+                            { color },
+                            { c in
+                                coalescer.run(model) {
+                                    var updated = inset
+                                    updated.color = c
+                                    model.setFramingInset(updated)
+                                }
+                            }),
+                        supportsOpacity: false)
+                }
+            }
             Toggle(
                 String(localized: "Shadow", table: "Editor"),
                 isOn: Binding(
@@ -1828,6 +1911,11 @@ private struct CropSection: View {
                 }
             }
             .accessibilityIdentifier("crop.aspect")
+            Button(String(localized: "Auto-Trim Margins", table: "Editor")) {
+                _ = model.autoTrimCrop()
+            }
+            .disabled(!model.canTransformImage)
+            .accessibilityIdentifier("crop.autoTrim")
         }
     }
 }

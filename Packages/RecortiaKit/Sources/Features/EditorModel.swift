@@ -78,6 +78,10 @@ public final class EditorModel {
     public internal(set) var contrastText: RGBA?
     public internal(set) var contrastBackground: RGBA?
     public internal(set) var ruler: EditorMeasurement?
+    /// Edge-to-edge contrast-scan measurement from a Ruler click on the sanitized base (G-04).
+    public internal(set) var edgeRuler: EdgeRulerMeasurement?
+    /// Transient magnetic alignment guides shown on the canvas during move/resize (G-06).
+    public internal(set) var snapGuides: [CanvasSnapGuide] = []
 
     @ObservationIgnored public let environment: EditorEnvironment
     @ObservationIgnored var gesture: Gesture = .idle
@@ -125,6 +129,7 @@ public final class EditorModel {
     @ObservationIgnored var qrRequest: UUID?
     @ObservationIgnored var colorPickTask: Task<Void, Never>?
     @ObservationIgnored var colorPickRequest: UUID?
+    @ObservationIgnored var highlightSnapTask: Task<Void, Never>?
     @ObservationIgnored var autoRedactionTasks: [Task<Void, Never>] = []
     /// The document state detection started from; a result for any other state is stale.
     @ObservationIgnored var autoRedactionRequest: RequestIdentity?
@@ -147,7 +152,7 @@ public final class EditorModel {
             item: EditorItemID, handle: EditorHandle, frame: Rect<DocumentSpace>, original: Document,
             start: Point<DocumentSpace>, anchor: Point<DocumentSpace>)
         case marquee(start: Point<DocumentSpace>, initial: Set<EditorItemID>)
-        case ruler(start: Point<DocumentSpace>)
+        case ruler(rawStart: Point<DocumentSpace>, anchor: Point<DocumentSpace>)
         case sample
     }
 
@@ -177,6 +182,7 @@ public final class EditorModel {
         recognitionTask?.cancel()
         qrTask?.cancel()
         colorPickTask?.cancel()
+        highlightSnapTask?.cancel()
         autoRedactionWaiters.resumeAll(returning: nil)
         exportSlotWaiters.resumeAll(returning: ())
     }
@@ -209,7 +215,10 @@ public final class EditorModel {
         guard !isClosed, textEditing == nil else { return }
         cancelGesture()
         self.tool = tool
-        if tool != .ruler { ruler = nil }
+        if tool != .ruler {
+            ruler = nil
+            edgeRuler = nil
+        }
         if tool != .loupe { inspection = nil }
     }
 
@@ -366,6 +375,7 @@ public final class EditorModel {
         noteUndoEvictionIfNeeded()
         guard session.document != before || session.privacyEpoch != epoch else { return }
         invalidateColorPick()
+        edgeRuler = nil
         releaseUnreachableAssets()
         // A drag offered for the previous state must not deliver it (RED-03, EXP-02).
         environment.export.invalidatePendingDrag(documentID: session.document.id)
@@ -532,7 +542,7 @@ public final class EditorModel {
         }
         for annotation in d.annotations {
             var step: Int?
-            if case .step(_, let number) = annotation.kind { step = number }
+            if case .step(_, let number, _) = annotation.kind { step = number }
             append(
                 .annotation(annotation.id), EditorItemKind(annotation.kind), annotationFrame(of: annotation),
                 step: step)
@@ -798,10 +808,50 @@ public final class EditorModel {
         array.insert(array.remove(at: from), at: to)
     }
 
-    /// Renumbers numbered steps 1…n in z-order (explicit command, FR-05).
+    /// Changes the visual style of selected numbered steps and the future-step default (G-09).
+    public func setStepStyle(_ stepStyle: Annotation.StepStyle) {
+        guard !isClosed, admitsAction() else { return }
+        style.stepStyle = stepStyle
+        let stored: Annotation.StepStyle? = stepStyle == .filled ? nil : stepStyle
+        let selectedSteps = selection.compactMap { id -> AnnotationID? in
+            if case .annotation(let aid) = id { return aid }
+            return nil
+        }
+        guard !selectedSteps.isEmpty else { return }
+        let stepIDs = Set(selectedSteps)
+        guard
+            document.annotations.contains(where: {
+                guard stepIDs.contains($0.id), case .step = $0.kind else { return false }
+                return true
+            })
+        else { return }
+        endContinuousChange()
+        edit("Step Style") { document in
+            for index in document.annotations.indices where stepIDs.contains(document.annotations[index].id) {
+                if case .step(let center, let number, _) = document.annotations[index].kind {
+                    document.annotations[index].kind = .step(center: center, number: number, style: stored)
+                }
+            }
+        }
+    }
+
+    /// Sets the starting ordinal (`1...999`) for new numbered steps and Renumber (G-09).
+    public func setStepStartNumber(_ start: Int) {
+        guard !isClosed, admitsAction() else { return }
+        style.stepStartNumber = min(max(start, 1), 999)
+    }
+
+    /// Toggles opt-in text-line snapping for new highlighter strokes in this editor (G-07).
+    public func setSnapsHighlighterToText(_ on: Bool) {
+        guard !isClosed, admitsAction() else { return }
+        style.snapsHighlighterToText = on
+    }
+
+    /// Renumbers numbered steps sequentially from `style.stepStartNumber` in z-order (FR-05, G-09).
     public func renumberSteps() {
         endContinuousChange()
-        edit("Renumber Steps") { $0.annotations = $0.annotations.renumberingSteps() }
+        let start = style.stepStartNumber
+        edit("Renumber Steps") { $0.annotations = $0.annotations.renumberingSteps(startingAt: start) }
     }
 
     /// Selection in a stable order: layers first, so masks moved with them map correctly.

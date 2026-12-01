@@ -21,6 +21,12 @@ public protocol CaptureService: AnyObject {
     /// One-shot still capture of `target`; Recortia's overlay, editor, and pin windows are excluded.
     func capture(_ target: CaptureTarget, showsCursor: Bool, includesShadow: Bool) async throws(CaptureError)
         -> (CGImage, CaptureGeometry)
+    /// Drops any short-lived window-list cache (G-05).
+    func invalidateContentCache()
+}
+
+public extension CaptureService {
+    func invalidateContentCache() {}
 }
 
 @MainActor
@@ -65,6 +71,8 @@ public protocol ImageAssetService: AnyObject {
     /// result, `pointPixelScale` is its pixels per point.
     func registerStitched(_ image: CGImage, partialReason: ScrollPartialReason?, pointPixelScale: Double)
         async throws(ImportError) -> ImageAssetInfo
+    /// Registers an already sanitized rendered raster (e.g., reopening a Pin in the editor, G-10).
+    func registerSanitized(_ image: CGImage) async throws(ImportError) -> ImageAssetInfo
     /// Releases an asset's pixels when no document references it any more.
     func release(_ id: AssetID)
 }
@@ -73,14 +81,19 @@ public extension ImageAssetService {
     func registerCapture(_ image: DecodedImage, geometry: CaptureGeometry) async throws(ImportError) -> ImageAssetInfo {
         try await registerCapture(image.image, geometry: geometry)
     }
+
+    func registerSanitized(_ image: CGImage) async throws(ImportError) -> ImageAssetInfo {
+        try await registerStitched(image, partialReason: nil, pointPixelScale: 1)
+    }
 }
 
 @MainActor
 public protocol ImageInputService: AnyObject {
     /// Reads a local file within ImportLimits; never follows remote URLs.
     func readFile(at url: URL) async throws(ImportError) -> Data
-    /// Reads image data from the general pasteboard. Called only for an explicit Paste (no polling).
-    func readPasteboardImage() -> Data?
+    /// Reads image data from the general pasteboard within ImportLimits. Called only for an
+    /// explicit Paste (no polling).
+    func readPasteboardImage() throws(ImportError) -> Data?
 }
 
 // MARK: - Render and export

@@ -169,11 +169,15 @@ public struct SecureMask: Identifiable, Hashable, Sendable, Codable {
     }
 }
 
-/// Blur or pixelation. Cosmetic only: never presented or treated as secure (FR-06, RED-04).
+/// Blur, pixelation, or background-matched erase. Cosmetic only: never presented or treated as
+/// secure (FR-06, RED-04).
 public struct CosmeticObfuscation: Identifiable, Hashable, Sendable, Codable {
     public enum Style: Hashable, Sendable, Codable {
         case blur(radius: Double)
         case pixelate(blockSize: Double)
+        /// Fills the region by interpolating surrounding sanitized perimeter pixels (G-02).
+        /// Strictly cosmetic; never secure redaction.
+        case erase
     }
 
     public var id: MaskID
@@ -259,6 +263,21 @@ public struct Presentation: Hashable, Sendable, Codable {
         }
     }
 
+    /// Inner mat painted around the content inside the rounded card (G-08). When `color` is nil,
+    /// the renderer samples the sanitized content's edge color.
+    public struct Inset: Hashable, Sendable, Codable {
+        public static let widthRange: ClosedRange<Double> = 0...64
+        public var width: Double
+        public var color: RGBA?
+
+        public init(width: Double = 16, color: RGBA? = nil) {
+            self.width = width
+            self.color = color
+        }
+
+        package var isValid: Bool { width.isFinite && Self.widthRange.contains(width) }
+    }
+
     public var background: Background
     public var padding: Double
     public var cornerRadius: Double
@@ -269,10 +288,15 @@ public struct Presentation: Hashable, Sendable, Codable {
     /// With an aspect preset, centre the content's opaque pixels rather than its box, so a window
     /// capture's transparent shadow margin does not push the window off centre.
     public var balancesContent: Bool
+    /// Where the content sits when an aspect preset adds slack space (G-08).
+    public var alignment: FramingAlignment
+    /// Optional inner mat around the content inside the rounded corners (G-08).
+    public var inset: Inset?
 
     public init(
         background: Background = .none, padding: Double = 0, cornerRadius: Double = 0, shadow: Shadow? = nil,
-        aspect: FramingAspect = .free, balancesContent: Bool = true, border: Border? = nil, watermark: Watermark? = nil
+        aspect: FramingAspect = .free, balancesContent: Bool = true, border: Border? = nil, watermark: Watermark? = nil,
+        alignment: FramingAlignment = .center, inset: Inset? = nil
     ) {
         self.background = background
         self.padding = padding
@@ -282,17 +306,25 @@ public struct Presentation: Hashable, Sendable, Codable {
         self.balancesContent = balancesContent
         self.border = border
         self.watermark = watermark
+        self.alignment = alignment
+        self.inset = inset
     }
 
     public static let plain = Presentation()
 
     public var isPlain: Bool { self == .plain }
 
+    /// Effective inner mat width in document points (0 when unset).
+    public var effectiveInsetWidth: Double {
+        guard let inset, inset.width.isFinite, inset.width > 0 else { return 0 }
+        return inset.width
+    }
+
     /// Whether the renderer centres the opaque content bounds instead of the content box.
-    public var centresOpaqueContent: Bool { aspect != .free && balancesContent }
+    public var centresOpaqueContent: Bool { aspect != .free && balancesContent && alignment == .center }
 
     private enum CodingKeys: String, CodingKey {
-        case background, padding, cornerRadius, shadow, aspect, balancesContent, border, watermark
+        case background, padding, cornerRadius, shadow, aspect, balancesContent, border, watermark, alignment, inset
     }
 
     /// Documents and preferences written before aspect presets have no `aspect` or
@@ -307,10 +339,12 @@ public struct Presentation: Hashable, Sendable, Codable {
         balancesContent = try container.decodeIfPresent(Bool.self, forKey: .balancesContent) ?? true
         border = try container.decodeIfPresent(Border.self, forKey: .border)
         watermark = try container.decodeIfPresent(Watermark.self, forKey: .watermark)
+        alignment = try container.decodeIfPresent(FramingAlignment.self, forKey: .alignment) ?? .center
+        inset = try container.decodeIfPresent(Inset.self, forKey: .inset)
     }
 
-    /// Free and balance on are written without their keys, each on its own, so documents and
-    /// preferences from before presets keep their bytes.
+    /// Free, balance on, center alignment, and nil inset are written without their keys, so documents
+    /// and preferences from earlier releases keep identical bytes.
     public func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(background, forKey: .background)
@@ -321,6 +355,8 @@ public struct Presentation: Hashable, Sendable, Codable {
         if !balancesContent { try container.encode(false, forKey: .balancesContent) }
         try container.encodeIfPresent(border, forKey: .border)
         try container.encodeIfPresent(watermark, forKey: .watermark)
+        if alignment != .center { try container.encode(alignment, forKey: .alignment) }
+        try container.encodeIfPresent(inset, forKey: .inset)
     }
 }
 
@@ -431,14 +467,16 @@ public struct Document: Identifiable, Hashable, Sendable, Codable {
         let empty = OutputFrame(pixelSize: PixelSize(width: 0, height: 0), contentOriginX: 0, contentOriginY: 0)
         let scale = exportScale * resizeScale
         let padding = presentation.padding
-        let width = (contentRect.width + padding * 2) * scale
-        let height = (contentRect.height + padding * 2) * scale
+        let inset = presentation.effectiveInsetWidth
+        let margin = padding + inset
+        let width = (contentRect.width + margin * 2) * scale
+        let height = (contentRect.height + margin * 2) * scale
         guard width.isFinite, height.isFinite, width < Double(Int32.max), height < Double(Int32.max) else {
             return empty
         }
         let framed = PixelSize(width: max(1, Int(width.rounded())), height: max(1, Int(height.rounded())))
         guard let ratio = presentation.aspect.ratio else {
-            return OutputFrame(pixelSize: framed, contentOriginX: padding * scale, contentOriginY: padding * scale)
+            return OutputFrame(pixelSize: framed, contentOriginX: margin * scale, contentOriginY: margin * scale)
         }
         // Rounded up, not to nearest: with fractional content (a resize) a padded size rounded
         // down leaves the floored centring a whole pixel short of the padding on one side.
@@ -447,10 +485,23 @@ public struct Document: Identifiable, Hashable, Sendable, Codable {
             (least.width + ratio.width - 1) / ratio.width, (least.height + ratio.height - 1) / ratio.height)
         let size = PixelSize(width: multiple * ratio.width, height: multiple * ratio.height)
         guard size.width < Int(Int32.max), size.height < Int(Int32.max) else { return empty }
-        return OutputFrame(
-            pixelSize: size,
-            contentOriginX: ((Double(size.width) - contentRect.width * scale) / 2).rounded(.down),
-            contentOriginY: ((Double(size.height) - contentRect.height * scale) / 2).rounded(.down))
+        let contentW = contentRect.width * scale
+        let contentH = contentRect.height * scale
+        let minOrigin = margin * scale
+        let maxOriginX = max(minOrigin, Double(size.width) - contentW - minOrigin)
+        let maxOriginY = max(minOrigin, Double(size.height) - contentH - minOrigin)
+        let originX: Double
+        let originY: Double
+        if presentation.alignment == .center {
+            originX = ((Double(size.width) - contentW) / 2).rounded(.down)
+            originY = ((Double(size.height) - contentH) / 2).rounded(.down)
+        } else {
+            let fx = presentation.alignment.horizontalFraction
+            let fy = presentation.alignment.verticalFraction
+            originX = (minOrigin + (maxOriginX - minOrigin) * fx).rounded(.down)
+            originY = (minOrigin + (maxOriginY - minOrigin) * fy).rounded(.down)
+        }
+        return OutputFrame(pixelSize: size, contentOriginX: originX, contentOriginY: originY)
     }
 
     /// The whole output at `exportScale` in document units, before any balance shift: the

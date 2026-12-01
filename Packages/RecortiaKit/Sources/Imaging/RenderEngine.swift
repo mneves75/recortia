@@ -180,6 +180,7 @@ enum RenderEngine {
             switch obfuscation.style {
             case .blur(let radius): amount = radius
             case .pixelate(let blockSize): amount = blockSize
+            case .erase: amount = 1
             }
             guard isFinite(obfuscation.rect), amount.isFinite, amount > 0 else { throw RenderError.invalidGeometry }
         }
@@ -188,7 +189,7 @@ enum RenderEngine {
         let presentation = document.presentation
         guard presentation.padding.isFinite, presentation.padding >= 0, presentation.cornerRadius.isFinite,
             presentation.cornerRadius >= 0, presentation.border?.isValid != false,
-            presentation.watermark?.isValid != false
+            presentation.watermark?.isValid != false, presentation.inset?.isValid != false
         else { throw RenderError.invalidGeometry }
         if let shadow = presentation.shadow {
             guard shadow.radius.isFinite, shadow.radius >= 0, shadow.offsetY.isFinite, shadow.opacity.isFinite else {
@@ -247,38 +248,50 @@ enum RenderEngine {
         }
         add(fillRow)
         let outputBounds = PixelRect(x: 0, y: 0, width: outputSize.width, height: outputSize.height)
-        let factor = abs(map.a * map.d - map.b * map.c).squareRoot()
-        var scratch = 0
-        let hasBlur = document.obfuscations.contains {
-            if case .blur = $0.style { return true }
-            return false
+        func maxEffectScratch(in bounds: PixelRect, transform: CGAffineTransform) -> Int {
+            let scaleFactor = abs(transform.a * transform.d - transform.b * transform.c).squareRoot()
+            var peak = 0
+            for obfuscation in document.obfuscations {
+                guard let area = PixelRect.outward(obfuscation.rect.cg.applying(transform), within: bounds) else {
+                    continue
+                }
+                switch obfuscation.style {
+                case .blur(let radius):
+                    let radii = RenderEffects.boxRadii(sigma: min(radius * scaleFactor, maxEffectRadius))
+                    let margin = radii.reduce(0, +)
+                    let regionWidth = min(bounds.width, area.width + 2 * margin)
+                    let regionHeight = min(bounds.height, area.height + 2 * margin)
+                    peak = max(
+                        peak,
+                        RenderEffects.blurScratchPixels(
+                            regionWidth: regionWidth, regionHeight: regionHeight, radii: radii))
+                case .pixelate:
+                    peak = max(peak, area.width * area.height)
+                case .erase:
+                    let ringPixels = (area.width + 2) * (area.height + 2)
+                    peak = max(peak, ringPixels + area.width * area.height)
+                }
+            }
+            return peak
         }
+        var scratch = maxEffectScratch(in: outputBounds, transform: map)
         for callout in document.callouts where drawsCallouts {
-            if case .magnifier(_, let destination) = callout.kind,
+            if case .magnifier(let source, let destination) = callout.kind,
                 let area = PixelRect.outward(destination.cg.applying(map), within: outputBounds)
             {
-                // The magnified base plus effect scratch inside it (two planes plus `colSums`
-                // when a blur obfuscation runs inside the magnified base).
                 let areaPixels = area.width * area.height
-                let magnifierScratch = hasBlur ? 3 * areaPixels + 4 * area.width : 2 * areaPixels
-                scratch = max(scratch, magnifierScratch)
-            }
-        }
-        for obfuscation in document.obfuscations {
-            guard let area = PixelRect.outward(obfuscation.rect.cg.applying(map), within: outputBounds) else {
-                continue
-            }
-            switch obfuscation.style {
-            case .blur(let radius):
-                let margin = RenderEffects.boxRadii(sigma: min(radius * factor, maxEffectRadius)).reduce(0, +)
-                let regionWidth = min(outputSize.width, area.width + 2 * margin)
-                let regionHeight = min(outputSize.height, area.height + 2 * margin)
-                let region = regionWidth * regionHeight
-                // `RenderEffects.blur` allocates `pixels`, `scratch` (two RGBA planes) and
-                // `colSums` (`regionWidth * 16 B` = `4 * regionWidth` pixel equivalents).
-                scratch = max(scratch, 2 * region + 4 * regionWidth)
-            case .pixelate:
-                scratch = max(scratch, area.width * area.height)
+                let magnifiedBounds = PixelRect(x: 0, y: 0, width: area.width, height: area.height)
+                let magnify = CGAffineTransform(translationX: -source.minX, y: -source.minY)
+                    .concatenating(
+                        CGAffineTransform(
+                            scaleX: destination.width / source.width, y: destination.height / source.height)
+                    )
+                    .concatenating(CGAffineTransform(translationX: destination.minX, y: destination.minY))
+                let magnifiedMap = magnify.concatenating(map)
+                    .concatenating(CGAffineTransform(translationX: -Double(area.x), y: -Double(area.y)))
+                let effectScratch = maxEffectScratch(in: magnifiedBounds, transform: magnifiedMap)
+                let (magnifierTotal, didOverflow) = areaPixels.addingReportingOverflow(effectScratch)
+                scratch = max(scratch, didOverflow ? Int.max : magnifierTotal)
             }
         }
         add(scratch)
@@ -396,6 +409,8 @@ enum RenderEngine {
             case .pixelate(let blockSize):
                 let block = min((blockSize * factor).rounded(), Double(RenderLimits.maxOutputSide))
                 RenderEffects.pixelate(&raster, rect: area, blockSize: max(1, Int(block)))
+            case .erase:
+                RenderEffects.erase(&raster, rect: area)
             }
         }
     }
@@ -490,8 +505,45 @@ enum RenderEngine {
         )
     }
 
-    /// Background, card shadow, and the content clipped to a rounded card, the content moved by
-    /// `shift` whole pixels.
+    /// Samples the average opaque perimeter color of `content` inside `rect` (sanitized
+    /// raster only, never raw source pixels) for automatic Framing Inset color matching (G-08).
+    private static func perimeterColor(of raster: RenderRaster, in rect: PixelRect) -> RGBA {
+        guard let clipped = rect.clipped(to: raster.bounds), !clipped.isEmpty else { return .white }
+        let w = raster.width
+        let bytes = raster.bytes
+        var rSum = 0, gSum = 0, bSum = 0, count = 0
+        func accum(_ x: Int, _ y: Int) {
+            let i = (y * w + x) * 4
+            guard bytes[i + 3] == 255 else { return }
+            rSum += Int(bytes[i])
+            gSum += Int(bytes[i + 1])
+            bSum += Int(bytes[i + 2])
+            count += 1
+        }
+        let stepX = max(1, clipped.width / 64)
+        let stepY = max(1, clipped.height / 64)
+        var x = clipped.x
+        while x < clipped.maxX {
+            accum(x, clipped.y)
+            if clipped.height > 1 { accum(x, clipped.maxY - 1) }
+            x += stepX
+        }
+        var y = clipped.y + stepY
+        while y < clipped.maxY - 1 {
+            accum(clipped.x, y)
+            if clipped.width > 1 { accum(clipped.maxX - 1, y) }
+            y += stepY
+        }
+        guard count > 0 else { return .white }
+        return RGBA(
+            r: UInt8((rSum + count / 2) / count),
+            g: UInt8((gSum + count / 2) / count),
+            b: UInt8((bSum + count / 2) / count),
+            a: 255)
+    }
+
+    /// Background, card shadow, optional inner mat inset, and the content clipped to a rounded
+    /// card, the content moved by `shift` whole pixels.
     static func present(
         _ content: RenderRaster, _ presentation: Presentation, contentRect unshifted: CGRect, scale: Double,
         shift: (dx: Int, dy: Int) = (0, 0)
@@ -500,9 +552,19 @@ enum RenderEngine {
         var output = try RenderRaster(width: content.width, height: content.height)
         let full = CGRect(x: 0, y: 0, width: output.width, height: output.height)
         let contentRect = unshifted.offsetBy(dx: CGFloat(shift.dx), dy: CGFloat(shift.dy))
-        let radius = min(presentation.cornerRadius * scale, min(contentRect.width, contentRect.height) / 2)
+        let insetPx = CGFloat(presentation.effectiveInsetWidth * scale)
+        let cardRect = insetPx > 0 ? contentRect.insetBy(dx: -insetPx, dy: -insetPx).intersection(full) : contentRect
+        let radius = min(presentation.cornerRadius * scale, min(cardRect.width, cardRect.height) / 2)
         let card = CGMutablePath()
-        card.addRoundedRect(in: contentRect, cornerWidth: radius, cornerHeight: radius)
+        card.addRoundedRect(in: cardRect, cornerWidth: radius, cornerHeight: radius)
+        let insetFill: RGBA? =
+            if insetPx > 0, let inset = presentation.inset {
+                inset.color ?? PixelRect.outward(unshifted, within: content.bounds).map {
+                    perimeterColor(of: content, in: $0)
+                } ?? .white
+            } else {
+                nil
+            }
         try output.withTopLeftContext { context in
             drawBackground(presentation.background, in: full, context)
             if let shadow = presentation.shadow, shadow.opacity > 0 {
@@ -529,6 +591,10 @@ enum RenderEngine {
             context.saveGState()
             context.addPath(card)
             context.clip()
+            if let insetFill {
+                context.setFillColor(insetFill.cgColor)
+                context.fill(cardRect)
+            }
             context.interpolationQuality = .none
             DrawingPrimitives.drawUpright(
                 contentImage, in: full.offsetBy(dx: CGFloat(shift.dx), dy: CGFloat(shift.dy)), context)

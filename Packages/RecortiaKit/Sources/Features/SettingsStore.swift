@@ -46,6 +46,14 @@ public final class SettingsStore {
     @ObservationIgnored private var cachedEncodesHEIC: Bool?
     @ObservationIgnored private let storage: any PreferenceStorage
     @ObservationIgnored private let integrity: any PreferenceIntegrityService
+    /// True after loading an unverified preferences blob until the owner explicitly reviews
+    /// automatic redaction or resets to defaults: fails closed on masking and prevents unrelated
+    /// updates from sealing an unverified privacy downgrade.
+    private var unverifiedPrivacyChoice = false
+
+    public var autoRedactsSensitiveTextEffective: Bool {
+        preferences.autoRedactsSensitiveText || unverifiedPrivacyChoice
+    }
 
     public init(
         storage: any PreferenceStorage, integrity: any PreferenceIntegrityService,
@@ -54,9 +62,11 @@ public final class SettingsStore {
         self.storage = storage
         self.integrity = integrity
         self.explicitEncodesHEIC = encodesHEIC
+        let sealPresent = storage.preferenceData(forKey: Self.sealKey) != nil || integrity.hasActiveSeal
         let (loaded, issue) = Self.load(from: storage, integrity: integrity)
         preferences = loaded
         loadIssue = issue
+        unverifiedPrivacyChoice = (issue == .unverifiedConsent) || (sealPresent && issue != nil)
     }
 
     /// Prewarms the ImageIO HEIC capability probe off the main actor after launch completes.
@@ -84,6 +94,22 @@ public final class SettingsStore {
         updated = Self.sanitized(updated)
         guard updated != preferences else { return }
         if updated.githubUpload != preferences.githubUpload { githubUploadConsentID = UUID() }
+        if updated.autoRedactsSensitiveTextChoice != preferences.autoRedactsSensitiveTextChoice {
+            unverifiedPrivacyChoice = false
+        }
+        preferences = updated
+        persist()
+    }
+
+    /// Records an explicit owner choice for automatic sensitive-text masking, clearing any
+    /// fail-closed recovery override even when the underlying fallback value already matched.
+    public func setAutoRedactsSensitiveText(_ enabled: Bool) {
+        let wasUnverified = unverifiedPrivacyChoice
+        var updated = preferences
+        updated.autoRedactsSensitiveText = enabled
+        updated = Self.sanitized(updated)
+        guard wasUnverified || updated != preferences else { return }
+        unverifiedPrivacyChoice = false
         preferences = updated
         persist()
     }
@@ -129,18 +155,31 @@ public final class SettingsStore {
         saveFolderSelection += 1
         preferences = Preferences()
         loadIssue = nil
+        unverifiedPrivacyChoice = false
         persist()
     }
 
     private func persist() {
         // A blob from a newer Recortia stays untouched, so a downgrade never erases its settings.
         if case .unsupportedSchema = loadIssue { return }
+        var toPersist = preferences
+        if unverifiedPrivacyChoice {
+            // Preserve fail-closed masking across restarts even if no active Keychain seal exists,
+            // until the owner explicitly reviews automatic redaction or resets to defaults.
+            toPersist.autoRedactsSensitiveText = true
+        }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         // Sanitized preferences contain only finite numbers, so encoding cannot fail on floats;
         // should it fail anyway, the in-memory value stays authoritative for this session.
-        guard let data = try? encoder.encode(preferences) else { return }
+        guard let data = try? encoder.encode(toPersist) else { return }
         storage.setPreferenceData(data, forKey: Self.storageKey)
+        // Never seal an unverified privacy choice through an unrelated routine update; keep the
+        // seal cleared until the owner explicitly reviews automatic redaction or resets to defaults.
+        if unverifiedPrivacyChoice {
+            storage.setPreferenceData(nil, forKey: Self.sealKey)
+            return
+        }
         // Without the secret the blob stays unsealed: consent then lasts only this session.
         storage.setPreferenceData(integrity.seal(data), forKey: Self.sealKey)
     }

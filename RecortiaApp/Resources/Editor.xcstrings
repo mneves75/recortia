@@ -3,494 +3,1314 @@
   "strings": {
     "Output Decoration": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Output Decoration" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Decoração da imagem" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Output Decoration"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Decoração da imagem"
+          }
+        }
       }
     },
     "Border": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Border" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Borda" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Border"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Borda"
+          }
+        }
       }
     },
     "Border width": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Border width" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Largura da borda" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Border width"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Largura da borda"
+          }
+        }
       }
     },
     "Border color": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Border color" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Cor da borda" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Border color"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cor da borda"
+          }
+        }
       }
     },
     "Watermark text": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Watermark text" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Texto da marca-d’água" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Watermark text"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Texto da marca-d’água"
+          }
+        }
       }
     },
     "Apply Watermark": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Apply Watermark" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Aplicar marca-d’água" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apply Watermark"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aplicar marca-d’água"
+          }
+        }
       }
     },
     "Remove Watermark": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Remove Watermark" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Remover marca-d’água" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove Watermark"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remover marca-d’água"
+          }
+        }
       }
     },
     "Enter one line of watermark text up to 256 bytes.": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Enter one line of watermark text up to 256 bytes." } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Digite uma linha de texto de até 256 bytes." } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter one line of watermark text up to 256 bytes."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Digite uma linha de texto de até 256 bytes."
+          }
+        }
       }
     },
     "Watermark position": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Watermark position" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Posição da marca-d’água" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Watermark position"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Posição da marca-d’água"
+          }
+        }
       }
     },
     "Top Left": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Top Left" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Canto superior esquerdo" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Top Left"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Canto superior esquerdo"
+          }
+        }
       }
     },
     "Top Right": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Top Right" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Canto superior direito" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Top Right"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Canto superior direito"
+          }
+        }
       }
     },
     "Center": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Center" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Centro" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Center"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Centro"
+          }
+        }
       }
     },
     "Bottom Left": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Bottom Left" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Canto inferior esquerdo" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bottom Left"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Canto inferior esquerdo"
+          }
+        }
       }
     },
     "Bottom Right": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Bottom Right" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Canto inferior direito" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bottom Right"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Canto inferior direito"
+          }
+        }
       }
     },
     "Watermark opacity (%)": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Watermark opacity (%)" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Opacidade da marca-d’água (%)" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Watermark opacity (%)"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opacidade da marca-d’água (%)"
+          }
+        }
       }
     },
     "Watermark rotation (°)": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Watermark rotation (°)" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Rotação da marca-d’água (°)" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Watermark rotation (°)"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rotação da marca-d’água (°)"
+          }
+        }
       }
     },
     "Framing Recipe": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Framing Recipe" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Receita de enquadramento" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Framing Recipe"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Receita de enquadramento"
+          }
+        }
       }
     },
     "Choose a Recipe": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Choose a Recipe" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Escolha uma receita" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a Recipe"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Escolha uma receita"
+          }
+        }
       }
     },
     "Apply Recipe": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Apply Recipe" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Aplicar receita" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apply Recipe"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aplicar receita"
+          }
+        }
       }
     },
     "Rename Recipe…": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Rename Recipe…" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Renomear receita…" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rename Recipe…"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Renomear receita…"
+          }
+        }
       }
     },
     "Delete Recipe": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Delete Recipe" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Apagar receita" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete Recipe"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apagar receita"
+          }
+        }
       }
     },
     "Save Framing Recipe…": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Save Framing Recipe…" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Salvar receita de enquadramento…" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save Framing Recipe…"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Salvar receita de enquadramento…"
+          }
+        }
       }
     },
     "Recipe Name": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Recipe Name" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Nome da receita" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recipe Name"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nome da receita"
+          }
+        }
       }
     },
     "Enter a name with at most 64 bytes and no line breaks.": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Enter a name with at most 64 bytes and no line breaks." } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Digite um nome de até 64 bytes sem quebras de linha." } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter a name with at most 64 bytes and no line breaks."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Digite um nome de até 64 bytes sem quebras de linha."
+          }
+        }
       }
     },
     "A recipe already uses that name.": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "A recipe already uses that name." } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Já existe uma receita com esse nome." } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A recipe already uses that name."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Já existe uma receita com esse nome."
+          }
+        }
       }
     },
     "Delete a recipe before saving another.": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Delete a recipe before saving another." } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Apague uma receita antes de salvar outra." } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete a recipe before saving another."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apague uma receita antes de salvar outra."
+          }
+        }
       }
     },
     "This framing cannot be saved as a recipe.": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "This framing cannot be saved as a recipe." } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Não é possível salvar este enquadramento como receita." } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This framing cannot be saved as a recipe."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não é possível salvar este enquadramento como receita."
+          }
+        }
       }
     },
     "This recipe is no longer available.": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "This recipe is no longer available." } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Esta receita não está mais disponível." } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This recipe is no longer available."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esta receita não está mais disponível."
+          }
+        }
       }
     },
     "Print…": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Print…" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Imprimir…" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Print…"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Imprimir…"
+          }
+        }
       }
     },
     "Image sent to the print panel.": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Image sent to the print panel." } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Imagem enviada ao painel de impressão." } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Image sent to the print panel."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Imagem enviada ao painel de impressão."
+          }
+        }
       }
     },
     "The image could not be sent to the print panel.": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "The image could not be sent to the print panel." } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Não foi possível enviar a imagem ao painel de impressão." } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The image could not be sent to the print panel."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível enviar a imagem ao painel de impressão."
+          }
+        }
       }
     },
     "Rotate Left": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Rotate Left" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Girar para a esquerda" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rotate Left"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Girar para a esquerda"
+          }
+        }
       }
     },
     "Rotate Right": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Rotate Right" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Girar para a direita" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rotate Right"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Girar para a direita"
+          }
+        }
       }
     },
     "Flip Horizontal": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Flip Horizontal" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Espelhar horizontalmente" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Flip Horizontal"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Espelhar horizontalmente"
+          }
+        }
       }
     },
     "Flip Vertical": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Flip Vertical" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Espelhar verticalmente" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Flip Vertical"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Espelhar verticalmente"
+          }
+        }
       }
     },
     "Rotate Layer Left": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Rotate Layer Left" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Girar camada para a esquerda" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rotate Layer Left"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Girar camada para a esquerda"
+          }
+        }
       }
     },
     "Rotate Layer Right": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Rotate Layer Right" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Girar camada para a direita" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rotate Layer Right"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Girar camada para a direita"
+          }
+        }
       }
     },
     "Flip Layer Horizontal": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Flip Layer Horizontal" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Espelhar camada horizontalmente" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Flip Layer Horizontal"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Espelhar camada horizontalmente"
+          }
+        }
       }
     },
     "Flip Layer Vertical": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Flip Layer Vertical" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Espelhar camada verticalmente" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Flip Layer Vertical"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Espelhar camada verticalmente"
+          }
+        }
       }
     },
     "Rotate and Flip": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Rotate and Flip" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Girar e espelhar" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rotate and Flip"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Girar e espelhar"
+          }
+        }
       }
     },
     "Aspect Ratio": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Aspect Ratio" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Proporção" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aspect Ratio"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Proporção"
+          }
+        }
       }
     },
     "Balance": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Balance" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Equilibrar" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Balance"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Equilibrar"
+          }
+        }
       }
     },
     "Black": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Black" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Preto" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Black"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preto"
+          }
+        }
       }
     },
     "Blue": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Blue" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Azul" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Blue"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Azul"
+          }
+        }
       }
     },
     "Center color": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Center color" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Cor do centro" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Center color"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cor do centro"
+          }
+        }
       }
     },
     "Edge color": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Edge color" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Cor da borda" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edge color"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cor da borda"
+          }
+        }
       }
     },
     "Free": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Free" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Livre" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Free"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Livre"
+          }
+        }
       }
     },
     "Graphite": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Graphite" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Grafite" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Graphite"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Grafite"
+          }
+        }
       }
     },
     "Graphite Gradient": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Graphite Gradient" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Degradê grafite" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Graphite Gradient"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Degradê grafite"
+          }
+        }
       }
     },
     "Green": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Green" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Verde" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Green"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verde"
+          }
+        }
       }
     },
     "Radial Gradient": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Radial Gradient" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Degradê radial" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Radial Gradient"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Degradê radial"
+          }
+        }
       }
     },
     "Reset Default Framing": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Reset Default Framing" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Redefinir moldura padrão" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reset Default Framing"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Redefinir moldura padrão"
+          }
+        }
       }
     },
     "Save as Default Framing": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Save as Default Framing" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Salvar como moldura padrão" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save as Default Framing"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Salvar como moldura padrão"
+          }
+        }
       }
     },
     "Silver": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Silver" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Prata" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Silver"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prata"
+          }
+        }
       }
     },
     "Silver Radial Gradient": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Silver Radial Gradient" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Degradê radial prata" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Silver Radial Gradient"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Degradê radial prata"
+          }
+        }
       }
     },
     "Sky Gradient": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Sky Gradient" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Degradê céu" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sky Gradient"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Degradê céu"
+          }
+        }
       }
     },
     "Sunset Gradient": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Sunset Gradient" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Degradê pôr do sol" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sunset Gradient"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Degradê pôr do sol"
+          }
+        }
       }
     },
     "White": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "White" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Branco" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "White"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Branco"
+          }
+        }
       }
     },
     "Original": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Original" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Original" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Original"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Original"
+          }
+        }
       }
     },
     "Filled Head": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Filled Head" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Ponta cheia" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Filled Head"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ponta cheia"
+          }
+        }
       }
     },
     "Open Head": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Open Head" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Ponta aberta" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Head"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ponta aberta"
+          }
+        }
       }
     },
     "No Head": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "No Head" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Sem ponta" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No Head"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sem ponta"
+          }
+        }
       }
     },
     "Double Head": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Double Head" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Ponta dupla" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Double Head"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ponta dupla"
+          }
+        }
       }
     },
     "Mixed arrowheads": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Mixed arrowheads" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Pontas diferentes" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mixed arrowheads"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pontas diferentes"
+          }
+        }
       }
     },
     "Smooth": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Smooth" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Suavizar" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Smooth"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Suavizar"
+          }
+        }
       }
     },
     "Applies to new strokes.": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Applies to new strokes." } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Vale para novos traços." } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Applies to new strokes."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vale para novos traços."
+          }
+        }
       }
     },
     "Contrast": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Contrast" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Contraste" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Contrast"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Contraste"
+          }
+        }
       }
     },
     "Darkest Pixel": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Darkest Pixel" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Pixel mais escuro" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Darkest Pixel"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pixel mais escuro"
+          }
+        }
       }
     },
     "Fail": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Fail" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Falha" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fail"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Falha"
+          }
+        }
       }
     },
     "Large": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Large" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Grande" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Large"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Grande"
+          }
+        }
       }
     },
     "Normal": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Normal" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Normal" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Normal"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Normal"
+          }
+        }
       }
     },
     "Pass": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Pass" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Passa" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pass"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Passa"
+          }
+        }
       }
     },
     "Use as Background": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Use as Background" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Usar como fundo" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use as Background"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usar como fundo"
+          }
+        }
       }
     },
     "Use as Text": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Use as Text" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Usar como texto" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use as Text"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usar como texto"
+          }
+        }
       }
     },
     "Collapsed": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Collapsed" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Recolhido" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Collapsed"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recolhido"
+          }
+        }
       }
     },
     "Expanded": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Expanded" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Expandido" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Expanded"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Expandido"
+          }
+        }
       }
     },
     "No e-mail addresses or phone numbers were found to mask. Check the image before you share it.": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "No e-mail addresses or phone numbers were found to mask. Check the image before you share it." } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Nenhum e-mail ou número de telefone foi encontrado para mascarar. Confira a imagem antes de compartilhar." } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No e-mail addresses or phone numbers were found to mask. Check the image before you share it."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nenhum e-mail ou número de telefone foi encontrado para mascarar. Confira a imagem antes de compartilhar."
+          }
+        }
       }
     },
     "Nothing was saved: the file name is too long for that folder.": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Nothing was saved: the file name is too long for that folder." } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Nada foi salvo: o nome do arquivo é longo demais para essa pasta." } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nothing was saved: the file name is too long for that folder."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nada foi salvo: o nome do arquivo é longo demais para essa pasta."
+          }
+        }
       }
     },
     "Scrolling Capture %@": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Scrolling Capture %@" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Captura com rolagem %@" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scrolling Capture %@"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Captura com rolagem %@"
+          }
+        }
       }
     },
     "Pasted Image %@": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Pasted Image %@" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Imagem colada %@" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pasted Image %@"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Imagem colada %@"
+          }
+        }
       }
     },
     "Image %@": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Image %@" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Imagem %@" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Image %@"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Imagem %@"
+          }
+        }
       }
     },
     "Capture %@": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Capture %@" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Captura %@" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Capture %@"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Captura %@"
+          }
+        }
       }
     },
     "Automatic masking did not finish, so nothing was masked. Check the image before you share it.": {
@@ -687,264 +1507,718 @@
     },
     "Framing": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Framing" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Moldura" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Framing"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Moldura"
+          }
+        }
       }
     },
     "Effects": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Effects" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Efeitos" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Effects"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Efeitos"
+          }
+        }
       }
     },
     "Effects: blur, pixelate, spotlight and magnifier": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Effects: blur, pixelate, spotlight and magnifier" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Efeitos: desfoque, pixelização, destaque e ampliador" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Effects: blur, pixelate, spotlight and magnifier"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Efeitos: desfoque, pixelização, destaque e ampliador"
+          }
+        }
       }
     },
     "Measure": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Measure" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Medir" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Measure"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Medir"
+          }
+        }
       }
     },
     "Measure: loupe, ruler and color picker": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Measure: loupe, ruler and color picker" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Medir: lupa de pixels, régua e conta-gotas" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Measure: loupe, ruler and color picker"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Medir: lupa de pixels, régua e conta-gotas"
+          }
+        }
       }
     },
     "%@ px": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "%@ px" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "%@ px" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ px"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ px"
+          }
+        }
       }
     },
     "Cosmetic, not secure: text can remain recoverable. Use Redact for private information.": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Cosmetic, not secure: text can remain recoverable. Use Redact for private information." } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Cosmético, não seguro: o texto pode continuar recuperável. Use Tarja para informações privadas." } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cosmetic, not secure: text can remain recoverable. Use Redact for private information."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cosmético, não seguro: o texto pode continuar recuperável. Use Tarja para informações privadas."
+          }
+        }
       }
     },
     "Covered pixels are replaced in every export. Other copies and earlier exports are not changed.": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Covered pixels are replaced in every export. Other copies and earlier exports are not changed." } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Os pixels cobertos são substituídos em todas as exportações. Outras cópias e exportações anteriores não são alteradas." } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Covered pixels are replaced in every export. Other copies and earlier exports are not changed."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Os pixels cobertos são substituídos em todas as exportações. Outras cópias e exportações anteriores não são alteradas."
+          }
+        }
       }
     },
     "Images": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Images" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Imagens" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Images"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Imagens"
+          }
+        }
       }
     },
     "Inspector": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Inspector" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Inspetor" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Inspector"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Inspetor"
+          }
+        }
       }
     },
     "Select an object or choose a tool.": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Select an object or choose a tool." } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Selecione um objeto ou escolha uma ferramenta." } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Select an object or choose a tool."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Selecione um objeto ou escolha uma ferramenta."
+          }
+        }
       }
     },
     "Size": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Size" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Tamanho" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Size"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tamanho"
+          }
+        }
       }
     },
     "%lld objects": {
       "localizations": {
-        "en": { "variations": { "plural": { "one": { "stringUnit": { "state": "translated", "value": "%lld object" } }, "other": { "stringUnit": { "state": "translated", "value": "%lld objects" } } } } },
-        "pt-BR": { "variations": { "plural": { "one": { "stringUnit": { "state": "translated", "value": "%lld objeto" } }, "other": { "stringUnit": { "state": "translated", "value": "%lld objetos" } } } } }
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld object"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld objects"
+                }
+              }
+            }
+          }
+        },
+        "pt-BR": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld objeto"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld objetos"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "Applies to selected arrows and new arrows in this editor.": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Applies to selected arrows and new arrows in this editor." } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Aplica-se às setas selecionadas e às novas setas neste editor." } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Applies to selected arrows and new arrows in this editor."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aplica-se às setas selecionadas e às novas setas neste editor."
+          }
+        }
       }
     },
     "Bend X": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Bend X" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "X da curvatura" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bend X"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "X da curvatura"
+          }
+        }
       }
     },
     "Bend Y": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Bend Y" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Y da curvatura" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bend Y"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Y da curvatura"
+          }
+        }
       }
     },
     "Straight": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Straight" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Reta" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Straight"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reta"
+          }
+        }
       }
     },
     "Curved": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Curved" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Curva" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Curved"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Curva"
+          }
+        }
       }
     },
     "Mixed arrow shapes": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Mixed arrow shapes" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Formatos de seta diferentes" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mixed arrow shapes"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Formatos de seta diferentes"
+          }
+        }
       }
     },
     "New arrows: Curved": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "New arrows: Curved" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Novas setas: curvas" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New arrows: Curved"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Novas setas: curvas"
+          }
+        }
       }
     },
     "New arrows: Straight": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "New arrows: Straight" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Novas setas: retas" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New arrows: Straight"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Novas setas: retas"
+          }
+        }
       }
     },
     "Finish editing text before changing the arrow.": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Finish editing text before changing the arrow." } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Conclua a edição do texto antes de alterar a seta." } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Finish editing text before changing the arrow."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conclua a edição do texto antes de alterar a seta."
+          }
+        }
       }
     },
     "That arrow change could not be applied. Try another bend, endpoint or line width.": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "That arrow change could not be applied. Try another bend, endpoint or line width." } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Não foi possível aplicar essa alteração à seta. Tente outra curvatura, extremidade ou espessura." } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "That arrow change could not be applied. Try another bend, endpoint or line width."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível aplicar essa alteração à seta. Tente outra curvatura, extremidade ou espessura."
+          }
+        }
       }
     },
     "Mixed backgrounds": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Mixed backgrounds" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Fundos diferentes" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mixed backgrounds"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fundos diferentes"
+          }
+        }
       }
     },
     "Reset Background": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Reset Background" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Redefinir fundo" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reset Background"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Redefinir fundo"
+          }
+        }
       }
     },
     "Reset restores white. A transparent color keeps the background clear.": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Reset restores white. A transparent color keeps the background clear." } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Redefinir restaura o branco. Uma cor transparente mantém o fundo sem preenchimento." } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reset restores white. A transparent color keeps the background clear."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Redefinir restaura o branco. Uma cor transparente mantém o fundo sem preenchimento."
+          }
+        }
       }
     },
     "Outlined": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Outlined" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Contornado" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Outlined"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Contornado"
+          }
+        }
       }
     },
     "Boxed": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Boxed" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Com caixa" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Boxed"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Com caixa"
+          }
+        }
       }
     },
     "Rounded Box": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Rounded Box" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Caixa arredondada" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rounded Box"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Caixa arredondada"
+          }
+        }
       }
     },
     "Monospaced Box": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Monospaced Box" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Caixa monoespaçada" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Monospaced Box"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Caixa monoespaçada"
+          }
+        }
       }
     },
     "Standard": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Standard" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Padrão" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Standard"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Padrão"
+          }
+        }
       }
     },
     "Rounded": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Rounded" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Arredondado" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rounded"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Arredondado"
+          }
+        }
       }
     },
     "Monospaced": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Monospaced" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Monoespaçado" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Monospaced"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Monoespaçado"
+          }
+        }
       }
     },
     "Finish editing text before changing its style.": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Finish editing text before changing its style." } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Conclua a edição do texto antes de alterar seu estilo." } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Finish editing text before changing its style."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conclua a edição do texto antes de alterar seu estilo."
+          }
+        }
       }
     },
     "Save Current Color": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Save Current Color" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Salvar cor atual" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save Current Color"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Salvar cor atual"
+          }
+        }
       }
     },
     "Saved colors are unavailable while newer preferences are protected.": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Saved colors are unavailable while newer preferences are protected." } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "As cores salvas ficam indisponíveis enquanto as preferências de uma versão mais recente estão protegidas." } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved colors are unavailable while newer preferences are protected."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "As cores salvas ficam indisponíveis enquanto as preferências de uma versão mais recente estão protegidas."
+          }
+        }
       }
     },
     "Selected": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Selected" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Selecionada" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Selected"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Selecionada"
+          }
+        }
       }
     },
     "Remove Saved Color": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Remove Saved Color" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Remover cor salva" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove Saved Color"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remover cor salva"
+          }
+        }
       }
     },
     "1×1 — Single pixel": {
       "comment": "Color-picker menu choice. The sample is one image pixel.",
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "1×1 — Single pixel" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "1×1 — Pixel único" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1×1 — Single pixel"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1×1 — Pixel único"
+          }
+        }
       }
     },
     "3×3 — Average": {
       "comment": "Color-picker menu choice. Average a square of up to nine image pixels.",
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "3×3 — Average" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "3×3 — Média" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "3×3 — Average"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "3×3 — Média"
+          }
+        }
       }
     },
     "5×5 — Average": {
       "comment": "Color-picker menu choice. Average a square of up to 25 image pixels.",
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "5×5 — Average" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "5×5 — Média" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "5×5 — Average"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "5×5 — Média"
+          }
+        }
       }
     },
     "Sample area": {
       "comment": "Label of the color-picker neighborhood-size menu.",
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Sample area" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Área da amostra" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sample area"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Área da amostra"
+          }
+        }
       }
     },
     "Area picks average sRGB colors and alpha. Samples stop at image edges.": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Area picks average sRGB colors and alpha. Samples stop at image edges." } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "A amostragem de área calcula a média das cores sRGB e do alfa. As amostras respeitam as bordas da imagem." } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Area picks average sRGB colors and alpha. Samples stop at image edges."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A amostragem de área calcula a média das cores sRGB e do alfa. As amostras respeitam as bordas da imagem."
+          }
+        }
       }
     },
     "Dismiss": {
@@ -997,14 +2271,34 @@
     },
     "“%@” already exists. Do you want to replace it?": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "“%@” already exists. Do you want to replace it?" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "“%@” já existe. Quer substituí-lo?" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” already exists. Do you want to replace it?"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” já existe. Quer substituí-lo?"
+          }
+        }
       }
     },
     "Replace": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Replace" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Substituir" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Replace"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Substituir"
+          }
+        }
       }
     },
     "Opens %@": {
@@ -4193,128 +5487,706 @@
     },
     "Align": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Align" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Alinhar" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Align"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alinhar"
+          }
+        }
       }
     },
     "Appearance": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Appearance" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Aparência" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Appearance"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aparência"
+          }
+        }
       }
     },
     "Arrange": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Arrange" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Organizar" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Arrange"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Organizar"
+          }
+        }
       }
     },
     "Box": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Box" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Caixa" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Box"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Caixa"
+          }
+        }
       }
     },
     "Canvas Size": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Canvas Size" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Tamanho da tela" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Canvas Size"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tamanho da tela"
+          }
+        }
       }
     },
     "Font": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Font" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Fonte" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Font"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fonte"
+          }
+        }
       }
     },
     "Hide Inspector": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Hide Inspector" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Ocultar Inspetor" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hide Inspector"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ocultar Inspetor"
+          }
+        }
       }
     },
     "Hide Sidebar": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Hide Sidebar" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Ocultar Barra Lateral" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hide Sidebar"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ocultar Barra Lateral"
+          }
+        }
       }
     },
     "Close": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Close" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Fechar" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fechar"
+          }
+        }
       }
     },
     "Zoom In": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Zoom In" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Ampliar" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zoom In"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ampliar"
+          }
+        }
       }
     },
     "Zoom Out": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Zoom Out" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Reduzir" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zoom Out"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reduzir"
+          }
+        }
       }
     },
     "Actual Pixels": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Actual Pixels" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Pixels reais" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Actual Pixels"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pixels reais"
+          }
+        }
       }
     },
     "Zoom to Fit": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Zoom to Fit" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Ajustar à janela" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zoom to Fit"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ajustar à janela"
+          }
+        }
       }
     },
     "Show Output Preview": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Show Output Preview" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Mostrar resultado final" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show Output Preview"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mostrar resultado final"
+          }
+        }
       }
     },
     "Tools": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Tools" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Ferramentas" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tools"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ferramentas"
+          }
+        }
       }
     },
     "Outline": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Outline" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Contorno" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Outline"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Contorno"
+          }
+        }
       }
     },
     "Plain": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Plain" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Simples" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Plain"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Simples"
+          }
+        }
       }
     },
     "Position and Size": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Position and Size" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Posição e tamanho" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Position and Size"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Posição e tamanho"
+          }
+        }
       }
     },
     "Show Inspector": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Show Inspector" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Mostrar Inspetor" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show Inspector"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mostrar Inspetor"
+          }
+        }
       }
     },
     "Show Sidebar": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Show Sidebar" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Mostrar Barra Lateral" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show Sidebar"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mostrar Barra Lateral"
+          }
+        }
       }
     },
     "System": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "System" } },
-        "pt-BR": { "stringUnit": { "state": "translated", "value": "Sistema" } }
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "System"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sistema"
+          }
+        }
+      }
+    },
+    "Effects: blur, pixelate, erase, spotlight and magnifier": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Effects: blur, pixelate, erase, spotlight and magnifier"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Efeitos: desfoque, pixelização, apagar, destaque e lupa de recorte"
+          }
+        }
+      }
+    },
+    "Erase (cosmetic, not secure)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Erase (cosmetic, not secure)"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apagar (cosmético, não seguro)"
+          }
+        }
+      }
+    },
+    "Erase": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Erase"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apagar"
+          }
+        }
+      }
+    },
+    "No uniform outer margin was found to trim.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No uniform outer margin was found to trim."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nenhuma margem externa uniforme foi encontrada para recortar."
+          }
+        }
+      }
+    },
+    "Filled": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Filled"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preenchido"
+          }
+        }
+      }
+    },
+    "Top": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Top"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Superior"
+          }
+        }
+      }
+    },
+    "Left": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Left"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esquerda"
+          }
+        }
+      }
+    },
+    "Right": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Right"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Direita"
+          }
+        }
+      }
+    },
+    "Bottom": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bottom"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Inferior"
+          }
+        }
+      }
+    },
+    "Step style": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Step style"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Estilo do passo"
+          }
+        }
+      }
+    },
+    "Start at: %lld": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start at: %lld"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Iniciar em: %lld"
+          }
+        }
+      }
+    },
+    "Number steps sequentially in their stacking order": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Number steps sequentially in their stacking order"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Numera os passos sequencialmente na ordem de empilhamento"
+          }
+        }
+      }
+    },
+    "Snap to Text": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Snap to Text"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ajustar ao texto"
+          }
+        }
+      }
+    },
+    "Align new highlights to recognized text lines.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Align new highlights to recognized text lines."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alinha novos marca-textos às linhas de texto reconhecidas."
+          }
+        }
+      }
+    },
+    "Alignment": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alignment"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alinhamento"
+          }
+        }
+      }
+    },
+    "Inset": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Inset"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Margem interna"
+          }
+        }
+      }
+    },
+    "Inset width": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Inset width"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Largura da margem interna"
+          }
+        }
+      }
+    },
+    "Match image edge": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Match image edge"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Combinar com a borda da imagem"
+          }
+        }
+      }
+    },
+    "Inset color": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Inset color"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cor da margem interna"
+          }
+        }
+      }
+    },
+    "Auto-Trim Margins": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto-Trim Margins"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recortar margens automaticamente"
+          }
+        }
+      }
+    },
+    "Keep Window on Top": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep Window on Top"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Manter janela no topo"
+          }
+        }
+      }
+    },
+    "Link copied.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Link copied."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Link copiado."
+          }
+        }
+      }
+    },
+    "Could not copy the link.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not copy the link."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível copiar o link."
+          }
+        }
       }
     }
   },

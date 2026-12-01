@@ -65,7 +65,7 @@ public enum AnnotationRenderer {
             points = [rect.origin]
         case .freehand(let list, _), .highlighter(let list, _):
             points = list
-        case .step(let center, _):
+        case .step(let center, _, _):
             points = [center]
         }
         return points.allSatisfy(\.isFinite)
@@ -97,6 +97,12 @@ public enum AnnotationRenderer {
         defer { context.restoreGState() }
         context.setShouldSmoothFonts(false)
         context.setShouldAntialias(true)
+        let isHighlighter: Bool =
+            if case .highlighter = annotation.kind { true } else { false }
+        if isHighlighter {
+            // Multiply blending preserves dark text contrast under translucent highlight ink (G-07).
+            context.setBlendMode(.multiply)
+        }
         let layered = opacity < 1
         if layered {
             // One transparency layer per annotation, bounded to its ink rect so overlapping parts
@@ -108,6 +114,10 @@ public enum AnnotationRenderer {
                 context.beginTransparencyLayer(in: bounds, auxiliaryInfo: nil)
             } else {
                 context.beginTransparencyLayer(auxiliaryInfo: nil)
+            }
+            if isHighlighter {
+                // Inside the transparency layer, stroke normally; the layer itself blends via multiply.
+                context.setBlendMode(.normal)
             }
         }
         defer { if layered { context.endTransparencyLayer() } }
@@ -143,8 +153,10 @@ public enum AnnotationRenderer {
             drawShape(path, style: style, in: context)
         case .freehand(let points, _), .highlighter(let points, _):
             drawStroke(points, path: strokePath, lineWidth: style.lineWidth, in: context)
-        case .step(let center, let number):
-            drawStep(center: center.cg, number: number, radius: annotation.stepRadius, style: style, in: context)
+        case .step(let center, let number, let stepStyle):
+            drawStep(
+                center: center.cg, number: number, radius: annotation.stepRadius, style: style,
+                stepStyle: stepStyle ?? .filled, in: context)
         }
 
     }
@@ -180,7 +192,7 @@ public enum AnnotationRenderer {
             } else {
                 return nil
             }
-        case .step(let center, _):
+        case .step(let center, _, _):
             let pad = annotation.stepRadius + max(annotation.stepRadius * 0.6, 8)
             raw = CGRect(x: center.x - pad, y: center.y - pad, width: 2 * pad, height: 2 * pad)
         }
@@ -234,15 +246,33 @@ public enum AnnotationRenderer {
     }
 
     private static func drawStep(
-        center: CGPoint, number: Int, radius: Double, style: Annotation.Style, in context: CGContext
+        center: CGPoint, number: Int, radius: Double, style: Annotation.Style, stepStyle: Annotation.StepStyle,
+        in context: CGContext
     ) {
-        let fill = style.fill ?? style.stroke
-        context.setFillColor(fill.cgColor)
-        context.fillEllipse(
-            in: CGRect(x: center.x - radius, y: center.y - radius, width: 2 * radius, height: 2 * radius))
-        // WCAG 2 relative luminance of the sRGB fill; the numeral takes the higher-contrast extreme.
-        let luminance = fill.relativeLuminance
-        let textColor: RGBA = (luminance + 0.05) / 0.05 > 1.05 / (luminance + 0.05) ? .black : .white
+        let accent = style.fill ?? style.stroke
+        let disc = CGRect(x: center.x - radius, y: center.y - radius, width: 2 * radius, height: 2 * radius)
+        let textColor: RGBA
+        let backingAlpha: UInt8
+        switch stepStyle {
+        case .filled:
+            context.setFillColor(accent.cgColor)
+            context.fillEllipse(in: disc)
+            // WCAG 2 relative luminance of the sRGB fill; the numeral takes the higher-contrast extreme.
+            let luminance = accent.relativeLuminance
+            textColor = (luminance + 0.05) / 0.05 > 1.05 / (luminance + 0.05) ? .black : .white
+            backingAlpha = accent.a
+        case .outlined:
+            let ringWidth = max(2.5, radius * 0.18)
+            context.setFillColor(RGBA.white.cgColor)
+            context.fillEllipse(in: disc)
+            context.setStrokeColor(accent.cgColor)
+            context.setLineWidth(ringWidth)
+            context.strokeEllipse(in: disc.insetBy(dx: ringWidth / 2, dy: ringWidth / 2))
+            // Keep the numeral readable on the white backing disc even for bright accent colors.
+            let contrastOnWhite = 1.05 / (accent.relativeLuminance + 0.05)
+            textColor = contrastOnWhite >= 3.0 ? RGBA(r: accent.r, g: accent.g, b: accent.b, a: 255) : .black
+            backingAlpha = 255
+        }
         let font =
             CTFontCreateUIFontForLanguage(.emphasizedSystem, radius * 1.1, nil)
             ?? CTFontCreateWithName("Helvetica-Bold" as CFString, radius * 1.1, nil)
@@ -250,7 +280,7 @@ public enum AnnotationRenderer {
         // A translucent fill shows an unknown background, so the numeral sits on an opposite-color
         // outline, stroked first so the fill on top keeps the glyph's full width.
         let halo =
-            fill.a < 255
+            backingAlpha < 255
             ? makeLine(String(number), font: font, color: textColor, outline: textColor == .black ? .white : .black)
             : nil
         var ascent: CGFloat = 0, descent: CGFloat = 0, leading: CGFloat = 0

@@ -340,8 +340,36 @@ public struct Preferences: Hashable, Sendable, Codable {
     /// Documents already open never change with it.
     public var defaultFraming: Presentation?
     public var framingRecipes: FramingRecipes?
+    /// Stored only once the person changes it; read `downscalesRetinaExports` (G-11).
+    public var downscalesRetinaExportsChoice: Bool?
+    /// Stored only once the person changes it; read `quickActionsTimeoutSeconds` (G-11).
+    public var quickActionsTimeoutSecondsChoice: Int?
 
     public init() {}
+
+    /// Allowed Quick Actions auto-dismiss durations in seconds (`0` = stay until dismissed).
+    public static let validQuickActionsTimeouts: Set<Int> = [0, 5, 8, 15]
+
+    /// Whether Retina captures (`pointPixelScale > 1`) export at 1× logical points by default (G-11).
+    /// Off by default; every export still goes through `ShareSnapshot`.
+    public var downscalesRetinaExports: Bool {
+        get { downscalesRetinaExportsChoice ?? false }
+        set { downscalesRetinaExportsChoice = newValue }
+    }
+
+    /// How long the Quick Actions thumbnail waits without pointer hover before auto-dismissing (G-11).
+    /// Defaults to 8 seconds; `0` disables auto-dismiss (screen lock, sleep, replacement and quit still clear it).
+    public var quickActionsTimeoutSeconds: Int {
+        get {
+            guard let stored = quickActionsTimeoutSecondsChoice, Self.validQuickActionsTimeouts.contains(stored) else {
+                return 8
+            }
+            return stored
+        }
+        set {
+            quickActionsTimeoutSecondsChoice = Self.validQuickActionsTimeouts.contains(newValue) ? newValue : 8
+        }
+    }
 
     /// Whether the updater asks the update feed on its own schedule (FP-024, PRIV-01). Off by
     /// default: Recortia then asks the feed only when the person chooses Check for Updates….
@@ -502,5 +530,25 @@ extension Preferences {
         copy.snapsToInterfaceElementsChoice = nil
         copy.writesDiagnosticsFileChoice = nil
         return copy
+    }
+}
+
+/// Which URLs may be handed to the system to open, and only after an explicit user action (FR-08,
+/// THREAT_MODEL). QR payloads, recognized text, and upload responses are untrusted: only web links
+/// with an ASCII host and no userinfo pass.
+public enum ExternalLinkPolicy {
+    public static func canOpen(_ url: URL) -> Bool {
+        guard
+            !url.absoluteString.unicodeScalars.contains(where: {
+                $0.properties.isWhitespace || $0.properties.generalCategory == .control
+            })
+        else { return false }
+        guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return false }
+        guard let host = url.host(percentEncoded: true), !host.isEmpty,
+            host.unicodeScalars.allSatisfy({ $0.isASCII && $0 != "%" })
+        else { return false }
+        // `https://trusted@evil.example` goes to evil.example; refuse any user info, even empty.
+        guard url.user(percentEncoded: true) == nil, url.password(percentEncoded: true) == nil else { return false }
+        return true
     }
 }

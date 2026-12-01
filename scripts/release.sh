@@ -74,18 +74,22 @@ if (( ! dry_run )); then
     echo "release: HEAD must carry a reviewed tag v$version or v$version-betaN (found '${tag:-none}')" >&2
     exit 1
   fi
-  if [[ "$(git cat-file -t "$tag" 2>/dev/null || true)" != "tag" ]]; then
-    echo "release: tag '$tag' must be an annotated tag" >&2
+  # A release is cut only from reviewed main: an annotated tag on a commit that the remote's main
+  # contains. The explicit refspec refreshes the fully qualified tracking ref, so neither a stale
+  # tracking branch nor a local tag or branch named origin/main can answer for it.
+  if [[ "$(git cat-file -t "refs/tags/$tag")" != tag ]]; then
+    echo "release: $tag is a lightweight tag; tag the release with git tag -a" >&2
     exit 1
   fi
-  origin_main=$(git rev-parse --verify refs/remotes/origin/main 2>/dev/null || true)
-  remote_main=$(git ls-remote origin refs/heads/main 2>/dev/null | awk '$2 == "refs/heads/main" { print $1 }')
-  if [[ -z "$origin_main" || -z "$remote_main" || "$origin_main" != "$remote_main" ]]; then
-    echo "release: fetch origin/main first; local refs/remotes/origin/main does not match origin refs/heads/main" >&2
-    exit 1
-  fi
-  if ! git merge-base --is-ancestor "$source_commit" refs/remotes/origin/main; then
-    echo "release: $source_commit is not an ancestor of refs/remotes/origin/main" >&2
+  # The remote must advertise refs/heads/main itself: when it is absent, fetch can fall back to
+  # another advertised name. Ancestry is checked against that exact advertised commit, which the
+  # refreshed tracking ref must also hold, so main moving in between refuses rather than races.
+  main_commit=$(git ls-remote origin refs/heads/main | awk '$2 == "refs/heads/main" { print $1 }')
+  if [[ ! "$main_commit" =~ '^[0-9a-f]{40}$' ]] ||
+    ! git fetch --quiet origin "+refs/heads/main:refs/remotes/origin/main" ||
+    [[ "$(git rev-parse --verify --quiet 'refs/remotes/origin/main^{commit}')" != "$main_commit" ]] ||
+    ! git merge-base --is-ancestor "$source_commit" "$main_commit"; then
+    echo "release: $tag is not on origin/main; merge the reviewed change before releasing it" >&2
     exit 1
   fi
   label=${tag#v}

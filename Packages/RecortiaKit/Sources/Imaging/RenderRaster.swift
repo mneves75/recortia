@@ -126,13 +126,16 @@ struct RenderRaster {
         guard image.width == width, image.height == height, Self.isCanonicalSRGB(image) else { return false }
         let dstRowBytes = width * 4
         let srcRowBytes = image.bytesPerRow
-        guard srcRowBytes >= dstRowBytes,
+        let (totalBytes, totalOverflow) = dstRowBytes.multipliedReportingOverflow(by: height)
+        // Requiring `srcRowBytes == dstRowBytes` and exact `CFDataGetLength == totalBytes` proves
+        // `image` is not a parent-backed `CGImage.cropping(to:)` subimage whose data provider starts
+        // at the parent's (0, 0) instead of the crop origin.
+        guard !totalOverflow, srcRowBytes == dstRowBytes,
             let cfData = image.dataProvider?.data,
             let srcPtr = unsafe CFDataGetBytePtr(cfData),
-            CFDataGetLength(cfData) >= (height - 1) * srcRowBytes + dstRowBytes
+            CFDataGetLength(cfData) == totalBytes
         else { return false }
         let forceOpaque = image.alphaInfo == .noneSkipLast
-        let totalBytes = dstRowBytes * height
         withExtendedLifetime(cfData) {
             unsafe bytes.withUnsafeMutableBytes { dstBuffer in
                 guard let dstBase = dstBuffer.baseAddress else { return }

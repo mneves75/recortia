@@ -95,6 +95,10 @@ final class EditorWindowManager {
     }
 }
 
+/// Editor window subclass that stays switchable in `AppPresence` even while floated via
+/// `View › Keep Window on Top` (ADR-007, G-10).
+final class EditorWindow: NSWindow, SwitchableAtAnyLevel {}
+
 /// One editor window: hosts the SwiftUI chrome around the AppKit canvas in a system split view, asks before discarding
 /// unexported edits, and closes the model when the window closes.
 final class EditorWindowController: NSWindowController, NSWindowDelegate, EditorWindowActions {
@@ -109,7 +113,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Editor
     /// The window shell, without a document: what a spare holds (A-13 step 2) and what every
     /// editor is built in. Its Space policy is set here, at construction (FR-01).
     static func makeWindow() -> NSWindow {
-        let window = NSWindow(
+        let window = EditorWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1100, height: 720),
             styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -454,6 +458,15 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Editor
 
     func commitPendingText() {
         canvas.finishTextEditing(commit: true)
+    }
+
+    /// Floats or unfloats this editor window above normal windows while keeping its Space policy
+    /// and switchable presence intact (G-10). Off by default.
+    func setKeepsOnTop(_ on: Bool) {
+        guard panes.keepsOnTop != on else { return }
+        panes.keepsOnTop = on
+        window?.level = on ? .floating : .normal
+        EditorCommands.shared.panesChanged(self)
     }
 
     func dragOut() {

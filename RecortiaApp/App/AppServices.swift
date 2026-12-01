@@ -125,7 +125,9 @@ extension AppServices {
             exporter: LiveExporter(store: store), clipboard: LiveClipboard(), files: LiveFiles(), drag: LiveDragSink(),
             printer: LivePrinter(), folders: LiveSaveFolders.storing(in: settings), textRecognition: recognition,
             qrDecoder: recognition, sensitiveText: LiveSensitiveText(store: store),
-            scrollFrames: scrollFrames, stitcher: LiveStitcher(), autoScroller: LiveAutoScroll(frames: scrollFrames),
+            scrollFrames: scrollFrames, stitcher: LiveStitcher(),
+            autoScroller: LiveAutoScroll(
+                frames: scrollFrames, isEnabled: { settings.preferences.automaticScrollingEnabled }),
             loginItem: LiveLoginItem(), clock: SystemClock(), captureSound: LiveCaptureSound(),
             interfaceElements: LiveInterfaceElements(),
             diagnosticsLog: DiagnosticsLog.standardDirectory().map { DiagnosticsLog(directory: $0) },

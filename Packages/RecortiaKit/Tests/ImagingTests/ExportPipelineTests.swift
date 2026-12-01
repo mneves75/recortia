@@ -115,12 +115,16 @@ struct RenderBudgetTests {
         let harness = ImagingHarness()
         let asset = try await harness.add(try ChartFixture.solid(width: 10, height: 10, color: color(1, 2, 3)))
         var document = Document(asset: asset)
-        // 36 M pixels: the base fits the 384 MiB budget, base plus a canvas-sized magnifier does not.
+        // 36 M output pixels fit the 384 MiB budget; magnifying a 3000 × 3000 blurred region to the
+        // full canvas doubles the blur radius and needs 72 M scratch pixels on top, which does not fit.
         document.canvasSize = Size(width: 6_000, height: 6_000)
+        document.obfuscations = [
+            CosmeticObfuscation(rect: Rect(x: 0, y: 0, width: 3_000, height: 3_000), style: .blur(radius: 2))
+        ]
         document.callouts = [
             Callout(
                 kind: .magnifier(
-                    source: Rect(x: 0, y: 0, width: 10, height: 10),
+                    source: Rect(x: 0, y: 0, width: 3_000, height: 3_000),
                     destination: Rect(x: 0, y: 0, width: 6_000, height: 6_000)))
         ]
         let base = try await harness.renderer.renderBase(document, scale: 1)
@@ -231,7 +235,7 @@ struct RenderBudgetTests {
                 drawsCallouts: true)
         }
         magDoc.obfuscations = [
-            CosmeticObfuscation(rect: Rect(x: 0, y: 0, width: 16, height: 16), style: .blur(radius: 2))
+            CosmeticObfuscation(rect: Rect(x: 0, y: 0, width: 100, height: 100), style: .blur(radius: 2))
         ]
         do {
             try RenderEngine.checkBudget(

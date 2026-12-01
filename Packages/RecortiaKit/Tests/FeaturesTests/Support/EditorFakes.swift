@@ -219,14 +219,18 @@ final class EditorHarness {
     }
 
     /// The same gesture, starting from view points and converted through the viewport (EDIT-02).
-    func dragInView(_ a: Point<ViewSpace>, _ b: Point<ViewSpace>, steps: Int = 8) {
+    func dragInView(
+        _ a: Point<ViewSpace>, _ b: Point<ViewSpace>, steps: Int = 8, modifiers: EditorModifiers = []
+    ) {
         let viewport = model.viewport
-        model.pointerDown(at: viewport.documentPoint(a))
+        model.pointerDown(at: viewport.documentPoint(a), modifiers: modifiers)
         for i in 1...steps {
             let t = Double(i) / Double(steps)
-            model.pointerDragged(to: viewport.documentPoint(Point(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t)))
+            model.pointerDragged(
+                to: viewport.documentPoint(Point(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t)),
+                modifiers: modifiers)
         }
-        model.pointerUp(at: viewport.documentPoint(b))
+        model.pointerUp(at: viewport.documentPoint(b), modifiers: modifiers)
     }
 
     func click(_ x: Double, _ y: Double, modifiers: EditorModifiers = []) {

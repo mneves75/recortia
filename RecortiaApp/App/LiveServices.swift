@@ -28,6 +28,11 @@ final class LiveCaptureService: CaptureService {
         try await service.capture(
             target, showsCursor: showsCursor, includesShadow: includesShadow, excludingWindowNumbers: [])
     }
+
+    func invalidateContentCache() {
+        let service = self.service
+        Task { await service.invalidateContentCache() }
+    }
 }
 
 final class LiveScreenPermission: ScreenPermissionService {
@@ -73,6 +78,11 @@ final class LiveImageAssets: ImageAssetService {
             decoded, origin: .scrollCapture(partialReason: partialReason, pointPixelScale: pointPixelScale))
     }
 
+    func registerSanitized(_ image: CGImage) async throws(ImportError) -> ImageAssetInfo {
+        let decoded = try await Self.canonicalize(image)
+        return await store.insert(decoded, origin: .pasted)
+    }
+
     func release(_ id: AssetID) {
         Task { await store.remove(id) }
     }
@@ -91,7 +101,7 @@ final class LiveImageInput: ImageInputService {
         try await Self.read(url)
     }
 
-    func readPasteboardImage() -> Data? { ImageInput.readPasteboard(.general) }
+    func readPasteboardImage() throws(ImportError) -> Data? { try ImageInput.readPasteboard(.general) }
 
     @concurrent private static func read(_ url: URL) async throws(ImportError) -> Data {
         try ImageInput.readFile(at: url)
