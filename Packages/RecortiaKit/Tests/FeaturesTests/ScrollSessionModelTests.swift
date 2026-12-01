@@ -367,4 +367,21 @@ struct ScrollSessionModelTests {
         h.model.cancel()
     }
 
+    @Test("Turning off automatic scrolling mid-step falls back to manual instead of reporting targetLost")
+    func revokingAutomaticScrollingMidStepFallsBackToManual() async {
+        let h = ScrollHarness(trusted: true, automaticPreference: true)
+        h.scroller.holdSteps = true
+        h.scroller.steps = [.targetLost]
+        await h.startCollecting()
+        h.frames.deliver()
+        await waitFor("step in flight") { h.scroller.pendingSteps.waiterCount == 1 }
+
+        h.settings.update { $0.automaticScrollingEnabled = false }
+        h.scroller.holdSteps = false
+        h.scroller.pendingSteps.resolve(())
+        await waitFor("mode switched to manual") { h.model.mode == .manual }
+        #expect(h.model.state == .collecting)
+        h.model.cancel()
+    }
+
 }

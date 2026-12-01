@@ -91,8 +91,9 @@ public extension ImageAssetService {
 public protocol ImageInputService: AnyObject {
     /// Reads a local file within ImportLimits; never follows remote URLs.
     func readFile(at url: URL) async throws(ImportError) -> Data
-    /// Reads image data from the general pasteboard. Called only for an explicit Paste (no polling).
-    func readPasteboardImage() -> Data?
+    /// Reads image data from the general pasteboard within ImportLimits. Called only for an
+    /// explicit Paste (no polling).
+    func readPasteboardImage() throws(ImportError) -> Data?
 }
 
 // MARK: - Render and export

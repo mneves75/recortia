@@ -203,7 +203,13 @@ public final class ImageImporter {
             }
             origin = .imported
         case .pasteboard:
-            guard let pasted = input.readPasteboardImage() else { throw .nothingToPaste }
+            let pasted: Data?
+            do throws(ImportError) {
+                pasted = try input.readPasteboardImage()
+            } catch {
+                throw Task.isCancelled ? .cancelled : ImportFailure(error)
+            }
+            guard let pasted else { throw .nothingToPaste }
             data = pasted
             origin = .pasted
         case .droppedData(let dropped):

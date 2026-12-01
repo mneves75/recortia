@@ -47,3 +47,16 @@ See `NEEDS-VALIDATION.md` for runtime items that require physical desktop/extern
   neither a pass nor a failure; the hosted runner is authoritative.
 - **Not run:** bilingual native E2E, physical multi-display/Spaces/TCC/IME/VoiceOver checks,
   external-volume FileSink checks, Sparkle key provisioning, notarization, installation.
+
+## Follow-Up Multi-Reviewer Hardening (2026-12-01)
+
+Four additional read-only Codex security reviewers audited `ba5a076` alongside commit `31e5582`, surfacing 8 additional hardening fixes remediated and regression-tested on `feat/reference-parity-0-17-0`:
+
+1. **`SettingsStore` sealed invalid/future preferences (Medium):** `unverifiedPrivacyChoice` now activates whenever `loadIssue != nil` while a stored or active seal exists, keeping `autoRedactsSensitiveTextEffective == true` and blocking resealing across `.corrupted` and `.unsupportedSchema`.
+2. **`LiveAutoScroll` + `ScrollSessionModel` preference revocation race (Medium):** `LiveAutoScroll.step` rechecks `automaticScrollingEnabled` right before `created.start()` and `scroller.scroll(...)`, and `ScrollSessionModel.autoStep` rechecks it after awaiting to fall back to `.manual`.
+3. **`AppModel` sleep export cancellation (Medium):** `.sleeping` now calls `cancelPendingAutomaticExports()` and `features.export.cancel()`, matching `.screenLocked`.
+4. **`DecodePNGStructure` `IEND` boundary (Low):** Requires zero-length `IEND` payload and truncates `decodableBytes` at the end of `IEND` so trailing bytes never reach ImageIO.
+5. **`ImageInput.readPasteboard` TIFF pre-fetch rejection (Low):** Checks advertised `.tiff` type without fetching TIFF bytes (verified with a lazy `NSPasteboardItemDataProvider`) and enforces `ImportLimits` immediately on PNG/JPEG reads.
+6. **AX child and scrollbar PID binding (Low):** `LiveInterfaceElements` verifies `AXUIElementGetPid` on every returned child element, and `LiveAutoScroll.queryIsAtEnd` verifies `AXUIElementGetPid` on the returned scrollbar element.
+7. **`scripts/xcodegen.sh` warm-cache verification (Low):** Stores the verified archive in `bin/.xcodegen.zip` and re-verifies the pinned `TOOLCHAIN.json` SHA-256 and unpacked file contents before every warm execution.
+8. **`scripts/release.sh` signing identity + DMG verification (Regression fix after `31e5582`):** Preserves `31e5582`'s exact advertised `origin/main` check while restoring `TeamIdentifier=Q96FUTC5G8`, `Authority=Developer ID Application:`, `codesign --verify --strict --verbose=2 "$dmg"`, and the corresponding contract tests in `scripts/test-release-contract.py`.

@@ -408,6 +408,26 @@ class ReleaseContractTests(unittest.TestCase):
         self.assertEqual(1, script.count(check), "release.sh must check the exported app's Info.plist")
         self.assertLess(script.index(check), notarize, "updater Info.plist check must precede notarization")
 
+    def test_release_verifies_source_binary_check_team_authority_and_dmg_signature(self) -> None:
+        script = RELEASE.read_text()
+        notarize_app = script.index("== notarize the app")
+        self.assertIn('"$src/scripts/check-release-binary.sh" "$app"', script)
+        self.assertNotRegex(script, r"(?m)^scripts/check-release-binary\.sh\b")
+        self.assertLess(script.index('"$src/scripts/check-release-binary.sh" "$app"'), notarize_app)
+        self.assertLess(script.index('TeamIdentifier=Q96FUTC5G8'), notarize_app)
+        self.assertLess(script.index('Authority=Developer ID Application:'), notarize_app)
+        dmg_sign = script.index('codesign --sign "Developer ID Application: Marcus Neves (Q96FUTC5G8)" --timestamp "$dmg"')
+        dmg_verify = script.index('codesign --verify --strict --verbose=2 "$dmg"')
+        notarize_dmg = script.index('echo "== notarize"')
+        self.assertLess(dmg_sign, dmg_verify)
+        self.assertLess(dmg_verify, notarize_dmg)
+
+    def test_check_and_e2e_lock_swiftpm_package_versions(self) -> None:
+        check_script = (ROOT / "scripts/check.sh").read_text()
+        self.assertIn("--force-resolved-versions", check_script)
+        e2e_script = (ROOT / "scripts/e2e.sh").read_text()
+        self.assertIn("-onlyUsePackageVersionsFromResolvedFile", e2e_script)
+
     def test_bundled_notice_matches_pinned_dependency(self) -> None:
         if not hasattr(self, "app"):
             self.skipTest("run with --app and --package-checkout to check the bundled notices")

@@ -115,6 +115,17 @@ candidate is recorded.
   validation & `DragOutProvider` delegation; `GitHubUploader` `visibility == "private"` +
   `uploadTask` cancellation; and `AppModel` lock-time pending auto-export cancellation preserving
   ADR-006 post-PUT alerts (`"OK"` Return default, `"Open Link"` second) and Automatic Pin focus.
+- 0.17.0 parity & security invariants (`docs/specs/reference-gap-2026-11/spec.md`,
+  `docs/specs/security-audit-2026-11-30/REPORT.md`): `vImageBoxConvolve_ARGB8888` blur with real
+  temp-buffer budget accounting; `CanvasSnapping` (Command bypasses snapping in exact-geometry
+  tests); `SettingsStore` forces masking on corrupted/future-schema blobs whenever a seal exists;
+  `DecodePNGStructure` enforces zero-length `IEND` and truncates trailing bytes before ImageIO;
+  `ImageInput.readPasteboard` rejects TIFF-only clipboards without materializing TIFF bytes;
+  `LiveAutoScroll` rechecks `automaticScrollingEnabled` before posting and `AppModel` cancels
+  pending automatic exports on both `.screenLocked` and `.sleeping`; AX walks verify
+  `AXUIElementGetPid` on children and scrollbars; `scripts/xcodegen.sh` re-verifies cached zip and
+  unpacked files against `TOOLCHAIN.json`; and `scripts/release.sh` enforces annotated tag on exact
+  advertised `origin/main`, TeamIdentifier/Authority, and DMG `codesign --verify --strict`.
 
 ## Repository facts
 

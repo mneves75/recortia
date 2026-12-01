@@ -101,7 +101,7 @@ final class LiveImageInput: ImageInputService {
         try await Self.read(url)
     }
 
-    func readPasteboardImage() -> Data? { ImageInput.readPasteboard(.general) }
+    func readPasteboardImage() throws(ImportError) -> Data? { try ImageInput.readPasteboard(.general) }
 
     @concurrent private static func read(_ url: URL) async throws(ImportError) -> Data {
         try ImageInput.readFile(at: url)

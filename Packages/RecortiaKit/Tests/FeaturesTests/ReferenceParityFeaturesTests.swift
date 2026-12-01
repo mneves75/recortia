@@ -285,6 +285,41 @@ struct ReferenceParityFeaturesTests {
         #expect(storage.values[SettingsStore.sealKey] != nil)
     }
 
+    @Test(
+        "Security: corrupted or future-schema preferences with an existing seal still force masking and refuse resealing"
+    )
+    func invalidSealedPreferencesFailClosedOnMasking() throws {
+        // Corrupted blob while a seal is present.
+        let corruptStorage = MemoryPreferenceStorage()
+        let integrity = FixedKeyPreferenceIntegrity()
+        let initial = SettingsStore(storage: corruptStorage, integrity: integrity)
+        initial.update { $0.autoRedactsSensitiveText = true }
+        #expect(corruptStorage.values[SettingsStore.sealKey] != nil)
+
+        corruptStorage.values[SettingsStore.storageKey] = Data("{not valid json".utf8)
+        let corruptLoaded = SettingsStore(storage: corruptStorage, integrity: integrity)
+        #expect(corruptLoaded.loadIssue == .corrupted)
+        #expect(corruptLoaded.autoRedactsSensitiveTextEffective == true)
+        corruptLoaded.update { $0.captureDelaySeconds = 4 }
+        #expect(corruptStorage.values[SettingsStore.sealKey] == nil)
+        #expect(corruptLoaded.autoRedactsSensitiveTextEffective == true)
+
+        // Newer schema blob while a seal is present.
+        let futureStorage = MemoryPreferenceStorage()
+        let initialFuture = SettingsStore(storage: futureStorage, integrity: integrity)
+        initialFuture.update { $0.autoRedactsSensitiveText = true }
+        var future = Preferences()
+        future.schemaVersion = Preferences.currentSchemaVersion + 1
+        let futureBytes = try JSONEncoder().encode(future)
+        futureStorage.values[SettingsStore.storageKey] = futureBytes
+        let futureLoaded = SettingsStore(storage: futureStorage, integrity: integrity)
+        #expect(futureLoaded.loadIssue == .unsupportedSchema(Preferences.currentSchemaVersion + 1))
+        #expect(futureLoaded.autoRedactsSensitiveTextEffective == true)
+        futureLoaded.update { $0.captureDelaySeconds = 4 }
+        #expect(futureStorage.values[SettingsStore.storageKey] == futureBytes)
+        #expect(futureLoaded.autoRedactsSensitiveTextEffective == true)
+    }
+
     @Test("Security: PinsModel.reopenSession refuses stale pin after privacy invalidation and releases asset")
     func pinReopenRefusesInvalidatedPin() async throws {
         @MainActor

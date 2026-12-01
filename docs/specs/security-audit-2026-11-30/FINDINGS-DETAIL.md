@@ -97,4 +97,3 @@
 - **Fix:** Require bytesPerRow == width * 4 and CFDataGetLength == width * height * 4 (overflow-checked) in RenderRaster and EdgeRuler, restrict EdgeRuler direct path to .premultipliedLast, and materialize owned canonical crops in TextLineRegions.
 
 - **Verification:** Remediated: exact tight-packing + overflow-checked arithmetic + .premultipliedLast requirement + owned canonical crop in TextLineRegions.
-

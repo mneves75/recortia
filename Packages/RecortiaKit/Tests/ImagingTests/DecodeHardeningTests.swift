@@ -158,6 +158,27 @@ struct DecodeHardeningTests {
         #expect(throws: ImportError.corrupt) { try ImageDecoder.decode(overLimit) }
     }
 
+    @Test("PNG requires zero-length IEND and truncates trailing bytes before ImageIO")
+    func pngIENDZeroLengthAndTrailingTruncation() throws {
+        let stream = try ContainerCrafting.zlibStream(Self.rawRows())
+        let base = Self.png(extra: [], idat: [Array(stream)])
+
+        // Nonzero IEND payload is rejected as corrupt.
+        var nonZeroIEND = Data(base.prefix(base.count - 12))
+        nonZeroIEND.append(contentsOf: ContainerCrafting.pngChunk("IEND", [0x01]))
+        #expect(throws: ImportError.corrupt) { try DecodePNGStructure.layout(nonZeroIEND) }
+        #expect(throws: ImportError.corrupt) { try ImageDecoder.decode(nonZeroIEND) }
+
+        // Trailing bytes after a valid IEND are stripped from decodableBytes before ImageIO.
+        var withSuffix = base
+        withSuffix.append(contentsOf: Array("TRAILING_MARKER".utf8))
+        let layout = try DecodePNGStructure.layout(withSuffix)
+        let decodable = DecodePNGStructure.decodableBytes(withSuffix, layout: layout)
+        #expect(decodable == base)
+        #expect(decodable.range(of: Data("TRAILING_MARKER".utf8)) == nil)
+        #expect(try ImageDecoder.decode(withSuffix).pixelSize == PixelSize(width: 4, height: 4))
+    }
+
     /// Inserts a copy of the first SOFn segment right after it.
     private static func duplicatingFirstSOF(_ jpeg: Data) throws -> Data {
         let bytes = [UInt8](jpeg)

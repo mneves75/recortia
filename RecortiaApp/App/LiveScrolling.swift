@@ -88,6 +88,7 @@ final class LiveAutoScroll: AutoScrollService {
     static let stepPoints = 240
 
     private let binding: @MainActor () -> ScrollWindowBinding?
+    private let isEnabled: @MainActor () -> Bool
     private let windows: @MainActor () async throws(CaptureError) -> [WindowInfo]
     private let frontmost: @MainActor (Point<DesktopSpace>) -> CGWindowID?
     private let makeDriver:
@@ -97,12 +98,13 @@ final class LiveAutoScroll: AutoScrollService {
     private var boundOwnerPID: pid_t?
     private var generation = UUID()
 
-    convenience init(frames: LiveScrollFrames) {
-        self.init(binding: { frames.boundWindowBinding })
+    convenience init(frames: LiveScrollFrames, isEnabled: @escaping @MainActor () -> Bool = { true }) {
+        self.init(binding: { frames.boundWindowBinding }, isEnabled: isEnabled)
     }
 
     init(
         binding: @escaping @MainActor () -> ScrollWindowBinding?,
+        isEnabled: @escaping @MainActor () -> Bool = { true },
         windows: @escaping @MainActor () async throws(CaptureError) -> [WindowInfo] = {
             try await ScreenCaptureService().windows()
         },
@@ -114,6 +116,7 @@ final class LiveAutoScroll: AutoScrollService {
             }
     ) {
         self.binding = binding
+        self.isEnabled = isEnabled
         self.windows = windows
         self.frontmost = frontmost
         self.makeDriver = makeDriver
@@ -121,7 +124,7 @@ final class LiveAutoScroll: AutoScrollService {
 
     /// ScrollSessionModel's autoStepOwner serializes steps, including the first driver creation.
     func step(_ target: CaptureTarget, direction: ScrollCaptureDirection) async -> AutoScrollStep {
-        guard let expected = binding(), !Task.isCancelled else {
+        guard isEnabled(), let expected = binding(), !Task.isCancelled else {
             stop()
             return .targetLost
         }
@@ -141,7 +144,7 @@ final class LiveAutoScroll: AutoScrollService {
             else {
                 return .targetLost
             }
-            guard generation == request, !Task.isCancelled, binding() == expected,
+            guard isEnabled(), generation == request, !Task.isCancelled, binding() == expected,
                 frontmost(Point(x: region.midX, y: region.midY)) == expected.windowID
             else {
                 created.stop(reason: .requested)
@@ -152,7 +155,7 @@ final class LiveAutoScroll: AutoScrollService {
             scrollerBinding = expected
             boundOwnerPID = ownerPID
         }
-        guard let scroller, scrollerBinding == expected else {
+        guard isEnabled(), let scroller, scrollerBinding == expected else {
             stop()
             return .targetLost
         }
@@ -226,6 +229,8 @@ final class LiveAutoScroll: AutoScrollService {
                 let barName =
                     direction == .horizontal ? kAXHorizontalScrollBarAttribute : kAXVerticalScrollBarAttribute
                 guard let bar = Self.element(barName, of: element) else { return nil }
+                var barPID: pid_t = 0
+                guard AXUIElementGetPid(bar, &barPID) == .success, barPID == expectedPID else { return nil }
                 AXUIElementSetMessagingTimeout(bar, axMessagingTimeout)
                 guard let value = attribute(kAXValueAttribute, of: bar) as? NSNumber else { return nil }
                 return value.doubleValue >= 0.995

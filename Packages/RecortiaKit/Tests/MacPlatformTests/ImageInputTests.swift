@@ -117,7 +117,7 @@ struct ImageInputPasteboardTests {
     private let jpeg = NSPasteboard.PasteboardType("public.jpeg")
 
     @Test("PNG is preferred over TIFF when both are present")
-    func prefersPNG() {
+    func prefersPNG() throws {
         let pasteboard = TestSupport.privatePasteboard()
         defer { pasteboard.releaseGlobally() }
         pasteboard.clearContents()
@@ -125,19 +125,34 @@ struct ImageInputPasteboardTests {
         item.setData(Data([1]), forType: .tiff)
         item.setData(Data([2]), forType: .png)
         pasteboard.writeObjects([item])
-        #expect(ImageInput.readPasteboard(pasteboard) == Data([2]))
+        #expect(try ImageInput.readPasteboard(pasteboard) == Data([2]))
     }
 
-    @Test("JPEG is read, then TIFF as the last accepted type")
-    func jpegThenTIFF() {
+    @Test("JPEG is read; TIFF-only pasteboard throws unsupportedFormat without materializing TIFF bytes")
+    func jpegThenTIFF() throws {
+        final class GuardedTIFFProvider: NSObject, NSPasteboardItemDataProvider {
+            var materializationCount = 0
+            func pasteboard(
+                _ pasteboard: NSPasteboard?, item: NSPasteboardItem,
+                provideDataForType type: NSPasteboard.PasteboardType
+            ) {
+                materializationCount += 1
+                item.setData(Data(repeating: 0x4D, count: 64), forType: type)
+            }
+        }
         let pasteboard = TestSupport.privatePasteboard()
         defer { pasteboard.releaseGlobally() }
         pasteboard.clearContents()
         pasteboard.setData(Data([3]), forType: jpeg)
-        #expect(ImageInput.readPasteboard(pasteboard) == Data([3]))
+        #expect(try ImageInput.readPasteboard(pasteboard) == Data([3]))
+
         pasteboard.clearContents()
-        pasteboard.setData(Data([4]), forType: .tiff)
-        #expect(ImageInput.readPasteboard(pasteboard) == Data([4]))
+        let provider = GuardedTIFFProvider()
+        let item = NSPasteboardItem()
+        item.setDataProvider(provider, forTypes: [.tiff])
+        pasteboard.writeObjects([item])
+        #expect(throws: ImportError.unsupportedFormat) { try ImageInput.readPasteboard(pasteboard) }
+        #expect(provider.materializationCount == 0, "TIFF payload must never be fetched from the pasteboard")
     }
 
     @Test("Text, file URLs, and empty pasteboards yield nothing")
@@ -145,12 +160,12 @@ struct ImageInputPasteboardTests {
         let pasteboard = TestSupport.privatePasteboard()
         defer { pasteboard.releaseGlobally() }
         pasteboard.clearContents()
-        #expect(ImageInput.readPasteboard(pasteboard) == nil)
+        #expect(try ImageInput.readPasteboard(pasteboard) == nil)
         pasteboard.setString("https://example.com/image.png", forType: .string)
-        #expect(ImageInput.readPasteboard(pasteboard) == nil)
+        #expect(try ImageInput.readPasteboard(pasteboard) == nil)
         pasteboard.clearContents()
         pasteboard.writeObjects([URL(fileURLWithPath: "/tmp/image.png") as NSURL])
-        #expect(ImageInput.readPasteboard(pasteboard) == nil)
+        #expect(try ImageInput.readPasteboard(pasteboard) == nil)
     }
 }
 

@@ -149,16 +149,32 @@ class XcodegenWrapperTests(unittest.TestCase):
         self.assertNotIn("unverified xcodegen", result.stdout)
 
     def test_an_entry_published_by_a_concurrent_run_is_used_not_nested(self) -> None:
-        # The other run publishes while this one is unpacking; this run must discard its staging.
+        # The other run publishes a verified entry while this one is unpacking; this run must reuse
+        # it in place and discard its staging without nesting a second xcodegen directory inside.
         winner = self.install_dir(self.sha256)
+        marker_ino = self.base / "winner.ino"
         self.tool("unzip", f"#!/bin/sh\n/usr/bin/unzip \"$@\" || exit $?\n"
-                  f"mkdir -p '{winner}/bin'\nprintf '#!/bin/sh\\necho winner xcodegen\\n' > '{winner}/bin/xcodegen'\n"
-                  f"chmod 755 '{winner}/bin/xcodegen'\n")
+                  f"mkdir -p '{winner}'\n"
+                  f"/usr/bin/unzip -q '{self.served}' -d '{self.base}/concurrent'\n"
+                  f"cp -R '{self.base}/concurrent/xcodegen/bin' '{winner}/bin'\n"
+                  f"cp '{self.served}' '{winner}/bin/.xcodegen.zip'\n"
+                  f"stat -f %i '{winner}/bin/xcodegen' > '{marker_ino}'\n")
         result = self.run_wrapper("generate")
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
-        self.assertIn("winner xcodegen", result.stdout)
+        self.assertIn("fake xcodegen [generate]", result.stdout)
+        self.assertEqual(int(marker_ino.read_text().strip()), os.stat(winner / "bin/xcodegen").st_ino)
         self.assertEqual(["bin"], sorted(p.name for p in winner.iterdir()))
         self.assertEqual([winner.name], sorted(p.name for p in self.tools.iterdir()), "no staging left")
+
+    def test_a_tampered_cached_binary_is_refused(self) -> None:
+        self.assertEqual(0, self.run_wrapper("generate").returncode)
+        binary = self.install_dir(self.sha256) / "bin/xcodegen"
+        binary.write_text("#!/bin/sh\necho tampered xcodegen\n")
+        binary.chmod(0o755)
+        result = self.run_wrapper("--version")
+        self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+        self.assertIn("tampered", result.stderr)
+        self.assertNotIn("tampered xcodegen", result.stdout)
 
     def test_parallel_cold_runs_all_succeed_with_one_entry(self) -> None:
         runs = [self.run_wrapper("generate", background=True) for _ in range(8)]

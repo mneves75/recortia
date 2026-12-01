@@ -62,10 +62,11 @@ public final class SettingsStore {
         self.storage = storage
         self.integrity = integrity
         self.explicitEncodesHEIC = encodesHEIC
+        let sealPresent = storage.preferenceData(forKey: Self.sealKey) != nil || integrity.hasActiveSeal
         let (loaded, issue) = Self.load(from: storage, integrity: integrity)
         preferences = loaded
         loadIssue = issue
-        unverifiedPrivacyChoice = (issue == .unverifiedConsent)
+        unverifiedPrivacyChoice = (issue == .unverifiedConsent) || (sealPresent && issue != nil)
     }
 
     /// Prewarms the ImageIO HEIC capability probe off the main actor after launch completes.

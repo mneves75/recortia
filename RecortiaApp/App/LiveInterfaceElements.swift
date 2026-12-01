@@ -21,7 +21,9 @@ final class LiveInterfaceElements: InterfaceElementFrameService {
     private static func read(pid: pid_t) async -> ElementSnapping.Walk {
         let clock = ContinuousClock()
         let start = clock.now
-        return ElementSnapping.walk(from: AXElementNode(AXUIElementCreateApplication(pid))) { clock.now - start }
+        return ElementSnapping.walk(from: AXElementNode(AXUIElementCreateApplication(pid), expectedPID: pid)) {
+            clock.now - start
+        }
     }
 }
 
@@ -32,9 +34,11 @@ nonisolated private struct AXElementNode: InterfaceElementNode {
     static let messagingTimeout: Float = 0.05
 
     let element: AXUIElement
+    let expectedPID: pid_t
 
-    init(_ element: AXUIElement) {
+    init(_ element: AXUIElement, expectedPID: pid_t) {
         self.element = element
+        self.expectedPID = expectedPID
         // The timeout belongs to each element reference, not to the application it came from.
         AXUIElementSetMessagingTimeout(element, Self.messagingTimeout)
     }
@@ -64,7 +68,10 @@ nonisolated private struct AXElementNode: InterfaceElementNode {
         else { return [] }
         return list.prefix(limit).compactMap { child in
             guard CFGetTypeID(child) == AXUIElementGetTypeID() else { return nil }
-            return AXElementNode(unsafeDowncast(child, to: AXUIElement.self))
+            let element = unsafeDowncast(child, to: AXUIElement.self)
+            var childPID: pid_t = 0
+            guard AXUIElementGetPid(element, &childPID) == .success, childPID == expectedPID else { return nil }
+            return AXElementNode(element, expectedPID: expectedPID)
         }
     }
 

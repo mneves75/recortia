@@ -164,6 +164,10 @@ if [[ "$signature" != *"flags=0x10000(runtime)"* ]]; then
   echo "release: Hardened Runtime is not enabled" >&2
   exit 1
 fi
+if [[ "$signature" != *"TeamIdentifier=Q96FUTC5G8"* || "$signature" != *"Authority=Developer ID Application:"* ]]; then
+  echo "release: unexpected signing identity or team identifier" >&2
+  exit 1
+fi
 "$src/scripts/check-release-binary.sh" "$app"
 python3 "$src/scripts/check-updater-plist.py" --app-plist "$app/Contents/Info.plist"
 notice="$src/RecortiaApp/Resources/KeyboardShortcuts-LICENSE.txt"
@@ -210,6 +214,7 @@ ln -s /Applications "$staging/Applications"
 dmg="$out/Recortia-$label.dmg"
 hdiutil create -volname "Recortia $label" -srcfolder "$staging" -fs HFS+ -format UDZO -ov "$dmg" >/dev/null
 codesign --sign "Developer ID Application: Marcus Neves (Q96FUTC5G8)" --timestamp "$dmg"
+codesign --verify --strict --verbose=2 "$dmg"
 
 if (( ! dry_run )); then
   echo "== notarize"

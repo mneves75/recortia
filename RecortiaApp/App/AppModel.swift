@@ -460,6 +460,8 @@ final class AppModel: AppActions {
                 features.scroll.cancelForSleep()
                 features.quickActions.cancelTextCopy()
                 self?.quickActionsUI?.dismiss()
+                self?.cancelPendingAutomaticExports()
+                features.export.cancel()
             }
         }
         monitor.start()
