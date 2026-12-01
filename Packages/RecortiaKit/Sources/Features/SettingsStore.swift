@@ -101,6 +101,19 @@ public final class SettingsStore {
         persist()
     }
 
+    /// Records an explicit owner choice for automatic sensitive-text masking, clearing any
+    /// fail-closed recovery override even when the underlying fallback value already matched.
+    public func setAutoRedactsSensitiveText(_ enabled: Bool) {
+        let wasUnverified = unverifiedPrivacyChoice
+        var updated = preferences
+        updated.autoRedactsSensitiveText = enabled
+        updated = Self.sanitized(updated)
+        guard wasUnverified || updated != preferences else { return }
+        unverifiedPrivacyChoice = false
+        preferences = updated
+        persist()
+    }
+
     /// Returns the primary recognition language to Automatic when this Mac's recognizer no longer
     /// reports it (FR-08). An empty list, a recognizer that reports nothing, changes nothing.
     public func forgetUnsupportedPrimaryRecognitionLanguage(supported: [Locale.Language]) {
@@ -149,11 +162,17 @@ public final class SettingsStore {
     private func persist() {
         // A blob from a newer Recortia stays untouched, so a downgrade never erases its settings.
         if case .unsupportedSchema = loadIssue { return }
+        var toPersist = preferences
+        if unverifiedPrivacyChoice {
+            // Preserve fail-closed masking across restarts even if no active Keychain seal exists,
+            // until the owner explicitly reviews automatic redaction or resets to defaults.
+            toPersist.autoRedactsSensitiveText = true
+        }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         // Sanitized preferences contain only finite numbers, so encoding cannot fail on floats;
         // should it fail anyway, the in-memory value stays authoritative for this session.
-        guard let data = try? encoder.encode(preferences) else { return }
+        guard let data = try? encoder.encode(toPersist) else { return }
         storage.setPreferenceData(data, forKey: Self.storageKey)
         // Never seal an unverified privacy choice through an unrelated routine update; keep the
         // seal cleared until the owner explicitly reviews automatic redaction or resets to defaults.

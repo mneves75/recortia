@@ -303,6 +303,13 @@ struct ReferenceParityFeaturesTests {
         corruptLoaded.update { $0.captureDelaySeconds = 4 }
         #expect(corruptStorage.values[SettingsStore.sealKey] == nil)
         #expect(corruptLoaded.autoRedactsSensitiveTextEffective == true)
+        // Reloading after an unrelated edit must still preserve forced masking even without an active seal.
+        let corruptReloaded = SettingsStore(storage: corruptStorage, integrity: integrity)
+        #expect(corruptReloaded.autoRedactsSensitiveTextEffective == true)
+        // Explicit owner review clears the override and seals the chosen value.
+        corruptReloaded.setAutoRedactsSensitiveText(false)
+        #expect(corruptReloaded.autoRedactsSensitiveTextEffective == false)
+        #expect(corruptStorage.values[SettingsStore.sealKey] != nil)
 
         // Newer schema blob while a seal is present.
         let futureStorage = MemoryPreferenceStorage()

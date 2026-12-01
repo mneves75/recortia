@@ -399,7 +399,10 @@ struct PrivacySettingsTab: View {
             Section("Redaction") {
                 Toggle(
                     "Mask e-mail addresses and phone numbers in new captures and opened images",
-                    isOn: settings.binding(\.autoRedactsSensitiveText)
+                    isOn: Binding(
+                        get: { settings.autoRedactsSensitiveTextEffective },
+                        set: { settings.setAutoRedactsSensitiveText($0) }
+                    )
                 )
                 .accessibilityIdentifier("settings.autoRedactsSensitiveText")
                 Text(

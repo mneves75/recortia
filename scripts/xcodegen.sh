@@ -31,7 +31,7 @@ sha256="${pin[2]}"
 url="${pin[3]}"
 
 tools="$root/.build/tools"
-install="$tools/xcodegen-$version-${sha256[1,16]}"
+install="$tools/xcodegen-$version-${sha256[1,16]}-v2"
 binary="$install/bin/xcodegen"
 if [[ -L "$install" ]]; then
   echo "xcodegen: $install is a symbolic link; remove it so the verified zip can be installed" >&2
