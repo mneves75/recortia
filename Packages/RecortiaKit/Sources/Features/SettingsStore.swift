@@ -16,6 +16,14 @@ public final class SettingsStore {
         /// The blob grants side-effect consent but Recortia did not seal it; that consent was
         /// dropped and every other setting loaded.
         case unverifiedConsent
+
+        init(_ issue: SettingsPrivacyLoadIssue) {
+            switch issue {
+            case .corrupted: self = .corrupted
+            case .unsupportedSchema(let version): self = .unsupportedSchema(version)
+            case .unverifiedConsent: self = .unverifiedConsent
+            }
+        }
     }
 
     static let storageKey = "RecortiaPreferences"
@@ -23,7 +31,7 @@ public final class SettingsStore {
     public static let opacityRange: ClosedRange<Double> = 0.2...1
 
     public private(set) var preferences: Preferences
-    public private(set) var loadIssue: LoadIssue?
+    public var loadIssue: LoadIssue? { privacyMachine.loadIssue.map(LoadIssue.init) }
     /// Session-only identity: restoring the same settings cannot revive a revoked upload.
     public private(set) var githubUploadConsentID = UUID()
     /// Session-only count of the person's save-folder choices (choose, clear, or the folder asked
@@ -46,13 +54,11 @@ public final class SettingsStore {
     @ObservationIgnored private var cachedEncodesHEIC: Bool?
     @ObservationIgnored private let storage: any PreferenceStorage
     @ObservationIgnored private let integrity: any PreferenceIntegrityService
-    /// True after loading an unverified preferences blob until the owner explicitly reviews
-    /// automatic redaction or resets to defaults: fails closed on masking and prevents unrelated
-    /// updates from sealing an unverified privacy downgrade.
-    private var unverifiedPrivacyChoice = false
+    /// Explicit privacy/sealing recovery state machine.
+    private var privacyMachine: SettingsPrivacyStateMachine
 
     public var autoRedactsSensitiveTextEffective: Bool {
-        preferences.autoRedactsSensitiveText || unverifiedPrivacyChoice
+        preferences.autoRedactsSensitiveText || privacyMachine.unverifiedPrivacyChoice
     }
 
     public init(
@@ -62,11 +68,9 @@ public final class SettingsStore {
         self.storage = storage
         self.integrity = integrity
         self.explicitEncodesHEIC = encodesHEIC
-        let sealPresent = storage.preferenceData(forKey: Self.sealKey) != nil || integrity.hasActiveSeal
-        let (loaded, issue) = Self.load(from: storage, integrity: integrity)
+        let (loaded, machine) = Self.load(from: storage, integrity: integrity)
         preferences = loaded
-        loadIssue = issue
-        unverifiedPrivacyChoice = (issue == .unverifiedConsent) || (sealPresent && issue != nil)
+        privacyMachine = machine
     }
 
     /// Prewarms the ImageIO HEIC capability probe off the main actor after launch completes.
@@ -94,9 +98,7 @@ public final class SettingsStore {
         updated = Self.sanitized(updated)
         guard updated != preferences else { return }
         if updated.githubUpload != preferences.githubUpload { githubUploadConsentID = UUID() }
-        if updated.autoRedactsSensitiveTextChoice != preferences.autoRedactsSensitiveTextChoice {
-            unverifiedPrivacyChoice = false
-        }
+        privacyMachine.applyRoutineUpdate(autoRedactsChoice: updated.autoRedactsSensitiveTextChoice)
         preferences = updated
         persist()
     }
@@ -104,12 +106,12 @@ public final class SettingsStore {
     /// Records an explicit owner choice for automatic sensitive-text masking, clearing any
     /// fail-closed recovery override even when the underlying fallback value already matched.
     public func setAutoRedactsSensitiveText(_ enabled: Bool) {
-        let wasUnverified = unverifiedPrivacyChoice
         var updated = preferences
         updated.autoRedactsSensitiveText = enabled
         updated = Self.sanitized(updated)
-        guard wasUnverified || updated != preferences else { return }
-        unverifiedPrivacyChoice = false
+        guard privacyMachine.applyExplicitAutoRedactsReview(enabled, preferencesChanged: updated != preferences) else {
+            return
+        }
         preferences = updated
         persist()
     }
@@ -154,16 +156,15 @@ public final class SettingsStore {
         githubUploadConsentID = UUID()
         saveFolderSelection += 1
         preferences = Preferences()
-        loadIssue = nil
-        unverifiedPrivacyChoice = false
+        privacyMachine.applyResetToDefaults()
         persist()
     }
 
     private func persist() {
         // A blob from a newer Recortia stays untouched, so a downgrade never erases its settings.
-        if case .unsupportedSchema = loadIssue { return }
+        guard case .write(let forcedAutoRedacts, let shouldSeal) = privacyMachine.persistDirective else { return }
         var toPersist = preferences
-        if unverifiedPrivacyChoice {
+        if forcedAutoRedacts {
             // Preserve fail-closed masking across restarts even if no active Keychain seal exists,
             // until the owner explicitly reviews automatic redaction or resets to defaults.
             toPersist.autoRedactsSensitiveText = true
@@ -176,7 +177,7 @@ public final class SettingsStore {
         storage.setPreferenceData(data, forKey: Self.storageKey)
         // Never seal an unverified privacy choice through an unrelated routine update; keep the
         // seal cleared until the owner explicitly reviews automatic redaction or resets to defaults.
-        if unverifiedPrivacyChoice {
+        guard shouldSeal else {
             storage.setPreferenceData(nil, forKey: Self.sealKey)
             return
         }
@@ -186,11 +187,11 @@ public final class SettingsStore {
 
     private static func load(
         from storage: any PreferenceStorage, integrity: any PreferenceIntegrityService
-    ) -> (Preferences, LoadIssue?) {
+    ) -> (Preferences, SettingsPrivacyStateMachine) {
         let storedSeal = storage.preferenceData(forKey: sealKey)
+        let sealPresent = storedSeal != nil || integrity.hasActiveSeal
         guard let data = storage.preferenceData(forKey: storageKey) else {
-            let issue: LoadIssue? = (storedSeal != nil || integrity.hasActiveSeal) ? .unverifiedConsent : nil
-            return (Preferences(), issue)
+            return (Preferences(), SettingsPrivacyStateMachine(blob: .missing, sealPresent: sealPresent))
         }
         let decoder = JSONDecoder()
         let decoded: Preferences
@@ -200,18 +201,31 @@ public final class SettingsStore {
             if let schema = try? decoder.decode(StoredSchema.self, from: data),
                 schema.schemaVersion > Preferences.currentSchemaVersion
             {
-                return (Preferences(), .unsupportedSchema(schema.schemaVersion))
+                return (
+                    Preferences(),
+                    SettingsPrivacyStateMachine(
+                        blob: .unsupportedSchema(schema.schemaVersion), sealPresent: sealPresent)
+                )
             }
-            return (Preferences(), .corrupted)
+            return (Preferences(), SettingsPrivacyStateMachine(blob: .corrupted, sealPresent: sealPresent))
         }
         guard decoded.schemaVersion <= Preferences.currentSchemaVersion else {
-            return (Preferences(), .unsupportedSchema(decoded.schemaVersion))
+            return (
+                Preferences(),
+                SettingsPrivacyStateMachine(
+                    blob: .unsupportedSchema(decoded.schemaVersion), sealPresent: sealPresent)
+            )
         }
         let sealed = storedSeal.map { integrity.verify(data, seal: $0) } ?? false
-        if !sealed && (decoded.grantsSideEffects || storedSeal != nil || integrity.hasActiveSeal) {
-            return (sanitized(decoded.withoutSideEffectConsent), .unverifiedConsent)
-        }
-        return (sanitized(decoded), nil)
+        let machine = SettingsPrivacyStateMachine(
+            blob: .valid(
+                grantsSideEffects: decoded.grantsSideEffects, sealed: sealed,
+                autoRedactsChoice: decoded.autoRedactsSensitiveTextChoice),
+            sealPresent: sealPresent)
+        let loaded =
+            machine.loadIssue == .unverifiedConsent
+            ? sanitized(decoded.withoutSideEffectConsent) : sanitized(decoded)
+        return (loaded, machine)
     }
 
     private struct StoredSchema: Decodable {
