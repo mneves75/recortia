@@ -276,12 +276,27 @@
     ],
     "scope": "2026-12 multi-track engineering overhaul on top of 0.17.0 (4ab16a5): Track A performance hillclimb (DecodePNGDirect, DirectPNGEncoder streaming, shadow/scroll/JPEG optimizations), Track B pure-Domain state machines + 4 TLA+ specs (TLC 70,628 generated / 11,589 distinct states), Track C 22 deterministic SplitMix64 historical bug-to-property tests, Track D codebase simplification (-222 net LOC, 0 Swift 6 warnings), Track F parallelized hosted CI (18m30s -> 8m17s) and parallelized tests-report.py (2.44x), plus Phase 2 (gpt-6.2-sol) and Phase 3 (gpt-6.2-astra, gitleaks, trivy) security hardening; see docs/specs/overhaul-2026-12/REPORT.md.",
     "pr": "https://github.com/mneves75/recortia/pull/61",
-    "status": "source_candidate_pending_final_gate_and_local_install",
+    "tag": "v0.18.0",
+    "tag_commit": "b1222d4ddb973f47e3607d63bfcae7b5f4736f3c",
+    "tree": "5397f7eff608b1a8ed99911400c12f7137e3c818",
+    "status": "tagged_source_release_locally_installed_pending_physical_qualification",
+    "verification": "Hosted CI run 46630485273 on b1222d4: 5 parallel jobs plus the check aggregator, all success. Developer ID export 0.18.0-dev-20261201T105154Z-17776 installed; the installed executable SHA-256 e13a2e359b8aae31afe0660fe1cc74a7b7a24b1135066c5150f970fc55ab9d87 matches the export, codesign --verify --deep --strict passes, TeamIdentifier Q96FUTC5G8, Developer ID Authority, Hardened Runtime, and spctl accepts it as Developer ID. The running 0.16.1 process (PID 1382) was preserved; the new bundle is used on next launch. The on-disk 0.16.1 bundle was replaced by the parallel install; the 0.16.1 export at .build/release/0.16.1-dev-20261128T084044Z-13527/export/Recortia.app is the rollback source.",
     "limitations": [
       "Bilingual native E2E (scripts/e2e.sh --lang all) and physical desktop qualification (Spaces, TCC, IME/VoiceOver, multi-display mixed DPI) remain manual on an exclusive unlocked console.",
-      "No production tag (v0.18.0), Apple notarization, GitHub Release, or Homebrew cask update has been published; latest published release remains 0.16.0 (build 31).",
+      "v0.18.0 is tagged and installed locally, but Apple notarization, GitHub Release, and Homebrew cask update are not published; latest published release remains 0.16.0 (build 31).",
       "Sparkle 2.10.1 (GHSA-gcjm-h3jh-p2vc) stays dormant/unreachable because SUPublicEDKey is unprovisioned; upgrade Sparkle before provisioning an updater key."
     ]
+  },
+  "local_installation_0_18_0": {
+    "version": "0.18.0",
+    "build": 34,
+    "date": "2026-12-01",
+    "tag": "v0.18.0",
+    "source_commit": "b1222d4ddb973f47e3607d63bfcae7b5f4736f3c",
+    "artifact": ".build/release/0.18.0-dev-20261201T105154Z-17776/export/Recortia.app",
+    "executable_sha256": "e13a2e359b8aae31afe0660fe1cc74a7b7a24b1135066c5150f970fc55ab9d87",
+    "copy": "/Volumes/MARCUS_S7/ARCHIVE/dev-scratch/recortia/install-0.18.0-20261201/installed-Recortia-0.18.0-34.app",
+    "verification": "Installed bundle matches the Developer ID export (same executable SHA-256) and passes codesign --verify --deep --strict, TeamIdentifier Q96FUTC5G8, Developer ID Authority, Hardened Runtime and spctl as Developer ID. It is not notarized. The previous on-disk 0.16.1 bundle was replaced by the parallel install; the running 0.16.1 process PID 1382 was preserved and the new bundle is used on next launch. Rollback source: .build/release/0.16.1-dev-20261128T084044Z-13527/export/Recortia.app."
   },
   "source_candidate_0_17_0": {
     "version": "0.17.0",
