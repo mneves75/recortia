@@ -574,17 +574,16 @@ enum RenderEngine {
         let height = content.height
         // Release `content`'s extra reference before allocating `output`; `contentImage` retains the backing bytes.
         content = try RenderRaster(width: 1, height: 1)
-        let overwritesAll: Bool =
-            switch presentation.background {
-            case .none: false
-            case .solid(let color): color.a == 255
-            case .linearGradient(let from, let to, _): from.a == 255 && to.a == 255
-            case .radialGradient(let center, let edge): center.a == 255 && edge.a == 255
-            }
-        var output =
-            overwritesAll
-            ? try RenderRaster(uninitializedWidth: width, height: height)
-            : try RenderRaster(width: width, height: height)
+        let opaqueSolid: RGBA? =
+            if case .solid(let color) = presentation.background, color.a == 255 { color } else { nil }
+        var output: RenderRaster
+        if let solid = opaqueSolid {
+            output = try RenderRaster(uninitializedWidth: width, height: height)
+            // Deterministic full-buffer memset_pattern4 guarantees every byte is initialized.
+            output.fill(output.bounds, with: solid)
+        } else {
+            output = try RenderRaster(width: width, height: height)
+        }
         let full = CGRect(x: 0, y: 0, width: width, height: height)
         let contentRect = unshifted.offsetBy(dx: CGFloat(shift.dx), dy: CGFloat(shift.dy))
         let insetPx = CGFloat(presentation.effectiveInsetWidth * scale)
@@ -647,20 +646,21 @@ enum RenderEngine {
             cornerBoxes = []
         }
 
-        try output.withTopLeftContext { context in
-            drawBackground(presentation.background, in: full, context)
+        try output.withTopLeftContext { (context: CGContext) throws(RenderError) in
+            if opaqueSolid == nil {
+                try drawBackground(presentation.background, in: full, context)
+            }
             if let shadow = presentation.shadow, shadow.opacity > 0 {
                 var savedCorners: [(rect: CGRect, image: CGImage)] = []
                 if !cornerBoxes.isEmpty, let space = RenderRaster.colorSpace {
                     // Snapshot only the 4 small r×r corner boxes (~10 KB) from the finished background
                     // so Step 3 restores exact gradient/dithered pixels under the rounded corners.
-                    let buf = unsafe context.data
                     let rowBytes = context.bytesPerRow
-                    if let buf {
+                    if let buf = unsafe context.data {
                         for box in cornerBoxes {
                             let byteCount = box.width * box.height * 4
                             var bytes = Data(count: byteCount)
-                            bytes.withUnsafeMutableBytes { dst in
+                            unsafe bytes.withUnsafeMutableBytes { dst in
                                 guard let dBase = dst.baseAddress else { return }
                                 for row in 0..<box.height {
                                     _ = unsafe memcpy(
@@ -709,7 +709,7 @@ enum RenderEngine {
                         DrawingPrimitives.drawUpright(corner.image, in: corner.rect, context)
                     }
                 } else {
-                    drawBackground(presentation.background, in: full, context)
+                    try drawBackground(presentation.background, in: full, context)
                 }
                 context.restoreGState()
             }
@@ -800,7 +800,9 @@ enum RenderEngine {
         if watermark.opacity < 1 { context.endTransparencyLayer() }
     }
 
-    private static func drawBackground(_ background: Presentation.Background, in rect: CGRect, _ context: CGContext) {
+    private static func drawBackground(
+        _ background: Presentation.Background, in rect: CGRect, _ context: CGContext
+    ) throws(RenderError) {
         switch background {
         case .none:
             context.clear(rect)
@@ -809,13 +811,14 @@ enum RenderEngine {
             context.fill(rect)
         case .linearGradient(let from, let to, let angleDegrees):
             // The locations array is valid for the call and has one entry per color.
-            guard let space = RenderRaster.colorSpace,
+            guard angleDegrees.isFinite, let space = RenderRaster.colorSpace,
                 let gradient = unsafe CGGradient(
                     colorsSpace: space,
                     colors: [from.cgColor, to.cgColor] as CFArray,
                     locations: [0, 1])
-            else { return }
-            let radians = angleDegrees * .pi / 180
+            else { throw RenderError.allocationFailed }
+            // Reduce modulo 360 before multiplying by pi so extreme finite angles never overflow.
+            let radians = angleDegrees.truncatingRemainder(dividingBy: 360) * .pi / 180
             let dx = cos(radians), dy = sin(radians)
             let half = (abs(rect.width * dx) + abs(rect.height * dy)) / 2
             let center = CGPoint(x: rect.midX, y: rect.midY)
@@ -830,7 +833,7 @@ enum RenderEngine {
                     colorsSpace: space,
                     colors: [center.cgColor, edge.cgColor] as CFArray,
                     locations: [0, 1])
-            else { return }
+            else { throw RenderError.allocationFailed }
             let middle = CGPoint(x: rect.midX, y: rect.midY)
             context.drawRadialGradient(
                 gradient, startCenter: middle, startRadius: 0, endCenter: middle,

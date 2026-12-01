@@ -30,7 +30,7 @@ enum DecodePNGDirect {
         switch layout.colorType {
         case 2: bpp = 3
         case 3:
-            guard layout.paletteValid, layout.palettePayload != nil else { return nil }
+            guard layout.palettePayload != nil else { return nil }
             bpp = 1
         case 6: bpp = 4
         default: return nil
@@ -81,8 +81,8 @@ enum DecodePNGDirect {
         var prevRow = [UInt8](repeating: 0, count: srcRowBytes)
 
         var outData = Data(count: outBytes)
-        let ok: Bool = try outData.withUnsafeMutableBytes { outRaw throws(ImportError) in
-            guard let outBase = outRaw.baseAddress?.assumingMemoryBound(to: UInt8.self) else {
+        let ok: Bool = try unsafe outData.withUnsafeMutableBytes { outRaw throws(ImportError) in
+            guard let outBase = unsafe outRaw.baseAddress?.assumingMemoryBound(to: UInt8.self) else {
                 throw ImportError.corrupt
             }
             var stream = unsafe z_stream()
@@ -98,8 +98,8 @@ enum DecodePNGDirect {
                 var streamEnded = false
                 var dummyByte: UInt8 = 0
 
-                return try data.withUnsafeBytes { dataRaw throws(ImportError) in
-                    guard let dataBase = dataRaw.baseAddress?.assumingMemoryBound(to: UInt8.self) else {
+                return try unsafe data.withUnsafeBytes { dataRaw throws(ImportError) in
+                    guard let dataBase = unsafe dataRaw.baseAddress?.assumingMemoryBound(to: UInt8.self) else {
                         throw ImportError.corrupt
                     }
                     return try stripBuf.withUnsafeMutableBufferPointer { stripPtr throws(ImportError) in
@@ -123,7 +123,7 @@ enum DecodePNGDirect {
                                             if streamEnded { throw ImportError.corrupt }
                                             let maxWrite = min(stripCap - buffered, expected - totalInflated)
                                             if maxWrite == 0 {
-                                                let status = unsafe withUnsafeMutablePointer(to: &dummyByte) { dPtr in
+                                                let status = withUnsafeMutablePointer(to: &dummyByte) { dPtr in
                                                     unsafe strm.pointee.next_out = dPtr
                                                     unsafe strm.pointee.avail_out = 1
                                                     return unsafe inflate(strm, Z_NO_FLUSH)
@@ -152,7 +152,7 @@ enum DecodePNGDirect {
                                             }
 
                                             var consumed = 0
-                                            var currentPrev = pBase
+                                            var currentPrev = unsafe pBase
                                             while buffered - consumed >= stride {
                                                 guard rowIndex < height else { throw ImportError.corrupt }
                                                 let rowStart = unsafe sBase + consumed
@@ -178,7 +178,7 @@ enum DecodePNGDirect {
                                                 default:
                                                     throw ImportError.corrupt
                                                 }
-                                                currentPrev = payload
+                                                unsafe currentPrev = payload
                                                 consumed += stride
                                                 rowIndex += 1
                                             }

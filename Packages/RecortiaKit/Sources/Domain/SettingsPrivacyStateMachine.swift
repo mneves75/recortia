@@ -70,8 +70,9 @@ public struct SettingsPrivacyStateMachine: Hashable, Sendable {
     }
 
     public mutating func applyRoutineUpdate(autoRedactsChoice newChoice: Bool?) {
-        if newChoice != autoRedactsChoice {
-            unverifiedPrivacyChoice = false
+        // Routine updates never clear `unverifiedPrivacyChoice`; only explicit owner review
+        // (`applyExplicitAutoRedactsReview`) or `applyResetToDefaults` may clear the override.
+        if !unverifiedPrivacyChoice {
             autoRedactsChoice = newChoice
         }
     }

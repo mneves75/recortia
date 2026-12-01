@@ -190,15 +190,17 @@ public final class ImageImporter {
             }
         }
         // Cancellation does not free the slot while a reader or decoder still owns its buffers.
-        var decodedAssetID: AssetID?
+        // Ownership after `assets.importImage` is decided once into `releaseOnExit`, so deferred
+        // cleanup never races with returning `info`.
+        var releaseOnExit: AssetID?
         defer {
+            let releasePending = releaseOnExit != nil
             let effect =
                 (try? slotMachine.apply(
-                    .finishImport(
-                        id: admission.id, decodedAsset: decodedAssetID != nil, isCancelled: Task.isCancelled)))
+                    .finishImport(id: admission.id, decodedAsset: releasePending, isCancelled: releasePending)))
                 ?? .none
-            if effect == .releaseDecodedAsset, let decodedAssetID {
-                assets.release(decodedAssetID)
+            if effect == .releaseDecodedAsset, let id = releaseOnExit {
+                assets.release(id)
             }
         }
         guard !Task.isCancelled else { throw .cancelled }
@@ -242,8 +244,10 @@ public final class ImageImporter {
         } catch {
             throw Task.isCancelled ? .cancelled : ImportFailure(error)
         }
-        decodedAssetID = info.id
-        guard !Task.isCancelled else { throw .cancelled }
+        if Task.isCancelled {
+            releaseOnExit = info.id
+            throw .cancelled
+        }
         return info
     }
 

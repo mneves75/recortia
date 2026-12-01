@@ -110,8 +110,13 @@ struct RenderRaster {
 
     /// An exact copy of `image` converted to the canonical format.
     init(image: CGImage) throws(RenderError) {
-        try self.init(uninitializedWidth: image.width, height: image.height)
-        if copyCanonicalPixels(from: image) { return }
+        if Self.isCanonicalSRGB(image) {
+            try self.init(uninitializedWidth: image.width, height: image.height)
+            if copyCanonicalPixels(from: image) { return }
+            bytes.resetBytes(in: 0..<bytes.count)
+        } else {
+            try self.init(width: image.width, height: image.height)
+        }
         let rect = CGRect(x: 0, y: 0, width: width, height: height)
         try withContext { context in
             context.setBlendMode(.copy)

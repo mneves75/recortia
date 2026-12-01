@@ -102,7 +102,6 @@ enum DecodePNGStructure {
         var endOffset: Int = 0
         /// Payload range of a single valid `PLTE` chunk appearing before `IDAT`.
         var palettePayload: Range<Int>?
-        var paletteValid: Bool = true
         /// True when any color-management, orientation, bit-depth, or transparency-override chunk
         /// prevents direct sRGB 8-bit decoding without ImageIO.
         var hasColorOrTransparencyOverride: Bool = false
@@ -194,11 +193,10 @@ enum DecodePNGStructure {
                     layout.header.isAnimated = true
                     layout.withheldChunks.append(offset..<end)
                 case "PLTE":
-                    if sawPalette || !layout.imageData.isEmpty || length == 0 || length > 768 || length % 3 != 0 {
-                        layout.paletteValid = false
-                    } else {
-                        layout.palettePayload = (offset + 8)..<(offset + 8 + length)
-                    }
+                    guard !sawPalette, layout.imageData.isEmpty, length > 0, length <= 768, length % 3 == 0,
+                        colorType == 2 || colorType == 3 || colorType == 6
+                    else { throw ImportError.corrupt }
+                    layout.palettePayload = (offset + 8)..<(offset + 8 + length)
                     sawPalette = true
                 case "IHDR":
                     throw ImportError.corrupt

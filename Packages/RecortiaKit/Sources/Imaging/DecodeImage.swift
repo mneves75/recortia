@@ -78,7 +78,7 @@ public enum ImageDecoder {
         let outputWidth = swapsAxes ? h : w, outputHeight = swapsAxes ? w : h
         var raster: RenderRaster
         do {
-            raster = try RenderRaster(uninitializedWidth: outputWidth, height: outputHeight)
+            raster = try RenderRaster(width: outputWidth, height: outputHeight)
             try raster.withTopLeftContext { context in
                 context.setBlendMode(.copy)
                 context.interpolationQuality = .none

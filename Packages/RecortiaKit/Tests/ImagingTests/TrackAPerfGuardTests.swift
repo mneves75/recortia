@@ -205,5 +205,44 @@ struct TrackAPerfGuardTests {
         hugeDoc.layers[0].placement.translation = Point<DocumentSpace>(x: 1e30, y: 1e30)
         let rendered = try await h.renderer.render(hugeDoc, scale: 1)
         #expect(rendered.width == 16 && rendered.height == 16)
+
+        // Extreme finite linear gradient angle must reduce modulo 360 without overflowing angle * pi.
+        var extremeAngleDoc = Document(asset: asset)
+        extremeAngleDoc.presentation = Presentation(
+            background: .linearGradient(
+                from: RGBA(r: 10, g: 20, b: 30, a: 255), to: RGBA(r: 200, g: 210, b: 220, a: 255),
+                angleDegrees: 1e308),
+            padding: 8, cornerRadius: 0, shadow: nil)
+        let gradRendered = try await h.renderer.render(extremeAngleDoc, scale: 1)
+        #expect(gradRendered.width == 32 && gradRendered.height == 32)
+    }
+
+    @Test("PNG layout rejects malformed or disallowed PLTE chunks across all color types")
+    func pngRejectsMalformedPLTEInTruecolorAndGrayscale() throws {
+        let rgbRows: [UInt8] = [0, 10, 20, 30, 40, 50, 60]
+        let stream = try Self.zlibCompress(Data(rgbRows))
+        let ihdrRGB = ContainerCrafting.pngChunk(
+            "IHDR", ContainerCrafting.bigEndian32(2) + ContainerCrafting.bigEndian32(1) + [8, 2, 0, 0, 0])
+        let badPLTE = ContainerCrafting.pngChunk("PLTE", [1, 2])  // non-multiple of 3
+        let goodPLTE = ContainerCrafting.pngChunk("PLTE", [10, 20, 30])
+        let idat = ContainerCrafting.pngChunk("IDAT", stream)
+        let iend = ContainerCrafting.pngChunk("IEND", [])
+
+        // Malformed PLTE length on truecolor RGB must be rejected.
+        let rgbBadPLTE = Data(ContainerCrafting.pngSignature + ihdrRGB + badPLTE + idat + iend)
+        #expect(throws: ImportError.corrupt) { try ImageDecoder.decode(rgbBadPLTE) }
+
+        // PLTE after IDAT on truecolor RGB must be rejected.
+        let rgbLatePLTE = Data(ContainerCrafting.pngSignature + ihdrRGB + idat + goodPLTE + iend)
+        #expect(throws: ImportError.corrupt) { try ImageDecoder.decode(rgbLatePLTE) }
+
+        // PLTE on grayscale (colorType 0) is forbidden by PNG spec §11.2.2.
+        let grayStream = try Self.zlibCompress(Data([0, 128, 200]))
+        let ihdrGray = ContainerCrafting.pngChunk(
+            "IHDR", ContainerCrafting.bigEndian32(2) + ContainerCrafting.bigEndian32(1) + [8, 0, 0, 0, 0])
+        let grayPLTE = Data(
+            ContainerCrafting.pngSignature + ihdrGray + goodPLTE + ContainerCrafting.pngChunk("IDAT", grayStream)
+                + iend)
+        #expect(throws: ImportError.corrupt) { try ImageDecoder.decode(grayPLTE) }
     }
 }

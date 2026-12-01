@@ -12,7 +12,8 @@ VARIABLES
     memAutoRedactChoice,
     memGrantsSideEffects,
     memUnverifiedPrivacy,
-    ownerSealedMasking
+    ownerSealedMasking,
+    recortiaOverwroteFutureBlob
 
 vars == <<
     diskBlob,
@@ -25,7 +26,8 @@ vars == <<
     memAutoRedactChoice,
     memGrantsSideEffects,
     memUnverifiedPrivacy,
-    ownerSealedMasking
+    ownerSealedMasking,
+    recortiaOverwroteFutureBlob
 >>
 
 Init ==
@@ -40,6 +42,7 @@ Init ==
     /\ memGrantsSideEffects = FALSE
     /\ memUnverifiedPrivacy = FALSE
     /\ ownerSealedMasking = FALSE
+    /\ recortiaOverwroteFutureBlob = FALSE
 
 TypeOK ==
     /\ diskBlob \in {"missing", "corrupted", "unsupportedSchema", "valid"}
@@ -53,6 +56,7 @@ TypeOK ==
     /\ memGrantsSideEffects \in BOOLEAN
     /\ memUnverifiedPrivacy \in BOOLEAN
     /\ ownerSealedMasking \in BOOLEAN
+    /\ recortiaOverwroteFutureBlob \in BOOLEAN
 
 EffectiveAutoRedact ==
     (memAutoRedactChoice = "true") \/ memUnverifiedPrivacy
@@ -63,10 +67,11 @@ SealPresent ==
 \* Persist helper after in-memory update when loaded.
 Persist(issue, autoChoice, sideEffects, unverified) ==
     IF issue = "unsupportedSchema"
-    THEN UNCHANGED <<diskBlob, diskAutoRedact, diskGrantsSideEffects, diskSeal, keychainHasActiveSeal>>
+    THEN UNCHANGED <<diskBlob, diskAutoRedact, diskGrantsSideEffects, diskSeal, keychainHasActiveSeal, recortiaOverwroteFutureBlob>>
     ELSE /\ diskBlob' = "valid"
          /\ diskAutoRedact' = IF unverified THEN "true" ELSE autoChoice
          /\ diskGrantsSideEffects' = sideEffects
+         /\ recortiaOverwroteFutureBlob' = recortiaOverwroteFutureBlob \/ (memIssue = "unsupportedSchema" /\ issue /= "none")
          /\ IF unverified
             THEN /\ diskSeal' = "none"
                  /\ UNCHANGED keychainHasActiveSeal
@@ -101,7 +106,7 @@ Load ==
                  /\ memAutoRedactChoice' = diskAutoRedact
                  /\ memGrantsSideEffects' = diskGrantsSideEffects
                  /\ memUnverifiedPrivacy' = FALSE
-    /\ UNCHANGED <<diskBlob, diskAutoRedact, diskGrantsSideEffects, diskSeal, keychainHasActiveSeal, ownerSealedMasking>>
+    /\ UNCHANGED <<diskBlob, diskAutoRedact, diskGrantsSideEffects, diskSeal, keychainHasActiveSeal, ownerSealedMasking, recortiaOverwroteFutureBlob>>
 
 \* Routine edit to non-privacy setting (e.g., delay, autoCopy).
 RoutineEdit(newSideEffects) ==
@@ -150,28 +155,28 @@ TamperDowngrade(newAuto, newSide) ==
     /\ diskAutoRedact' = newAuto
     /\ diskGrantsSideEffects' = newSide
     /\ diskSeal' = IF diskSeal = "valid" THEN "stale" ELSE diskSeal
-    /\ UNCHANGED <<keychainHasActiveSeal, memLoaded, memIssue, memAutoRedactChoice, memGrantsSideEffects, memUnverifiedPrivacy, ownerSealedMasking>>
+    /\ UNCHANGED <<keychainHasActiveSeal, memLoaded, memIssue, memAutoRedactChoice, memGrantsSideEffects, memUnverifiedPrivacy, ownerSealedMasking, recortiaOverwroteFutureBlob>>
 
 TamperCorrupt ==
     /\ diskBlob' = "corrupted"
     /\ diskSeal' = IF diskSeal = "valid" THEN "stale" ELSE diskSeal
-    /\ UNCHANGED <<diskAutoRedact, diskGrantsSideEffects, keychainHasActiveSeal, memLoaded, memIssue, memAutoRedactChoice, memGrantsSideEffects, memUnverifiedPrivacy, ownerSealedMasking>>
+    /\ UNCHANGED <<diskAutoRedact, diskGrantsSideEffects, keychainHasActiveSeal, memLoaded, memIssue, memAutoRedactChoice, memGrantsSideEffects, memUnverifiedPrivacy, ownerSealedMasking, recortiaOverwroteFutureBlob>>
 
 TamperFutureSchema ==
     /\ diskBlob' = "unsupportedSchema"
     /\ diskSeal' = IF diskSeal = "valid" THEN "stale" ELSE diskSeal
-    /\ UNCHANGED <<diskAutoRedact, diskGrantsSideEffects, keychainHasActiveSeal, memLoaded, memIssue, memAutoRedactChoice, memGrantsSideEffects, memUnverifiedPrivacy, ownerSealedMasking>>
+    /\ UNCHANGED <<diskAutoRedact, diskGrantsSideEffects, keychainHasActiveSeal, memLoaded, memIssue, memAutoRedactChoice, memGrantsSideEffects, memUnverifiedPrivacy, ownerSealedMasking, recortiaOverwroteFutureBlob>>
 
 TamperStripSeal ==
     /\ diskSeal' = "none"
-    /\ UNCHANGED <<diskBlob, diskAutoRedact, diskGrantsSideEffects, keychainHasActiveSeal, memLoaded, memIssue, memAutoRedactChoice, memGrantsSideEffects, memUnverifiedPrivacy, ownerSealedMasking>>
+    /\ UNCHANGED <<diskBlob, diskAutoRedact, diskGrantsSideEffects, keychainHasActiveSeal, memLoaded, memIssue, memAutoRedactChoice, memGrantsSideEffects, memUnverifiedPrivacy, ownerSealedMasking, recortiaOverwroteFutureBlob>>
 
 TamperDeleteBlob ==
     /\ diskBlob' = "missing"
     /\ diskAutoRedact' = "nil"
     /\ diskGrantsSideEffects' = FALSE
     /\ diskSeal' = IF diskSeal = "valid" THEN "stale" ELSE diskSeal
-    /\ UNCHANGED <<keychainHasActiveSeal, memLoaded, memIssue, memAutoRedactChoice, memGrantsSideEffects, memUnverifiedPrivacy, ownerSealedMasking>>
+    /\ UNCHANGED <<keychainHasActiveSeal, memLoaded, memIssue, memAutoRedactChoice, memGrantsSideEffects, memUnverifiedPrivacy, ownerSealedMasking, recortiaOverwroteFutureBlob>>
 
 Next ==
     \/ Load
@@ -197,9 +202,9 @@ SealedMaskingCannotBeDowngraded ==
 UnverifiedNeverSeals ==
     (memLoaded /\ memUnverifiedPrivacy) => (diskSeal /= "valid")
 
-\* Future-schema blob stays untouched unless ResetToDefaults runs.
+\* Future-schema blob is never overwritten by Recortia except on explicit ResetToDefaults.
 UnsupportedSchemaPreservesBlob ==
-    (memLoaded /\ memIssue = "unsupportedSchema") => (diskBlob = "unsupportedSchema" \/ diskBlob = "corrupted" \/ diskBlob = "valid" \/ diskBlob = "missing")
+    ~recortiaOverwroteFutureBlob
 
 Spec == Init /\ [][Next]_vars
 

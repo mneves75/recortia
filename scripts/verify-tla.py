@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
 import os
 import re
 import shutil
@@ -16,6 +18,7 @@ from pathlib import Path
 DEFAULT_TLA2TOOLS_JAR = Path.home() / ".cache" / "tlaplus" / "tla2tools.jar"
 ROOT = Path(__file__).resolve().parent.parent
 TLA_DIR = ROOT / "specs" / "tla"
+SUBPROCESS_TIMEOUT_SECONDS = 120
 
 STATS_RE = re.compile(
     r"(\d[\d,]*)\s+states generated,\s+(\d[\d,]*)\s+distinct states found",
@@ -44,18 +47,50 @@ def find_tla2tools_jar() -> Path | None:
     return DEFAULT_TLA2TOOLS_JAR if DEFAULT_TLA2TOOLS_JAR.is_file() else None
 
 
-def parse_tlc_stats(output: str) -> tuple[str, str, str]:
+def parse_tlc_stats(output: str) -> tuple[int | None, int | None, int | None]:
     matches = STATS_RE.findall(output)
-    generated, distinct = matches[-1] if matches else ("?", "?")
+    generated = int(matches[-1][0].replace(",", "")) if matches else None
+    distinct = int(matches[-1][1].replace(",", "")) if matches else None
     depth_match = DEPTH_RE.search(output)
-    depth = depth_match.group(1) if depth_match else "?"
-    return generated.replace(",", ""), distinct.replace(",", ""), depth
+    depth = int(depth_match.group(1)) if depth_match else None
+    return generated, distinct, depth
+
+
+def parse_everystate_result(output: str) -> tuple[bool, int | None, int | None, int | None]:
+    for line in reversed(output.splitlines()):
+        stripped = line.strip()
+        if not stripped.startswith("{"):
+            continue
+        try:
+            payload = json.loads(stripped)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(payload, dict):
+            continue
+        status = str(payload.get("status", "")).lower()
+        generated = payload.get("generated")
+        distinct = payload.get("distinct")
+        depth = payload.get("depth")
+        if (
+            status in ("ok", "pass", "passed", "success")
+            and isinstance(generated, int)
+            and isinstance(distinct, int)
+            and generated > 0
+            and distinct > 0
+        ):
+            return True, generated, distinct, depth if isinstance(depth, int) else None
+    return False, None, None, None
 
 
 def run_everystate(binary: str, tla_path: Path, cfg_path: Path) -> tuple[int, str]:
-    cmd = [binary, "check", str(tla_path), "--config", str(cfg_path)]
-    proc = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
-    return proc.returncode, proc.stdout + proc.stderr
+    cmd = [binary, "check", "--json", str(tla_path), "--config", str(cfg_path)]
+    try:
+        proc = subprocess.run(
+            cmd, cwd=ROOT, capture_output=True, text=True, timeout=SUBPROCESS_TIMEOUT_SECONDS
+        )
+        return proc.returncode, proc.stdout + proc.stderr
+    except subprocess.TimeoutExpired as exc:
+        return 124, f"timeout after {SUBPROCESS_TIMEOUT_SECONDS}s: {exc}"
 
 
 def run_tlc(
@@ -76,8 +111,13 @@ def run_tlc(
         str(cfg_path),
         str(tla_path),
     ]
-    proc = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
-    return proc.returncode, proc.stdout + proc.stderr
+    try:
+        proc = subprocess.run(
+            cmd, cwd=ROOT, capture_output=True, text=True, timeout=SUBPROCESS_TIMEOUT_SECONDS
+        )
+        return proc.returncode, proc.stdout + proc.stderr
+    except subprocess.TimeoutExpired as exc:
+        return 124, f"timeout after {SUBPROCESS_TIMEOUT_SECONDS}s: {exc}"
 
 
 def main() -> int:
@@ -118,8 +158,11 @@ def main() -> int:
         )
         return 1
 
+    head = subprocess.run(
+        ["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, capture_output=True, text=True
+    ).stdout.strip() or "unknown"
     backend = f"everystate ({everystate_bin})" if everystate_bin else f"TLC ({jar_path})"
-    print(f"Using TLA+ checker: {backend}")
+    print(f"Using TLA+ checker: {backend} (commit={head})")
 
     failures = 0
     with tempfile.TemporaryDirectory(prefix="recortia-tla-") as tmpdir:
@@ -135,28 +178,35 @@ def main() -> int:
                 failures += 1
                 continue
 
+            spec_sha = hashlib.sha256(tla_path.read_bytes() + cfg_path.read_bytes()).hexdigest()[:12]
             started = time.monotonic()
             if everystate_bin:
                 code, output = run_everystate(everystate_bin, tla_path, cfg_path)
+                verified, generated, distinct, depth = parse_everystate_result(output)
+                ok = code == 0 and verified
             else:
                 assert java_bin is not None and jar_path is not None
                 metadir = tmp_root / tla_path.stem
                 metadir.mkdir(parents=True, exist_ok=True)
                 code, output = run_tlc(java_bin, jar_path, tla_path, cfg_path, metadir)
+                generated, distinct, depth = parse_tlc_stats(output)
+                ok = (
+                    code == 0
+                    and "Model checking completed. No error has been found." in output
+                    and generated is not None
+                    and distinct is not None
+                    and generated > 0
+                    and distinct > 0
+                )
             elapsed = time.monotonic() - started
 
-            ok = code == 0 and (
-                everystate_bin is not None
-                or "Model checking completed. No error has been found." in output
-            )
-            generated, distinct, depth = parse_tlc_stats(output)
             if ok:
                 print(
-                    f"PASS {tla_path.stem}: generated={generated} distinct={distinct} depth={depth} ({elapsed:.2f}s)"
+                    f"PASS {tla_path.stem} [{spec_sha}]: generated={generated} distinct={distinct} depth={depth} ({elapsed:.2f}s)"
                 )
             else:
                 failures += 1
-                print(f"FAIL {tla_path.stem} (exit={code}, {elapsed:.2f}s):", file=sys.stderr)
+                print(f"FAIL {tla_path.stem} [{spec_sha}] (exit={code}, {elapsed:.2f}s):", file=sys.stderr)
                 print(output, file=sys.stderr)
 
     return 1 if failures else 0
