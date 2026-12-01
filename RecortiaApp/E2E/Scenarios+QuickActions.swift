@@ -75,7 +75,7 @@
                 $0.afterCapture = .showQuickActions
                 $0.autoCopy = true
             }
-            let baseline = await settledCount(store)
+            let baseline = await E2EActions.settledCount(of: store)
             let copies = harness.clipboard.writeCount
             let editorCount = harness.editors.controllers.count
             let root = try await showThumbnail(harness, context)
@@ -135,7 +135,7 @@
                 "the copy is the whole capture", copied.width == Int(SyntheticDesktop.notesWindow.width * 2),
                 "\(copied.width)×\(copied.height)")
             context.check("Copy closes the thumbnail", await E2EWait.until { model.capture == nil && ui.panel == nil })
-            context.check("Copy releases the capture", await waitForCount(store, baseline))
+            context.check("Copy releases the capture", await E2EActions.waitForCount(in: store, expected: baseline))
 
             // Dismiss: nothing is written and the capture is released.
             harness.settings.update { $0.autoCopy = false }
@@ -143,7 +143,7 @@
             try E2EAccessibilityControl.pressCheckingEffect("quickActions.dismiss", in: dismissRoot, context)
             context.check(
                 "Dismiss closes the thumbnail", await E2EWait.until { model.capture == nil && ui.panel == nil })
-            context.check("Dismiss releases the capture", await waitForCount(store, baseline))
+            context.check("Dismiss releases the capture", await E2EActions.waitForCount(in: store, expected: baseline))
             context.check("Dismiss writes nothing", harness.clipboard.writeCount == copies + 2)
 
             // Copy Link: this capture's own automatic upload, as text; the thumbnail stays.
@@ -182,7 +182,8 @@
             context.check("Copy Link writes no image", harness.clipboard.writeCount == copies + 2)
             context.snapshot(linkRoot, shot: "copy-link")
             try E2EAccessibilityControl.pressCheckingEffect("quickActions.dismiss", in: linkRoot, context)
-            context.check("the uploaded capture is released", await waitForCount(store, baseline))
+            context.check(
+                "the uploaded capture is released", await E2EActions.waitForCount(in: store, expected: baseline))
             harness.settings.update { $0.githubUpload = nil }
 
             // Open in Editor: the ordinary editor takes the capture, which stays in the store.
@@ -206,10 +207,11 @@
             context.check(
                 "the thumbnail closed", await E2EWait.until { model.capture == nil && ui.panel == nil },
                 "capture \(model.capture == nil ? "released" : "held"), panel \(ui.panel == nil ? "closed" : "open")")
-            let kept = await settledCount(store)
+            let kept = await E2EActions.settledCount(of: store)
             context.check("the editor keeps the capture's pixels", kept == baseline + 1, "\(kept) of \(baseline)")
             harness.editors.closeAll()
-            context.check("closing the editor releases them", await waitForCount(store, baseline))
+            context.check(
+                "closing the editor releases them", await E2EActions.waitForCount(in: store, expected: baseline))
             try await checkReplacement(harness, context)
             try await checkOptimizedSave(harness, context)
             try await checkOptimizedSaveDuringSelection(harness, context)
@@ -231,7 +233,7 @@
                 harness.settings.update { $0 = previous }
                 withExtendedLifetime(pinsUI) {}
             }
-            let baseline = await settledCount(store)
+            let baseline = await E2EActions.settledCount(of: store)
             let copies = harness.clipboard.writeCount
             let editors = harness.editors.controllers.count
             harness.settings.update {
@@ -274,7 +276,9 @@
                 "Pin shows no editor or thumbnail and Copy runs once",
                 harness.editors.controllers.count == editors && harness.quickActionsUI.panel == nil
                     && harness.features.pins.pins.count == 1 && harness.clipboard.writeCount == copies + 1)
-            context.check("automatic Pin releases the capture's source pixels", await waitForCount(store, baseline))
+            context.check(
+                "automatic Pin releases the capture's source pixels",
+                await E2EActions.waitForCount(in: store, expected: baseline))
             let pin = try context.unwrap("the visible automatic Pin model", harness.features.pins.pins.first)
             let originalWidth = panel.frame.width
             harness.features.pins.setZoom(pin.zoom * 1.5, for: pin.id)
@@ -488,7 +492,7 @@
                 panel.isKeyWindow
                     && NSWorkspace.shared.frontmostApplication?.processIdentifier == foreground.processIdentifier)
             NSApp.sendEvent(
-                try CaptureVisibilityScenarios.keyEvent(53, characters: "\u{1b}", windowNumber: panel.windowNumber))
+                try E2EActions.keyEvent(keyCode: 53, characters: "\u{1b}", windowNumber: panel.windowNumber))
         }
 
         private static func checkPreviewForeground(
@@ -558,10 +562,9 @@
             }
             ui.chooseSaveDestination = { (reportPNG, .automatic) }
             var asked: [URL] = []
-            var answer = false
             ui.confirmReplacement = {
                 asked.append($0)
-                return answer
+                return false
             }
             _ = try await showThumbnail(harness, context)
             _ = await ui.save()
@@ -575,7 +578,10 @@
             context.check(
                 "Cancel keeps both report files",
                 originals.allSatisfy { (try? Data(contentsOf: $0.key)) == $0.value })
-            answer = true
+            ui.confirmReplacement = {
+                asked.append($0)
+                return true
+            }
             asked = []
             _ = await ui.save()
             let kept = named == reportPNG ? reportJPEG : reportPNG
@@ -808,27 +814,6 @@
                 "committing the region is accepted",
                 coordinator.commitRegion(
                     E2EActions.desktopRect(SyntheticDesktop.notesWindow), on: harness.capture.display))
-        }
-
-        /// The store's size once it has stopped changing (releases are asynchronous).
-        private static func settledCount(_ store: ImageStore) async -> Int {
-            var last = await store.count
-            for _ in 0..<20 {
-                try? await Task.sleep(for: .milliseconds(50))
-                let now = await store.count
-                if now == last { return now }
-                last = now
-            }
-            return last
-        }
-
-        private static func waitForCount(_ store: ImageStore, _ expected: Int) async -> Bool {
-            let deadline = ContinuousClock.now + .seconds(10)
-            while await store.count != expected {
-                if ContinuousClock.now >= deadline { return false }
-                try? await Task.sleep(for: .milliseconds(20))
-            }
-            return true
         }
     }
 #endif

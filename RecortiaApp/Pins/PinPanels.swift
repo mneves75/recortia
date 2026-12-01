@@ -205,8 +205,8 @@ struct PinView: View {
     var controlsAlwaysVisible = false
     let onOpacity: @MainActor (Double) -> Void
     let onZoom: (Double) -> Void
-    let onKeepOnTop: (Bool) -> Void
-    let onClickThrough: (Bool) -> Void
+    let onKeepOnTop: @MainActor (Bool) -> Void
+    let onClickThrough: @MainActor (Bool) -> Void
     let onExport: (PinExportAction) -> Void
     var onCopyLink: ((URL) -> Void)?
     var onOpenInEditor: (() -> Void)?

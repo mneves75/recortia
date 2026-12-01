@@ -49,13 +49,7 @@
             let pane = try context.unwrap("the Privacy pane", tabs.selectedTabViewItem?.view)
             window.setContentSize(NSSize(width: 560, height: pane.fittingSize.height))
             window.center(on: ScreenChoice.screen())
-            func activate() async throws {
-                if !E2EForegroundFixture.runnerIsForeground {
-                    try await foreground.restore()
-                    try await foreground.yieldToRunner()
-                }
-                try await E2EAccessibilityControl.showAndActivate(window, context)
-            }
+            func activate() async throws { try await foreground.activate(window, context) }
             func press(_ identifier: String) async throws {
                 try await activate()
                 try E2EAccessibilityControl.click(identifier, in: pane, context)

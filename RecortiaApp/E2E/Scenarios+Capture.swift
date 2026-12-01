@@ -35,12 +35,12 @@
             }
             let start = CGPoint(x: 180, y: 120), end = CGPoint(x: 870, y: 590)
             let before = harness.editors.controllers.count
-            selection.mouseDown(with: try mouseEvent(.leftMouseDown, at: start, in: selection))
+            selection.mouseDown(with: try E2EActions.mouseEvent(.leftMouseDown, at: start, in: selection))
             for p in E2EActions.interpolate(
                 Point(x: start.x, y: start.y), Point(x: end.x, y: end.y), count: 5)
             {
                 selection.mouseDragged(
-                    with: try mouseEvent(.leftMouseDragged, at: CGPoint(x: p.x, y: p.y), in: selection))
+                    with: try E2EActions.mouseEvent(.leftMouseDragged, at: CGPoint(x: p.x, y: p.y), in: selection))
             }
             let expected = Rect<DesktopSpace>(
                 x: start.x, y: start.y, width: end.x - start.x, height: end.y - start.y)
@@ -52,7 +52,7 @@
             let lightDrag = context.snapshot(selection, shot: "dragging", over: harness.desktop)
             await context.darkOverlay(selection, in: window, shot: "dragging", over: harness.desktop, light: lightDrag)
 
-            selection.mouseUp(with: try mouseEvent(.leftMouseUp, at: end, in: selection))
+            selection.mouseUp(with: try E2EActions.mouseEvent(.leftMouseUp, at: end, in: selection))
             let commit = try context.unwrap("mouse up commits the selection", committed)
             context.check("committed rect is the dragged area in desktop points", commit.0 == expected, "\(commit.0)")
             context.check("committed on the display where the drag started", commit.1 == display)
@@ -173,8 +173,7 @@
             await E2ESnapshot.settle(root)
             context.check("nothing is chosen before Capture is pressed", chosenWindows.isEmpty, "\(chosenWindows)")
             let before = harness.editors.controllers.count
-            let returnKey = try CaptureVisibilityScenarios.keyEvent(
-                36, characters: "\r", windowNumber: panel.windowNumber)
+            let returnKey = try E2EActions.keyEvent(keyCode: 36, characters: "\r", windowNumber: panel.windowNumber)
             context.check("the panel handles Return as a key equivalent", panel.performKeyEquivalent(with: returnKey))
             await E2ESnapshot.settle(root)
             context.check(
@@ -323,19 +322,6 @@
                 case .captured(let geometry)? = model.document.assets.values.first?.origin
             else { return nil }
             return geometry
-        }
-
-        static func mouseEvent(
-            _ type: NSEvent.EventType, at point: CGPoint, in view: NSView, modifiers: NSEvent.ModifierFlags = []
-        ) throws -> NSEvent {
-            let location = view.convert(point, to: nil)
-            guard let window = view.window,
-                let event = NSEvent.mouseEvent(
-                    with: type, location: location, modifierFlags: modifiers,
-                    timestamp: ProcessInfo.processInfo.systemUptime,
-                    windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)
-            else { throw E2EAbort("could not synthesize \(type) event") }
-            return event
         }
     }
 

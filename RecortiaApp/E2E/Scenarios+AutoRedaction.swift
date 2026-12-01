@@ -220,16 +220,16 @@
             context.check(
                 "the stitched capture records its pixels per point", recordedScale == 2, "\(scrollAsset.origin)")
             try await settleMasked(scrolled, band: band, harness, context, "scrolling capture")
-            let scrollCopy = try await copiedPixels(scrolled, harness, context, "scrolling capture")
+            let scrollCopy = try await E2EActions.copiedPixels(scrolled, harness, context, "scrolling capture")
             context.check(
-                "the scrolling capture's copy is masked", uncovered(band, in: scrollCopy) == 0,
-                "\(uncovered(band, in: scrollCopy)) uncovered pixels")
+                "the scrolling capture's copy is masked", E2EActions.uncovered(band, in: scrollCopy) == 0,
+                "\(E2EActions.uncovered(band, in: scrollCopy)) uncovered pixels")
             scrolled.model.undo()
             try await harness.editors.waitForBase(scrolled.model)
-            let undone = try await copiedPixels(scrolled, harness, context, "scrolling capture after Undo")
+            let undone = try await E2EActions.copiedPixels(scrolled, harness, context, "scrolling capture after Undo")
             context.check(
-                "positive control: after Undo the band is exported", uncovered(band, in: undone) > 0,
-                "\(uncovered(band, in: undone)) visible pixels")
+                "positive control: after Undo the band is exported", E2EActions.uncovered(band, in: undone) > 0,
+                "\(E2EActions.uncovered(band, in: undone)) visible pixels")
 
             // Opened file: the synthetic desktop as a PNG, its secret line detected.
             let secret = PixelRect(
@@ -245,12 +245,12 @@
                 _ = await harness.features.importer.importImage(from: .file(url))
             }
             try await settleMasked(opened, band: secret, harness, context, "opened image")
-            let openedCopy = try await copiedPixels(opened, harness, context, "opened image")
+            let openedCopy = try await E2EActions.copiedPixels(opened, harness, context, "opened image")
             // Every pixel of the planted line must be mask fill. The secret is drawn only inside
             // `secretRect` (its 3-pixel surround is the notes page's white).
             context.check(
-                "the opened image's copy is masked", uncovered(secret, in: openedCopy) == 0,
-                "\(uncovered(secret, in: openedCopy)) uncovered pixels of the planted line")
+                "the opened image's copy is masked", E2EActions.uncovered(secret, in: openedCopy) == 0,
+                "\(E2EActions.uncovered(secret, in: openedCopy)) uncovered pixels of the planted line")
             await E2EActions.snapshotEditor(opened, context, shot: "opened-masked")
 
             // Failed: the opened image is shown with a notice and manual export shows the secret.
@@ -265,10 +265,10 @@
                 "the editor says masking failed", failed.model.notice == .maskingFailed,
                 "\(String(describing: failed.model.notice))")
             try await harness.editors.waitForBase(failed.model)
-            let shown = try await copiedPixels(failed, harness, context, "failed opened image")
+            let shown = try await E2EActions.copiedPixels(failed, harness, context, "failed opened image")
             context.check(
-                "positive control: the unmasked copy shows the secret", uncovered(secret, in: shown) > 0,
-                "\(uncovered(secret, in: shown)) visible pixels of the planted line")
+                "positive control: the unmasked copy shows the secret", E2EActions.uncovered(secret, in: shown) > 0,
+                "\(E2EActions.uncovered(secret, in: shown)) visible pixels of the planted line")
             context.check(
                 "neither source ran an automatic copy", harness.clipboard.writeCount == copies + 4,
                 "\(harness.clipboard.writeCount - copies) copies, all manual")
@@ -318,29 +318,6 @@
             try context.require(
                 "an editor opened for the \(name)", await E2EWait.until { harness.editors.controllers.count > count })
             return try context.unwrap("\(name) editor", harness.editors.controllers.last)
-        }
-
-        /// A manual Copy Image of `editor`, decoded from the pasteboard.
-        private static func copiedPixels(
-            _ editor: EditorWindowController, _ harness: E2EHarness, _ context: ScenarioContext, _ name: String
-        ) async throws -> DecodedPixels {
-            let outcome = await editor.model.export(.copy)
-            try context.require("Copy of the \(name) succeeds", outcome == .copied, "\(outcome)")
-            let data = try context.unwrap(
-                "\(name) PNG on the pasteboard", harness.clipboard.pasteboard.data(forType: .png))
-            return try E2EActions.decode(data, name, context)
-        }
-
-        /// Pixels in `rect` that are not the black mask fill.
-        private static func uncovered(_ rect: PixelRect, in pixels: DecodedPixels) -> Int {
-            var count = 0
-            for y in max(0, rect.y)..<min(pixels.height, rect.y + rect.height) {
-                for x in max(0, rect.x)..<min(pixels.width, rect.x + rect.width) {
-                    let p = pixels.pixel(x: x, y: y)
-                    if max(p.r, p.g, p.b) > 30 { count += 1 }
-                }
-            }
-            return count
         }
 
         /// `E2EActions.captureRegion` without waiting for a base render, which a pending editor

@@ -413,7 +413,7 @@ final class AppModel: AppActions {
             model: features.pins,
             onCopyLink: { [weak self] url in
                 guard let self, ExternalLinkPolicy.canOpen(url) else { return false }
-                return features.textClipboard.writePlainText(url.absoluteString)
+                return self.features.textClipboard.writePlainText(url.absoluteString)
             },
             onOpenInEditor: { [weak self] pinID in
                 guard let self else { return }

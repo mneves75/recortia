@@ -149,20 +149,10 @@
                 model.setViewport(EditorViewport(zoom: 1, offset: .zero))
 
                 func key(_ type: NSEvent.EventType) throws -> NSEvent {
-                    try context.unwrap(
-                        "Space event",
-                        NSEvent.keyEvent(
-                            with: type, location: .zero, modifierFlags: [], timestamp: 0,
-                            windowNumber: window.windowNumber, context: nil, characters: " ",
-                            charactersIgnoringModifiers: " ", isARepeat: false, keyCode: 49))
+                    try E2EActions.keyEvent(type, keyCode: 49, characters: " ", windowNumber: window.windowNumber)
                 }
                 func mouse(_ type: NSEvent.EventType, _ point: NSPoint) throws -> NSEvent {
-                    try context.unwrap(
-                        "canvas mouse event",
-                        NSEvent.mouseEvent(
-                            with: type, location: canvas.convert(point, to: nil), modifierFlags: [], timestamp: 0,
-                            windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1,
-                            pressure: 1))
+                    try E2EActions.mouseEvent(type, at: point, in: canvas)
                 }
                 func drag() throws {
                     canvas.mouseDown(with: try mouse(.leftMouseDown, NSPoint(x: 40, y: 40)))
@@ -253,13 +243,7 @@
             let editor = try context.unwrap("height field editor", field.currentEditor() as? NSTextView)
             editor.selectAll(nil)
             editor.insertText("600", replacementRange: editor.selectedRange())
-            let enter = try context.unwrap(
-                "Return event",
-                NSEvent.keyEvent(
-                    with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
-                    windowNumber: window.windowNumber, context: nil, characters: "\r",
-                    charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)
-            )
+            let enter = try E2EActions.keyEvent(keyCode: 36, characters: "\r", windowNumber: window.windowNumber)
             editor.keyDown(with: enter)
             await E2ESnapshot.settle(root)
             context.check(
@@ -315,12 +299,8 @@
             E2EActions.click(model, .step, at: p(1220, 120))
             E2EActions.click(model, .step, at: p(1220, 220))
 
-            let lineKey = try context.unwrap(
-                "Line shortcut event",
-                NSEvent.keyEvent(
-                    with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
-                    windowNumber: controller.window?.windowNumber ?? 0, context: nil,
-                    characters: "d", charactersIgnoringModifiers: "d", isARepeat: false, keyCode: 2))
+            let lineKey = try E2EActions.keyEvent(
+                keyCode: 2, characters: "d", windowNumber: controller.window?.windowNumber ?? 0)
             canvas.keyDown(with: lineKey)
             context.check("D selects Line through the native canvas", model.tool == .line)
             E2EActions.drag(model, .line, from: p(120, 740), to: p(700, 740))
@@ -377,12 +357,8 @@
             let final = model.document
             model.selectTool(.step)
             model.pointerDown(at: p(100, 100))
-            let escape = try context.unwrap(
-                "Escape event",
-                NSEvent.keyEvent(
-                    with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
-                    windowNumber: controller.window?.windowNumber ?? 0, context: nil,
-                    characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53))
+            let escape = try E2EActions.keyEvent(
+                keyCode: 53, characters: "\u{1b}", windowNumber: controller.window?.windowNumber ?? 0)
             canvas.keyDown(with: escape)
             context.check(
                 "Escape cancels step creation through the canvas", model.document == final && !model.session.isGrouping)

@@ -37,7 +37,17 @@ final class SettingsWindowController {
     static func makeTabs(model: AppModel) -> NSTabViewController {
         let tabs = NSTabViewController()
         tabs.tabStyle = .toolbar
-        func add<Content: View>(_ title: String, _ symbol: String, _ content: Content) {
+        let specs: [(String, String)] = [
+            (String(localized: "General"), "gearshape"),
+            (String(localized: "Shortcuts"), "keyboard"),
+            (String(localized: "Capture"), "camera.viewfinder"),
+            (String(localized: "Export"), "square.and.arrow.up"),
+            (String(localized: "GitHub"), "icloud.and.arrow.up"),
+            (String(localized: "Privacy"), "hand.raised"),
+            (String(localized: "Text Recognition"), "text.viewfinder"),
+        ]
+        for (index, (title, symbol)) in specs.enumerated() {
+            guard let content = tabContent(at: index, model: model) else { continue }
             let pane = NSHostingController(rootView: content.frame(width: 560))
             pane.sizingOptions = [.preferredContentSize]
             pane.title = title
@@ -46,31 +56,35 @@ final class SettingsWindowController {
             item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
             tabs.addTabViewItem(item)
         }
-        add(
-            String(localized: "General"), "gearshape",
-            GeneralSettingsTab(
-                settings: model.settings, loginItem: model.features.loginItem,
-                setShowsMenuBarIcon: model.setShowsMenuBarIcon, updater: model.features.updater))
-        add(
-            String(localized: "Shortcuts"), "keyboard",
-            ShortcutsSettingsTab(status: model.shortcutStatus, onRestoreDefaults: model.restoreDefaultShortcuts))
-        add(
-            String(localized: "Capture"), "camera.viewfinder",
-            CaptureSettingsTab(settings: model.settings, accessibility: model.features.services.accessibility))
-        add(
-            String(localized: "Export"), "square.and.arrow.up",
-            ExportSettingsTab(
-                settings: model.settings, folders: model.features.services.folders,
-                chooseFolder: model.chooseSaveFolder, report: model.report))
-        add(
-            String(localized: "GitHub"), "icloud.and.arrow.up",
-            GitHubUploadSettings(settings: model.settings, credentials: model.features.services.githubCredentials))
-        add(
-            String(localized: "Privacy"), "hand.raised",
-            PrivacySettingsTab(settings: model.settings, diagnostics: model.features.diagnostics))
-        add(
-            String(localized: "Text Recognition"), "text.viewfinder",
-            OCRSettingsTab(settings: model.settings, languages: model.features.ocrLanguages))
         return tabs
+    }
+
+    static func tabContent(at index: Int, model: AppModel) -> AnyView? {
+        switch index {
+        case 0:
+            AnyView(
+                GeneralSettingsTab(
+                    settings: model.settings, loginItem: model.features.loginItem,
+                    setShowsMenuBarIcon: model.setShowsMenuBarIcon, updater: model.features.updater))
+        case 1:
+            AnyView(
+                ShortcutsSettingsTab(status: model.shortcutStatus, onRestoreDefaults: model.restoreDefaultShortcuts))
+        case 2:
+            AnyView(CaptureSettingsTab(settings: model.settings, accessibility: model.features.services.accessibility))
+        case 3:
+            AnyView(
+                ExportSettingsTab(
+                    settings: model.settings, folders: model.features.services.folders,
+                    chooseFolder: model.chooseSaveFolder, report: model.report))
+        case 4:
+            AnyView(
+                GitHubUploadSettings(
+                    settings: model.settings, credentials: model.features.services.githubCredentials))
+        case 5:
+            AnyView(PrivacySettingsTab(settings: model.settings, diagnostics: model.features.diagnostics))
+        case 6:
+            AnyView(OCRSettingsTab(settings: model.settings, languages: model.features.ocrLanguages))
+        default: nil
+        }
     }
 }

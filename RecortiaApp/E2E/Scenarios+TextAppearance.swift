@@ -218,12 +218,8 @@
             try context.require(
                 "the synthetic canvas accepts keyboard ownership", controller.window?.makeFirstResponder(canvas) == true
             )
-            let event = try context.unwrap(
-                "Select All key equivalent",
-                NSEvent.keyEvent(
-                    with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
-                    windowNumber: controller.window?.windowNumber ?? 0, context: nil,
-                    characters: "a", charactersIgnoringModifiers: "a", isARepeat: false, keyCode: 0))
+            let event = try E2EActions.keyEvent(
+                keyCode: 0, characters: "a", modifiers: .command, windowNumber: controller.window?.windowNumber ?? 0)
             context.check("the native canvas handles Select All", canvas.performKeyEquivalent(with: event))
             context.check("Select All loads the selected text's actual font", model.style.textAppearance == .rounded)
             context.check(

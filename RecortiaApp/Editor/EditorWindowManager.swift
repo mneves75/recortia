@@ -351,11 +351,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Editor
 
     // MARK: EditorWindowActions
 
-    func copyImage() {
-        commitPendingText()
-        guard exportSlotIsFree() else { return }
-        Task { await model.export(.copy) }
-    }
+    func copyImage() { export(.copy) }
 
     /// Another editor holds the shared export slot: beep and submit nothing, like a disabled
     /// toolbar button (R3-D04a). A Save sheet confirmed after the slot was taken is not reserved;
@@ -373,18 +369,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Editor
         guard let window, exportSlotIsFree() else { return }
         let options = model.environment.settings.exportOptions
         let format = options.formatChoice
-        let panel = NSSavePanel()
-        // Automatic offers the PNG name; the save then takes the extension of the format chosen.
-        panel.allowedContentTypes =
-            switch format {
-            case .fixed(.png): [.png]
-            case .fixed(.jpeg): [.jpeg]
-            case .fixed(.heic): [.heic]
-            case .automatic: [.png, .jpeg]
-            }
-        panel.nameFieldStringValue = options.filenameTemplate.name(for: Date(), format: options.format).name(attempt: 1)
-        panel.canCreateDirectories = true
-        panel.isExtensionHidden = false
+        let panel = FilePanelPresenter.exportSavePanel(options: options)
         panel.beginSheetModal(for: window) { [weak self] response in
             guard response == .OK, let url = panel.url, let self else { return }
             Task { await self.saveImage(to: url, format: format) }
@@ -421,17 +406,9 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Editor
         }
     }
 
-    func saveToPreferredFolder() {
-        commitPendingText()
-        guard exportSlotIsFree() else { return }
-        Task { await model.export(.saveToPreferredFolder) }
-    }
+    func saveToPreferredFolder() { export(.saveToPreferredFolder) }
 
-    func printImage() {
-        commitPendingText()
-        guard exportSlotIsFree() else { return }
-        Task { await model.export(.print) }
-    }
+    func printImage() { export(.print) }
 
     func pin() {
         commitPendingText()
@@ -469,10 +446,12 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Editor
         EditorCommands.shared.panesChanged(self)
     }
 
-    func dragOut() {
+    func dragOut() { export(.drag) }
+
+    private func export(_ request: EditorExportRequest) {
         commitPendingText()
         guard exportSlotIsFree() else { return }
-        Task { await model.export(.drag) }
+        Task { await model.export(request) }
     }
 }
 

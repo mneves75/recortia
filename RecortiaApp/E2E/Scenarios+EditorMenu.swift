@@ -76,16 +76,7 @@
                 menu.performActionForItem(at: menu.index(of: item))
             }
             func post(_ characters: String, keyCode: UInt16, _ flags: NSEvent.ModifierFlags = []) throws {
-                for type in [NSEvent.EventType.keyDown, .keyUp] {
-                    let event = try context.unwrap(
-                        "\(characters) key event",
-                        NSEvent.keyEvent(
-                            with: type, location: .zero, modifierFlags: flags,
-                            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-                            context: nil, characters: characters, charactersIgnoringModifiers: characters,
-                            isARepeat: false, keyCode: keyCode))
-                    NSApp.postEvent(event, atStart: false)
-                }
+                try E2EActions.postKey(characters: characters, keyCode: keyCode, modifiers: flags, in: window)
             }
 
             // Each command exists with its shortcut; each tool shows its own letter, unmodified,
