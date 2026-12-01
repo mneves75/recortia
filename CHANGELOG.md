@@ -15,6 +15,28 @@ On 2026-10-16 the repository history was squashed into one commit and the releas
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-01
+
+Source candidate, build 34: not yet tagged or published. Requires macOS 26 or later. Multi-track engineering overhaul verified via interleaved Release A/B benchmarks (9/9 bit-exact SHA-256 matches), TLC model checking (70,628 generated / 11,589 distinct states, 0 errors), deterministic seeded property/fuzz tests, static security scans (`gitleaks`, `trivy`), and multi-round cross-model adversarial review (`gpt-6.2-sol` + `gpt-6.2-astra`; [docs/specs/overhaul-2026-12/REPORT.md](docs/specs/overhaul-2026-12/REPORT.md)).
+
+### Performance
+
+- **Single-pass validated PNG decoder (`DecodePNGDirect`):** Standard non-interlaced 8-bit sRGB PNGs (color types 2, 3 without `tRNS`, 6) inflate and unfilter once directly into canonical sRGB premultiplied RGBA8, cutting `decode_png_5k` by **−90.0% CPU (9.96× faster: `68.84 → 6.91 ms`)** and **−113.9 MB peak RAM (`431.4 → 317.5 MB`)** with bit-exact SHA-256 digests.
+- **Direct PNG streaming & SIMD photo filtering (`DirectPNGEncoder`):** Streaming zlib output directly to PNG chunks with direct vImage stride on interface captures and SIMD Average filtering on photographic captures cuts `export_auto_batch_5k` by **−7.6% CPU / −132.9 MB peak RAM**, `export_png_5k` by **−60.1 MB peak RAM**, and `export_png_photo` by **−3.3% output bytes (−384 KB) / −37.6 MB peak RAM** (all SHA-256 matched).
+- **Framing shadow & scroll-stitching acceleration:** Excluding integer card interiors from rounded-card shadows (with bounded 4-corner background snapshots), copying integer-translated layers directly, fusing `ScrollFrame` luma/signatures, and vectorizing 4×4 NEON transpose + 4-way SIMD4 coarse search cut `render_effects_5k` by **−22.5% CPU / −37.5% wall**, `scroll_stitch_horizontal` by **−30.2% CPU**, `scroll_stitch_vertical` by **−20.6% CPU**, and `decode_jpeg_5k` by **−9.5% CPU**.
+- **CI & script-gate acceleration:** Parallelized `scripts/tests-report.py --run-tests` (`250.24 → 102.75 s`, **2.44× faster**) and split `.github/workflows/ci.yml` into 5 parallel `xcode-27` jobs behind the required `check` aggregator, cutting hosted CI wall-clock from **18m 30s** to **8m 17s (−55.2%)**.
+
+### Architecture, Formal Verification & Testing
+
+- **Pure-`Domain` state machines & TLA+ specs:** Extracted `ImportSlotStateMachine`, `SettingsPrivacyStateMachine`, `ScrollSessionStateMachine`, `CaptureMaskExportStateMachine`, and `PinSlotStateMachine` into `Domain`, backed by 4 TLA+ specifications (`specs/tla/*.tla`) and fail-closed `scripts/verify-tla.py` (70,628 states checked, 0 errors).
+- **Historical bug-to-property-test suite:** Added 22 deterministic `SplitMix64`-seeded property/fuzz tests across `DomainTests`, `ImagingTests`, `FeaturesTests`, and `MacPlatformTests` guarding `SEC-01`–`SEC-42`, `RED-01`–`RED-04`, and `G-01`–`G-11` ([docs/specs/overhaul-2026-12/property-tests-matrix.md](docs/specs/overhaul-2026-12/property-tests-matrix.md)).
+- **Codebase simplification:** Removed −222 net LOC across 41 files (`FilePanelPresenter`, `EditorInspectorView`, `SettingsWindowController`, E2E helpers) and eliminated all remaining Swift 6 / `#StrictMemorySafety` compiler warnings.
+
+### Security & Fixed
+
+- **Strict uninitialized-raster confinement & gradient hardening:** Restricted `RenderRaster(uninitializedWidth:height:)` strictly to deterministic opaque `.solid` fills; zero-initialized gradients, translucent backgrounds, and all `CGContext.draw` fallbacks; propagated `CGGradient` errors via `RenderError`; normalized gradient angles modulo 360°; capped rounded-card shadow corner snapshots; and guarded huge finite layer translations against integer trap.
+- **Import, PNG `PLTE`, Privacy & Observation hardening:** Made `ImportCoordinator.importImage` sample `Task.isCancelled` once for deterministic asset release; rejected duplicate, post-`IDAT`, bad-length, or grayscale `PLTE` chunks fail-closed in `DecodeContainerHeaders`; prevented generic `SettingsStore.update` from clearing `unverifiedPrivacyChoice`; observed `PinsModel.hasClickThroughPin` reactively; and hardened `scripts/verify-tla.py` with timeouts, fail-closed stat parsing, and commit/spec hashes.
+
 ## [0.17.0] - 2026-11-30
 
 Source candidate, build 33: not yet tagged or published. Requires macOS 26 or later. Adds 11 cohesive editor, framing, capture, pin, and export capabilities (`G-01`–`G-11`, [docs/specs/reference-gap-2026-11/spec.md](docs/specs/reference-gap-2026-11/spec.md)) alongside a full six-phase security audit + cross-model adversarial review (`gpt-6.2-sol` + `gpt-6.2-astra`) closing 7 confirmed findings (`SEC-28`–`SEC-34`) and fully resolving the prior `v0.16.0` Automatic Pin upload-link block ([docs/specs/security-audit-2026-11-30/REPORT.md](docs/specs/security-audit-2026-11-30/REPORT.md)).

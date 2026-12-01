@@ -6,8 +6,11 @@ upload, and Recortia keeps no screenshot archive.
 
 The latest published release is **0.16.0** (build 31), signed with Developer ID and notarized,
 available as a DMG from the [0.16.0 release](https://github.com/mneves75/recortia/releases/tag/v0.16.0).
-Source on this branch targets **0.17.0** (build 33, an unpublished source candidate adding 11 editor,
-capture and export capabilities, the 2026-11-30 security audit and its 2026-12-01 revalidation). The physical checks listed under
+Source on this branch targets **0.18.0** (build 34, an unpublished source candidate combining the
+0.17.0 reference-parity and security hardening work with the 2026-12 overhaul: single-pass
+validated PNG decoding, direct PNG streaming, scroll/render optimizations, pure-Domain state
+machines with TLA+ verification, deterministic historical bug property tests, codebase
+simplification, and parallel hosted CI). The physical checks listed under
 [Known limitations](#known-limitations) have not run. What changed in each version is in
 [CHANGELOG.md](CHANGELOG.md). Qualification and local installation records are in
 [BACKLOG.json](BACKLOG.json).

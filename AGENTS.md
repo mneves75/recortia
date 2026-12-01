@@ -179,6 +179,20 @@ Reference parity & 2026-11-30 security audit invariants (`docs/specs/reference-g
   `AXUIElementGetPid`; `scripts/xcodegen.sh` re-verifies its cached zip and files; `scripts/release.sh`
   requires an annotated tag on the exact advertised `origin/main`, TeamIdentifier/Authority and a
   valid DMG signature.
+- **2026-12 overhaul invariants (`0.18.0`, `docs/specs/overhaul-2026-12/REPORT.md`):**
+  `DecodePNGDirect` decodes standard non-interlaced 8-bit sRGB PNGs (color types 2, 3 without
+  `tRNS`, 6) in one validated zlib pass; `DecodeContainerHeaders.layout` rejects duplicate,
+  post-`IDAT`, bad-length, or grayscale `PLTE` chunks fail-closed. `RenderRaster(uninitializedWidth:height:)`
+  is allowed only when every byte is deterministically overwritten (opaque `.solid` fill); all
+  gradients, translucent backgrounds, and `CGContext.draw` fallbacks must use zero-initialized
+  `RenderRaster(width:height:)`, and `drawBackground` propagates `CGGradient` failures.
+  `ImportSlotStateMachine`, `SettingsPrivacyStateMachine`, `ScrollSessionStateMachine`,
+  `CaptureMaskExportStateMachine`, and `PinSlotStateMachine` live in pure `Domain` with matching
+  TLA+ specs in `specs/tla/` verified by `scripts/verify-tla.py --tlc`; routine `SettingsStore.update`
+  never clears `unverifiedPrivacyChoice`. Deterministic seeded `HistoricalBug*PropertyTests` run
+  in every test gate. Hosted CI runs 5 parallel jobs behind the required `check` aggregator, and
+  `scripts/tests-report.py --run-tests` runs script gates in parallel while preserving deterministic
+  gate ordering.
 
 Full-source review invariants (2026-10, `docs/specs/full-source-review/plan.md`): every
 independent document edit settles an active move/resize first (`settleTransformGesture`), so a
