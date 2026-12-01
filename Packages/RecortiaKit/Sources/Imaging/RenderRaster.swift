@@ -100,7 +100,7 @@ struct RenderRaster {
     }
 
     /// Allocates an uninitialized buffer; callers must overwrite every byte before exposing it.
-    private init(uninitializedWidth width: Int, height: Int) throws(RenderError) {
+    init(uninitializedWidth width: Int, height: Int) throws(RenderError) {
         guard let count = Self.byteCount(width: width, height: height) else { throw RenderError.invalidGeometry }
         guard let raw = unsafe malloc(count) else { throw RenderError.allocationFailed }
         self.width = width
@@ -120,17 +120,19 @@ struct RenderRaster {
         }
     }
 
-    /// Copies canonical sRGB RGBA8 pixels directly when `image` matches this raster's size.
+    /// Copies canonical sRGB RGBA8 pixels directly when `image` fits inside this raster at `(dx, dy)`.
     /// Returns true on success; callers fall back to `CGContext.draw` when false.
-    mutating func copyCanonicalPixels(from image: CGImage) -> Bool {
-        guard image.width == width, image.height == height, Self.isCanonicalSRGB(image) else { return false }
+    mutating func copyCanonicalPixels(from image: CGImage, toOffsetX dx: Int = 0, y dy: Int = 0) -> Bool {
+        guard dx >= 0, dy >= 0, dx + image.width <= width, dy + image.height <= height, Self.isCanonicalSRGB(image)
+        else { return false }
+        let srcWidthBytes = image.width * 4
         let dstRowBytes = width * 4
         let srcRowBytes = image.bytesPerRow
-        let (totalBytes, totalOverflow) = dstRowBytes.multipliedReportingOverflow(by: height)
-        // Requiring `srcRowBytes == dstRowBytes` and exact `CFDataGetLength == totalBytes` proves
+        let (totalBytes, totalOverflow) = srcWidthBytes.multipliedReportingOverflow(by: image.height)
+        // Requiring `srcRowBytes == srcWidthBytes` and exact `CFDataGetLength == totalBytes` proves
         // `image` is not a parent-backed `CGImage.cropping(to:)` subimage whose data provider starts
         // at the parent's (0, 0) instead of the crop origin.
-        guard !totalOverflow, srcRowBytes == dstRowBytes,
+        guard !totalOverflow, srcRowBytes == srcWidthBytes,
             let cfData = image.dataProvider?.data,
             let srcPtr = unsafe CFDataGetBytePtr(cfData),
             CFDataGetLength(cfData) == totalBytes
@@ -139,24 +141,29 @@ struct RenderRaster {
         withExtendedLifetime(cfData) {
             unsafe bytes.withUnsafeMutableBytes { dstBuffer in
                 guard let dstBase = dstBuffer.baseAddress else { return }
-                if srcRowBytes == dstRowBytes {
-                    _ = unsafe memcpy(dstBase, srcPtr, totalBytes)
+                if dx == 0 && srcWidthBytes == dstRowBytes {
+                    _ = unsafe memcpy(dstBase.advanced(by: dy * dstRowBytes), srcPtr, totalBytes)
                 } else {
-                    for y in 0..<height {
+                    for row in 0..<image.height {
                         _ = unsafe memcpy(
-                            dstBase.advanced(by: y * dstRowBytes), srcPtr.advanced(by: y * srcRowBytes), dstRowBytes)
+                            dstBase.advanced(by: (dy + row) * dstRowBytes + dx * 4),
+                            srcPtr.advanced(by: row * srcRowBytes), srcWidthBytes)
                     }
                 }
                 if forceOpaque {
-                    var i = 0
-                    while i + 8 <= totalBytes {
-                        let word = UInt64(
-                            littleEndian: unsafe dstBuffer.loadUnaligned(fromByteOffset: i, as: UInt64.self))
-                        unsafe dstBuffer.storeBytes(
-                            of: (word | Self.bothOpaqueMask).littleEndian, toByteOffset: i, as: UInt64.self)
-                        i += 8
+                    for row in 0..<image.height {
+                        let rowStart = (dy + row) * dstRowBytes + dx * 4
+                        let rowEnd = rowStart + srcWidthBytes
+                        var i = rowStart
+                        while i + 8 <= rowEnd {
+                            let word = UInt64(
+                                littleEndian: unsafe dstBuffer.loadUnaligned(fromByteOffset: i, as: UInt64.self))
+                            unsafe dstBuffer.storeBytes(
+                                of: (word | Self.bothOpaqueMask).littleEndian, toByteOffset: i, as: UInt64.self)
+                            i += 8
+                        }
+                        if i + 3 < rowEnd { unsafe dstBuffer[i + 3] = 255 }
                     }
-                    if i + 3 < totalBytes { unsafe dstBuffer[i + 3] = 255 }
                 }
             }
         }
