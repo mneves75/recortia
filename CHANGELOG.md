@@ -17,7 +17,7 @@ On 2026-10-16 the repository history was squashed into one commit and the releas
 
 ## [0.18.0] - 2026-12-01
 
-Source candidate, build 34: not yet tagged or published. Requires macOS 26 or later. Multi-track engineering overhaul verified via interleaved Release A/B benchmarks (9/9 bit-exact SHA-256 matches), TLC model checking (70,628 generated / 11,589 distinct states, 0 errors), deterministic seeded property/fuzz tests, static security scans (`gitleaks`, `trivy`), and multi-round cross-model adversarial review (`gpt-6.2-sol` + `gpt-6.2-astra`; [docs/specs/overhaul-2026-12/REPORT.md](docs/specs/overhaul-2026-12/REPORT.md)).
+Tagged source release, build 34: installed locally with Developer ID, not notarized or published. Requires macOS 26 or later. Multi-track engineering overhaul verified via interleaved Release A/B benchmarks (9/9 bit-exact SHA-256 matches), TLC model checking (70,628 generated / 11,589 distinct states, 0 errors), deterministic seeded property/fuzz tests, static security scans (`gitleaks`, `trivy`), and multi-round cross-model adversarial review (`gpt-6.2-sol` + `gpt-6.2-astra`; [docs/specs/overhaul-2026-12/REPORT.md](docs/specs/overhaul-2026-12/REPORT.md)).
 
 ### Performance
 

@@ -612,6 +612,26 @@ Branch `feat/editor-redesign`. Documentation and version only; no Swift changed.
   acceptance, unlocked foreground bilingual E2E replay, physical macOS 26.0 / Spaces / TCC /
   VoiceOver checks, and Developer ID notarization.
 
+## 2026-12-01 — 0.18.0 tagged and installed locally
+
+- `0.17.0` reference parity (G-01–G-11) and the 2026-11-30/2026-12-01 security hardening were
+  squash-merged as PR #55 (`4ab16a5`); the 2026-12 overhaul (Track A performance, Track B
+  state machines + TLA+, Track C property tests, Track D simplification, Track F parallel CI)
+  followed as PR #61 (`b1222d4`, tree `5397f7e`).
+- Hosted CI run `46630485273` on `b1222d4` passed all five parallel jobs and the `check`
+  aggregator; the 0.18.0 Phase 3 audit fixed 1 High + 4 Low, with gitleaks/trivy clean and
+  TLC 70,628 generated / 11,589 distinct states, 0 errors.
+- Annotated tag `v0.18.0` points at `b1222d4`. Developer ID export
+  `0.18.0-dev-20261201T105154Z-17776` is installed in `/Applications/Recortia.app`; the installed
+  executable SHA-256 `e13a2e35…55ab9d87` matches the export, strict codesign passes with
+  TeamIdentifier `Q96FUTC5G8` and Developer ID Authority, Hardened Runtime is on, and `spctl`
+  accepts it. The running 0.16.1 process (PID 1382) was preserved; the new bundle is used on the
+  next launch. The on-disk 0.16.1 bundle was replaced by the parallel install; the 0.16.1 export
+  at `.build/release/0.16.1-dev-20261128T084044Z-13527/export/Recortia.app` is the rollback source.
+- Not run: bilingual native E2E, physical displays/Spaces/TCC/IME/VoiceOver, external-volume
+  `FileSink`, macOS 26.0 host, notarization, Sparkle active-key update. No GitHub Release,
+  notarized DMG or cask update was published; latest published release remains 0.16.0.
+
 ## 2026-11-24 — Published 0.16.0
 
 - PRs #42-#50 were consolidated into #51 and squash-merged into `main` at `993391e`; its tree
