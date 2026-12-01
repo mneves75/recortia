@@ -61,11 +61,7 @@
 
                 for index in 0..<4 {
                     let marker = markerRect(index)
-                    let color = markerColors[index]
-                    NSColor(
-                        srgbRed: CGFloat(color.r) / 255, green: CGFloat(color.g) / 255, blue: CGFloat(color.b) / 255,
-                        alpha: 1
-                    ).setFill()
+                    markerColors[index].nsColor(alpha: 1).setFill()
                     marker.fill()
                     E2EDrawing.text(
                         "\(index + 1)", at: CGPoint(x: marker.midX - 12, y: marker.midY - 22), size: 36, weight: .bold,

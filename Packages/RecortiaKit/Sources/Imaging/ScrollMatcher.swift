@@ -174,7 +174,8 @@ package enum ScrollMatcher {
 
         // Rigid-shift consistency: every strip that overlaps at the winner, and the whole
         // overlap, must match there. A reflow or a moving element fails this.
-        for rows in reports.map(\.rows) {
+        for report in reports {
+            let rows = report.rows
             let shifted = (rows.lowerBound + winner)..<(rows.upperBound + winner)
             guard shifted.lowerBound >= region.lowerBound, shifted.upperBound <= region.upperBound else { continue }
             let e = error(
@@ -199,14 +200,18 @@ package enum ScrollMatcher {
     static func hasStillTexture(previous: ScrollFrame, current: ScrollFrame, rows: Range<Int>, thresholds: Thresholds)
         -> Bool
     {
-        let still = rows.filter { y in
+        var stillCount = 0
+        for y in rows {
             let pair = y..<min(rows.upperBound, y + 2)
-            return error(
+            if error(
                 previous: previous, current: current, rows: y..<(y + 1), displacement: 0,
-                tolerance: thresholds.pixelTolerance) == 0
-                && texture(current, rows: pair, tolerance: thresholds.pixelTolerance) >= thresholds.minimumTexture
+                tolerance: thresholds.pixelTolerance) == 0,
+                texture(current, rows: pair, tolerance: thresholds.pixelTolerance) >= thresholds.minimumTexture
+            {
+                stillCount += 1
+            }
         }
-        return still.count * 4 >= rows.count
+        return stillCount * 4 >= rows.count
     }
 
     /// Before the fixed bands are known, when few rows changed at the same position: whether the
@@ -272,15 +277,30 @@ package enum ScrollMatcher {
     ) -> [StripReport] {
         let global =
             globalCandidates ?? coarseCandidates(previous: previous, current: current, rows: region, region: region)
-        return stripLayout(region: region, width: current.width, leading: global.first).map { rows in
+        let strips = stripLayout(region: region, width: current.width, leading: global.first)
+        var costsBuf: [(d: Int, cost: Float)] = []
+        var minimaBuf: [(d: Int, cost: Float)] = []
+        var proposals: [Int] = []
+        var displacements: [Int] = []
+        proposals.reserveCapacity(global.count + maximumTiedCandidates + coarseCandidatesPerSearch)
+        displacements.reserveCapacity((global.count + maximumTiedCandidates + coarseCandidatesPerSearch) * 3)
+        return strips.map { rows in
             let valid = (region.lowerBound - rows.lowerBound)...(region.upperBound - rows.upperBound)
-            var proposals = Set(coarseCandidates(previous: previous, current: current, rows: rows, region: region))
-            proposals.formUnion(global)
-            var displacements = Set<Int>()
+            proposals.removeAll(keepingCapacity: true)
+            appendCoarseCandidates(
+                previous: previous, current: current, rows: rows, region: region,
+                costs: &costsBuf, minima: &minimaBuf, into: &proposals)
+            proposals.append(contentsOf: global)
+            displacements.removeAll(keepingCapacity: true)
             for d in proposals {
                 for neighbor in (d - candidateNeighborRadius)...(d + candidateNeighborRadius)
-                where valid.contains(neighbor) { displacements.insert(neighbor) }
+                where valid.contains(neighbor) {
+                    displacements.append(neighbor)
+                }
             }
+            displacements.sort()
+            var candidates: [Candidate] = []
+            candidates.reserveCapacity(displacements.count + distinctAlternativeOffsets.count)
             func evaluate(_ d: Int) -> Candidate {
                 Candidate(
                     displacement: d,
@@ -288,9 +308,12 @@ package enum ScrollMatcher {
                         previous: previous, current: current, rows: rows, displacement: d,
                         tolerance: thresholds.pixelTolerance))
             }
-            var candidates = displacements.map(evaluate).sorted {
-                ($0.error, abs($0.displacement)) < ($1.error, abs($1.displacement))
+            var prevD: Int?
+            for d in displacements where d != prevD {
+                prevD = d
+                candidates.append(evaluate(d))
             }
+            candidates.sort { ($0.error, abs($0.displacement)) < ($1.error, abs($1.displacement)) }
             // Always measure at least one distinct alternative so the margin is never assumed.
             if let best = candidates.first,
                 !candidates.contains(where: { abs($0.displacement - best.displacement) >= 2 })
@@ -322,33 +345,207 @@ package enum ScrollMatcher {
     static func coarseCandidates(previous: ScrollFrame, current: ScrollFrame, rows: Range<Int>, region: Range<Int>)
         -> [Int]
     {
+        var costs: [(d: Int, cost: Float)] = []
+        var minima: [(d: Int, cost: Float)] = []
+        var chosen: [Int] = []
+        appendCoarseCandidates(
+            previous: previous, current: current, rows: rows, region: region,
+            costs: &costs, minima: &minima, into: &chosen)
+        return chosen
+    }
+
+    private static func appendCoarseCandidates(
+        previous: ScrollFrame, current: ScrollFrame, rows: Range<Int>, region: Range<Int>,
+        costs: inout [(d: Int, cost: Float)], minima: inout [(d: Int, cost: Float)], into output: inout [Int]
+    ) {
         let minimumRows = max(1, stripHeight(regionHeight: region.count, width: current.width))
         let span = region.count - minimumRows
-        guard span >= 0, !rows.isEmpty else { return [] }
-        var costs: [(d: Int, cost: Float)] = []
-        costs.reserveCapacity(2 * span + 1)
-        for d in -span...span {
-            let lower = max(rows.lowerBound, region.lowerBound - d)
-            let upper = min(rows.upperBound, region.upperBound - d)
-            guard upper - lower >= min(minimumRows, rows.count) else { continue }
-            let a = current.signatureRows(lower..<upper)
-            let b = previous.signatureRows((lower + d)..<(upper + d))
-            costs.append((d, vDSP.distanceSquared(a, b) / Float(a.count)))
+        let minRequired = min(minimumRows, rows.count)
+        guard span >= 0, !rows.isEmpty else { return }
+        let minD = max(-span, region.lowerBound - rows.upperBound + minRequired)
+        let maxD = min(span, region.upperBound - rows.lowerBound - minRequired)
+        guard minD <= maxD else { return }
+
+        costs.removeAll(keepingCapacity: true)
+        let needed = maxD - minD + 1
+        if costs.capacity < needed { costs.reserveCapacity(needed) }
+
+        let blocks = current.blockCount
+        let rowLo = rows.lowerBound
+        let rowHi = rows.upperBound
+        let regLo = region.lowerBound
+        let regHi = region.upperBound
+
+        current.signature.withUnsafeBufferPointer { curBuf in
+            previous.signature.withUnsafeBufferPointer { prevBuf in
+                guard let curBase = curBuf.baseAddress, let prevBase = prevBuf.baseAddress else { return }
+
+                @inline(__always)
+                func sumSqSingle(_ yStart: Int, _ yEnd: Int, _ d: Int) -> Float {
+                    guard yStart < yEnd else { return 0 }
+                    let count = (yEnd - yStart) * blocks
+                    let a = unsafe curBase.advanced(by: yStart * blocks)
+                    let b = unsafe prevBase.advanced(by: (yStart + d) * blocks)
+                    var acc0 = SIMD4<Float>.zero
+                    var acc1 = SIMD4<Float>.zero
+                    var acc2 = SIMD4<Float>.zero
+                    var acc3 = SIMD4<Float>.zero
+                    var i = 0
+                    while i + 16 <= count {
+                        let va0 = unsafe UnsafeRawPointer(a.advanced(by: i)).loadUnaligned(as: SIMD4<Float>.self)
+                        let vb0 = unsafe UnsafeRawPointer(b.advanced(by: i)).loadUnaligned(as: SIMD4<Float>.self)
+                        let va1 = unsafe UnsafeRawPointer(a.advanced(by: i &+ 4)).loadUnaligned(as: SIMD4<Float>.self)
+                        let vb1 = unsafe UnsafeRawPointer(b.advanced(by: i &+ 4)).loadUnaligned(as: SIMD4<Float>.self)
+                        let va2 = unsafe UnsafeRawPointer(a.advanced(by: i &+ 8)).loadUnaligned(as: SIMD4<Float>.self)
+                        let vb2 = unsafe UnsafeRawPointer(b.advanced(by: i &+ 8)).loadUnaligned(as: SIMD4<Float>.self)
+                        let va3 = unsafe UnsafeRawPointer(a.advanced(by: i &+ 12)).loadUnaligned(as: SIMD4<Float>.self)
+                        let vb3 = unsafe UnsafeRawPointer(b.advanced(by: i &+ 12)).loadUnaligned(as: SIMD4<Float>.self)
+                        let d0 = va0 - vb0
+                        let d1 = va1 - vb1
+                        let d2 = va2 - vb2
+                        let d3 = va3 - vb3
+                        acc0 += d0 * d0
+                        acc1 += d1 * d1
+                        acc2 += d2 * d2
+                        acc3 += d3 * d3
+                        i &+= 16
+                    }
+                    while i + 4 <= count {
+                        let va = unsafe UnsafeRawPointer(a.advanced(by: i)).loadUnaligned(as: SIMD4<Float>.self)
+                        let vb = unsafe UnsafeRawPointer(b.advanced(by: i)).loadUnaligned(as: SIMD4<Float>.self)
+                        let diff = va - vb
+                        acc0 += diff * diff
+                        i &+= 4
+                    }
+                    let sum4 = (acc0 + acc1) + (acc2 + acc3)
+                    var total = (sum4[0] + sum4[1]) + (sum4[2] + sum4[3])
+                    while i < count {
+                        let diff = unsafe a[i] - b[i]
+                        total += diff * diff
+                        i &+= 1
+                    }
+                    return total
+                }
+
+                var d = minD
+                while d + 3 <= maxD {
+                    let l0 = max(rowLo, regLo - d)
+                    let u0 = min(rowHi, regHi - d)
+                    let l1 = max(rowLo, regLo - (d + 1))
+                    let u1 = min(rowHi, regHi - (d + 1))
+                    let l2 = max(rowLo, regLo - (d + 2))
+                    let u2 = min(rowHi, regHi - (d + 2))
+                    let l3 = max(rowLo, regLo - (d + 3))
+                    let u3 = min(rowHi, regHi - (d + 3))
+                    let commonLo = l0
+                    let commonHi = u3
+                    if commonLo < commonHi {
+                        var acc0 = SIMD4<Float>.zero
+                        var acc1 = SIMD4<Float>.zero
+                        var acc2 = SIMD4<Float>.zero
+                        var acc3 = SIMD4<Float>.zero
+                        var tail0: Float = 0
+                        var tail1: Float = 0
+                        var tail2: Float = 0
+                        var tail3: Float = 0
+                        let prevStride0 = d * blocks
+                        let prevStride1 = (d + 1) * blocks
+                        let prevStride2 = (d + 2) * blocks
+                        let prevStride3 = (d + 3) * blocks
+                        for y in commonLo..<commonHi {
+                            let rowOff = y * blocks
+                            let curRow = unsafe curBase.advanced(by: rowOff)
+                            let p0 = unsafe prevBase.advanced(by: rowOff + prevStride0)
+                            let p1 = unsafe prevBase.advanced(by: rowOff + prevStride1)
+                            let p2 = unsafe prevBase.advanced(by: rowOff + prevStride2)
+                            let p3 = unsafe prevBase.advanced(by: rowOff + prevStride3)
+                            var k = 0
+                            while k + 4 <= blocks {
+                                let vc = unsafe UnsafeRawPointer(curRow.advanced(by: k))
+                                    .loadUnaligned(as: SIMD4<Float>.self)
+                                let v0 = unsafe UnsafeRawPointer(p0.advanced(by: k))
+                                    .loadUnaligned(as: SIMD4<Float>.self)
+                                let v1 = unsafe UnsafeRawPointer(p1.advanced(by: k))
+                                    .loadUnaligned(as: SIMD4<Float>.self)
+                                let v2 = unsafe UnsafeRawPointer(p2.advanced(by: k))
+                                    .loadUnaligned(as: SIMD4<Float>.self)
+                                let v3 = unsafe UnsafeRawPointer(p3.advanced(by: k))
+                                    .loadUnaligned(as: SIMD4<Float>.self)
+                                let d0 = vc - v0
+                                let d1 = vc - v1
+                                let d2 = vc - v2
+                                let d3 = vc - v3
+                                acc0 += d0 * d0
+                                acc1 += d1 * d1
+                                acc2 += d2 * d2
+                                acc3 += d3 * d3
+                                k &+= 4
+                            }
+                            while k < blocks {
+                                let vc = unsafe curRow[k]
+                                let diff0 = vc - (unsafe p0[k])
+                                let diff1 = vc - (unsafe p1[k])
+                                let diff2 = vc - (unsafe p2[k])
+                                let diff3 = vc - (unsafe p3[k])
+                                tail0 += diff0 * diff0
+                                tail1 += diff1 * diff1
+                                tail2 += diff2 * diff2
+                                tail3 += diff3 * diff3
+                                k &+= 1
+                            }
+                        }
+                        var s0 = ((acc0[0] + acc0[1]) + (acc0[2] + acc0[3])) + tail0
+                        var s1 = ((acc1[0] + acc1[1]) + (acc1[2] + acc1[3])) + tail1
+                        var s2 = ((acc2[0] + acc2[1]) + (acc2[2] + acc2[3])) + tail2
+                        var s3 = ((acc3[0] + acc3[1]) + (acc3[2] + acc3[3])) + tail3
+                        if u0 > commonHi { s0 += sumSqSingle(commonHi, u0, d) }
+                        if l1 < commonLo { s1 += sumSqSingle(l1, commonLo, d + 1) }
+                        if u1 > commonHi { s1 += sumSqSingle(commonHi, u1, d + 1) }
+                        if l2 < commonLo { s2 += sumSqSingle(l2, commonLo, d + 2) }
+                        if u2 > commonHi { s2 += sumSqSingle(commonHi, u2, d + 2) }
+                        if l3 < commonLo { s3 += sumSqSingle(l3, commonLo, d + 3) }
+                        costs.append((d, s0 / Float((u0 - l0) * blocks)))
+                        costs.append((d + 1, s1 / Float((u1 - l1) * blocks)))
+                        costs.append((d + 2, s2 / Float((u2 - l2) * blocks)))
+                        costs.append((d + 3, s3 / Float((u3 - l3) * blocks)))
+                    } else {
+                        costs.append((d, sumSqSingle(l0, u0, d) / Float((u0 - l0) * blocks)))
+                        costs.append((d + 1, sumSqSingle(l1, u1, d + 1) / Float((u1 - l1) * blocks)))
+                        costs.append((d + 2, sumSqSingle(l2, u2, d + 2) / Float((u2 - l2) * blocks)))
+                        costs.append((d + 3, sumSqSingle(l3, u3, d + 3) / Float((u3 - l3) * blocks)))
+                    }
+                    d += 4
+                }
+                while d <= maxD {
+                    let lower = max(rowLo, regLo - d)
+                    let upper = min(rowHi, regHi - d)
+                    let total = sumSqSingle(lower, upper, d)
+                    costs.append((d, total / Float((upper - lower) * blocks)))
+                    d += 1
+                }
+            }
         }
-        guard !costs.isEmpty else { return [] }
-        var minima: [(d: Int, cost: Float)] = []
+        guard !costs.isEmpty else { return }
+        minima.removeAll(keepingCapacity: true)
         for i in costs.indices {
             let left = i > costs.startIndex ? costs[i - 1].cost : .infinity
             let right = i < costs.count - 1 ? costs[i + 1].cost : .infinity
             if costs[i].cost <= left && costs[i].cost <= right { minima.append(costs[i]) }
         }
         minima.sort { $0.cost < $1.cost }
-        guard let best = minima.first?.cost else { return [] }
+        guard let best = minima.first?.cost else { return }
         let tieBound = best * 1.1 + 0.5
-        var chosen = Array(minima.prefix(coarseCandidatesPerSearch))
-        chosen += minima.dropFirst(coarseCandidatesPerSearch).filter { $0.cost <= tieBound }.prefix(
-            maximumTiedCandidates)
-        return chosen.map(\.d)
+        let head = min(coarseCandidatesPerSearch, minima.count)
+        for i in 0..<head { output.append(minima[i].d) }
+        var ties = 0
+        var idx = head
+        while idx < minima.count && ties < maximumTiedCandidates {
+            if minima[idx].cost <= tieBound {
+                output.append(minima[idx].d)
+                ties += 1
+            }
+            idx += 1
+        }
     }
 
     // MARK: Pixel measures
@@ -404,17 +601,27 @@ package enum ScrollMatcher {
                     var i = offset
                     var acc0 = SIMD4<Int32>.zero
                     var acc1 = SIMD4<Int32>.zero
-                    while i + 8 <= end {
+                    var acc2 = SIMD4<Int32>.zero
+                    var acc3 = SIMD4<Int32>.zero
+                    while i + 16 <= end {
                         let byteOff = i &* 4
                         let va0 = unsafe aRaw.loadUnaligned(fromByteOffset: byteOff, as: SIMD4<Float>.self)
                         let vb0 = unsafe bRaw.loadUnaligned(fromByteOffset: byteOff, as: SIMD4<Float>.self)
                         let va1 = unsafe aRaw.loadUnaligned(fromByteOffset: byteOff &+ 16, as: SIMD4<Float>.self)
                         let vb1 = unsafe bRaw.loadUnaligned(fromByteOffset: byteOff &+ 16, as: SIMD4<Float>.self)
+                        let va2 = unsafe aRaw.loadUnaligned(fromByteOffset: byteOff &+ 32, as: SIMD4<Float>.self)
+                        let vb2 = unsafe bRaw.loadUnaligned(fromByteOffset: byteOff &+ 32, as: SIMD4<Float>.self)
+                        let va3 = unsafe aRaw.loadUnaligned(fromByteOffset: byteOff &+ 48, as: SIMD4<Float>.self)
+                        let vb3 = unsafe bRaw.loadUnaligned(fromByteOffset: byteOff &+ 48, as: SIMD4<Float>.self)
                         let d0 = va0 - vb0
                         let d1 = va1 - vb1
+                        let d2 = va2 - vb2
+                        let d3 = va3 - vb3
                         acc0 &+= zeros.replacing(with: ones, where: (d0 .>= tolVec) .| (d0 .<= negTolVec))
                         acc1 &+= zeros.replacing(with: ones, where: (d1 .>= tolVec) .| (d1 .<= negTolVec))
-                        i += 8
+                        acc2 &+= zeros.replacing(with: ones, where: (d2 .>= tolVec) .| (d2 .<= negTolVec))
+                        acc3 &+= zeros.replacing(with: ones, where: (d3 .>= tolVec) .| (d3 .<= negTolVec))
+                        i += 16
                     }
                     while i + 4 <= end {
                         let byteOff = i &* 4
@@ -424,7 +631,7 @@ package enum ScrollMatcher {
                         acc0 &+= zeros.replacing(with: ones, where: (d .>= tolVec) .| (d .<= negTolVec))
                         i += 4
                     }
-                    let sumVec = acc0 &+ acc1
+                    let sumVec = (acc0 &+ acc1) &+ (acc2 &+ acc3)
                     changed += Int(sumVec[0] &+ sumVec[1] &+ sumVec[2] &+ sumVec[3])
                     while i < end {
                         let byteOff = i &* 4

@@ -100,6 +100,11 @@ enum DecodePNGStructure {
         var withheldChunks: [Range<Int>] = []
         /// Byte offset immediately after the zero-length IEND chunk; any trailing bytes are truncated.
         var endOffset: Int = 0
+        /// Payload range of a single valid `PLTE` chunk appearing before `IDAT`.
+        var palettePayload: Range<Int>?
+        /// True when any color-management, orientation, bit-depth, or transparency-override chunk
+        /// prevents direct sRGB 8-bit decoding without ImageIO.
+        var hasColorOrTransparencyOverride: Bool = false
     }
 
     /// `data` through IEND without the withheld chunks. Other chunks keep their bytes and CRCs, so
@@ -162,7 +167,7 @@ enum DecodePNGStructure {
             header: DecodeHeader(pixelSize: size), bitDepth: bitDepth, colorType: colorType,
             interlaced: reader.byte(28) == 1, imageData: [])
         var offset = 8 + 25
-        var sawPalette = false, sawICCP = false, sawEnd = false, idatClosed = false
+        var sawPalette = false, sawICCP = false, sawSRGB = false, sawEnd = false, idatClosed = false
         var nonImageDataChunks = 0
         while offset < reader.count {
             guard offset + 12 <= reader.count else { throw ImportError.corrupt }
@@ -188,15 +193,30 @@ enum DecodePNGStructure {
                     layout.header.isAnimated = true
                     layout.withheldChunks.append(offset..<end)
                 case "PLTE":
+                    let maxEntries = colorType == 3 ? (1 << bitDepth) : 256
+                    guard !sawPalette, layout.imageData.isEmpty, length > 0, length % 3 == 0,
+                        length / 3 <= maxEntries,
+                        colorType == 2 || colorType == 3 || colorType == 6
+                    else { throw ImportError.corrupt }
+                    layout.palettePayload = (offset + 8)..<(offset + 8 + length)
                     sawPalette = true
                 case "IHDR":
                     throw ImportError.corrupt
                 case "iCCP":
                     guard !sawICCP else { throw ImportError.corrupt }
                     sawICCP = true
+                    layout.hasColorOrTransparencyOverride = true
                     try verifyICCProfile(reader, payload: (offset + 8)..<(offset + 8 + length))
                 default:
-                    if !allowedAncillaryChunks.contains(type) {
+                    if allowedAncillaryChunks.contains(type) {
+                        if type == "sRGB", !sawSRGB, layout.imageData.isEmpty, length == 1,
+                            reader.byte(offset + 8) <= 3
+                        {
+                            sawSRGB = true
+                        } else {
+                            layout.hasColorOrTransparencyOverride = true
+                        }
+                    } else {
                         // Unknown critical chunks (uppercase first byte, bit 5 == 0) must fail closed.
                         guard reader.byte(offset + 4) & 0x20 != 0 else { throw ImportError.corrupt }
                         layout.withheldChunks.append(offset..<end)

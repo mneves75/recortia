@@ -51,24 +51,12 @@ struct ScrollHUDView: View {
                 .accessibilityIdentifier("scroll.hud.direction")
             }
             if hud.pageEndLikely, hud.state == .collecting {
-                Label {
-                    Text("The page stopped moving. If you reached the end, press Stop.")
-                } icon: {
-                    Image(systemName: "arrow.down.to.line").accessibilityHidden(true)
-                }
-                .font(.callout)
-                .fixedSize(horizontal: false, vertical: true)
-                .noticeStyle()
+                EditorNoticeLabel(
+                    text: String(localized: "The page stopped moving. If you reached the end, press Stop."),
+                    systemImage: "arrow.down.to.line")
             }
             if let noticeText {
-                Label {
-                    Text(noticeText)
-                } icon: {
-                    Image(systemName: "info.circle").accessibilityHidden(true)
-                }
-                .font(.callout)
-                .fixedSize(horizontal: false, vertical: true)
-                .noticeStyle()
+                EditorNoticeLabel(text: noticeText, systemImage: "info.circle")
             }
             Text(progressText)
                 .font(.callout.monospacedDigit())
@@ -179,14 +167,9 @@ struct ScrollReviewView: View {
         // The window's title says what this is; a complete result needs no status line.
         VStack(alignment: .leading, spacing: DesignTokens.Space.m) {
             if let partialReason {
-                Label {
-                    Text("Partial result. \(Self.describe(partialReason))")
-                } icon: {
-                    Image(systemName: "exclamationmark.triangle").accessibilityHidden(true)
-                }
-                .font(.callout)
-                .fixedSize(horizontal: false, vertical: true)
-                .noticeStyle()
+                EditorNoticeLabel(
+                    text: String(localized: "Partial result. \(Self.describe(partialReason))"),
+                    systemImage: "exclamationmark.triangle")
             }
             Text("\(outputSize.width) × \(outputSize.height) pixels")
                 .font(.callout.monospacedDigit())
@@ -218,19 +201,13 @@ struct ScrollReviewView: View {
             }
             .frame(width: previewWidth, height: previewViewportHeight)
             if assemblyFailed {
-                Label {
-                    Text(
-                        direction == .horizontal
-                            ? LocalizedStringKey(
-                                "The image is too large to assemble. Discard it and capture a narrower area.")
-                            : LocalizedStringKey(
-                                "The image is too large to assemble. Discard it and capture a shorter area."))
-                } icon: {
-                    Image(systemName: "exclamationmark.triangle").accessibilityHidden(true)
-                }
-                .font(.callout)
-                .fixedSize(horizontal: false, vertical: true)
-                .noticeStyle()
+                EditorNoticeLabel(
+                    text: direction == .horizontal
+                        ? String(
+                            localized: "The image is too large to assemble. Discard it and capture a narrower area.")
+                        : String(
+                            localized: "The image is too large to assemble. Discard it and capture a shorter area."),
+                    systemImage: "exclamationmark.triangle")
             }
             HStack {
                 Button("Discard", role: .destructive, action: onDiscard)

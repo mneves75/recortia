@@ -200,12 +200,6 @@ enum SystemShortcuts {
         return Snapshot(enabledKeys: enabled)
     }
 
-    /// Fails closed: when macOS cannot list its shortcuts, every shortcut counts as taken, so a
-    /// default is held rather than risk both apps reacting to one press.
-    static func isTaken(_ shortcut: KeyboardShortcuts.Shortcut) -> Bool {
-        current().contains(shortcut)
-    }
-
     /// Asks Carbon for an exclusive hot key and releases it at once. It fails only when another app
     /// registered the keys exclusively.
     static func canRegisterExclusively(_ shortcut: KeyboardShortcuts.Shortcut) -> Bool {

@@ -384,4 +384,18 @@ struct ScrollSessionModelTests {
         h.model.cancel()
     }
 
+    @Test("Calling discard() during active collection stops the frame producer and cancels the session")
+    func discardDuringActiveCollectionStopsStream() async {
+        let h = ScrollHarness()
+        await h.startCollecting()
+        h.frames.deliver()
+        await waitFor("frame 1") { h.model.acceptedFrames == 1 }
+        #expect(h.model.state == .collecting)
+        #expect(h.frames.stopCount == 0)
+
+        h.model.discard()
+        #expect(h.model.state == .canceled)
+        #expect(h.frames.stopCount == 1)
+    }
+
 }

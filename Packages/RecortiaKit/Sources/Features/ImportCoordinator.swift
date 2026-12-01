@@ -122,14 +122,8 @@ public struct ImportAdmission: Sendable {
 @MainActor
 @Observable
 public final class ImageImporter {
-    private enum SlotState: Equatable {
-        case idle
-        case admitted(UUID)
-        case importing(UUID)
-    }
-
-    private var slot: SlotState = .idle
-    public var isImporting: Bool { slot != .idle }
+    private var slotMachine = ImportSlotStateMachine<UUID>()
+    public var isImporting: Bool { slotMachine.isActive }
     @ObservationIgnored private let input: any ImageInputService
     @ObservationIgnored private let assets: any ImageAssetService
 
@@ -142,10 +136,15 @@ public final class ImageImporter {
     /// the main actor while a drop is performed, so a drag pasteboard is read while it is valid.
     /// The admission holds the slot until `importImage(_:)` or `release(_:)`.
     func admit(readSource: () throws(ImportFailure) -> ImportSource) throws(ImportFailure) -> ImportAdmission {
-        guard !Task.isCancelled else { throw .cancelled }
-        guard slot == .idle else { throw .busy }
         let id = UUID()
-        slot = .admitted(id)
+        do {
+            try slotMachine.apply(.admit(id: id, isCancelled: Task.isCancelled))
+        } catch {
+            switch error {
+            case .cancelled: throw .cancelled
+            case .busy: throw .busy
+            }
+        }
         do throws(ImportFailure) {
             let source = try readSource()
             let fileName: String? =
@@ -155,7 +154,7 @@ public final class ImageImporter {
                 }
             return ImportAdmission(source: source, fileName: fileName, id: id)
         } catch {
-            if slot == .admitted(id) { slot = .idle }
+            _ = try? slotMachine.apply(.failAdmissionRead(id: id))
             throw error
         }
     }
@@ -163,8 +162,7 @@ public final class ImageImporter {
     /// Releases an unused admission that will not be imported (its editor closed first).
     /// Only the active unused admission's identity can release the slot.
     public func release(_ admission: ImportAdmission) {
-        guard slot == .admitted(admission.id) else { return }
-        slot = .idle
+        _ = try? slotMachine.apply(.release(id: admission.id))
     }
 
     public func importImage(from source: ImportSource) async throws(ImportFailure) -> ImageAssetInfo {
@@ -183,13 +181,27 @@ public final class ImageImporter {
     public func importImage(_ admission: ImportAdmission, pixelBudget: Int? = nil) async throws(ImportFailure)
         -> ImageAssetInfo
     {
-        guard slot == .admitted(admission.id) else {
-            throw slot == .idle ? .cancelled : .busy
+        do {
+            try slotMachine.apply(.beginImport(id: admission.id))
+        } catch {
+            switch error {
+            case .cancelled: throw .cancelled
+            case .busy: throw .busy
+            }
         }
-        slot = .importing(admission.id)
         // Cancellation does not free the slot while a reader or decoder still owns its buffers.
+        // Ownership after `assets.importImage` is decided once into `releaseOnExit`, so deferred
+        // cleanup never races with returning `info`.
+        var releaseOnExit: AssetID?
         defer {
-            if slot == .importing(admission.id) { slot = .idle }
+            let releasePending = releaseOnExit != nil
+            let effect =
+                (try? slotMachine.apply(
+                    .finishImport(id: admission.id, decodedAsset: releasePending, isCancelled: releasePending)))
+                ?? .none
+            if effect == .releaseDecodedAsset, let id = releaseOnExit {
+                assets.release(id)
+            }
         }
         guard !Task.isCancelled else { throw .cancelled }
         let data: Data
@@ -232,8 +244,8 @@ public final class ImageImporter {
         } catch {
             throw Task.isCancelled ? .cancelled : ImportFailure(error)
         }
-        guard !Task.isCancelled else {
-            assets.release(info.id)
+        if Task.isCancelled {
+            releaseOnExit = info.id
             throw .cancelled
         }
         return info

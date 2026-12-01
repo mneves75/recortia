@@ -494,17 +494,11 @@ extension EditorModel {
             created = redactsTextOnly ? addTextRedaction(covering: area) : addRedaction(covering: area)
         case .blur, .pixelate, .erase:
             guard !isClick, let area = rect.intersection(document.canvasRect) else { return }
-            let effectStyle: CosmeticObfuscation.Style =
+            let (effectStyle, label): (CosmeticObfuscation.Style, String) =
                 switch tool {
-                case .blur: .blur(radius: Self.defaultBlurRadius)
-                case .pixelate: .pixelate(blockSize: Self.defaultPixelBlock)
-                default: .erase
-                }
-            let label =
-                switch tool {
-                case .blur: "Blur"
-                case .pixelate: "Pixelate"
-                default: "Erase"
+                case .blur: (.blur(radius: Self.defaultBlurRadius), "Blur")
+                case .pixelate: (.pixelate(blockSize: Self.defaultPixelBlock), "Pixelate")
+                default: (.erase, "Erase")
                 }
             let effect = CosmeticObfuscation(rect: area, style: effectStyle)
             if edit(label, { $0.obfuscations.append(effect) }) {

@@ -39,20 +39,27 @@ enum RenderEngine {
             document, sources: sources, outputSize: size, map: map, presented: presented, drawsCallouts: true,
             watermarkOpacityLayer: (document.presentation.watermark?.opacity ?? 1) < 1)
 
-        let images = try sanitizedLayerImages(document, sources: sources)
+        var images: [CGImage]? = try sanitizedLayerImages(document, sources: sources)
         var raster = try RenderRaster(width: size.width, height: size.height)
         let contentPixels = content.cg.applying(map)
         guard let contentBounds = PixelRect.outward(contentPixels, within: raster.bounds) else {
             throw RenderError.invalidGeometry
         }
-        try composeBase(into: &raster, document, images: images, map: map, clip: content, pixelClip: contentBounds)
+        if let layerImages = images {
+            try composeBase(
+                into: &raster, document, images: layerImages, map: map, clip: content, pixelClip: contentBounds)
+        }
         try raster.withTopLeftContext { (context: CGContext) throws(RenderError) in
             context.concatenate(map)
             context.clip(to: content.cg)
             try AnnotationRenderer.draw(document.annotations, in: context)
         }
         applyOutputMasks(&raster, document, map: map, pixelClip: contentBounds)
-        try drawCallouts(&raster, document, images: images, map: map, content: content, pixelClip: contentBounds)
+        if let layerImages = images {
+            try drawCallouts(
+                &raster, document, images: layerImages, map: map, content: content, pixelClip: contentBounds)
+        }
+        images = nil
         // Secure masks are the topmost layer: a mask drawn over a callout (a magnifier's
         // destination) must hide what the callout draws there.
         applyOutputMasks(&raster, document, map: map, pixelClip: contentBounds)
@@ -61,7 +68,7 @@ enum RenderEngine {
         let shift = document.presentation.centresOpaqueContent ? balanceShift(raster, content: contentBounds) : (0, 0)
         var final =
             presented
-            ? try present(raster, framing, contentRect: contentPixels, scale: s, shift: shift)
+            ? try present(&raster, framing, contentRect: contentPixels, scale: s, shift: shift)
             : raster
         try decorate(&final, with: document.presentation, scale: s)
         final.normalizeTransparentPixels()
@@ -379,12 +386,24 @@ enum RenderEngine {
                 .translation(dx: Double(visible.x), dy: Double(visible.y))
                 .then(layer.sourceToDocument(assetSize: asset.pixelSize))
             let totalTransform = imageToDocument.cg.concatenating(map)
-            if index == 0, layer.opacity == 1, totalTransform == .identity,
-                image.width == raster.width, image.height == raster.height,
-                clip.cg.applying(map).contains(CGRect(x: 0, y: 0, width: raster.width, height: raster.height)),
-                raster.copyCanonicalPixels(from: image)
+            if index == 0, layer.opacity == 1, totalTransform.b == 0, totalTransform.c == 0,
+                totalTransform.a == 1, totalTransform.d == 1,
+                totalTransform.tx.isFinite, totalTransform.ty.isFinite,
+                totalTransform.tx == totalTransform.tx.rounded(), totalTransform.ty == totalTransform.ty.rounded(),
+                image.width <= raster.width, image.height <= raster.height,
+                totalTransform.tx >= 0, totalTransform.ty >= 0,
+                totalTransform.tx <= CGFloat(raster.width - image.width),
+                totalTransform.ty <= CGFloat(raster.height - image.height)
             {
-                continue
+                let dx = Int(totalTransform.tx)
+                let dy = Int(totalTransform.ty)
+                let targetRect = CGRect(x: dx, y: dy, width: image.width, height: image.height)
+                if dx >= 0, dy >= 0, dx + image.width <= raster.width, dy + image.height <= raster.height,
+                    clip.cg.applying(map).contains(targetRect),
+                    raster.copyCanonicalPixels(from: image, toOffsetX: dx, y: dy)
+                {
+                    continue
+                }
             }
             try raster.withTopLeftContext { context in
                 context.concatenate(map)
@@ -507,17 +526,18 @@ enum RenderEngine {
 
     /// Samples the average opaque perimeter color of `content` inside `rect` (sanitized
     /// raster only, never raw source pixels) for automatic Framing Inset color matching (G-08).
-    private static func perimeterColor(of raster: RenderRaster, in rect: PixelRect) -> RGBA {
-        guard let clipped = rect.clipped(to: raster.bounds), !clipped.isEmpty else { return .white }
-        let w = raster.width
-        let bytes = raster.bytes
+    private static func perimeterColor(ofBytes bytes: UnsafePointer<UInt8>, width: Int, height: Int, in rect: PixelRect)
+        -> RGBA
+    {
+        let bounds = PixelRect(x: 0, y: 0, width: width, height: height)
+        guard let clipped = rect.clipped(to: bounds), !clipped.isEmpty else { return .white }
         var rSum = 0, gSum = 0, bSum = 0, count = 0
         func accum(_ x: Int, _ y: Int) {
-            let i = (y * w + x) * 4
-            guard bytes[i + 3] == 255 else { return }
-            rSum += Int(bytes[i])
-            gSum += Int(bytes[i + 1])
-            bSum += Int(bytes[i + 2])
+            let i = (y * width + x) * 4
+            guard unsafe bytes[i + 3] == 255 else { return }
+            rSum += Int(unsafe bytes[i])
+            gSum += Int(unsafe bytes[i + 1])
+            bSum += Int(unsafe bytes[i + 2])
             count += 1
         }
         let stepX = max(1, clipped.width / 64)
@@ -545,12 +565,26 @@ enum RenderEngine {
     /// Background, card shadow, optional inner mat inset, and the content clipped to a rounded
     /// card, the content moved by `shift` whole pixels.
     static func present(
-        _ content: RenderRaster, _ presentation: Presentation, contentRect unshifted: CGRect, scale: Double,
+        _ content: inout RenderRaster, _ presentation: Presentation, contentRect unshifted: CGRect, scale: Double,
         shift: (dx: Int, dy: Int) = (0, 0)
     ) throws(RenderError) -> RenderRaster {
         guard let contentImage = content.makeImage() else { throw RenderError.allocationFailed }
-        var output = try RenderRaster(width: content.width, height: content.height)
-        let full = CGRect(x: 0, y: 0, width: output.width, height: output.height)
+        let bounds = content.bounds
+        let width = content.width
+        let height = content.height
+        // Release `content`'s extra reference before allocating `output`; `contentImage` retains the backing bytes.
+        content = try RenderRaster(width: 1, height: 1)
+        let opaqueSolid: RGBA? =
+            if case .solid(let color) = presentation.background, color.a == 255 { color } else { nil }
+        var output: RenderRaster
+        if let solid = opaqueSolid {
+            output = try RenderRaster(uninitializedWidth: width, height: height)
+            // Deterministic full-buffer memset_pattern4 guarantees every byte is initialized.
+            output.fill(output.bounds, with: solid)
+        } else {
+            output = try RenderRaster(width: width, height: height)
+        }
+        let full = CGRect(x: 0, y: 0, width: width, height: height)
         let contentRect = unshifted.offsetBy(dx: CGFloat(shift.dx), dy: CGFloat(shift.dy))
         let insetPx = CGFloat(presentation.effectiveInsetWidth * scale)
         let cardRect = insetPx > 0 ? contentRect.insetBy(dx: -insetPx, dy: -insetPx).intersection(full) : contentRect
@@ -559,19 +593,102 @@ enum RenderEngine {
         card.addRoundedRect(in: cardRect, cornerWidth: radius, cornerHeight: radius)
         let insetFill: RGBA? =
             if insetPx > 0, let inset = presentation.inset {
-                inset.color ?? PixelRect.outward(unshifted, within: content.bounds).map {
-                    perimeterColor(of: content, in: $0)
-                } ?? .white
+                if let color = inset.color {
+                    color
+                } else if let rect = PixelRect.outward(unshifted, within: bounds),
+                    let cfData = contentImage.dataProvider?.data,
+                    let ptr = unsafe CFDataGetBytePtr(cfData)
+                {
+                    withExtendedLifetime(cfData) {
+                        unsafe perimeterColor(ofBytes: ptr, width: width, height: height, in: rect)
+                    }
+                } else {
+                    .white
+                }
             } else {
                 nil
             }
-        try output.withTopLeftContext { context in
-            drawBackground(presentation.background, in: full, context)
+        let cornerBoxes: [PixelRect]
+        let interiorMask: CGPath?
+        if let shadow = presentation.shadow, shadow.opacity > 0, radius > 0,
+            cardRect.minX >= 0, cardRect.minY >= 0, cardRect.maxX <= CGFloat(width), cardRect.maxY <= CGFloat(height),
+            cardRect.minX == cardRect.minX.rounded(), cardRect.minY == cardRect.minY.rounded(),
+            cardRect.maxX == cardRect.maxX.rounded(), cardRect.maxY == cardRect.maxY.rounded()
+        {
+            let x0 = Int(cardRect.minX), y0 = Int(cardRect.minY)
+            let x1 = Int(cardRect.maxX), y1 = Int(cardRect.maxY)
+            let r = Int(ceil(radius))
+            let ix0 = x0 + r, iy0 = y0 + r, ix1 = x1 - r, iy1 = y1 - r
+            // Cap the 4 corner snapshots at 4 MiB total so extreme radii/scales stay within
+            // `checkBudget`'s memory accounting and fall back to the bounded redraw path.
+            let maxCornerSnapshotBytes = 4 * 1024 * 1024
+            let (cornerPixels, pOverflow) = r.multipliedReportingOverflow(by: r)
+            let (cornerBytes, bOverflow) = cornerPixels.multipliedReportingOverflow(by: 16)
+            if ix1 > ix0 && iy1 > iy0 && !pOverflow && !bOverflow && cornerBytes <= maxCornerSnapshotBytes {
+                let mask = CGMutablePath()
+                mask.addRect(full)
+                mask.addRect(CGRect(x: ix0, y: y0, width: ix1 - ix0, height: r))
+                mask.addRect(CGRect(x: x0, y: iy0, width: x1 - x0, height: iy1 - iy0))
+                mask.addRect(CGRect(x: ix0, y: iy1, width: ix1 - ix0, height: r))
+                interiorMask = mask
+                cornerBoxes = [
+                    PixelRect(x: x0, y: y0, width: r, height: r),
+                    PixelRect(x: ix1, y: y0, width: r, height: r),
+                    PixelRect(x: x0, y: iy1, width: r, height: r),
+                    PixelRect(x: ix1, y: iy1, width: r, height: r),
+                ]
+            } else {
+                interiorMask = nil
+                cornerBoxes = []
+            }
+        } else {
+            interiorMask = nil
+            cornerBoxes = []
+        }
+
+        try output.withTopLeftContext { (context: CGContext) throws(RenderError) in
+            if opaqueSolid == nil {
+                try drawBackground(presentation.background, in: full, context)
+            }
             if let shadow = presentation.shadow, shadow.opacity > 0 {
-                // Draw only the shadow: the card itself is translated off-canvas and the shadow
-                // offset (in device space, y up) brings the shadow back under the card.
+                var savedCorners: [(rect: CGRect, image: CGImage)] = []
+                if !cornerBoxes.isEmpty, let space = RenderRaster.colorSpace {
+                    // Snapshot only the 4 small r×r corner boxes (~10 KB) from the finished background
+                    // so Step 3 restores exact gradient/dithered pixels under the rounded corners.
+                    let rowBytes = context.bytesPerRow
+                    if let buf = unsafe context.data {
+                        for box in cornerBoxes {
+                            let byteCount = box.width * box.height * 4
+                            var bytes = Data(count: byteCount)
+                            unsafe bytes.withUnsafeMutableBytes { dst in
+                                guard let dBase = dst.baseAddress else { return }
+                                for row in 0..<box.height {
+                                    _ = unsafe memcpy(
+                                        dBase.advanced(by: row * box.width * 4),
+                                        buf.advanced(by: (box.y + row) * rowBytes + box.x * 4),
+                                        box.width * 4)
+                                }
+                            }
+                            if let provider = CGDataProvider(data: bytes as CFData),
+                                // `decode: nil` passes no pointer.
+                                let img = unsafe CGImage(
+                                    width: box.width, height: box.height, bitsPerComponent: 8, bitsPerPixel: 32,
+                                    bytesPerRow: box.width * 4, space: space,
+                                    bitmapInfo: CGBitmapInfo(rawValue: RenderRaster.bitmapInfo), provider: provider,
+                                    decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+                            {
+                                savedCorners.append(
+                                    (CGRect(x: box.x, y: box.y, width: box.width, height: box.height), img))
+                            }
+                        }
+                    }
+                }
                 let far = full.width + full.height + 64
                 context.saveGState()
+                if let interiorMask, savedCorners.count == cornerBoxes.count {
+                    context.addPath(interiorMask)
+                    context.clip(using: .evenOdd)
+                }
                 context.setShadow(
                     offset: CGSize(width: -far, height: -shadow.offsetY * scale), blur: shadow.radius * scale,
                     color: CGColor(srgbRed: 0, green: 0, blue: 0, alpha: min(max(shadow.opacity, 0), 1)))
@@ -580,12 +697,20 @@ enum RenderEngine {
                 context.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1))
                 context.fillPath()
                 context.restoreGState()
+
                 // Keep the shadow from showing through transparent content inside the card.
                 context.saveGState()
                 context.addPath(card)
                 context.clip()
                 context.setBlendMode(.copy)
-                drawBackground(presentation.background, in: full, context)
+                if interiorMask != nil, savedCorners.count == cornerBoxes.count {
+                    context.interpolationQuality = .none
+                    for corner in savedCorners {
+                        DrawingPrimitives.drawUpright(corner.image, in: corner.rect, context)
+                    }
+                } else {
+                    try drawBackground(presentation.background, in: full, context)
+                }
                 context.restoreGState()
             }
             context.saveGState()
@@ -675,7 +800,9 @@ enum RenderEngine {
         if watermark.opacity < 1 { context.endTransparencyLayer() }
     }
 
-    private static func drawBackground(_ background: Presentation.Background, in rect: CGRect, _ context: CGContext) {
+    private static func drawBackground(
+        _ background: Presentation.Background, in rect: CGRect, _ context: CGContext
+    ) throws(RenderError) {
         switch background {
         case .none:
             context.clear(rect)
@@ -684,13 +811,14 @@ enum RenderEngine {
             context.fill(rect)
         case .linearGradient(let from, let to, let angleDegrees):
             // The locations array is valid for the call and has one entry per color.
-            guard let space = RenderRaster.colorSpace,
+            guard angleDegrees.isFinite, let space = RenderRaster.colorSpace,
                 let gradient = unsafe CGGradient(
                     colorsSpace: space,
                     colors: [from.cgColor, to.cgColor] as CFArray,
                     locations: [0, 1])
-            else { return }
-            let radians = angleDegrees * .pi / 180
+            else { throw RenderError.allocationFailed }
+            // Reduce modulo 360 before multiplying by pi so extreme finite angles never overflow.
+            let radians = angleDegrees.truncatingRemainder(dividingBy: 360) * .pi / 180
             let dx = cos(radians), dy = sin(radians)
             let half = (abs(rect.width * dx) + abs(rect.height * dy)) / 2
             let center = CGPoint(x: rect.midX, y: rect.midY)
@@ -705,7 +833,7 @@ enum RenderEngine {
                     colorsSpace: space,
                     colors: [center.cgColor, edge.cgColor] as CFArray,
                     locations: [0, 1])
-            else { return }
+            else { throw RenderError.allocationFailed }
             let middle = CGPoint(x: rect.midX, y: rect.midY)
             context.drawRadialGradient(
                 gradient, startCenter: middle, startRadius: 0, endCenter: middle,

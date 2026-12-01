@@ -181,8 +181,39 @@ class TestsReportTests(unittest.TestCase):
     def test_run_tests_runs_exactly_the_listed_tests(self) -> None:
         result = self.run_report("--run-tests")
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
-        self.assertEqual(self.tests, (self.root / "ran.txt").read_text().splitlines())
+        self.assertCountEqual(self.tests, (self.root / "ran.txt").read_text().splitlines())
+        headers = [line[3:] for line in result.stdout.splitlines() if line.startswith("== ")]
+        self.assertEqual(self.tests, headers)
         self.assertEqual(self.ran, result.stdout.splitlines(keepends=True)[-1])
+
+    def test_run_tests_executes_concurrently_and_preserves_gate_order(self) -> None:
+        # Stubs wait on each other's marker file: sequential execution would time out and fail.
+        first, second = self.tests[0], self.tests[1]
+        (self.root / first).write_text(
+            "import pathlib, time\n"
+            "pathlib.Path('started-first').write_text('1')\n"
+            "deadline = time.monotonic() + 5.0\n"
+            "while not pathlib.Path('started-second').exists():\n"
+            "    if time.monotonic() > deadline:\n"
+            "        raise SystemExit('second test did not start concurrently')\n"
+            "    time.sleep(0.01)\n"
+            "print('output-first')\n"
+        )
+        (self.root / second).write_text(
+            "import pathlib, time\n"
+            "pathlib.Path('started-second').write_text('1')\n"
+            "deadline = time.monotonic() + 5.0\n"
+            "while not pathlib.Path('started-first').exists():\n"
+            "    if time.monotonic() > deadline:\n"
+            "        raise SystemExit('first test did not start concurrently')\n"
+            "    time.sleep(0.01)\n"
+            "print('output-second')\n"
+        )
+        result = self.run_report("--run-tests")
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        headers = [line[3:] for line in result.stdout.splitlines() if line.startswith("== ")]
+        self.assertEqual(self.tests, headers)
+        self.assertLess(result.stdout.index("output-first"), result.stdout.index("output-second"))
 
     def test_run_tests_stops_at_a_failing_test(self) -> None:
         (self.root / "scripts/test-doctor.py").write_text("raise SystemExit(3)\n")

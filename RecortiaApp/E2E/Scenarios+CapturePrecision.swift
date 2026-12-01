@@ -39,16 +39,16 @@
             }
             func down(_ x: Double, _ y: Double) throws {
                 selection.mouseDown(
-                    with: try CaptureScenarios.mouseEvent(.leftMouseDown, at: CGPoint(x: x, y: y), in: selection))
+                    with: try E2EActions.mouseEvent(.leftMouseDown, at: CGPoint(x: x, y: y), in: selection))
             }
             func drag(_ x: Double, _ y: Double, _ modifiers: NSEvent.ModifierFlags = []) throws {
                 selection.mouseDragged(
-                    with: try CaptureScenarios.mouseEvent(
+                    with: try E2EActions.mouseEvent(
                         .leftMouseDragged, at: CGPoint(x: x, y: y), in: selection, modifiers: modifiers))
             }
             func up(_ x: Double, _ y: Double) throws {
                 selection.mouseUp(
-                    with: try CaptureScenarios.mouseEvent(.leftMouseUp, at: CGPoint(x: x, y: y), in: selection))
+                    with: try E2EActions.mouseEvent(.leftMouseUp, at: CGPoint(x: x, y: y), in: selection))
             }
             func key(_ code: UInt16, _ modifiers: NSEvent.ModifierFlags = [], times: Int = 1) throws {
                 for _ in 0..<times { selection.keyDown(with: try keyEvent(code, modifiers, in: selection)) }
@@ -193,7 +193,7 @@
             let spare = try context.unwrap("reuse: the display has a pre-built panel", overlay.spare(for: display))
             let view = spare.selectionView
             func mouse(_ type: NSEvent.EventType, _ x: Double, _ y: Double) throws -> NSEvent {
-                try CaptureScenarios.mouseEvent(type, at: CGPoint(x: x, y: y), in: view)
+                try E2EActions.mouseEvent(type, at: CGPoint(x: x, y: y), in: view)
             }
             func show(_ label: String) async throws {
                 harness.app.perform(.captureRegion)
@@ -335,9 +335,9 @@
             let start = CGPoint(x: view.bounds.width * 0.14, y: view.bounds.height * 0.14)
             let end = CGPoint(x: view.bounds.width * 0.39, y: view.bounds.height * 0.41)
             view.mouseDown(
-                with: try CaptureScenarios.mouseEvent(.leftMouseDown, at: start, in: view, modifiers: .command))
+                with: try E2EActions.mouseEvent(.leftMouseDown, at: start, in: view, modifiers: .command))
             view.mouseDragged(
-                with: try CaptureScenarios.mouseEvent(.leftMouseDragged, at: end, in: view, modifiers: .command))
+                with: try E2EActions.mouseEvent(.leftMouseDragged, at: end, in: view, modifiers: .command))
             view.mouseUp(with: try mouse(.leftMouseUp, end.x, end.y))
             let editor = try await E2EActions.waitForNewEditor(harness, after: editors, context)
             try context.require(
@@ -381,14 +381,9 @@
                 arrows[code].flatMap { UnicodeScalar($0) }.map { String(Character($0)) }
                 ?? (code == 3 ? "f" : "\r")
             let flags = arrows[code] == nil ? modifiers : modifiers.union([.numericPad, .function])
-            guard let window = view.window,
-                let event = NSEvent.keyEvent(
-                    with: .keyDown, location: .zero, modifierFlags: flags,
-                    timestamp: ProcessInfo.processInfo.systemUptime,
-                    windowNumber: window.windowNumber, context: nil, characters: characters,
-                    charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)
-            else { throw E2EAbort("could not synthesize key \(code)") }
-            return event
+            guard let window = view.window else { throw E2EAbort("could not synthesize key \(code)") }
+            return try E2EActions.keyEvent(
+                keyCode: code, characters: characters, modifiers: flags, windowNumber: window.windowNumber)
         }
     }
 #endif

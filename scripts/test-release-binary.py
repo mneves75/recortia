@@ -260,12 +260,26 @@ class ReleaseBuildGateTests(unittest.TestCase):
 
     def test_hosted_ci_runs_the_release_build_gate_unconditionally(self) -> None:
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
-        steps = re.split(r"(?m)^      - ", workflow.split("\n    steps:\n", 1)[1])
+        jobs_section = workflow.split("\njobs:\n", 1)[1]
+        parts = re.split(r"(?m)^  ([a-z0-9-]+):\n", jobs_section)
+        jobs = {parts[i]: parts[i + 1] for i in range(1, len(parts), 2)}
+        release_jobs = [
+            (name, body) for name, body in jobs.items() if "run: scripts/check-release-build.sh" in body
+        ]
+        self.assertEqual(1, len(release_jobs), "expected exactly one CI job running scripts/check-release-build.sh")
+        release_name, release_body = release_jobs[0]
+        header, steps_text = release_body.split("\n    steps:\n", 1)
+        self.assertNotRegex(header, r"(?m)^\s*(if|continue-on-error):")
+        steps = re.split(r"(?m)^      - ", steps_text)
         step = next(step for step in steps if "run: scripts/check-release-build.sh" in step)
         self.assertRegex(step, r"(?m)^        run: scripts/check-release-build\.sh$")
         self.assertNotRegex(step, r"(?m)^\s*(if|continue-on-error):")
-        job = workflow.split("\n    steps:\n", 1)[0].split("\n  check:\n", 1)[1]
-        self.assertNotRegex(job, r"(?m)^\s*(if|continue-on-error):")
+        if release_name != "check":
+            self.assertIn("check", jobs, "required 'check' aggregator job must exist")
+            check_body = jobs["check"]
+            self.assertRegex(check_body, rf"(?m)^\s*-\s+{re.escape(release_name)}$")
+            self.assertIn(f"needs.{release_name}.result", check_body)
+            self.assertNotRegex(check_body, r"(?m)^\s*continue-on-error:")
 
 
 if __name__ == "__main__":

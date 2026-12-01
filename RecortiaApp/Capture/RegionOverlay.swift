@@ -516,7 +516,7 @@ final class RegionSelectionView: NSView {
         bounds.fill()
 
         let lineWidth: CGFloat = highContrast ? 2 : 1
-        if let rect = selection.map(Self.cgRect) {
+        if let rect = selection?.cg {
             if let frozenImage {
                 NSGraphicsContext.saveGraphicsState()
                 NSBezierPath(rect: rect).addClip()
@@ -646,7 +646,9 @@ final class RegionSelectionView: NSView {
         let content = CGSize(width: textSize.width + gap + control.width, height: max(textSize.height, control.height))
         let padding = CGSize(width: DesignTokens.Space.s, height: DesignTokens.Space.xs)
         var origin =
-            selection.map(Self.cgRect).map { CGPoint(x: $0.maxX - 4 - content.width, y: $0.maxY + 6 + padding.height) }
+            selection.map {
+                CGPoint(x: $0.cg.maxX - 4 - content.width, y: $0.cg.maxY + 6 + padding.height)
+            }
             ?? CGPoint(x: bounds.midX - content.width / 2, y: bounds.maxY - 48 - content.height)
         // Keep the chip, with its background, fully inside the display.
         let insetX = 12 + padding.width, insetY = 12 + padding.height
@@ -696,10 +698,6 @@ final class RegionSelectionView: NSView {
 
     private func localPoint(_ point: CGPoint) -> Point<DisplaySpace> {
         Point(x: min(max(point.x, bounds.minX), bounds.maxX), y: min(max(point.y, bounds.minY), bounds.maxY))
-    }
-
-    private static func cgRect(_ rect: Rect<DisplaySpace>) -> CGRect {
-        CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height)
     }
 
     /// Desktop points per view point; 1 while the window covers exactly this display.

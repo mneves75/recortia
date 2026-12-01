@@ -152,17 +152,12 @@
         private static func mouse(_ type: NSEvent.EventType, _ x: Double, _ y: Double, in view: NSView) throws
             -> NSEvent
         {
-            try CaptureScenarios.mouseEvent(type, at: CGPoint(x: x, y: y), in: view)
+            try E2EActions.mouseEvent(type, at: CGPoint(x: x, y: y), in: view)
         }
 
         private static func escapeEvent(in view: NSView) throws -> NSEvent {
-            guard let window = view.window,
-                let event = NSEvent.keyEvent(
-                    with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                    windowNumber: window.windowNumber, context: nil, characters: "\u{1b}",
-                    charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)
-            else { throw E2EAbort("could not synthesize Escape") }
-            return event
+            guard let window = view.window else { throw E2EAbort("could not synthesize Escape") }
+            return try E2EActions.keyEvent(keyCode: 53, characters: "\u{1b}", windowNumber: window.windowNumber)
         }
     }
 #endif

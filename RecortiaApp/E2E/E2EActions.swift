@@ -182,5 +182,78 @@
         static func distance(_ a: ChartFixture.Color, _ b: ChartFixture.Color) -> Int {
             max(abs(Int(a.r) - Int(b.r)), abs(Int(a.g) - Int(b.g)), abs(Int(a.b) - Int(b.b)), abs(Int(a.a) - Int(b.a)))
         }
+
+        /// The store's size once it has stopped changing (releases are asynchronous).
+        static func settledCount(of store: ImageStore) async -> Int {
+            var last = await store.count
+            for _ in 0..<20 {
+                try? await Task.sleep(for: .milliseconds(50))
+                let now = await store.count
+                if now == last { return now }
+                last = now
+            }
+            return last
+        }
+
+        static func waitForCount(in store: ImageStore, expected: Int) async -> Bool {
+            let deadline = ContinuousClock.now + .seconds(10)
+            while await store.count != expected {
+                if ContinuousClock.now >= deadline { return false }
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+            return true
+        }
+
+        static func keyEvent(
+            _ type: NSEvent.EventType = .keyDown, keyCode: UInt16, characters: String,
+            ignoringModifiers: String? = nil, modifiers: NSEvent.ModifierFlags = [],
+            timestamp: TimeInterval = ProcessInfo.processInfo.systemUptime, windowNumber: Int
+        ) throws -> NSEvent {
+            guard
+                let event = NSEvent.keyEvent(
+                    with: type, location: .zero, modifierFlags: modifiers, timestamp: timestamp,
+                    windowNumber: windowNumber, context: nil, characters: characters,
+                    charactersIgnoringModifiers: ignoringModifiers ?? characters, isARepeat: false, keyCode: keyCode)
+            else { throw E2EAbort("could not synthesize key event (\(keyCode))") }
+            return event
+        }
+
+        static func postKey(
+            characters: String, keyCode: UInt16, modifiers: NSEvent.ModifierFlags = [], in window: NSWindow
+        ) throws {
+            let now = ProcessInfo.processInfo.systemUptime
+            for type in [NSEvent.EventType.keyDown, .keyUp] {
+                NSApp.postEvent(
+                    try keyEvent(
+                        type, keyCode: keyCode, characters: characters, modifiers: modifiers, timestamp: now,
+                        windowNumber: window.windowNumber),
+                    atStart: false)
+            }
+        }
+
+        static func mouseEvent(
+            _ type: NSEvent.EventType, at point: CGPoint, in view: NSView, modifiers: NSEvent.ModifierFlags = []
+        ) throws -> NSEvent {
+            let location = view.convert(point, to: nil)
+            guard let window = view.window,
+                let event = NSEvent.mouseEvent(
+                    with: type, location: location, modifierFlags: modifiers,
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                    context: nil, eventNumber: 0, clickCount: 1, pressure: 1)
+            else { throw E2EAbort("could not synthesize \(type) event") }
+            return event
+        }
+
+        /// Pixels in `rect` that are not the black mask fill.
+        static func uncovered(_ rect: PixelRect, in pixels: DecodedPixels) -> Int {
+            var count = 0
+            for y in max(0, rect.y)..<min(pixels.height, rect.maxY) {
+                for x in max(0, rect.x)..<min(pixels.width, rect.maxX) {
+                    let p = pixels.pixel(x: x, y: y)
+                    if max(p.r, p.g, p.b) > 30 { count += 1 }
+                }
+            }
+            return count
+        }
     }
 #endif

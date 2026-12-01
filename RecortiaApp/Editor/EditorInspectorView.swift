@@ -1027,14 +1027,9 @@ private struct ObjectDetails: View {
         case .obfuscation(let id):
             if let effect = document.obfuscations.first(where: { $0.id == id }) {
                 switch effect.style {
-                case .blur(let radius):
+                case .blur(let amount), .pixelate(let amount):
                     UndoableSlider(
-                        title: String(localized: "Strength", table: "Editor"), value: radius, range: 1...64,
-                        model: model
-                    ) { model.setObfuscationAmount($0, for: id) }
-                case .pixelate(let block):
-                    UndoableSlider(
-                        title: String(localized: "Strength", table: "Editor"), value: block, range: 1...64,
+                        title: String(localized: "Strength", table: "Editor"), value: amount, range: 1...64,
                         model: model
                     ) { model.setObfuscationAmount($0, for: id) }
                 case .erase:
@@ -1121,11 +1116,7 @@ private struct PixelSampleReadout: View {
                 }
                 LabeledContent(String(localized: "Color (sRGB)", table: "Editor")) {
                     HStack(spacing: DesignTokens.Space.s) {
-                        RoundedRectangle(cornerRadius: DesignTokens.Radius.control)
-                            .fill(Color(cgColor: sample.color.cgColor))
-                            .overlay(RoundedRectangle(cornerRadius: DesignTokens.Radius.control).stroke(.separator))
-                            .frame(width: 18, height: 14)
-                            .accessibilityHidden(true)
+                        ColorChip(color: sample.color)
                         Text(sample.hex).monospaced().textSelection(.enabled)
                     }
                 }
@@ -1240,11 +1231,7 @@ private struct ContrastSection: View {
         LabeledContent(title) {
             if let color {
                 HStack(spacing: DesignTokens.Space.s) {
-                    RoundedRectangle(cornerRadius: DesignTokens.Radius.control)
-                        .fill(Color(cgColor: color.cgColor))
-                        .overlay(RoundedRectangle(cornerRadius: DesignTokens.Radius.control).stroke(.separator))
-                        .frame(width: 18, height: 14)
-                        .accessibilityHidden(true)
+                    ColorChip(color: color)
                     Text(verbatim: color.hex).monospaced().accessibilityIdentifier(id)
                 }
             } else {
@@ -1261,6 +1248,18 @@ private struct ContrastSection: View {
             systemImage: passes ? "checkmark.circle" : "xmark.circle"
         )
         .accessibilityIdentifier("color.contrast.\(level == .aa ? "aa" : "aaa").\(largeText ? "large" : "normal")")
+    }
+}
+
+private struct ColorChip: View {
+    let color: RGBA
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: DesignTokens.Radius.control)
+            .fill(Color(cgColor: color.cgColor))
+            .overlay(RoundedRectangle(cornerRadius: DesignTokens.Radius.control).stroke(.separator))
+            .frame(width: 18, height: 14)
+            .accessibilityHidden(true)
     }
 }
 
@@ -1460,47 +1459,21 @@ private struct BackgroundSection: View {
             case .none:
                 EmptyView()
             case .solid(let color):
-                ColorPicker(
-                    String(localized: "Background color", table: "Editor"),
-                    selection: colorBinding(
-                        { color }, { c in coalescer.run(model) { model.setBackground(.solid(c)) } }),
-                    supportsOpacity: false)
+                backgroundColorPicker(String(localized: "Background color", table: "Editor"), color) { .solid($0) }
             case .linearGradient(let from, let to, let angle):
-                ColorPicker(
-                    String(localized: "Start color", table: "Editor"),
-                    selection: colorBinding(
-                        { from },
-                        { c in
-                            coalescer.run(model) {
-                                model.setBackground(.linearGradient(from: c, to: to, angleDegrees: angle))
-                            }
-                        }),
-                    supportsOpacity: false)
-                ColorPicker(
-                    String(localized: "End color", table: "Editor"),
-                    selection: colorBinding(
-                        { to },
-                        { c in
-                            coalescer.run(model) {
-                                model.setBackground(.linearGradient(from: from, to: c, angleDegrees: angle))
-                            }
-                        }),
-                    supportsOpacity: false)
+                backgroundColorPicker(String(localized: "Start color", table: "Editor"), from) {
+                    .linearGradient(from: $0, to: to, angleDegrees: angle)
+                }
+                backgroundColorPicker(String(localized: "End color", table: "Editor"), to) {
+                    .linearGradient(from: from, to: $0, angleDegrees: angle)
+                }
             case .radialGradient(let center, let edge):
-                ColorPicker(
-                    String(localized: "Center color", table: "Editor"),
-                    selection: colorBinding(
-                        { center },
-                        { c in coalescer.run(model) { model.setBackground(.radialGradient(center: c, edge: edge)) } }
-                    ),
-                    supportsOpacity: false)
-                ColorPicker(
-                    String(localized: "Edge color", table: "Editor"),
-                    selection: colorBinding(
-                        { edge },
-                        { c in coalescer.run(model) { model.setBackground(.radialGradient(center: center, edge: c)) } }
-                    ),
-                    supportsOpacity: false)
+                backgroundColorPicker(String(localized: "Center color", table: "Editor"), center) {
+                    .radialGradient(center: $0, edge: edge)
+                }
+                backgroundColorPicker(String(localized: "Edge color", table: "Editor"), edge) {
+                    .radialGradient(center: center, edge: $0)
+                }
             }
             Picker(
                 String(localized: "Aspect Ratio", table: "Editor"),
@@ -1603,6 +1576,15 @@ private struct BackgroundSection: View {
         } header: {
             Text(String(localized: "Framing", table: "Editor"))
         }
+    }
+
+    private func backgroundColorPicker(
+        _ title: String, _ color: RGBA, _ update: @escaping @MainActor @Sendable (RGBA) -> Presentation.Background
+    ) -> some View {
+        ColorPicker(
+            title,
+            selection: colorBinding({ color }, { c in coalescer.run(model) { model.setBackground(update(c)) } }),
+            supportsOpacity: false)
     }
 
     private func kind(_ background: Presentation.Background) -> BackgroundKind {
@@ -1850,21 +1832,31 @@ private struct ImagesSection: View {
 }
 
 /// Rotate and flip the whole image (A-10); the Image menu has the same commands.
+private struct ImageTransformButtons: View {
+    let prefix: String
+    let title: (ImageTransform) -> String
+    let action: (ImageTransform) -> Void
+
+    var body: some View {
+        ForEach(ImageTransform.allCases, id: \.self) { transform in
+            Button {
+                action(transform)
+            } label: {
+                Label(title(transform), systemImage: transform.systemImage).labelStyle(.iconOnly)
+            }
+            .help(title(transform))
+            .accessibilityIdentifier("\(prefix).\(transform.identifier)")
+        }
+    }
+}
+
 private struct TransformSection: View {
     let model: EditorModel
 
     var body: some View {
         Section {
             HStack {
-                ForEach(ImageTransform.allCases, id: \.self) { transform in
-                    Button {
-                        model.transformImage(transform)
-                    } label: {
-                        Label(transform.imageTitle, systemImage: transform.systemImage).labelStyle(.iconOnly)
-                    }
-                    .help(transform.imageTitle)
-                    .accessibilityIdentifier("image.\(transform.identifier)")
-                }
+                ImageTransformButtons(prefix: "image", title: \.imageTitle) { model.transformImage($0) }
             }
             .disabled(!model.canTransformImage)
         } header: {
@@ -1879,16 +1871,8 @@ private struct LayerTransformRow: View {
 
     var body: some View {
         HStack {
-            ForEach(ImageTransform.allCases, id: \.self) { transform in
-                Button {
-                    model.transformSelectedLayers(transform)
-                } label: {
-                    Label(transform.layerTitle, systemImage: transform.systemImage).labelStyle(.iconOnly)
-                }
-                .help(transform.layerTitle)
-                .accessibilityIdentifier("layer.\(transform.identifier)")
+            ImageTransformButtons(prefix: "layer", title: \.layerTitle) { model.transformSelectedLayers($0) }
                 .disabled(!model.canTransformLayers)
-            }
             Button(String(localized: "Duplicate", table: "Editor")) { model.duplicateSelection() }
                 .accessibilityIdentifier("layer.duplicate")
                 .disabled(!model.canArrangeSelection)

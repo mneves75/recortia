@@ -13,15 +13,16 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  RECORTIA_TOOLCHAIN_MODE: stable
+  # The hosted VM cannot run Vision text recognition; OCR recognition tests run in the local
+  # gate, and a control test here fails if Vision starts working (OCRRecognitionTests.swift).
+  RECORTIA_VISION_UNAVAILABLE: "1"
+
 jobs:
-  check:
+  scripts-and-lint:
     runs-on: xcode-27
-    timeout-minutes: 30
-    env:
-      RECORTIA_TOOLCHAIN_MODE: stable
-      # The hosted VM cannot run Vision text recognition; OCR recognition tests run in the local
-      # gate, and a control test here fails if Vision starts working (OCRRecognitionTests.swift).
-      RECORTIA_VISION_UNAVAILABLE: "1"
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,11 +33,133 @@ jobs:
           sw_vers
           developer_dir=$(scripts/select-xcode.sh)
           echo "DEVELOPER_DIR=$developer_dir" >> "$GITHUB_ENV"
+      - name: Toolchain check
+        run: scripts/doctor.sh
       - name: Fetch the pinned XcodeGen
         # scripts/xcodegen.sh downloads the version in TOOLCHAIN.json and verifies its sha256.
         run: scripts/xcodegen.sh --version
-      - name: Gate
-        run: scripts/check.sh --unsigned
+      - name: Script regressions
+        run: python3 scripts/tests-report.py --run-tests
+      - name: Gate inventory
+        run: python3 scripts/tests-report.py --check
+      - name: Format lint
+        run: xcrun swift format lint --strict --recursive --parallel Packages/RecortiaKit/Sources Packages/RecortiaKit/Tests RecortiaApp
+      - name: Generated project freshness
+        run: scripts/check-project-fresh.sh
+
+  package-tests-imaging:
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Select the stable Xcode named in TOOLCHAIN.json
+        shell: bash
+        run: |
+          sw_vers
+          developer_dir=$(scripts/select-xcode.sh)
+          echo "DEVELOPER_DIR=$developer_dir" >> "$GITHUB_ENV"
+      - name: Toolchain check
+        run: scripts/doctor.sh
+      - name: Imaging package tests
+        run: xcrun swift test --package-path Packages/RecortiaKit --force-resolved-versions --parallel --filter '^ImagingTests\.'
+
+  package-tests-core:
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Select the stable Xcode named in TOOLCHAIN.json
+        shell: bash
+        run: |
+          sw_vers
+          developer_dir=$(scripts/select-xcode.sh)
+          echo "DEVELOPER_DIR=$developer_dir" >> "$GITHUB_ENV"
+      - name: Toolchain check
+        run: scripts/doctor.sh
+      - name: Core package tests
+        run: xcrun swift test --package-path Packages/RecortiaKit --force-resolved-versions --parallel --skip '^ImagingTests\.'
+
+  app-debug:
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Select the stable Xcode named in TOOLCHAIN.json
+        shell: bash
+        run: |
+          sw_vers
+          developer_dir=$(scripts/select-xcode.sh)
+          echo "DEVELOPER_DIR=$developer_dir" >> "$GITHUB_ENV"
+      - name: Toolchain check
+        run: scripts/doctor.sh
+      - name: Debug app build
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -project Recortia.xcodeproj -scheme Recortia -configuration Debug \
+            -destination 'platform=macOS' -derivedDataPath .build/dd -onlyUsePackageVersionsFromResolvedFile \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY=- build | tail -3
+      - name: Localization coverage
+        run: scripts/check-localization.py .build/dd Recortia
+      - name: Debug E2E target build
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -project Recortia.xcodeproj -scheme RecortiaE2E -configuration Debug \
+            -destination 'platform=macOS' -derivedDataPath .build/dd -onlyUsePackageVersionsFromResolvedFile \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY=- build | tail -3
+      - name: E2E launch guard
+        shell: bash
+        run: |
+          RECORTIA_E2E_BINARY="$PWD/.build/dd/Build/Products/Debug/RecortiaE2E.app/Contents/MacOS/RecortiaE2E" \
+            python3 scripts/test-e2e-isolation.py E2ELaunchGuardTests.test_built_binary_refuses_missing_or_malformed_requests
+
+  app-release:
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Select the stable Xcode named in TOOLCHAIN.json
+        shell: bash
+        run: |
+          sw_vers
+          developer_dir=$(scripts/select-xcode.sh)
+          echo "DEVELOPER_DIR=$developer_dir" >> "$GITHUB_ENV"
       - name: Release build and test-only code scan
         # The Debug gate above never compiles Release; release.sh was the first Release check.
         run: scripts/check-release-build.sh
+
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    if: always()
+    needs:
+      - scripts-and-lint
+      - package-tests-imaging
+      - package-tests-core
+      - app-debug
+      - app-release
+    steps:
+      - name: Verify all required CI gates passed
+        shell: bash
+        run: |
+          for result in \
+            "${{ needs.scripts-and-lint.result }}" \
+            "${{ needs.package-tests-imaging.result }}" \
+            "${{ needs.package-tests-core.result }}" \
+            "${{ needs.app-debug.result }}" \
+            "${{ needs.app-release.result }}"; do
+            if [[ "$result" != "success" ]]; then
+              echo "check: one or more upstream jobs did not succeed" >&2
+              exit 1
+            fi
+          done
+          echo "check: all CI gates passed"

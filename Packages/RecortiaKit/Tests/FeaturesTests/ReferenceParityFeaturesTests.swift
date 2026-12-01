@@ -275,13 +275,17 @@ struct ReferenceParityFeaturesTests {
                 purpose: .edit, preferences: loaded.preferences,
                 forcesMasking: loaded.autoRedactsSensitiveTextEffective) == .editor(masksSensitiveText: true))
 
-        // An unrelated edit must NOT seal the tampered blob.
+        // A routine update — even attempting to toggle autoRedactsSensitiveText — must NOT clear
+        // the unverified override or seal the tampered blob.
         loaded.update { $0.captureDelaySeconds = 5 }
+        #expect(storage.values[SettingsStore.sealKey] == nil)
+        #expect(loaded.autoRedactsSensitiveTextEffective == true)
+        loaded.update { $0.autoRedactsSensitiveText = false }
         #expect(storage.values[SettingsStore.sealKey] == nil)
         #expect(loaded.autoRedactsSensitiveTextEffective == true)
 
         // Explicit owner review clears the unverified privacy state and seals cleanly.
-        loaded.update { $0.autoRedactsSensitiveText = true }
+        loaded.setAutoRedactsSensitiveText(true)
         #expect(storage.values[SettingsStore.sealKey] != nil)
     }
 

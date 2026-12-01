@@ -40,7 +40,7 @@
             context.check(
                 "closing keeps the document and enables the command",
                 !slot.isEmpty && app.isEnabled(.reopenClosedCapture))
-            let held = await settledCount(store)
+            let held = await E2EActions.settledCount(of: store)
 
             // Reopen: a new editor with the document as it was; the slot is empty again.
             let before = harness.editors.controllers.count
@@ -59,7 +59,7 @@
             context.check(
                 "reopening empties the slot and disables the command",
                 slot.isEmpty && !app.isEnabled(.reopenClosedCapture))
-            let reopenedCount = await settledCount(store)
+            let reopenedCount = await E2EActions.settledCount(of: store)
             context.check(
                 "the reopened editor uses the kept pixels; nothing was copied", reopenedCount == held,
                 "\(reopenedCount) of \(held)")
@@ -80,7 +80,7 @@
                 "after 10 minutes the command is disabled",
                 await E2EWait.until(timeout: .seconds(3)) { slot.isEmpty && !app.isEnabled(.reopenClosedCapture) })
             let assets = closed.document.assets.count
-            let released = await waitForCount(store, held - assets)
+            let released = await E2EActions.waitForCount(in: store, expected: held - assets)
             let remaining = await store.count
             context.check(
                 "the expired document's pixels are released", released, "\(remaining), expected \(held - assets)")
@@ -144,27 +144,6 @@
             try context.require(
                 "an editor window opened", await E2EWait.until { harness.editors.controllers.count > before })
             return try context.unwrap("editor controller", harness.editors.controllers.last)
-        }
-
-        /// The store's size once it has stopped changing (releases are asynchronous).
-        private static func settledCount(_ store: ImageStore) async -> Int {
-            var last = await store.count
-            for _ in 0..<20 {
-                try? await Task.sleep(for: .milliseconds(50))
-                let now = await store.count
-                if now == last { return now }
-                last = now
-            }
-            return last
-        }
-
-        private static func waitForCount(_ store: ImageStore, _ expected: Int) async -> Bool {
-            let deadline = ContinuousClock.now + .seconds(10)
-            while await store.count != expected {
-                if ContinuousClock.now >= deadline { return false }
-                try? await Task.sleep(for: .milliseconds(20))
-            }
-            return true
         }
     }
 #endif

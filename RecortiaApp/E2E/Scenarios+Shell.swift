@@ -358,7 +358,8 @@
             await E2ESnapshot.settle(root)
 
             let tabs = ["general", "shortcuts", "capture", "export", "github", "privacy", "text-recognition"]
-            let tabView = try context.unwrap("Settings exposes an AppKit tab view", first(NSTabView.self, in: root))
+            let tabView = try context.unwrap(
+                "Settings exposes an AppKit tab view", EditorWindowController.first(NSTabView.self, in: root))
             context.check(
                 "Settings has one tab per area", tabView.numberOfTabViewItems == tabs.count,
                 "\(tabView.numberOfTabViewItems) tabs")
@@ -496,14 +497,8 @@
             window.center(on: ScreenChoice.screen())
             defer { window.close() }
             let root = try context.unwrap("settings window has content", window.contentView)
-            let tabs = try context.unwrap("Settings tab view", first(NSTabView.self, in: root))
-            func activate() async throws {
-                if !E2EForegroundFixture.runnerIsForeground {
-                    try await foreground.restore()
-                    try await foreground.yieldToRunner()
-                }
-                try await E2EAccessibilityControl.showAndActivate(window, context)
-            }
+            let tabs = try context.unwrap("Settings tab view", EditorWindowController.first(NSTabView.self, in: root))
+            func activate() async throws { try await foreground.activate(window, context) }
             func click(_ identifier: String, tab: Int) async throws {
                 tabs.selectTabViewItem(at: tab)
                 try await activate()
@@ -737,7 +732,8 @@
         ) async {
             pane.layoutSubtreeIfNeeded()
             // Measured in its own offscreen window: switch rows only take their real height there.
-            guard let content = settingsContent(index, model) else { return }
+            guard let tabView = SettingsWindowController.tabContent(at: index, model: model) else { return }
+            let content: NSView = NSHostingView(rootView: tabView.frame(width: 560))
             let host = E2ESnapshot.host(nsView: content, size: NSSize(width: 560, height: 100))
             defer { host.close() }
             // Let the reference finish its own appearance work (Text Recognition reloads languages).
@@ -746,7 +742,9 @@
             context.check(
                 "the \(name) pane is as tall as its content", abs(pane.frame.height - fitting) <= 1,
                 "pane \(pane.frame.height), content \(fitting)")
-            if let scroll = first(NSScrollView.self, in: pane), let document = scroll.documentView {
+            if let scroll = EditorWindowController.first(NSScrollView.self, in: pane),
+                let document = scroll.documentView
+            {
                 E2ERunner.log(
                     "settings \(name): pane \(pane.frame.height), content \(fitting), document \(document.frame.height)"
                 )
@@ -785,37 +783,6 @@
             context.check(
                 "returning to the open pane shows the approved item without the old warning",
                 loginItem.isEnabled && !E2EAccessibilityControl.isPresent("settings.loginItem.warning", in: root))
-        }
-
-        /// Each pane's content as `SettingsWindowController` builds it, without the pane wrapper.
-        private static func settingsContent(_ index: Int, _ model: AppModel) -> NSView? {
-            func host(_ view: some View) -> NSView { NSHostingView(rootView: view.frame(width: 560)) }
-            return switch index {
-            case 0:
-                host(
-                    GeneralSettingsTab(
-                        settings: model.settings, loginItem: model.features.loginItem,
-                        setShowsMenuBarIcon: model.setShowsMenuBarIcon, updater: model.features.updater))
-            case 1:
-                host(
-                    ShortcutsSettingsTab(status: model.shortcutStatus, onRestoreDefaults: model.restoreDefaultShortcuts)
-                )
-            case 2:
-                host(
-                    CaptureSettingsTab(settings: model.settings, accessibility: model.features.services.accessibility))
-            case 3: host(ExportSettingsTab(settings: model.settings, folders: model.features.services.folders))
-            case 4:
-                host(
-                    GitHubUploadSettings(
-                        settings: model.settings, credentials: model.features.services.githubCredentials))
-            case 5: host(PrivacySettingsTab(settings: model.settings, diagnostics: model.features.diagnostics))
-            case 6: host(OCRSettingsTab(settings: model.settings, languages: model.features.ocrLanguages))
-            default: nil
-            }
-        }
-
-        private static func first<T: NSView>(_ type: T.Type, in view: NSView) -> T? {
-            EditorWindowController.first(type, in: view)
         }
     }
 #endif
