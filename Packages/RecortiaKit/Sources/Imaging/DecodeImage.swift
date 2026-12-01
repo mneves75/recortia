@@ -78,7 +78,7 @@ public enum ImageDecoder {
         let outputWidth = swapsAxes ? h : w, outputHeight = swapsAxes ? w : h
         var raster: RenderRaster
         do {
-            raster = try RenderRaster(width: outputWidth, height: outputHeight)
+            raster = try RenderRaster(uninitializedWidth: outputWidth, height: outputHeight)
             try raster.withTopLeftContext { context in
                 context.setBlendMode(.copy)
                 context.interpolationQuality = .none
@@ -144,7 +144,35 @@ public enum ImageDecoder {
         _ source: Data, width: Int, height: Int, swapRedBlue: Bool, forceOpaque: Bool
     ) -> Data? {
         let rowBytes = width * 4
-        var output = Data(count: source.count)
+        let byteCount = source.count
+        guard let raw = unsafe malloc(max(1, byteCount)) else { return nil }
+        var output = unsafe Data(bytesNoCopy: raw, count: byteCount, deallocator: .free)
+        if swapRedBlue && forceOpaque {
+            unsafe source.withUnsafeBytes { srcRaw in
+                unsafe output.withUnsafeMutableBytes { dstRaw in
+                    guard let dstBase = dstRaw.baseAddress else { return }
+                    let lowMask = SIMD4<UInt32>(repeating: 0x0000_00FF)
+                    let greenMask = SIMD4<UInt32>(repeating: 0x0000_FF00)
+                    let alphaMask = SIMD4<UInt32>(repeating: 0xFF00_0000)
+                    var i = 0
+                    while i + 16 <= byteCount {
+                        let px = unsafe srcRaw.loadUnaligned(fromByteOffset: i, as: SIMD4<UInt32>.self)
+                        let swapped = (px & greenMask) | ((px & lowMask) &<< 16) | ((px &>> 16) & lowMask) | alphaMask
+                        withUnsafeBytes(of: swapped) {
+                            unsafe dstBase.advanced(by: i).copyMemory(from: $0.baseAddress!, byteCount: 16)
+                        }
+                        i &+= 16
+                    }
+                    while i + 4 <= byteCount {
+                        let px = UInt32(littleEndian: unsafe srcRaw.loadUnaligned(fromByteOffset: i, as: UInt32.self))
+                        let swapped = (px & 0x0000_FF00) | ((px & 0xFF) &<< 16) | ((px &>> 16) & 0xFF) | 0xFF00_0000
+                        unsafe dstRaw.storeBytes(of: swapped.littleEndian, toByteOffset: i, as: UInt32.self)
+                        i &+= 4
+                    }
+                }
+            }
+            return output
+        }
         let status: vImage_Error = unsafe source.withUnsafeBytes { srcRaw in
             unsafe output.withUnsafeMutableBytes { dstRaw in
                 guard let srcBase = srcRaw.baseAddress, let dstBase = dstRaw.baseAddress else {
@@ -160,12 +188,7 @@ public enum ImageDecoder {
                 let flags = vImage_Flags(kvImageNoFlags)
                 if swapRedBlue {
                     let map: [UInt8] = [2, 1, 0, 3]
-                    let permuteError = unsafe vImagePermuteChannels_ARGB8888(&srcBuf, &dstBuf, map, flags)
-                    guard permuteError == kvImageNoError else { return permuteError }
-                    if forceOpaque {
-                        return unsafe vImageOverwriteChannelsWithScalar_ARGB8888(255, &dstBuf, &dstBuf, 0x1, flags)
-                    }
-                    return kvImageNoError
+                    return unsafe vImagePermuteChannels_ARGB8888(&srcBuf, &dstBuf, map, flags)
                 }
                 return unsafe vImageOverwriteChannelsWithScalar_ARGB8888(255, &srcBuf, &dstBuf, 0x1, flags)
             }
