@@ -171,6 +171,14 @@ Reference parity & 2026-11-30 security audit invariants (`docs/specs/reference-g
   to defaults. `ExportCoordinator.resolvedExportScale` is shared by Export and Output Preview.
 - **Editor Keep Window on Top (`G-11`):** `EditorWindow` conforms to `SwitchableAtAnyLevel` so
   optional `.floating` level never drops the window from `AppPresence` or triggers quit-after-last-window.
+- **2026-12-01 audit hardening (`SEC-35`–`SEC-42`):** Invalid or future-schema preferences with a
+  stored seal force automatic masking on and refuse resealing; PNG `IEND` is zero-length and trailing
+  bytes never reach ImageIO; pasteboard reads reject TIFF-only payloads without materializing TIFF
+  bytes and enforce `ImportLimits`; automatic scrolling rechecks its preference around each step;
+  `.sleeping` cancels pending automatic exports; AX children and scrollbars verify
+  `AXUIElementGetPid`; `scripts/xcodegen.sh` re-verifies its cached zip and files; `scripts/release.sh`
+  requires an annotated tag on the exact advertised `origin/main`, TeamIdentifier/Authority and a
+  valid DMG signature.
 
 Full-source review invariants (2026-10, `docs/specs/full-source-review/plan.md`): every
 independent document edit settles an active move/resize first (`settleTransformGesture`), so a

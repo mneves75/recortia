@@ -278,7 +278,9 @@
     "source_commits": {
       "baseline": "f2d3084bb233add9fbee538e6d6b4defc6f30afb",
       "code_head": "c16382fbb3816bd8af32c5cd986489ba63e98514",
-      "test_and_ci_head": "d30d444ceeea12e2f435db715fab1937762e0aa2"
+      "test_and_ci_head": "d30d444ceeea12e2f435db715fab1937762e0aa2",
+      "hardening_head": "5a41973b60132befb63312a7568f115a9ead7a5b",
+      "conformance_head": "6c1d70f57337a6bb9fc8edaee377287e2184cef3"
     },
     "pr": "https://github.com/mneves75/recortia/pull/55",
     "status": "source_candidate_verified_hosted_ci_pending_manual_e2e",
@@ -288,6 +290,7 @@
       "targeted_parity_local": "PASS: 32 parity/security tests across Domain, Imaging, MacPlatform and Features on c16382f (including G-01, G-05, G-06, G-10, RED-01 and the render budget). CI then caught three exact-geometry regressions where the new G-06 guides changed moves the mask and viewport contracts require exact; those gestures now opt out with the documented Command bypass and pass on d30d444.",
       "performance_ab": "Release -O interleaved blur benchmark: vImageBoxConvolve_ARGB8888 24.76 ms -> 12.33 ms CPU (2.01x faster, -50.2%), deterministic, maximum 1 LSB difference from the separable 1D reference. The 1D-vs-vImage oracle test allows 2 LSB; the benchmark measured 1.",
       "security_audit": "7/7 confirmed findings remediated (SEC-28..SEC-34; 0 critical, 0 high); validate-findings.cjs PASS (7 records) and validate-coverage-ledger.cjs PASS (29 units). Cross-model review gpt-6.2-sol + gpt-6.2-astra left no open P0/P1 after fixes. Artifacts in docs/specs/security-audit-2026-11-30/.",
+      "security_audit_2026_12_01": "34-unit source revalidation by seven independent hunters plus four reconnaissance reviewers: 8 hardening findings SEC-35..SEC-42 fixed with regression tests (3 medium, 5 low), no open critical/high; prior SEC-28..SEC-34 revalidated. Release contract 17, release binary 17, XcodeGen wrapper 9 and 31 targeted Swift tests pass; both Debug targets build. Artifacts in docs/specs/security-audit-2026-12-01/REPORT.md. Five runtime residuals remain needs_validation (drag receiver confinement, Keychain dual failure, CI control plane, physical volume/TCC, Sparkle key).",
       "local_full_gate_attempt": "A full local gate on c16382f was stopped inside ScrollCalibrationTests.heldOutValidation after 66 minutes wall and about 5 minutes CPU while the host held 28 GB of swap from other sessions. It is recorded as an environment-blocked run, not a pass and not a failure; hosted CI on a clean runner is the authoritative gate."
     },
     "limitations": [
