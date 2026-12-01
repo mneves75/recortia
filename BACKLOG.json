@@ -274,7 +274,7 @@
       "NET",
       "REL"
     ],
-    "scope": "2026-12 multi-track engineering overhaul on top of 0.17.0 (4ab16a5): Track A performance hillclimb (DecodePNGDirect, DirectPNGEncoder streaming + SIMD Average, shadow/scroll/JPEG optimizations), Track B pure-Domain state machines + 4 TLA+ specs (TLC 70,628 generated / 11,589 distinct states), Track C 22 deterministic SplitMix64 historical bug-to-property tests, Track D codebase simplification (-222 net LOC, 0 Swift 6 warnings), Track F parallelized hosted CI (18m30s -> 8m17s) and parallelized tests-report.py (2.44x), plus Phase 2 (gpt-6.2-sol) and Phase 3 (gpt-6.2-astra, gitleaks, trivy) security hardening; see docs/specs/overhaul-2026-12/REPORT.md.",
+    "scope": "2026-12 multi-track engineering overhaul on top of 0.17.0 (4ab16a5): Track A performance hillclimb (DecodePNGDirect, DirectPNGEncoder streaming, shadow/scroll/JPEG optimizations), Track B pure-Domain state machines + 4 TLA+ specs (TLC 70,628 generated / 11,589 distinct states), Track C 22 deterministic SplitMix64 historical bug-to-property tests, Track D codebase simplification (-222 net LOC, 0 Swift 6 warnings), Track F parallelized hosted CI (18m30s -> 8m17s) and parallelized tests-report.py (2.44x), plus Phase 2 (gpt-6.2-sol) and Phase 3 (gpt-6.2-astra, gitleaks, trivy) security hardening; see docs/specs/overhaul-2026-12/REPORT.md.",
     "pr": "https://github.com/mneves75/recortia/pull/61",
     "status": "source_candidate_pending_final_gate_and_local_install",
     "limitations": [

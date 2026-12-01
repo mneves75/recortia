@@ -193,7 +193,9 @@ enum DecodePNGStructure {
                     layout.header.isAnimated = true
                     layout.withheldChunks.append(offset..<end)
                 case "PLTE":
-                    guard !sawPalette, layout.imageData.isEmpty, length > 0, length <= 768, length % 3 == 0,
+                    let maxEntries = colorType == 3 ? (1 << bitDepth) : 256
+                    guard !sawPalette, layout.imageData.isEmpty, length > 0, length % 3 == 0,
+                        length / 3 <= maxEntries,
                         colorType == 2 || colorType == 3 || colorType == 6
                     else { throw ImportError.corrupt }
                     layout.palettePayload = (offset + 8)..<(offset + 8 + length)

@@ -220,8 +220,9 @@ public final class ScrollSessionModel {
 
     /// Discards the review, or an active capture; refused while an Accept assembles (`canDiscard`).
     public func discard() {
-        guard canDiscard else { return }
-        cancel()
+        let (canceled, shouldStopStream) = machine.discard()
+        guard canceled else { return }
+        tearDown(shouldStopStream: shouldStopStream)
     }
 
     /// Stops a session that is selecting or capturing at once, for events the app observes:

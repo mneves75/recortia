@@ -18,11 +18,13 @@ Measured via frozen Release (`-c release`) SwiftPM harness (`docs/specs/performa
 | `scroll_stitch_vertical` | CPU / wall | 58.18 ms / 58.20 ms | **46.22 ms / 48.28 ms** | **−20.6% CPU / −17.0% wall** | 209.3 → 209.9 MB (+0.6 MB) | MATCH |
 | `export_auto_batch_5k` | CPU / wall | 135.03 ms / 133.09 ms | **124.82 ms / 119.61 ms** | **−7.6% CPU / −10.1% wall** | 454.6 → **321.7 MB (−132.9 MB)** | MATCH |
 | `export_png_5k` | CPU / wall | 135.79 ms / 134.08 ms | **133.70 ms / 132.07 ms** | **−1.5% CPU** (bytes 1,537,367) | 371.2 → **311.1 MB (−60.1 MB)** | MATCH |
-| `export_png_photo` | Bytes / RAM | 11,801,869 B / 234.9 MB | **11,417,407 B / 197.3 MB** | **−3.3% bytes (−384 KB)** | 234.9 → **197.3 MB (−37.6 MB)** | MATCH |
+| `export_png_photo` | RAM / bytes | 234.9 MB / 11,801,869 B | **197.3 MB / 11,801,869 B** | **−37.6 MB RAM** (bytes matched*) | 234.9 → **197.3 MB (−37.6 MB)** | MATCH |
 | `decode_jpeg_5k` | CPU / wall | 33.60 ms / 47.14 ms | **30.42 ms / 43.74 ms** | **−9.5% CPU / −7.2% wall** | 441.4 → 441.1 MB (−0.3 MB) | MATCH |
 | `canonicalize_5k` | CPU / wall | 3.80 ms / 3.97 ms | **3.77 ms / 3.79 ms** | −0.7% CPU (zero-init retained*) | 498.5 → 498.6 MB (+0.1 MB) | MATCH |
 
-\* **Security vs. Speed Tradeoff (`H-A3c`):** Uninitialized `RenderRaster` allocation initially cut `canonicalize_5k` CPU by −48% and RAM by −84 MB, but Phase 3 security auditing identified that `CGContext.draw` has no failure status on lazy-decoded corrupt images; `DecodeImage.canonical` and `RenderRaster(image:)` were restored to zero-initialized allocation so uninitialized heap bytes can never leak into a rendered image. Only deterministic full-frame overwrites (opaque `.solid` fill) retain `RenderRaster(uninitializedWidth:height:)`.
+\* **Tradeoffs:**
+- **Security vs. Speed (`H-A3c`, `ScrollFrame`):** Uninitialized `RenderRaster` allocation initially cut `canonicalize_5k` CPU by −48% and RAM by −84 MB, but Phase 3 security auditing identified that `CGContext.draw` has no failure status on lazy-decoded corrupt images; `DecodeImage.canonical`, `RenderRaster(image:)`, and `ScrollFrame.rgba` fallbacks all use zero-initialized allocation so uninitialized heap bytes can never leak into a rendered image. Only deterministic full-frame overwrites (opaque `.solid` fill) retain `RenderRaster(uninitializedWidth:height:)`.
+- **Cross-macOS `AutomaticFormatRule` stability (`H-A2d`):** Keeping direct-to-PNG streaming (`streamZlibPNG`) and direct vImage stride on interface captures while retaining the `Up` filter on photographic captures preserves the −38 MB to −133 MB peak RAM reductions without shifting photographic PNG byte counts across `AutomaticFormatRule`'s 2 MB threshold between macOS 26 and macOS 27 ImageIO JPEG encoders.
 
 ### Hillclimb Decision Ledger (9 Hypotheses: 5 Kept, 4 Reverted)
 
@@ -32,7 +34,7 @@ Measured via frozen Release (`-c release`) SwiftPM harness (`docs/specs/performa
 | `H-A2a` | Multi-filter per-row min-SAD search | +208.7% CPU on 5K, +334.5% CPU on photo | **REVERT** |
 | `H-A2b` | `COMPRESSION_ZLIB` replacing zlib level 3 | −8.8% bytes, +50.2%..+57.2% CPU | **REVERT** |
 | `H-A2e` | Sub filter + `Z_RLE` on interface RGB24 | +1.4% CPU, +184.1% bytes | **REVERT** |
-| `H-A2d` | Direct-to-PNG streaming (`streamZlibPNG`), direct vImage stride on interface, SIMD Average filter on photos | −3.3% photo bytes, −60..−133 MB RAM, −7.6% batch CPU | **KEEP** |
+| `H-A2d` | Direct-to-PNG streaming (`streamZlibPNG`) + direct vImage stride on interface + `SIMD16` `Up` filter | −60..−133 MB RAM, −7.6% batch CPU, SHA-256 MATCH (Average reverted for macOS 26 `AutomaticFormatRule` stability) | **KEEP (hardened)** |
 | `H-A3a` | Rounded-card shadow interior exclusion + bounded 4-corner background snapshot + direct integer offset copy + earlier buffer release | −22.5% CPU, −37.5% wall on `render_effects_5k`, SHA-256 MATCH | **KEEP** |
 | `H-A3b` | Fused `ScrollFrame` luma+signature + 4×4 NEON transpose + 4-way SIMD4 coarse search | −30.2% horizontal CPU, −20.6% vertical CPU, SHA-256 MATCH | **KEEP** |
 | `H-A3b-r2` | `SIMD8` unroll + 5-closure `changedCount4` | +8.4% regression vs base (register spilling) | **REVERT** |
@@ -46,7 +48,7 @@ Four lifecycle-critical state machines extracted into pure `Domain` (zero AppKit
 
 | Model | Domain Type | Invariants Verified | TLC States (Generated / Distinct / Depth) |
 | --- | --- | --- | --- |
-| `CaptureMaskExport` | `CaptureMaskExportStateMachine` | Fail-closed masking, frozen batch baseline, receipt routing | 4,820 / 1,418 / 13 |
+| `CaptureMaskExport` | `CaptureMaskExportStateMachine` | Model evidence: fail-closed masking, frozen batch baseline, abstract receipt routing (production receipt queuing on masking dismissal is verified separately by `EditorModel` tests) | 4,820 / 1,418 / 13 |
 | `ImportSlot` | `ImportSlotStateMachine` | Single-slot admission, cancellation release, zero leaked assets | 5,245 / 920 / 13 |
 | `ScrollSession` | `ScrollSessionStateMachine` | `pauseEpoch` fencing, `autoStep` preference gating, Accept/Discard exclusion | 41,003 / 7,760 / 28 |
 | `SettingsPrivacy` | `SettingsPrivacyStateMachine` | Fail-closed masking on unverified/corrupt/future sealed blobs, `UnsupportedSchemaPreservesBlob` | 19,560 / 1,491 / 12 |

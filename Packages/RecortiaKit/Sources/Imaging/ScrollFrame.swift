@@ -311,31 +311,25 @@ package struct ScrollFrame: Sendable {
         }
     }
 
-    /// Reads canonical sRGB RGBA8 bytes directly when possible; otherwise draws into a canonical
-    /// bitmap context backed directly by the returned array.
+    /// Reads canonical sRGB RGBA8 bytes directly when tightly packed and standalone; otherwise
+    /// draws into a zero-initialized canonical bitmap context backed by the returned array.
     private static func rgba(_ image: CGImage) -> [UInt8]? {
         let width = image.width, height = image.height
+        guard let totalBytes = RenderRaster.byteCount(width: width, height: height) else { return nil }
         let dstRowBytes = width * 4
-        let totalBytes = dstRowBytes * height
-        if RenderRaster.isCanonicalSRGB(image), image.bytesPerRow >= dstRowBytes,
+        // Requiring `bytesPerRow == dstRowBytes` and exact `CFDataGetLength == totalBytes` proves
+        // `image` is not a parent-backed `CGImage.cropping(to:)` subimage whose data provider
+        // starts at the parent's (0, 0) instead of the crop origin.
+        if RenderRaster.isCanonicalSRGB(image), image.bytesPerRow == dstRowBytes,
             let cfData = image.dataProvider?.data,
-            CFDataGetLength(cfData) >= (height - 1) * image.bytesPerRow + dstRowBytes,
+            CFDataGetLength(cfData) == totalBytes,
             let srcPtr = unsafe CFDataGetBytePtr(cfData)
         {
-            let srcRowBytes = image.bytesPerRow
             let forceOpaque = image.alphaInfo == .noneSkipLast
             return withExtendedLifetime(cfData) {
                 unsafe [UInt8](unsafeUninitializedCapacity: totalBytes) { dst, initializedCount in
                     guard let dstBase = dst.baseAddress else { return }
-                    if srcRowBytes == dstRowBytes {
-                        _ = unsafe memcpy(dstBase, srcPtr, totalBytes)
-                    } else {
-                        for y in 0..<height {
-                            _ = unsafe memcpy(
-                                dstBase.advanced(by: y * dstRowBytes), srcPtr.advanced(by: y * srcRowBytes),
-                                dstRowBytes)
-                        }
-                    }
+                    _ = unsafe memcpy(dstBase, srcPtr, totalBytes)
                     if forceOpaque {
                         let raw = unsafe UnsafeMutableRawBufferPointer(start: dstBase, count: totalBytes)
                         let mask: UInt64 = 0xFF00_0000_FF00_0000
@@ -354,20 +348,17 @@ package struct ScrollFrame: Sendable {
         }
         guard let space = RenderRaster.colorSpace else { return nil }
         var ok = false
-        let pixels = unsafe [UInt8](unsafeUninitializedCapacity: totalBytes) { dst, initializedCount in
+        var pixels = [UInt8](repeating: 0, count: totalBytes)
+        pixels.withUnsafeMutableBufferPointer { dst in
             guard let base = dst.baseAddress,
                 let context = unsafe CGContext(
                     data: base, width: width, height: height, bitsPerComponent: 8, bytesPerRow: dstRowBytes,
                     space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-            else {
-                initializedCount = 0
-                return
-            }
+            else { return }
             context.interpolationQuality = .none
             context.setBlendMode(.copy)
             context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
             ok = true
-            initializedCount = totalBytes
         }
         return ok ? pixels : nil
     }

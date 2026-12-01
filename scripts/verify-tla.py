@@ -56,8 +56,13 @@ def parse_tlc_stats(output: str) -> tuple[int | None, int | None, int | None]:
     return generated, distinct, depth
 
 
+def _is_strict_int(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
 def parse_everystate_result(output: str) -> tuple[bool, int | None, int | None, int | None]:
-    for line in reversed(output.splitlines()):
+    events: list[dict[str, object]] = []
+    for line in output.splitlines():
         stripped = line.strip()
         if not stripped.startswith("{"):
             continue
@@ -65,20 +70,35 @@ def parse_everystate_result(output: str) -> tuple[bool, int | None, int | None, 
             payload = json.loads(stripped)
         except json.JSONDecodeError:
             continue
-        if not isinstance(payload, dict):
-            continue
+        if isinstance(payload, dict):
+            events.append(payload)
+
+    if not events:
+        return False, None, None, None
+
+    # Fail closed if any event reports an error or non-passing terminal state.
+    for payload in events:
         status = str(payload.get("status", "")).lower()
-        generated = payload.get("generated")
-        distinct = payload.get("distinct")
-        depth = payload.get("depth")
-        if (
-            status in ("ok", "pass", "passed", "success")
-            and isinstance(generated, int)
-            and isinstance(distinct, int)
-            and generated > 0
-            and distinct > 0
-        ):
-            return True, generated, distinct, depth if isinstance(depth, int) else None
+        if status in ("fail", "failed", "error", "violation", "deadlock", "timeout"):
+            return False, None, None, None
+        if payload.get("error") not in (None, False, ""):
+            return False, None, None, None
+
+    # Require the final JSON event to be an unambiguous terminal success with positive integers.
+    final = events[-1]
+    status = str(final.get("status", "")).lower()
+    generated = final.get("generated")
+    distinct = final.get("distinct")
+    depth = final.get("depth")
+    if (
+        status in ("ok", "pass", "passed", "success")
+        and _is_strict_int(generated)
+        and _is_strict_int(distinct)
+        and generated > 0
+        and distinct > 0
+    ):
+        strict_depth = depth if _is_strict_int(depth) and depth >= 0 else None
+        return True, generated, distinct, strict_depth
     return False, None, None, None
 
 

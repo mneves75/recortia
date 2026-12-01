@@ -717,7 +717,6 @@ enum DirectPNGEncoder {
 
         let level: Int32 = profile == .photographic ? 1 : 3
         let strategy: Int32 = profile == .photographic ? Z_HUFFMAN_ONLY : Z_FILTERED
-        let useAverage = profile == .photographic
         var rgbStrip = [UInt8](repeating: 0, count: rgbStripBytes)
         var filteredStrip = [UInt8](repeating: 0, count: filtStripBytes)
         var prevRow = [UInt8](repeating: 0, count: rowBytes3)
@@ -751,74 +750,25 @@ enum DirectPNGEncoder {
                                         let y = y0 + r
                                         let sRow = unsafe rgbBase + r * rowBytes3
                                         let dRow = unsafe filtBase + r * dstStride
-                                        if useAverage {
-                                            unsafe dRow[0] = 3
-                                            let dstRaw = UnsafeMutableRawPointer(dRow + 1)
-                                            if y == 0 {
-                                                for x in 0..<min(3, rowBytes3) {
-                                                    unsafe dRow[1 + x] = unsafe sRow[x]
-                                                }
-                                                var x = 3
-                                                while x + 16 <= rowBytes3 {
-                                                    let cur = unsafe UnsafeRawPointer(sRow + x)
-                                                        .loadUnaligned(as: SIMD16<UInt8>.self)
-                                                    let left = unsafe UnsafeRawPointer(sRow + x - 3)
-                                                        .loadUnaligned(as: SIMD16<UInt8>.self)
-                                                    unsafe dstRaw.storeBytes(
-                                                        of: cur &- (left &>> 1), toByteOffset: x,
-                                                        as: SIMD16<UInt8>.self)
-                                                    x += 16
-                                                }
-                                                while x < rowBytes3 {
-                                                    unsafe dRow[1 + x] = unsafe sRow[x] &- (sRow[x - 3] >> 1)
-                                                    x += 1
-                                                }
-                                            } else {
-                                                let pRow = unsafe (r == 0 ? prevBase : rgbBase + (r - 1) * rowBytes3)
-                                                for x in 0..<min(3, rowBytes3) {
-                                                    unsafe dRow[1 + x] = unsafe sRow[x] &- (pRow[x] >> 1)
-                                                }
-                                                var x = 3
-                                                while x + 16 <= rowBytes3 {
-                                                    let cur = unsafe UnsafeRawPointer(sRow + x)
-                                                        .loadUnaligned(as: SIMD16<UInt8>.self)
-                                                    let a = unsafe UnsafeRawPointer(sRow + x - 3)
-                                                        .loadUnaligned(as: SIMD16<UInt8>.self)
-                                                    let b = unsafe UnsafeRawPointer(pRow + x)
-                                                        .loadUnaligned(as: SIMD16<UInt8>.self)
-                                                    let avg = (a & b) &+ ((a ^ b) &>> 1)
-                                                    unsafe dstRaw.storeBytes(
-                                                        of: cur &- avg, toByteOffset: x, as: SIMD16<UInt8>.self)
-                                                    x += 16
-                                                }
-                                                while x < rowBytes3 {
-                                                    let avg = UInt8(
-                                                        (Int(unsafe sRow[x - 3]) + Int(unsafe pRow[x])) >> 1)
-                                                    unsafe dRow[1 + x] = unsafe sRow[x] &- avg
-                                                    x += 1
-                                                }
-                                            }
+                                        unsafe dRow[0] = 2
+                                        if y == 0 {
+                                            _ = unsafe memcpy(dRow + 1, sRow, rowBytes3)
                                         } else {
-                                            unsafe dRow[0] = 2
-                                            if y == 0 {
-                                                _ = unsafe memcpy(dRow + 1, sRow, rowBytes3)
-                                            } else {
-                                                let pRow = unsafe (r == 0 ? prevBase : rgbBase + (r - 1) * rowBytes3)
-                                                let dstRaw = UnsafeMutableRawPointer(dRow + 1)
-                                                var x = 0
-                                                while x + 16 <= rowBytes3 {
-                                                    let cur = unsafe UnsafeRawPointer(sRow + x)
-                                                        .loadUnaligned(as: SIMD16<UInt8>.self)
-                                                    let up = unsafe UnsafeRawPointer(pRow + x)
-                                                        .loadUnaligned(as: SIMD16<UInt8>.self)
-                                                    unsafe dstRaw.storeBytes(
-                                                        of: cur &- up, toByteOffset: x, as: SIMD16<UInt8>.self)
-                                                    x += 16
-                                                }
-                                                while x < rowBytes3 {
-                                                    unsafe dRow[1 + x] = unsafe sRow[x] &- pRow[x]
-                                                    x += 1
-                                                }
+                                            let pRow = unsafe (r == 0 ? prevBase : rgbBase + (r - 1) * rowBytes3)
+                                            let dstRaw = unsafe UnsafeMutableRawPointer(dRow + 1)
+                                            var x = 0
+                                            while x + 16 <= rowBytes3 {
+                                                let cur = unsafe UnsafeRawPointer(sRow + x)
+                                                    .loadUnaligned(as: SIMD16<UInt8>.self)
+                                                let up = unsafe UnsafeRawPointer(pRow + x)
+                                                    .loadUnaligned(as: SIMD16<UInt8>.self)
+                                                unsafe dstRaw.storeBytes(
+                                                    of: cur &- up, toByteOffset: x, as: SIMD16<UInt8>.self)
+                                                x += 16
+                                            }
+                                            while x < rowBytes3 {
+                                                unsafe dRow[1 + x] = unsafe sRow[x] &- pRow[x]
+                                                x += 1
                                             }
                                         }
                                     }

@@ -244,5 +244,81 @@ struct TrackAPerfGuardTests {
             ContainerCrafting.pngSignature + ihdrGray + goodPLTE + ContainerCrafting.pngChunk("IDAT", grayStream)
                 + iend)
         #expect(throws: ImportError.corrupt) { try ImageDecoder.decode(grayPLTE) }
+
+        // PNG spec §11.2.3: indexed-color PLTE entries cannot exceed 2^bitDepth (1-, 2-, 4-bit).
+        for (depth, tooManyEntries) in [(UInt8(1), 3), (UInt8(2), 5), (UInt8(4), 17)] {
+            let ihdrIdx = ContainerCrafting.pngChunk(
+                "IHDR", ContainerCrafting.bigEndian32(2) + ContainerCrafting.bigEndian32(1) + [depth, 3, 0, 0, 0])
+            let plteOver = ContainerCrafting.pngChunk(
+                "PLTE", [UInt8](repeating: 0x40, count: tooManyEntries * 3))
+            let idxStream = try Self.zlibCompress(Data([0, 0]))
+            let idxPNG = Data(
+                ContainerCrafting.pngSignature + ihdrIdx + plteOver + ContainerCrafting.pngChunk("IDAT", idxStream)
+                    + iend)
+            #expect(throws: ImportError.corrupt) { try ImageDecoder.decode(idxPNG) }
+        }
+    }
+
+    @Test("ScrollFrame handles non-canonical BGRA and off-origin parent crops in both directions")
+    func scrollFrameBGRAAndOffOriginCrops() throws {
+        let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+        let width = 32, height = 32
+        // Build a standalone non-canonical BGRA bitmap (premultipliedFirst | byteOrder32Little).
+        var bgra = [UInt8](repeating: 0, count: width * height * 4)
+        for y in 0..<height {
+            for x in 0..<width {
+                let i = (y * width + x) * 4
+                bgra[i] = UInt8((x * 7) & 0xFF)  // B
+                bgra[i + 1] = UInt8((y * 5) & 0xFF)  // G
+                bgra[i + 2] = UInt8(((x + y) * 3) & 0xFF)  // R
+                bgra[i + 3] = 255  // A
+            }
+        }
+        let bgraProvider = try #require(CGDataProvider(data: Data(bgra) as CFData))
+        let bgraImage = try #require(
+            unsafe CGImage(
+                width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
+                space: space,
+                bitmapInfo: CGBitmapInfo(
+                    rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue),
+                provider: bgraProvider, decode: nil, shouldInterpolate: false, intent: .defaultIntent))
+        let vertical = try #require(ScrollFrame(image: bgraImage, transposed: false))
+        let horizontal = try #require(ScrollFrame(image: bgraImage, transposed: true))
+        #expect(vertical.width == width && vertical.height == height)
+        #expect(horizontal.width == height && horizontal.height == width)
+        // Verify pixel (10, 8) converted from BGRA to canonical RGBA accurately in both orientations.
+        let pIdx = (8 * width + 10) * 4
+        #expect(vertical.pixels[pIdx] == UInt8(((10 + 8) * 3) & 0xFF))
+        #expect(vertical.pixels[pIdx + 1] == UInt8((8 * 5) & 0xFF))
+        #expect(vertical.pixels[pIdx + 2] == UInt8((10 * 7) & 0xFF))
+        #expect(vertical.pixels[pIdx + 3] == 255)
+        let tIdx = (10 * height + 8) * 4
+        #expect(horizontal.pixels[tIdx] == UInt8(((10 + 8) * 3) & 0xFF))
+        #expect(horizontal.pixels[tIdx + 1] == UInt8((8 * 5) & 0xFF))
+        #expect(horizontal.pixels[tIdx + 2] == UInt8((10 * 7) & 0xFF))
+        #expect(horizontal.pixels[tIdx + 3] == 255)
+
+        // Build a 64x64 canonical RGBA parent with red top-left quadrant and green bottom-right quadrant,
+        // then crop the bottom-right 32x32 off-origin subimage. ScrollFrame must sample green, not red.
+        var parent = [UInt8](repeating: 0, count: 64 * 64 * 4)
+        for y in 0..<64 {
+            for x in 0..<64 {
+                let i = (y * 64 + x) * 4
+                let inBR = x >= 32 && y >= 32
+                parent[i] = inBR ? 10 : 240
+                parent[i + 1] = inBR ? 220 : 20
+                parent[i + 2] = 30
+                parent[i + 3] = 255
+            }
+        }
+        let parentProvider = try #require(CGDataProvider(data: Data(parent) as CFData))
+        let parentImage = try #require(
+            unsafe CGImage(
+                width: 64, height: 64, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 64 * 4,
+                space: space, bitmapInfo: CGBitmapInfo(rawValue: RenderRaster.bitmapInfo),
+                provider: parentProvider, decode: nil, shouldInterpolate: false, intent: .defaultIntent))
+        let cropped = try #require(parentImage.cropping(to: CGRect(x: 32, y: 32, width: 32, height: 32)))
+        let cropFrame = try #require(ScrollFrame(image: cropped, transposed: false))
+        #expect(cropFrame.pixels[0] == 10 && cropFrame.pixels[1] == 220 && cropFrame.pixels[2] == 30)
     }
 }
