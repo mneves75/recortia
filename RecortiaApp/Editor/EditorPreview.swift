@@ -151,7 +151,7 @@
         }
         func release(_ id: AssetID) {}
         func readFile(at url: URL) async throws(ImportError) -> Data { throw .unreadable }
-        func readPasteboardImage() -> Data? { nil }
+        func readPasteboardImage() throws(ImportError) -> Data? { nil }
     }
 
     #Preview("Editor") {

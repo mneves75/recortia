@@ -349,7 +349,7 @@ final class FakeImageInput: ImageInputService {
         return try result.get()
     }
 
-    func readPasteboardImage() -> Data? {
+    func readPasteboardImage() throws(ImportError) -> Data? {
         pasteboardReads += 1
         return pasteboardData
     }
