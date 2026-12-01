@@ -28,10 +28,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import pathlib
 import re
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -396,15 +398,49 @@ def missing_check_steps(script: str) -> list[str]:
     ]
 
 
+def _run_gate_test(test: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, test],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
 def run_tests() -> int:
-    """Run every gate test from the one list, in order; the first failure stops the run."""
+    """Run every gate test concurrently, printing buffered output in GATES order; stop on failure."""
     tests = gate_tests()
-    for test in tests:
-        print(f"== {test}", flush=True)
-        result = subprocess.run([sys.executable, test], cwd=ROOT, check=False)
-        if result.returncode != 0:
-            print(f"tests-report: {test} failed (exit {result.returncode})", file=sys.stderr)
-            return 1
+    if not tests:
+        print("tests-report: ran 0 gate tests")
+        return 0
+    (ROOT / ".scratch").mkdir(exist_ok=True)
+    max_workers = min(len(tests), os.cpu_count() or 4)
+    executor = ThreadPoolExecutor(max_workers=max_workers)
+    futures = [executor.submit(_run_gate_test, test) for test in tests]
+    failed = False
+    try:
+        for test, future in zip(tests, futures):
+            result = future.result()
+            print(f"== {test}", flush=True)
+            if result.stdout:
+                sys.stdout.write(result.stdout)
+                if not result.stdout.endswith("\n"):
+                    sys.stdout.write("\n")
+                sys.stdout.flush()
+            if result.stderr:
+                sys.stderr.write(result.stderr)
+                if not result.stderr.endswith("\n"):
+                    sys.stderr.write("\n")
+                sys.stderr.flush()
+            if result.returncode != 0:
+                print(f"tests-report: {test} failed (exit {result.returncode})", file=sys.stderr)
+                failed = True
+                for pending in futures:
+                    pending.cancel()
+                return 1
+    finally:
+        executor.shutdown(wait=True, cancel_futures=failed)
     print(f"tests-report: ran {len(tests)} gate tests")
     return 0
 
