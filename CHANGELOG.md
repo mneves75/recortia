@@ -15,6 +15,10 @@ On 2026-10-16 the repository history was squashed into one commit and the releas
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-02
+
+Tagged source release, build 35 (not notarized or published as a release DMG). Requires macOS 26 or later. Adds Scrunny feature parity (App Shell polish, Post & Framing composition, and Opt-In Sanitized Local Library per [ADR-015](docs/adr/0015-opt-in-local-library.md)), formal TLC verification of `LibraryLifecycle.tla` (`5/5` models, `71,697` states, `0` errors), fresh-context adversarial security review (`11/11` findings remediated), `gitleaks`/`trivy` static security scans, and `scripts/check.sh --unsigned` (`918/918` `pt-BR` strings).
+
 ### Added
 - **App Shell Polish (FR-01, FR-14, ADR-007):** Added in-app Appearance override (`System / Light / Dark` via `NSApp.appearance`), opt-in `Always show in Dock` toggle (off by default, preserving `AppPresence` and quit-after-last-window semantics), and in-app Language picker (`Automatic / English / Português (Brasil)` via `AppleLanguages` with relaunch notice).
 - **Post & Framing Composition (FR-13):** Added `4:3` aspect preset (`FramingAspect.landscape4x3`), `FramingPlacement` bleed presets (`Centered`, `Bleed Right/Left/Bottom/Top`) with content scale, document-scoped custom image backgrounds (`Presentation.Background.image`, bounded via `ImageDecoder` and excluded from `UserDefaults`), and single-render **Split Carousel** export (`2×`, `3×`, `4×` contiguous horizontal `ShareSnapshot` slices saved atomically via `FileSink`).

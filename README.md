@@ -6,11 +6,13 @@ upload, and Recortia keeps no screenshot archive.
 
 The latest published release is **0.16.0** (build 31), signed with Developer ID and notarized,
 available as a DMG from the [0.16.0 release](https://github.com/mneves75/recortia/releases/tag/v0.16.0).
-The source is tagged **v0.18.0** (build 34) and installed locally with Developer ID; it is not
-notarized or published as a release. It combines the 0.17.0 reference-parity and security hardening
-work with the 2026-12 overhaul: single-pass validated PNG decoding, direct PNG streaming,
-scroll/render optimizations, pure-Domain state machines with TLA+ verification, deterministic
-historical bug property tests, codebase simplification, and parallel hosted CI. The physical checks listed under
+The source is tagged **v0.19.0** (build 35); it is not notarized or published as a release. It adds
+in-app Appearance/Dock/Language controls, `4:3` aspect and bleed framing presets, custom image
+backgrounds, 2×–4× sanitized Carousel Split export, and an optional HMAC-sealed sanitized Local
+Library ([ADR-015](docs/adr/0015-opt-in-local-library.md)) with formal TLA+ verification, building
+on the 0.18.0 overhaul (single-pass validated PNG decoding, direct PNG streaming, scroll/render
+optimizations, pure-Domain state machines, deterministic historical bug property tests, and parallel
+hosted CI). The physical checks listed under
 [Known limitations](#known-limitations) have not run. What changed in each version is in
 [CHANGELOG.md](CHANGELOG.md). Qualification and local installation records are in
 [BACKLOG.json](BACKLOG.json).
@@ -70,9 +72,14 @@ The Homebrew cask (`brew install --cask mneves75/tap/recortia`) still installs t
   wrong stitch, and a session stops if its window, the foreground app or the display changes.
 - **Pixel tools**: nearest-neighbor loupe, ruler with edge-to-edge span measurement, and an sRGB
   color picker (HEX/RGB), which can average a 3×3 or 5×5 area.
-- **Compose and present** several images on one canvas: side by side, background, padding,
-  rounded corners, shadow, nine-position alignment, an inner mat, spotlight and magnifier callouts.
-  Auto-Trim removes uniform outer margins in one undoable crop.
+- **Compose and present** several images on one canvas: side by side, background (solid, gradient,
+  or document-scoped custom image), padding, rounded corners, shadow, nine-position alignment, `4:3`
+  and social aspect ratios, bleed placement presets, an inner mat, spotlight and magnifier callouts,
+  and 2×–4× sanitized Carousel Split export. Auto-Trim removes uniform outer margins in one undoable crop.
+- **Optional sanitized Local Library (`⌘0`):** off by default and HMAC-sealed (`ADR-015`). Saves only
+  flattened, sanitized PNGs to your chosen folder (never unredacted originals or window titles),
+  organized by app name, with Grid/List browsing, `⌘K` search, and Trash-first cleanup (7/30 days)
+  with Undo.
 - **Works on every desktop**: windows open on the Space you are using, including another app's
   fullscreen Space, and on the display you captured.
 - A skippable first-run tour, one line per feature, which you can replay from **Feature Tour** in

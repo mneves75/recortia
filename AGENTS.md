@@ -193,6 +193,17 @@ Reference parity & 2026-11-30 security audit invariants (`docs/specs/reference-g
   in every test gate. Hosted CI runs 5 parallel jobs behind the required `check` aggregator, and
   `scripts/tests-report.py --run-tests` runs script gates in parallel while preserving deterministic
   gate ordering.
+- **2026-12-02 Scrunny parity & opt-in sanitized library (`0.19.0`, `ADR-015`):** Owner-authorized
+  opt-in local library (`keepsLocalLibraryChoice`, `libraryFolderBookmark`) is off by default,
+  HMAC-sealed in `Preferences.grantsSideEffects`, stores strictly flattened `ShareSnapshot` PNGs
+  via `FileSink` (never unredacted originals or window titles), scans/loads thumbnails off-main
+  with `O_NOFOLLOW | O_NONBLOCK`, deletes only via `FileManager.trashItem(at:resultingItemURL:)`
+  with reversible Undo, and is formally verified by `LibraryStateMachine` + `specs/tla/LibraryLifecycle.tla`.
+  `ExportEncoder.opaqueView` enforces tight packing (`bytesPerRow == width * 4 && pixels.count == w * h * 4`)
+  so `CGImage.cropping(to:)` subimages never alias byte 0, and `ExportPipeline.carouselSnapshots`
+  materializes each slice via `ExportEncoder.redraw`. `RenderEngine.validate` / `checkBudget` gate
+  `.image` background checks on `presented: true` so `renderBase` stays unaffected and reject
+  masked source assets as `.image` backgrounds (`RED-01`).
 
 Full-source review invariants (2026-10, `docs/specs/full-source-review/plan.md`): every
 independent document edit settles an active move/resize first (`settleTransformGesture`), so a

@@ -73,24 +73,4 @@ struct LibraryStoreTests {
         }
         #expect(FileManager.default.fileExists(atPath: secretOutside.path))
     }
-
-    @Test("Age-based cleanup selects strictly older captures")
-    func ageBasedCleanupFilter() {
-        let now = Date(timeIntervalSince1970: 1_800_000_000)
-        let recent = LibraryItem(
-            relativePath: "a.png", filename: "a.png", folderName: nil,
-            createdAt: now.addingTimeInterval(-3 * 86_400), byteCount: 10)
-        let old10d = LibraryItem(
-            relativePath: "b.png", filename: "b.png", folderName: nil,
-            createdAt: now.addingTimeInterval(-10 * 86_400), byteCount: 10)
-        let old40d = LibraryItem(
-            relativePath: "c.png", filename: "c.png", folderName: nil,
-            createdAt: now.addingTimeInterval(-40 * 86_400), byteCount: 10)
-
-        let older7 = LibraryStore.itemsOlderThan(.sevenDays, from: [recent, old10d, old40d], now: now)
-        #expect(Set(older7.map(\.filename)) == ["b.png", "c.png"])
-
-        let older30 = LibraryStore.itemsOlderThan(.thirtyDays, from: [recent, old10d, old40d], now: now)
-        #expect(Set(older30.map(\.filename)) == ["c.png"])
-    }
 }

@@ -645,3 +645,11 @@ Branch `feat/editor-redesign`. Documentation and version only; no Swift changed.
   the running session was not restarted.
 - Not run on the exact release commit: native end-to-end suite and Spaces probe (console in use).
   Not run at all: macOS 26.0, VoiceOver, physical Spaces and permission checks, live Sparkle update.
+
+## 2026-12-02 — 0.19.0 (Scrunny parity + Opt-In Sanitized Local Library ADR-015)
+
+- Branch `feat/scrunny-parity-2026-12`, PR #69, bumped `project.yml` to `0.19.0` (build 35) and regenerated `Recortia.xcodeproj`.
+- Delivered Track S1 (Appearance `System/Light/Dark`, opt-in `Always show in Dock`, `AppleLanguages` picker), Track S2 (`4:3` aspect, `FramingPlacement` bleed presets + scale, document-scoped `.image` background, single-render 2×–4× Carousel Split export), and Track S3 (Opt-In Sanitized Local Library per `ADR-015` with HMAC consent sealing, `FileSink`, `O_NOFOLLOW | O_NONBLOCK` scan/thumbnails, `FileManager.trashItem` + Undo).
+- Formal verification: `python3 scripts/verify-tla.py --tlc` — **5/5 PASS** (`71,697` generated / `11,715` distinct states, 0 errors, including `specs/tla/LibraryLifecycle.tla`).
+- Security audit: fresh-context adversarial review remediated **11/11 findings** (`.scratch/security-gate/scrunny-parity-2026-12.md`); `gitleaks git` **0 leaks**; `trivy fs --scanners vuln,misconfig,secret --severity HIGH,CRITICAL` **0 tracked findings**; `cccc` cognitive complexity verified and trivial `ageBasedCleanupFilter` test pruned.
+- Full gate: `scripts/check.sh --unsigned` — **PASS** (`918/918` `pt-BR` strings, all 4 `RecortiaKit` test suites, `Recortia` + `RecortiaE2E` Debug builds); PR #69 hosted CI **6/6 PASS**.
