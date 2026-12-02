@@ -112,6 +112,24 @@ for (const [lang, S] of Object.entries(SPEC)) {
       check(`${tag}: download CTA -> releases/latest`, cta.length >= 1 && cta.every(h => h === DOWNLOAD), cta.join(' '));
       const txt = await page.evaluate(() => document.body.innerText);
       check(`${tag}: no em or en dashes in visible text`, !/[—–]/.test(txt), (txt.match(/.{0,30}[—–].{0,30}/) || [''])[0]);
+      const install = await page.locator('#instalar').innerText();
+      check(`${tag}: install identifies the published version and system requirements`,
+        /0\.16\.0/.test(install) && /macOS 26/.test(install) && /Apple Silicon/.test(install) &&
+        !/beta|macOS 15/i.test(install), install);
+      const privacy = await page.locator('#privacidade').innerText();
+      const defaultOff = lang === 'pt-BR' ? /desativad[oa] por padrão/i : /off by default/i;
+      const privateRepo = lang === 'pt-BR' ? /repositório privado/i : /private repository/i;
+      check(`${tag}: privacy explains opt-in GitHub upload`,
+        privacy.includes('GitHub') && defaultOff.test(privacy) && privateRepo.test(privacy), privacy);
+      const accessibilityUses = lang === 'pt-BR'
+        ? ['rolagem automática', 'elementos da interface'] : ['automatic scrolling', 'interface elements'];
+      check(`${tag}: privacy lists both optional Accessibility uses`,
+        accessibilityUses.every(use => privacy.includes(use)), privacy);
+      const summaries = [await page.locator('.lede').innerText(),
+        await attr(page, 'meta[name=description]', 'content'),
+        await attr(page, 'meta[property="og:description"]', 'content')];
+      check(`${tag}: summaries describe capture as local without ruling out upload`,
+        summaries.every(s => /Mac/.test(s) && !/no upload|sem upload/i.test(s)), summaries.join(' '));
       // video
       const vsrc = await attr(page, 'video source', 'src');
       check(`${tag}: video source`, vsrc === S.video, vsrc);
@@ -119,7 +137,10 @@ for (const [lang, S] of Object.entries(SPEC)) {
       check(`${tag}: video plays 15 s`, dur > 14.8 && dur < 15.2, dur);
       const playing = await page.waitForFunction(() => { const v = document.querySelector('video'); return v && !v.paused && v.currentTime > 0.2; }, null, { timeout: 8000 }).then(() => true, () => false);
       check(`${tag}: video autoplays muted`, playing && await page.$eval('video', v => v.muted));
+      const soundWidth = (await page.locator('button.sound').boundingBox()).width;
       await page.click('button.sound');
+      check(`${tag}: sound toggle keeps its width`,
+        (await page.locator('button.sound').boundingBox()).width === soundWidth);
       check(`${tag}: sound toggle unmutes`, await page.$eval('video', v => !v.muted) && await attr(page, 'button.sound', 'aria-pressed') === 'true');
       // language switch
       const sw = await page.$eval('a.lang-switch', a => ({ href: a.getAttribute('href'), hreflang: a.getAttribute('hreflang') }));
@@ -133,12 +154,15 @@ for (const [lang, S] of Object.entries(SPEC)) {
       await page.keyboard.press('ArrowRight');
       check(`${tag}: slider responds to keyboard`, await slider.inputValue() !== '20', await slider.inputValue());
       // copy the install command
+      const copyWidth = (await page.locator('button.copy').boundingBox()).width;
       await page.click('button.copy');
       await page.waitForFunction(t => document.querySelector('button.copy')?.textContent.includes(t), S.copied, { timeout: 2000 }).catch(() => {});
       const label = await page.textContent('button.copy');
       const clipText = await page.evaluate(() => navigator.clipboard.readText()).catch(e => 'ERR ' + e.message);
       check(`${tag}: copy button feedback`, (label || '').includes(S.copied), label);
       check(`${tag}: copied brew command`, clipText === 'brew install --cask mneves75/tap/recortia', clipText);
+      check(`${tag}: copy feedback keeps its width`,
+        (await page.locator('button.copy').boundingBox()).width === copyWidth);
       // keyboard focus is visible on the primary CTA
       // reach the CTA the way a keyboard user does: fresh load, then Tab
       await page.goto(url, { waitUntil: 'load' });
@@ -179,6 +203,28 @@ for (const [lang, S] of Object.entries(SPEC)) {
         check(`${lang} 400px: nav fits`, navH <= 80, navH);
         const vid = await q(page, 'video', '({ paused: e.paused, controls: e.controls })') ?? { paused: null };
         check(`${lang} reduced motion: video does not autoplay`, vid.paused === true, JSON.stringify(vid));
+      }
+      if (w === 400 && scheme === 'dark') {
+        // No recent input: measure the same handle movement as the automatic demo.
+        const slider = page.getByRole('slider', { name: S.slider });
+        await slider.scrollIntoViewIfNeeded();
+        const motion = await slider.evaluate(async input => {
+          const handle = input.parentElement.querySelector('.compare-handle');
+          const shifts = [];
+          const observer = new PerformanceObserver(list => shifts.push(...list.getEntries()));
+          observer.observe({ type: 'layout-shift' });
+          const start = handle.getBoundingClientRect().left;
+          input.value = '80';
+          input.dispatchEvent(new Event('input'));
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+          shifts.push(...observer.takeRecords());
+          observer.disconnect();
+          return { distance: handle.getBoundingClientRect().left - start,
+            expected: input.parentElement.clientWidth * 0.3,
+            shifted: shifts.some(e => e.sources.some(s => s.node === handle)) };
+        });
+        check(`${lang}: comparison handle tracks the reveal without layout shift`,
+          Math.abs(motion.distance - motion.expected) < 1 && !motion.shifted, JSON.stringify(motion));
       }
       const broken = await walk(page);
       check(`${lang} ${w}px ${scheme}: every image loads`, broken.length === 0, broken.join(' '));
