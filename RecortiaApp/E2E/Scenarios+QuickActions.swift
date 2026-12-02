@@ -631,9 +631,11 @@
         }
 
         private static func checkOptimizedSave(_ harness: E2EHarness, _ context: ScenarioContext) async throws {
-            let folder = harness.output.workDirectory.appending(
+            let workFolder = harness.output.workDirectory.appending(
                 path: "thumbnail-optimized", directoryHint: .isDirectory)
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: workFolder, withIntermediateDirectories: true)
+            // Foundation resolves /private/tmp differently for existing and missing files.
+            let folder = workFolder.standardizedFileURL
             let urls = ["png", "jpg"].map { folder.appending(path: "report.\($0)").standardizedFileURL }
             let original = Data("existing image".utf8)
             for url in urls { try original.write(to: url) }
