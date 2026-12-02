@@ -8,6 +8,7 @@ SITE = HERE.parent / 'site'
 ORIGIN = 'https://mneves75.github.io/recortia/'
 REPO = 'https://github.com/mneves75/recortia'
 DOWNLOAD = REPO + '/releases/latest'
+VERSION = '0.16.0'
 BREW = 'brew install --cask mneves75/tap/recortia'
 
 
@@ -21,12 +22,12 @@ T = {
         dir='', root='', other='en/', other_lang='en-US', other_label='English', other_short='EN',
         video='recortia-pt-BR.mp4', img='pt-BR',
         title='Recortia: capturas de tela que não entregam seus segredos',
-        desc='App gratuito e de código aberto para macOS: capture, anote, oculte de verdade e compartilhe pela barra de menus. Tudo no seu Mac, sem conta e sem upload.',
+        desc='App gratuito e de código aberto para macOS: capture, anote, oculte de verdade e compartilhe pela barra de menus. O reconhecimento de texto roda no seu Mac.',
         og_alt='Ícone do Recortia ao lado do nome, com a linha Grátis e de código aberto para macOS.',
         skip='Pular para o conteúdo',
         nav_features='Recursos', nav_privacy='Privacidade', nav_install='Instalar', nav_label='Principal',
         h1='Capturas de tela que não entregam seus segredos.',
-        lede='Capture, anote, oculte e compartilhe pela barra de menus. Tudo no seu Mac, sem conta e sem upload.',
+        lede='Capture, anote, oculte e compartilhe pela barra de menus. O reconhecimento de texto roda no seu Mac.',
         cta='Baixar para Mac', cta2='Instalar com Homebrew',
         video_label='Vídeo de 15 segundos: um print é capturado com ⇧⌘4, recebe anotações e vira pixels; o desfoque só disfarça o texto e a tarja substitui os pixels antes de o print ser compartilhado sem metadados.',
         sound_on='Ativar som', sound_off='Desativar som',
@@ -45,19 +46,19 @@ T = {
             ('pix', 'loupe', 'Pixel a pixel', 'Lupa sem suavização, régua e conta-gotas sRGB em HEX e RGB.', 'Lupa ampliando os pixels de uma captura, com a coordenada e a cor.'),
             ('pin', 'pins', 'Fixe na tela', 'Até cinco referências flutuantes, com opacidade e zoom ajustáveis.', 'Capturas fixadas flutuando sobre a área de trabalho.'),
         ],
-        priv_h2='Tudo acontece no seu Mac.',
+        priv_h2='Privacidade nas capturas.',
         privs=[
-            ('wifi-slash', 'Nenhuma requisição de rede', 'O Recortia não fala com servidor nenhum. Não há conta, telemetria nem nuvem.'),
-            ('hand-palm', 'Nada sai sem você pedir', 'Nada é salvo ou copiado até você escolher Copiar, Salvar ou arrastar a imagem.'),
+            ('wifi-slash', 'Envio opcional ao GitHub', 'O envio está desativado por padrão. Quando ativado para um repositório privado no GitHub, o envio usa a nova captura estática, com ocultação automática se habilitada. Se precisar ocultar algo manualmente, mantenha o envio automático desativado.'),
+            ('hand-palm', 'Cópia e salvamento', 'Você escolhe quando copiar, salvar ou arrastar. A cópia e o salvamento automáticos de capturas vêm desativados.'),
             ('file-lock', 'Exportação limpa', 'Cada imagem é codificada de novo, sem EXIF, GPS, blocos de texto nem camadas ocultas.'),
-            ('shield-check', 'Permissões só quando precisa', 'Gravação de Tela na primeira captura. Acessibilidade só se você ligar a rolagem automática.'),
+            ('shield-check', 'Permissões só quando precisa', 'Gravação de Tela na primeira captura. Acessibilidade se você ativar a rolagem automática ou o ajuste da seleção aos elementos da interface.'),
         ],
         priv_note='A ocultação protege a imagem que você exporta. Ela não alcança cópias exportadas antes nem o histórico de área de transferência de outros apps.',
         inst_h2='Instale com o Homebrew.',
-        inst_p='Ou baixe o DMG notarizado. Requer macOS 15 ou posterior em Apple Silicon.',
+        inst_p=f'Ou baixe o DMG notarizado. O Recortia {VERSION} requer macOS 26 ou posterior em Macs com Apple Silicon.',
         copy='Copiar', copied='Copiado', copy_label='Copiar o comando do Homebrew',
         inst_note='Para usar ⇧⌘3, ⇧⌘4 e ⇧⌘5 no Recortia, desative os atalhos do macOS em Ajustes do Sistema › Teclado › Atalhos de Teclado › Capturas de Tela. O Recortia nunca muda esses atalhos por conta própria.',
-        inst_beta='Versão beta 0.9.0. Gratuito e de código aberto sob a licença MIT.',
+        license_note='Gratuito e de código aberto sob a licença MIT.',
         foot_links=[('Código no GitHub', REPO), ('Versões', REPO + '/releases'), ('Novidades', REPO + '/blob/main/CHANGELOG.md'), ('Segurança', REPO + '/blob/main/SECURITY.md'), ('Licença MIT', REPO + '/blob/main/LICENSE')],
         foot_note='Projeto independente, sem afiliação com a Apple. Mac e macOS são marcas da Apple Inc.',
         og_image='og-pt-BR.jpg', poster='poster-pt-BR.jpg', locale='pt_BR',
@@ -66,12 +67,12 @@ T = {
         dir='en/', root='../', other='../', other_lang='pt-BR', other_label='Português', other_short='PT',
         video='recortia-en.mp4', img='en',
         title='Recortia: screenshots that keep your secrets',
-        desc='A free, open-source macOS app: capture, mark up, redact for real, and share from the menu bar. Everything stays on your Mac: no account, no upload.',
+        desc='A free, open-source macOS app: capture, mark up, redact for real, and share from the menu bar. Text recognition runs on your Mac.',
         og_alt='The Recortia icon next to its name, with the line Free and open source for macOS.',
         skip='Skip to content',
         nav_features='Features', nav_privacy='Privacy', nav_install='Install', nav_label='Main',
         h1='Screenshots that keep your secrets.',
-        lede='Capture, mark up, redact, and share from the menu bar. Everything stays on your Mac: no account, no upload.',
+        lede='Capture, mark up, redact, and share from the menu bar. Text recognition runs on your Mac.',
         cta='Download for Mac', cta2='Install with Homebrew',
         video_label='15-second video: a screenshot is captured with ⇧⌘4, gets annotated, and turns into pixels; blur only disguises the text, and redaction replaces the pixels before the screenshot is shared without metadata.',
         sound_on='Sound on', sound_off='Sound off',
@@ -90,19 +91,19 @@ T = {
             ('pix', 'loupe', 'Pixel by pixel', 'A nearest-neighbor loupe, a ruler, and an sRGB color picker in HEX and RGB.', 'A loupe magnifying the pixels of a capture, with the coordinate and color.'),
             ('pin', 'pins', 'Pin it', 'Up to five floating references with adjustable opacity and zoom.', 'Pinned captures floating above the desktop.'),
         ],
-        priv_h2='Everything happens on your Mac.',
+        priv_h2='Capture privacy.',
         privs=[
-            ('wifi-slash', 'No network requests', 'Recortia talks to no server. There is no account, telemetry, or cloud.'),
-            ('hand-palm', 'Nothing leaves until you ask', 'Nothing is saved or copied until you choose Copy, Save, or drag the image out.'),
+            ('wifi-slash', 'Optional GitHub upload', 'Upload is off by default. When enabled for a private repository on GitHub, upload uses the new still capture, with automatic masking if enabled. Keep automatic upload off if you need to redact anything manually.'),
+            ('hand-palm', 'Copying and saving', 'Choose when to copy, save, or drag out an image. Automatic copy and save for still captures are off by default.'),
             ('file-lock', 'Clean exports', 'Every image is freshly encoded, with no EXIF, GPS, text chunks, or hidden layers.'),
-            ('shield-check', 'Permissions only when needed', 'Screen Recording at your first capture. Accessibility only if you turn on automatic scrolling.'),
+            ('shield-check', 'Permissions only when needed', 'Screen Recording at your first capture. Accessibility if you enable automatic scrolling or snap selections to interface elements.'),
         ],
         priv_note='Redaction protects the image you export. It cannot recall copies you exported earlier or other apps’ clipboard histories.',
         inst_h2='Install with Homebrew.',
-        inst_p='Or download the notarized DMG. Requires macOS 15 or later on Apple Silicon.',
+        inst_p=f'Or download the notarized DMG. Recortia {VERSION} requires macOS 26 or later on Apple Silicon.',
         copy='Copy', copied='Copied', copy_label='Copy the Homebrew command',
         inst_note='To use ⇧⌘3, ⇧⌘4, and ⇧⌘5 in Recortia, turn off the macOS ones in System Settings › Keyboard › Keyboard Shortcuts › Screenshots. Recortia never changes them itself.',
-        inst_beta='Beta version 0.9.0. Free and open source under the MIT license.',
+        license_note='Free and open source under the MIT license.',
         foot_links=[('Code on GitHub', REPO), ('Releases', REPO + '/releases'), ('Changelog', REPO + '/blob/main/CHANGELOG.md'), ('Security', REPO + '/blob/main/SECURITY.md'), ('MIT license', REPO + '/blob/main/LICENSE')],
         foot_note='An independent project, not affiliated with Apple. Mac and macOS are trademarks of Apple Inc.',
         og_image='og-en.jpg', poster='poster-en.jpg', locale='en_US',
@@ -205,7 +206,7 @@ def page(lang, t):
       <div class="compare" style="--v:50%">
         <img class="compare-before" src="{r}assets/img/{t['img']}/hook-clean.webp" alt="{e(t['before_alt'])}" width="1000" height="721" loading="lazy">
         <img class="compare-after" src="{r}assets/img/{t['img']}/hook-red.webp" alt="{e(t['after_alt'])}" width="1000" height="721" loading="lazy">
-        <span class="compare-handle" aria-hidden="true"></span>
+        <span class="compare-handle" aria-hidden="true"><span class="compare-knob"></span></span>
         <input class="compare-range" type="range" min="0" max="100" value="50" step="1" aria-label="{e(t['slider'])}">
       </div>
       <figcaption class="compare-cap"><span>{e(t['before'])}</span><span>{e(t['after'])}</span></figcaption>
@@ -239,7 +240,7 @@ def page(lang, t):
         <a class="btn cta-primary" href="{DOWNLOAD}">{icon('download-simple')}{e(t['cta'])}</a>
       </div>
       <p class="small">{e(t['inst_note'])}</p>
-      <p class="small">{e(t['inst_beta'])}</p>
+      <p class="small">{e(t['license_note'])}</p>
     </div>
   </section>
 </main>
