@@ -422,7 +422,7 @@
             _ harness: E2EHarness, _ store: ImageStore, _ context: ScenarioContext
         ) async throws {
             let width = 1279, height = 839
-            let image = try E2EDrawing.image(size: CGSize(width: width, height: height), scale: 1) {
+            let image = try E2EDrawing.image(size: CGSize(width: CGFloat(width), height: CGFloat(height)), scale: 1) {
                 NSColor.systemBlue.setFill()
                 $0.fill()
             }
