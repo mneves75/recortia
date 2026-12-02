@@ -58,10 +58,12 @@ struct ScrollHUDView: View {
             if let noticeText {
                 EditorNoticeLabel(text: noticeText, systemImage: "info.circle")
             }
-            Text(progressText)
-                .font(.callout.monospacedDigit())
-                .foregroundStyle(.secondary)
-                .accessibilityIdentifier("scroll.hud.progress")
+            if hud.state != .armed {
+                Text(progressText)
+                    .font(.callout.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("scroll.hud.progress")
+            }
             HStack {
                 Button("Cancel", action: onCancel)
                     .keyboardShortcut(.cancelAction)
