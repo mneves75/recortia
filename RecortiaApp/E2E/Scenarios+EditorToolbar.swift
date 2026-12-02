@@ -29,7 +29,7 @@
             await E2ESnapshot.settle(frameView)
 
             let toolbar = window.toolbar
-            window.displayIfNeeded()
+            try E2EAccessibilityControl.materializeRunnerAccessibility(context)
             let toolbarReady = await E2EWait.until {
                 E2EAccessibilityControl.isPresent("tool.select", in: frameView)
             }
