@@ -29,6 +29,14 @@
             await E2ESnapshot.settle(frameView)
 
             let toolbar = window.toolbar
+            window.displayIfNeeded()
+            let toolbarReady = await E2EWait.until {
+                E2EAccessibilityControl.isPresent("tool.select", in: frameView)
+            }
+            context.check(
+                "the initial editor exposes its toolbar before any resize", toolbarReady,
+                "content: \(content.bounds.size), items: \(toolbar?.items.count ?? 0), "
+                    + "visible: \(toolbar?.visibleItems?.count ?? 0)")
             context.check("the editor window has a toolbar", toolbar != nil)
             context.check(
                 "the content view no longer draws the tool strip",
