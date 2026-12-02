@@ -23,7 +23,7 @@
                 harness, CGRect(x: 180, y: 120, width: 700, height: 460), context)
             let model = controller.model
             let window = try context.unwrap("editor window", controller.window)
-            window.orderFront(nil)
+            try await E2EAccessibilityControl.showAndActivate(window, context)
             let content = try context.unwrap("editor content view", window.contentView)
             let frameView = try context.unwrap("editor frame view", content.superview)
             await E2ESnapshot.settle(frameView)
@@ -34,10 +34,11 @@
                 "the content view no longer draws the tool strip",
                 !containsLabel(EditorStrings.name(EditorTool.redact), in: content))
             for identifier in toolIdentifiers + actionIdentifiers {
+                let inFrame = E2EAccessibilityControl.isPresent(identifier, in: frameView)
+                let inContent = E2EAccessibilityControl.isPresent(identifier, in: content)
                 context.check(
-                    "\(identifier) is in the window's toolbar",
-                    E2EAccessibilityControl.isPresent(identifier, in: frameView)
-                        && !E2EAccessibilityControl.isPresent(identifier, in: content))
+                    "\(identifier) is in the window's toolbar", inFrame && !inContent,
+                    "present in frame: \(inFrame), present in content: \(inContent)")
             }
 
             for (width, shot) in [(980.0, "minimum-light"), (1100.0, "default-light")] {
