@@ -53,6 +53,25 @@ enum FilePanelPresenter {
         panel.isExtensionHidden = false
         return panel
     }
+
+    static func openImage() async -> URL? {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.png, .jpeg]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        return await present(panel)
+    }
+
+    static func chooseFolder(prompt: String = "Choose") async -> URL? {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.prompt = prompt
+        return await present(panel)
+    }
 }
 
 /// Bridges an AppKit completion-handler modal prompt to structured concurrency so cancelling the

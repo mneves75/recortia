@@ -269,6 +269,8 @@ public final class SettingsStore {
         if input.framingRecipes?.entries.isEmpty == true { output.framingRecipes = nil }
         // Automatic saving writes only to a folder the person chose; without one it is off.
         if input.preferredSaveFolderBookmark == nil { output.autoSave = false }
+        // Opt-in local library writes only to a folder the person chose (ADR-015).
+        if input.libraryFolderBookmark == nil { output.keepsLocalLibrary = false }
         return output
     }
 

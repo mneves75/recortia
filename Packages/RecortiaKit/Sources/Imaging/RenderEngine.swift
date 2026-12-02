@@ -64,11 +64,15 @@ enum RenderEngine {
         // destination) must hide what the callout draws there.
         applyOutputMasks(&raster, document, map: map, pixelClip: contentBounds)
 
+        let backgroundImage: CGImage? =
+            if case .image(let assetID) = framing.background { sources[assetID] } else { nil }
         // Balance moves the finished, sanitized content as a whole, so it cannot uncover anything.
         let shift = document.presentation.centresOpaqueContent ? balanceShift(raster, content: contentBounds) : (0, 0)
         var final =
             presented
-            ? try present(&raster, framing, contentRect: contentPixels, scale: s, shift: shift)
+            ? try present(
+                &raster, framing, contentRect: contentPixels, scale: s, shift: shift,
+                backgroundImage: backgroundImage)
             : raster
         try decorate(&final, with: document.presentation, scale: s)
         final.normalizeTransparentPixels()
@@ -80,7 +84,7 @@ enum RenderEngine {
         -> CGImage
     {
         guard scale.isFinite, scale > 0 else { throw RenderError.invalidScale }
-        try validate(document, sources: sources)
+        try validate(document, sources: sources, presented: false)
         let w = (document.canvasSize.width * scale).rounded(), h = (document.canvasSize.height * scale).rounded()
         guard w.isFinite, h.isFinite, w < Double(Int32.max), h < Double(Int32.max) else {
             throw RenderError.budgetExceeded(estimatedBytes: Int.max, limit: RenderLimits.maxWorkingBytes)
@@ -155,11 +159,25 @@ enum RenderEngine {
             && !rect.y.addingReportingOverflow(rect.height).overflow
     }
 
-    static func validate(_ document: Document, sources: [AssetID: CGImage]) throws(RenderError) {
+    static func validate(_ document: Document, sources: [AssetID: CGImage], presented: Bool = true) throws(RenderError)
+    {
         let canvas = document.canvasSize
         guard canvas.width.isFinite, canvas.height.isFinite, canvas.width > 0, canvas.height > 0 else {
             throw RenderError.invalidGeometry
         }
+        if presented, case .image(let assetID) = document.presentation.background {
+            guard let bgAsset = document.assets[assetID], let bgImage = sources[assetID] else {
+                throw RenderError.missingPixels
+            }
+            guard bgImage.width == bgAsset.pixelSize.width, bgImage.height == bgAsset.pixelSize.height else {
+                throw RenderError.invalidGeometry
+            }
+            // Defense-in-depth RED-01: never render a masked source asset directly as an unmasked background.
+            if document.masks.contains(where: { $0.sourceRegions[assetID] != nil }) {
+                throw RenderError.invalidGeometry
+            }
+        }
+        guard document.presentation.placement.isValid else { throw RenderError.invalidGeometry }
         for layer in document.layers {
             guard let asset = document.assets[layer.assetID] else { throw RenderError.unknownAsset }
             guard let image = sources[layer.assetID] else { throw RenderError.missingPixels }
@@ -246,6 +264,16 @@ enum RenderEngine {
         var seen = Set<AssetID>()
         // `RenderRaster.fill` writes from one temporary row, at most as wide as the widest raster.
         var fillRow = outputSize.width
+        if presented, case .image(let assetID) = document.presentation.background {
+            guard document.assets[assetID] != nil, let bgImage = sources[assetID] else {
+                throw RenderError.missingPixels
+            }
+            if seen.insert(assetID).inserted {
+                add(bgImage.width * bgImage.height)
+                fillRow = max(fillRow, bgImage.width)
+            }
+        }
+        guard document.presentation.placement.isValid else { throw RenderError.invalidGeometry }
         for layer in document.layers {
             if seen.insert(layer.assetID).inserted, let image = sources[layer.assetID] {
                 add(image.width * image.height)
@@ -330,6 +358,12 @@ enum RenderEngine {
                 throw RenderError.invalidGeometry
             }
         }
+        if case .image(let assetID) = document.presentation.background {
+            guard document.assets[assetID] != nil, sources[assetID] != nil else {
+                throw RenderError.missingPixels
+            }
+        }
+        guard document.presentation.placement.isValid else { throw RenderError.invalidGeometry }
         for layer in document.layers {
             if Task.isCancelled { throw RenderError.canceled }
             let sanitized: CGImage
@@ -566,7 +600,7 @@ enum RenderEngine {
     /// card, the content moved by `shift` whole pixels.
     static func present(
         _ content: inout RenderRaster, _ presentation: Presentation, contentRect unshifted: CGRect, scale: Double,
-        shift: (dx: Int, dy: Int) = (0, 0)
+        shift: (dx: Int, dy: Int) = (0, 0), backgroundImage: CGImage? = nil
     ) throws(RenderError) -> RenderRaster {
         guard let contentImage = content.makeImage() else { throw RenderError.allocationFailed }
         let bounds = content.bounds
@@ -585,9 +619,35 @@ enum RenderEngine {
             output = try RenderRaster(width: width, height: height)
         }
         let full = CGRect(x: 0, y: 0, width: width, height: height)
-        let contentRect = unshifted.offsetBy(dx: CGFloat(shift.dx), dy: CGFloat(shift.dy))
-        let insetPx = CGFloat(presentation.effectiveInsetWidth * scale)
-        let cardRect = insetPx > 0 ? contentRect.insetBy(dx: -insetPx, dy: -insetPx).intersection(full) : contentRect
+        let placement = presentation.placement
+        let baseContentRect = unshifted.offsetBy(dx: CGFloat(shift.dx), dy: CGFloat(shift.dy))
+        let contentRect: CGRect
+        let drawFullRect: CGRect
+        if placement.isCentered {
+            contentRect = baseContentRect
+            drawFullRect = full.offsetBy(dx: CGFloat(shift.dx), dy: CGFloat(shift.dy))
+        } else {
+            let pScale = CGFloat(placement.scale)
+            let dx = CGFloat(placement.offsetX) * baseContentRect.width
+            let dy = CGFloat(placement.offsetY) * baseContentRect.height
+            let cx = baseContentRect.midX + dx
+            let cy = baseContentRect.midY + dy
+            let newW = baseContentRect.width * pScale
+            let newH = baseContentRect.height * pScale
+            contentRect = CGRect(x: cx - newW / 2, y: cy - newH / 2, width: newW, height: newH)
+            drawFullRect = CGRect(
+                x: contentRect.minX - baseContentRect.minX * pScale,
+                y: contentRect.minY - baseContentRect.minY * pScale,
+                width: full.width * pScale,
+                height: full.height * pScale)
+        }
+        let insetPx = CGFloat(presentation.effectiveInsetWidth * scale * placement.scale)
+        let cardRect =
+            insetPx > 0
+            ? (placement.isCentered
+                ? contentRect.insetBy(dx: -insetPx, dy: -insetPx).intersection(full)
+                : contentRect.insetBy(dx: -insetPx, dy: -insetPx))
+            : contentRect
         let radius = min(presentation.cornerRadius * scale, min(cardRect.width, cardRect.height) / 2)
         let card = CGMutablePath()
         card.addRoundedRect(in: cardRect, cornerWidth: radius, cornerHeight: radius)
@@ -648,7 +708,7 @@ enum RenderEngine {
 
         try output.withTopLeftContext { (context: CGContext) throws(RenderError) in
             if opaqueSolid == nil {
-                try drawBackground(presentation.background, in: full, context)
+                try drawBackground(presentation.background, backgroundImage: backgroundImage, in: full, context)
             }
             if let shadow = presentation.shadow, shadow.opacity > 0 {
                 var savedCorners: [(rect: CGRect, image: CGImage)] = []
@@ -709,7 +769,7 @@ enum RenderEngine {
                         DrawingPrimitives.drawUpright(corner.image, in: corner.rect, context)
                     }
                 } else {
-                    try drawBackground(presentation.background, in: full, context)
+                    try drawBackground(presentation.background, backgroundImage: backgroundImage, in: full, context)
                 }
                 context.restoreGState()
             }
@@ -720,9 +780,8 @@ enum RenderEngine {
                 context.setFillColor(insetFill.cgColor)
                 context.fill(cardRect)
             }
-            context.interpolationQuality = .none
-            DrawingPrimitives.drawUpright(
-                contentImage, in: full.offsetBy(dx: CGFloat(shift.dx), dy: CGFloat(shift.dy)), context)
+            context.interpolationQuality = placement.scale == 1 ? .none : .high
+            DrawingPrimitives.drawUpright(contentImage, in: drawFullRect, context)
             context.restoreGState()
         }
         return output
@@ -801,7 +860,7 @@ enum RenderEngine {
     }
 
     private static func drawBackground(
-        _ background: Presentation.Background, in rect: CGRect, _ context: CGContext
+        _ background: Presentation.Background, backgroundImage: CGImage?, in rect: CGRect, _ context: CGContext
     ) throws(RenderError) {
         switch background {
         case .none:
@@ -809,6 +868,22 @@ enum RenderEngine {
         case .solid(let color):
             context.setFillColor(color.cgColor)
             context.fill(rect)
+        case .image:
+            guard let backgroundImage, backgroundImage.width > 0, backgroundImage.height > 0 else {
+                throw RenderError.missingPixels
+            }
+            let imgW = CGFloat(backgroundImage.width)
+            let imgH = CGFloat(backgroundImage.height)
+            let fillScale = max(rect.width / imgW, rect.height / imgH)
+            let drawW = imgW * fillScale
+            let drawH = imgH * fillScale
+            let drawRect = CGRect(
+                x: rect.midX - drawW / 2, y: rect.midY - drawH / 2, width: drawW, height: drawH)
+            context.saveGState()
+            context.clip(to: rect)
+            context.interpolationQuality = .high
+            DrawingPrimitives.drawUpright(backgroundImage, in: drawRect, context)
+            context.restoreGState()
         case .linearGradient(let from, let to, let angleDegrees):
             // The locations array is valid for the call and has one entry per color.
             guard angleDegrees.isFinite, let space = RenderRaster.colorSpace,

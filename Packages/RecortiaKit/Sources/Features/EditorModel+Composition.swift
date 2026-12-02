@@ -238,7 +238,10 @@ extension EditorModel {
         if case .linearGradient(_, _, let angle) = background {
             guard angle.isFinite else { return }
         }
-        edit("Background", inPreview: true) { $0.presentation.background = background }
+        edit("Background", inPreview: true) { document in
+            document.presentation.background = background
+            Self.pruneUnusedAssets(&document)
+        }
     }
 
     public func setPadding(_ padding: Double) {
@@ -274,6 +277,62 @@ extension EditorModel {
         edit("Alignment", inPreview: true) { $0.presentation.alignment = alignment }
     }
 
+    /// Sets free offset and scale for the framed content card (bleed / post composition, FR-13).
+    public func setFramingPlacement(_ placement: FramingPlacement) {
+        guard placement.isValid else { return }
+        edit("Placement", inPreview: true) { $0.presentation.placement = placement }
+    }
+
+    /// Applies a named bleed or centered placement preset in one undoable edit (FR-13).
+    public func applyPlacementPreset(_ preset: FramingPlacement.Preset) {
+        setFramingPlacement(preset.placement)
+    }
+
+    /// Imports a local image through the bounded importer and sets it as the document's
+    /// presentation background (FR-13). Never persisted to `UserDefaults`.
+    @discardableResult
+    public func setBackgroundImage(from source: ImportSource) async -> Bool {
+        guard !isClosed, admitsAction(explaining: true) else { return false }
+        let admission: ImportAdmission
+        do throws(ImportFailure) {
+            admission = try environment.imageImporter.admit(readSource: { source })
+        } catch {
+            post(.importFailed(error))
+            return false
+        }
+        let info: ImageAssetInfo
+        do throws(ImportFailure) {
+            info = try await environment.imageImporter.importImage(admission)
+        } catch {
+            post(.importFailed(error))
+            return false
+        }
+        guard !isClosed else {
+            environment.assets.release(info.id)
+            return false
+        }
+        endContinuousChange()
+        let ok = edit("Background Image", inPreview: true) { document in
+            document.assets[info.id] = info
+            document.presentation.background = .image(info.id)
+            Self.pruneUnusedAssets(&document)
+        }
+        if ok {
+            knownAssets.insert(info.id)
+        } else {
+            environment.assets.release(info.id)
+        }
+        return ok
+    }
+
+    private static func pruneUnusedAssets(_ document: inout Document) {
+        var referenced = Set(document.layers.map(\.assetID))
+        if case .image(let bgID) = document.presentation.background { referenced.insert(bgID) }
+        for id in Array(document.assets.keys) where !referenced.contains(id) {
+            document.assets.removeValue(forKey: id)
+        }
+    }
+
     /// Adds or removes an inner mat around the content inside the rounded card (G-08).
     public func setFramingInset(_ inset: Presentation.Inset?) {
         guard inset?.isValid != false else { return }
@@ -302,8 +361,7 @@ extension EditorModel {
 
     /// Saves this document's framing as the default for new captures. Not a document edit.
     public func saveDefaultFraming() {
-        guard !isClosed else { return }
-        let framing = document.presentation
+        guard !isClosed, let framing = document.presentation.validSavedFraming else { return }
         environment.settings.update { $0.defaultFraming = framing }
     }
 

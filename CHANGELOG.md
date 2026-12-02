@@ -15,6 +15,18 @@ On 2026-10-16 the repository history was squashed into one commit and the releas
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-02
+
+Tagged source release, build 35 (not notarized or published as a release DMG). Requires macOS 26 or later. Adds Scrunny feature parity (App Shell polish, Post & Framing composition, and Opt-In Sanitized Local Library per [ADR-015](docs/adr/0015-opt-in-local-library.md)), formal TLC verification of `LibraryLifecycle.tla` (`5/5` models, `71,697` states, `0` errors), fresh-context adversarial security review (`11/11` findings remediated), `gitleaks`/`trivy` static security scans, and `scripts/check.sh --unsigned` (`918/918` `pt-BR` strings).
+
+### Added
+- **App Shell Polish (FR-01, FR-14, ADR-007):** Added in-app Appearance override (`System / Light / Dark` via `NSApp.appearance`), opt-in `Always show in Dock` toggle (off by default, preserving `AppPresence` and quit-after-last-window semantics), and in-app Language picker (`Automatic / English / Português (Brasil)` via `AppleLanguages` with relaunch notice).
+- **Post & Framing Composition (FR-13):** Added `4:3` aspect preset (`FramingAspect.landscape4x3`), `FramingPlacement` bleed presets (`Centered`, `Bleed Right/Left/Bottom/Top`) with content scale, document-scoped custom image backgrounds (`Presentation.Background.image`, bounded via `ImageDecoder` and excluded from `UserDefaults`), and single-render **Split Carousel** export (`2×`, `3×`, `4×` contiguous horizontal `ShareSnapshot` slices saved atomically via `FileSink`).
+- **Opt-In Sanitized Local Library (ADR-015):** Added HMAC-sealed `keepsLocalLibrary` + `libraryFolderBookmark` preferences, plain-folder sanitized PNG storage (`LibraryStore` with `FileSink`, `O_NOFOLLOW | O_NONBLOCK` scans/thumbnails, Trash-first deletion via `FileManager.trashItem(at:resultingItemURL:)` with Undo restore, 7/30-day cleanup, and sanitized app-name subfolders), native `LibraryView` (`⌘0`, Grid/List, `⌘K` search), and pure-Domain `LibraryStateMachine` formally verified in TLA+ (`specs/tla/LibraryLifecycle.tla`, 1,069 states, 0 errors).
+
+### Security & Hardening
+- Closed `ExportEncoder.opaqueView` subimage provider-offset bug (`SEC-34` tight-packing guard + `ExportEncoder.redraw` materialization for carousel slices), `RenderEngine` background-image pixel-budget/dimension/masked-asset checks, and off-main `O_NOFOLLOW` thumbnail decoding following fresh-context adversarial review (11/11 findings remediated).
+
 ## [0.18.0] - 2026-12-01
 
 Tagged source release, build 34: installed locally with Developer ID, not notarized or published. Requires macOS 26 or later. Multi-track engineering overhaul verified via interleaved Release A/B benchmarks (9/9 bit-exact SHA-256 matches), TLC model checking (70,628 generated / 11,589 distinct states, 0 errors), deterministic seeded property/fuzz tests, static security scans (`gitleaks`, `trivy`), and multi-round cross-model adversarial review (`gpt-6.2-sol` + `gpt-6.2-astra`; [docs/specs/overhaul-2026-12/REPORT.md](docs/specs/overhaul-2026-12/REPORT.md)).

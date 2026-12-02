@@ -131,6 +131,7 @@ public final class ExportCoordinator {
     @ObservationIgnored private let upload: (any GitHubUploadService)?
     @ObservationIgnored private let diagnostics: (any DiagnosticsSink)?
     @ObservationIgnored private var snapshotTask: Task<ShareSnapshot, any Error>?
+    @ObservationIgnored private var carouselTask: Task<[ShareSnapshot], any Error>?
     @ObservationIgnored private var pendingDrag: PendingDrag?
     @ObservationIgnored private var uploadTask: Task<URL, any Error>?
 
@@ -194,6 +195,69 @@ public final class ExportCoordinator {
         await export(
             .optimizedSave(dialogs), session: session, currentSession: currentSession, uploadConsentID: nil,
             isAllowed: { .allowed })
+    }
+
+    /// Exports `session` as `sliceCount` (`2...4`) contiguous horizontal sanitized slices saved
+    /// atomically into `folder` via `FileSink` (FR-13). Refuses when busy or when the session changes
+    /// before writing.
+    /// Builds one sanitized `ShareSnapshot` for opt-in local library archiving (ADR-015).
+    public func makeSanitizedSnapshot(
+        for session: DocumentSession, options: ExportOptions
+    ) async throws(ExportServiceError) -> ShareSnapshot {
+        var resolved = options
+        resolved.scale = Self.resolvedExportScale(
+            baseScale: resolved.scale, document: session.document,
+            downscalesRetina: settings.preferences.downscalesRetinaExports)
+        return try await exporter.makeSnapshot(of: session, options: resolved, date: clock.now())
+    }
+
+    public func exportCarouselSlices(
+        of session: DocumentSession, sliceCount: Int, to folder: URL,
+        currentSession: @escaping @MainActor @Sendable () -> DocumentSession?
+    ) async -> ExportOutcome {
+        guard operation == nil else { return .rejectedBusy }
+        let opID = UUID()
+        operation = Operation(id: opID, documentID: session.document.id)
+        defer { if operation?.id == opID { operation = nil } }
+        var options = exportOptions(for: .saveToFolder(folder))
+        options.scale = Self.resolvedExportScale(
+            baseScale: options.scale, document: session.document,
+            downscalesRetina: settings.preferences.downscalesRetinaExports)
+        let date = clock.now()
+        let snapshots: [ShareSnapshot]
+        let renderTask = Task<[ShareSnapshot], any Error> { [exporter, session, sliceCount, options, date] in
+            try await exporter.makeCarouselSnapshots(
+                of: session, sliceCount: sliceCount, options: options, date: date)
+        }
+        carouselTask = renderTask
+        defer { carouselTask = nil }
+        do {
+            snapshots = try await renderTask.value
+        } catch let error as ExportServiceError {
+            if operation?.cancelRequested == true || Task.isCancelled { return .canceled }
+            return .failed(error.failure)
+        } catch {
+            return .canceled
+        }
+        guard !Task.isCancelled, operation?.cancelRequested != true else { return .canceled }
+        guard let live = currentSession(), snapshots.allSatisfy({ live.accepts($0) }) else {
+            return .failed(.staleDocument)
+        }
+        var lastSaved: URL?
+        for slice in snapshots {
+            guard !Task.isCancelled, operation?.cancelRequested != true else {
+                return lastSaved.map { .alreadyCompleted(.saved($0)) } ?? .canceled
+            }
+            guard let live = currentSession(), live.accepts(slice) else {
+                return lastSaved.map { .alreadyCompleted(.saved($0)) } ?? .failed(.staleDocument)
+            }
+            do throws(SinkError) {
+                lastSaved = try await files.saveUnique(slice, in: folder)
+            } catch {
+                return .failed(Self.failure(for: error))
+            }
+        }
+        return lastSaved.map { .saved($0) } ?? .failed(.renderFailed)
     }
 
     /// Reuses an immutable `ShareSnapshot` across steps of one automatic export batch when the
@@ -599,6 +663,7 @@ public final class ExportCoordinator {
         operation = current
         current.dismissDialog?()
         uploadTask?.cancel()
+        carouselTask?.cancel()
         if current.awaitingDragReceiver {
             revokePendingDrag()
             return

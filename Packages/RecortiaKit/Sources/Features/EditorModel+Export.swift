@@ -136,6 +136,28 @@ extension EditorModel {
 
     public func cancelExport() { environment.export.cancel(documentID: session.document.id) }
 
+    /// Exports the sanitized document split into `count` (`2...4`) numbered horizontal carousel
+    /// slices into `folder` (FR-13). Refuses while masking is pending or preview is not ready.
+    @discardableResult
+    public func exportCarouselSlices(count: Int, to folder: URL) async -> ExportOutcome {
+        guard !isClosed else { return .canceled }
+        guard admitsAction(explaining: true) else { return .canceled }
+        guard isPreviewReady else {
+            post(.previewFailed)
+            return .failed(.renderFailed)
+        }
+        let revision = session.revision
+        let outcome = await environment.export.exportCarouselSlices(
+            of: session, sliceCount: count, to: folder,
+            currentSession: { [weak self] in
+                guard let self, !self.isClosed, self.isPreviewReady else { return nil }
+                return self.session
+            })
+        if case .saved = outcome, session.revision == revision { session.markSaved() }
+        if outcome != .canceled { post(.exported(outcome)) }
+        return outcome
+    }
+
     /// Pins a sanitized render of the current document.
     public func pin() async {
         guard !isClosed else { return }

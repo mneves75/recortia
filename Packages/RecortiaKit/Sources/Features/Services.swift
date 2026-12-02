@@ -142,6 +142,18 @@ public protocol ExportService: AnyObject {
     func makeSnapshot(
         ofPinned image: CGImage, exportID: DocumentID, privacyEpoch: UInt64, options: ExportOptions, date: Date
     ) async throws(ExportServiceError) -> ShareSnapshot
+    /// Renders once and slices the sanitized raster into `sliceCount` (`2...4`) carousel snapshots (FR-13).
+    func makeCarouselSnapshots(
+        of session: DocumentSession, sliceCount: Int, options: ExportOptions, date: Date
+    ) async throws(ExportServiceError) -> [ShareSnapshot]
+}
+
+extension ExportService {
+    public func makeCarouselSnapshots(
+        of session: DocumentSession, sliceCount: Int, options: ExportOptions, date: Date
+    ) async throws(ExportServiceError) -> [ShareSnapshot] {
+        throw ExportServiceError(.renderFailed)
+    }
 }
 
 @MainActor
