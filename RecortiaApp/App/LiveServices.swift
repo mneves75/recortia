@@ -152,6 +152,17 @@ final class LiveExporter: ExportService {
         }
     }
 
+    func makeCarouselSnapshots(
+        of session: DocumentSession, sliceCount: Int, options: ExportOptions, date: Date
+    ) async throws(ExportServiceError) -> [ShareSnapshot] {
+        do {
+            return try await pipeline.carouselSnapshots(
+                of: session, sliceCount: sliceCount, options: options, date: date)
+        } catch {
+            throw ExportServiceError(Self.failure(for: error))
+        }
+    }
+
     static func failure(for error: ExportError) -> ExportFailure {
         switch error {
         // Refused options are the pipeline's admission check: reported as an encode failure.

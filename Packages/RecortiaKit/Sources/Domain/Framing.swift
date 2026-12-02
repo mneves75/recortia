@@ -5,6 +5,7 @@ public enum FramingAspect: String, Hashable, Sendable, Codable, CaseIterable {
     case free
     case square
     case portrait4x5
+    case landscape4x3
     case landscape16x9
     case portrait9x16
     case landscape3x2
@@ -15,10 +16,79 @@ public enum FramingAspect: String, Hashable, Sendable, Codable, CaseIterable {
         case .free: nil
         case .square: (1, 1)
         case .portrait4x5: (4, 5)
+        case .landscape4x3: (4, 3)
         case .landscape16x9: (16, 9)
         case .portrait9x16: (9, 16)
         case .landscape3x2: (3, 2)
         }
+    }
+}
+
+/// Optional offset and scale applied to the framed content card inside the output frame (FR-13).
+/// Enables bleed presets (pushing a screenshot off an edge) and free social-post positioning.
+public struct FramingPlacement: Hashable, Sendable, Codable {
+    public static let offsetRange: ClosedRange<Double> = -1.5...1.5
+    public static let scaleRange: ClosedRange<Double> = 0.25...3.0
+
+    /// Horizontal offset as a fraction of the content width (`0` = centered, positive = right).
+    public var offsetX: Double
+    /// Vertical offset as a fraction of the content height (`0` = centered, positive = down).
+    public var offsetY: Double
+    /// Uniform scale around the content center (`1` = 100%).
+    public var scale: Double
+
+    public init(offsetX: Double = 0, offsetY: Double = 0, scale: Double = 1) {
+        self.offsetX = offsetX
+        self.offsetY = offsetY
+        self.scale = scale
+    }
+
+    public static let centered = FramingPlacement()
+    public var isCentered: Bool { offsetX == 0 && offsetY == 0 && scale == 1 }
+
+    public var isValid: Bool {
+        offsetX.isFinite && offsetY.isFinite && scale.isFinite
+            && Self.offsetRange.contains(offsetX)
+            && Self.offsetRange.contains(offsetY)
+            && Self.scaleRange.contains(scale)
+    }
+
+    public enum Preset: String, CaseIterable, Hashable, Sendable {
+        case centered
+        case bleedRight
+        case bleedLeft
+        case bleedBottom
+        case bleedTop
+
+        public var placement: FramingPlacement {
+            switch self {
+            case .centered: .centered
+            case .bleedRight: FramingPlacement(offsetX: 0.24, offsetY: 0, scale: 1.08)
+            case .bleedLeft: FramingPlacement(offsetX: -0.24, offsetY: 0, scale: 1.08)
+            case .bleedBottom: FramingPlacement(offsetX: 0, offsetY: 0.22, scale: 1.08)
+            case .bleedTop: FramingPlacement(offsetX: 0, offsetY: -0.22, scale: 1.08)
+            }
+        }
+    }
+}
+
+/// Exact horizontal column partition for splitting a sanitized export into 2, 3, or 4 carousel slices (FR-13).
+public struct CarouselSlicePlan: Hashable, Sendable {
+    public static let validCounts: ClosedRange<Int> = 2...4
+    public let count: Int
+    public let slices: [PixelRect]
+
+    public static func horizontal(for size: PixelSize, count: Int) -> CarouselSlicePlan? {
+        guard validCounts.contains(count), size.width >= count, size.height > 0 else { return nil }
+        var rects: [PixelRect] = []
+        rects.reserveCapacity(count)
+        for index in 0..<count {
+            let x0 = (index * size.width) / count
+            let x1 = ((index + 1) * size.width) / count
+            guard x1 > x0 else { return nil }
+            rects.append(PixelRect(x: x0, y: 0, width: x1 - x0, height: size.height))
+        }
+        return CarouselSlicePlan(count: count, slices: rects)
     }
 }
 
@@ -67,8 +137,9 @@ extension Presentation {
         let range = 0.0...512
         guard range.contains(padding), range.contains(cornerRadius),
             border?.isValid != false, watermark?.isValid != false,
-            inset?.isValid != false
+            inset?.isValid != false, placement.isValid
         else { return nil }
+        if case .image = background { return nil }
         if let shadow {
             guard shadow.radius.isFinite, shadow.radius >= 0, shadow.offsetY.isFinite, shadow.opacity.isFinite else {
                 return nil

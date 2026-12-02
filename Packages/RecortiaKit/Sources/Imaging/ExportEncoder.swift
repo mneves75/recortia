@@ -3,6 +3,7 @@ import CoreGraphics
 import Domain
 import Foundation
 import ImageIO
+
 // Only pure byte-scan and in-memory zlib deflate/CRC functions; no file or process APIs enter Imaging.
 import func Darwin.memchr
 import func Darwin.memcpy
@@ -121,7 +122,13 @@ enum ExportEncoder {
         }
         guard image.alphaInfo == .premultipliedLast, image.bitsPerComponent == 8, image.bitsPerPixel == 32,
             image.byteOrderInfo == .order32Big, let space = RenderRaster.colorSpace, image.colorSpace == space,
-            let provider = image.dataProvider, let pixels = provider.data as Data?
+            let provider = image.dataProvider, let pixels = provider.data as Data?,
+            let expectedBytes = image.width.multipliedReportingOverflow(by: 4).overflow
+                ? nil : image.width * 4,
+            image.bytesPerRow == expectedBytes,
+            let totalBytes = expectedBytes.multipliedReportingOverflow(by: image.height).overflow
+                ? nil : expectedBytes * image.height,
+            pixels.count == totalBytes
         else { return try hasTransparency(image) ? nil : OpaqueView(image: image, pixels: nil) }
         guard
             AlphaScan.isOpaque(pixels, width: image.width, height: image.height, bytesPerRow: image.bytesPerRow)

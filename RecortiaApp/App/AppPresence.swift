@@ -24,6 +24,18 @@ final class AppPresence {
     #endif
     /// Called when a closed switchable window left none, nothing holds the app, and it is not hidden.
     @ObservationIgnored var onLastWindowClosed: (@MainActor () -> Void)?
+    /// When true, Recortia stays `.regular` (visible in the Dock) even with no switchable window open.
+    /// Off by default (ADR-007).
+    var alwaysShowsInDock = false {
+        didSet {
+            guard alwaysShowsInDock != oldValue else { return }
+            if alwaysShowsInDock {
+                windowWillAppear()
+            } else {
+                setNeedsRefresh()
+            }
+        }
+    }
     /// Active reasons to keep the app regular without a visible window (capture suspension).
     private var holds = 0
     /// Observed mirror of `liveHasUserWindow` so `withObservationTracking` wakes on window/hide changes.
@@ -156,7 +168,7 @@ final class AppPresence {
             return
         }
         guard holds == 0, !NSApp.isHidden else { return }
-        if NSApp.activationPolicy() == .regular {
+        if !alwaysShowsInDock, NSApp.activationPolicy() == .regular {
             NSApp.setActivationPolicy(.accessory)
             #if DEBUG
                 demotions += 1

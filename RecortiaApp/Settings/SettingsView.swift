@@ -55,6 +55,31 @@ struct GeneralSettingsTab: View {
                     isOn: Binding(get: { settings.preferences.showsMenuBarIcon }, set: setShowsMenuBarIcon)
                 )
                 .accessibilityIdentifier("settings.showsMenuBarIcon")
+                Toggle(
+                    "Always show in Dock",
+                    isOn: Binding(
+                        get: { settings.preferences.alwaysShowsInDock },
+                        set: { value in
+                            settings.update { $0.alwaysShowsInDock = value }
+                            AppPresence.shared.alwaysShowsInDock = value
+                        })
+                )
+                .accessibilityIdentifier("settings.alwaysShowsInDock")
+                Picker(
+                    "Appearance",
+                    selection: Binding(
+                        get: { settings.preferences.appAppearance },
+                        set: { value in
+                            settings.update { $0.appAppearance = value }
+                            NSApp.appearance = AppModel.nsAppearance(for: value)
+                        })
+                ) {
+                    Text("System").tag(AppAppearance.system)
+                    Text("Light").tag(AppAppearance.light)
+                    Text("Dark").tag(AppAppearance.dark)
+                }
+                .accessibilityIdentifier("settings.appearance")
+                AppLanguagePickerRow()
                 if let updater, updater.isOffered {
                     Toggle(
                         "Check for updates automatically",
@@ -73,6 +98,36 @@ struct GeneralSettingsTab: View {
         // Approval happens in System Settings; returning to this window shows the new state.
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
             loginItem?.refresh()
+        }
+    }
+}
+
+/// Lets the person override Recortia's macOS `AppleLanguages` entry (FR-14).
+private struct AppLanguagePickerRow: View {
+    @State private var selected: AppLanguagePreference = AppLanguagePreference.from(
+        appleLanguages: UserDefaults.standard.stringArray(forKey: "AppleLanguages"))
+    @State private var changedThisSession = false
+
+    var body: some View {
+        Picker("Language", selection: $selected) {
+            Text("Automatic").tag(AppLanguagePreference.automatic)
+            Text("English").tag(AppLanguagePreference.english)
+            Text("Português (Brasil)").tag(AppLanguagePreference.portugueseBrazil)
+        }
+        .accessibilityIdentifier("settings.language")
+        .onChange(of: selected) { _, next in
+            if let value = next.appleLanguagesValue {
+                UserDefaults.standard.set(value, forKey: "AppleLanguages")
+            } else {
+                UserDefaults.standard.removeObject(forKey: "AppleLanguages")
+            }
+            changedThisSession = true
+        }
+        if changedThisSession {
+            Text("Reopen Recortia to apply the new language.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("settings.language.relaunchNotice")
         }
     }
 }
@@ -318,6 +373,7 @@ struct ExportSettingsTab: View {
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
+            LocalLibrarySettingsSection(settings: settings, chooseFolder: chooseFolder)
         }
         .formStyle(.grouped)
         .onAppear(perform: refreshFolderStatus)
@@ -361,6 +417,90 @@ struct ExportSettingsTab: View {
                     title: String(localized: "The folder could not be saved"),
                     detail: String(
                         localized: "Recortia could not remember access to that folder. Choose another folder.")))
+        }
+    }
+}
+
+/// Opt-in sanitized local capture library preferences (ADR-015).
+private struct LocalLibrarySettingsSection: View {
+    let settings: SettingsStore
+    var chooseFolder: () -> URL?
+
+    var body: some View {
+        Section {
+            Toggle(
+                "Keep sanitized captures in local library",
+                isOn: Binding(
+                    get: { settings.preferences.keepsLocalLibrary },
+                    set: { enabled in
+                        if enabled, settings.preferences.libraryFolderBookmark == nil {
+                            chooseLibraryFolder()
+                        } else {
+                            settings.update { $0.keepsLocalLibrary = enabled }
+                        }
+                    })
+            )
+            .accessibilityIdentifier("settings.keepsLocalLibrary")
+            Toggle(
+                "Organize library by application",
+                isOn: settings.binding(\.libraryOrganizesByApp)
+            )
+            .disabled(!settings.preferences.keepsLocalLibrary)
+            .accessibilityIdentifier("settings.libraryOrganizesByApp")
+            LabeledContent("Library folder") {
+                HStack(spacing: DesignTokens.Space.s) {
+                    Text(libraryFolderLabel)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .accessibilityIdentifier("settings.libraryFolder.name")
+                    Button("Choose…", action: chooseLibraryFolder)
+                        .accessibilityIdentifier("settings.libraryFolder.choose")
+                    if settings.preferences.libraryFolderBookmark != nil {
+                        Button("Remove") {
+                            settings.update {
+                                $0.libraryFolderBookmark = nil
+                                $0.keepsLocalLibrary = false
+                            }
+                        }
+                        .accessibilityIdentifier("settings.libraryFolder.remove")
+                    }
+                }
+            }
+        } header: {
+            Text("Local library (optional)")
+        } footer: {
+            Text(
+                "Stores only flattened, sanitized PNGs in your chosen folder. Never keeps unredacted originals or window titles."
+            )
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private var libraryFolderLabel: String {
+        guard let bookmark = settings.preferences.libraryFolderBookmark else {
+            return String(localized: "Not chosen")
+        }
+        var stale = false
+        guard
+            let url = try? URL(
+                resolvingBookmarkData: bookmark, options: [.withoutUI, .withoutMounting],
+                relativeTo: nil, bookmarkDataIsStale: &stale)
+        else { return String(localized: "Unavailable") }
+        return url.lastPathComponent
+    }
+
+    private func chooseLibraryFolder() {
+        guard let folder = chooseFolder(),
+            let bookmark = try? folder.bookmarkData(
+                options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
+        else { return }
+        settings.update {
+            $0.libraryFolderBookmark = bookmark
+            $0.keepsLocalLibrary = true
         }
     }
 }

@@ -200,6 +200,9 @@ public struct Presentation: Hashable, Sendable, Codable {
         case linearGradient(from: RGBA, to: RGBA, angleDegrees: Double)
         /// `center` at the middle of the output, `edge` at its corners.
         case radialGradient(center: RGBA, edge: RGBA)
+        /// Document-scoped imported image drawn aspect-fill behind the framed card.
+        /// Never persisted to `UserDefaults` (`validSavedFraming` rejects `.image`).
+        case image(AssetID)
     }
 
     public struct Shadow: Hashable, Sendable, Codable {
@@ -292,11 +295,13 @@ public struct Presentation: Hashable, Sendable, Codable {
     public var alignment: FramingAlignment
     /// Optional inner mat around the content inside the rounded corners (G-08).
     public var inset: Inset?
+    /// Optional content card offset/scale for bleed presets and free post positioning (FR-13).
+    public var placement: FramingPlacement
 
     public init(
         background: Background = .none, padding: Double = 0, cornerRadius: Double = 0, shadow: Shadow? = nil,
         aspect: FramingAspect = .free, balancesContent: Bool = true, border: Border? = nil, watermark: Watermark? = nil,
-        alignment: FramingAlignment = .center, inset: Inset? = nil
+        alignment: FramingAlignment = .center, inset: Inset? = nil, placement: FramingPlacement = .centered
     ) {
         self.background = background
         self.padding = padding
@@ -308,6 +313,7 @@ public struct Presentation: Hashable, Sendable, Codable {
         self.watermark = watermark
         self.alignment = alignment
         self.inset = inset
+        self.placement = placement
     }
 
     public static let plain = Presentation()
@@ -321,10 +327,13 @@ public struct Presentation: Hashable, Sendable, Codable {
     }
 
     /// Whether the renderer centres the opaque content bounds instead of the content box.
-    public var centresOpaqueContent: Bool { aspect != .free && balancesContent && alignment == .center }
+    public var centresOpaqueContent: Bool {
+        aspect != .free && balancesContent && alignment == .center && placement.isCentered
+    }
 
     private enum CodingKeys: String, CodingKey {
-        case background, padding, cornerRadius, shadow, aspect, balancesContent, border, watermark, alignment, inset
+        case background, padding, cornerRadius, shadow, aspect, balancesContent, border, watermark, alignment, inset,
+            placement
     }
 
     /// Documents and preferences written before aspect presets have no `aspect` or
@@ -341,9 +350,10 @@ public struct Presentation: Hashable, Sendable, Codable {
         watermark = try container.decodeIfPresent(Watermark.self, forKey: .watermark)
         alignment = try container.decodeIfPresent(FramingAlignment.self, forKey: .alignment) ?? .center
         inset = try container.decodeIfPresent(Inset.self, forKey: .inset)
+        placement = try container.decodeIfPresent(FramingPlacement.self, forKey: .placement) ?? .centered
     }
 
-    /// Free, balance on, center alignment, and nil inset are written without their keys, so documents
+    /// Free, balance on, center alignment, centered placement, and nil inset are written without their keys, so documents
     /// and preferences from earlier releases keep identical bytes.
     public func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
@@ -357,6 +367,7 @@ public struct Presentation: Hashable, Sendable, Codable {
         try container.encodeIfPresent(watermark, forKey: .watermark)
         if alignment != .center { try container.encode(alignment, forKey: .alignment) }
         try container.encodeIfPresent(inset, forKey: .inset)
+        if !placement.isCentered { try container.encode(placement, forKey: .placement) }
     }
 }
 

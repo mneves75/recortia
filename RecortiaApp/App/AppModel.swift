@@ -2,6 +2,7 @@ import AppKit
 import Domain
 import Features
 import KeyboardShortcuts
+import MacPlatform
 import Observation
 import UniformTypeIdentifiers
 
@@ -87,6 +88,9 @@ final class AppModel: AppActions {
     @ObservationIgnored private var quickActionsUI: QuickActionsUIController?
     @ObservationIgnored private var captureWindowVisibility: CaptureWindowVisibility?
     @ObservationIgnored private let onboardingWindow = OnboardingWindowController()
+    @ObservationIgnored private var libraryWindow: LibraryWindowController?
+    @ObservationIgnored private let libraryModel = LibraryModel()
+    @ObservationIgnored private var preferencesLoop: ObservationLoop?
     /// Open requests the system made before launch wired the editors, each kept apart: a cold
     /// launch by Open With, a drop on the Dock icon or `open -a` delivers them before
     /// `applicationDidFinishLaunching`.
@@ -152,10 +156,101 @@ final class AppModel: AppActions {
         }
         spacePolicy.start()
         AppPresence.shared.start()
+        applyAppPreferences()
+        preferencesLoop = ObservationLoop { [weak self] in
+            self?.applyAppPreferences()
+        }
         // Every path that holds a shortcut starts the watch, including a recording in Settings.
         shortcutStatus.onHold = { [weak self] in self?.watchHeldShortcuts() }
         shortcutStatus.onAttention = { [weak self] in self?.watchHeldShortcuts(restart: true) }
         AppPresence.shared.onLastWindowClosed = { [weak self] in self?.lastWindowClosed() }
+    }
+
+    /// Synchronizes app-level chrome preferences (`NSApp.appearance`, Dock presence, library root) with `settings`.
+    func applyAppPreferences() {
+        NSApp.appearance = Self.nsAppearance(for: settings.preferences.appAppearance)
+        AppPresence.shared.alwaysShowsInDock = settings.preferences.alwaysShowsInDock
+        let resolved = resolvedLibraryFolder()
+        if libraryModel.rootURL != resolved { libraryModel.reload(root: resolved) }
+    }
+
+    static func nsAppearance(for appearance: AppAppearance) -> NSAppearance? {
+        switch appearance {
+        case .system: nil
+        case .light: NSAppearance(named: .aqua)
+        case .dark: NSAppearance(named: .darkAqua)
+        }
+    }
+
+    func resolvedLibraryFolder() -> URL? {
+        guard let bookmark = settings.preferences.libraryFolderBookmark else { return nil }
+        var stale = false
+        guard
+            let url = try? URL(
+                resolvingBookmarkData: bookmark, options: [.withoutUI, .withoutMounting],
+                relativeTo: nil, bookmarkDataIsStale: &stale)
+        else { return nil }
+        return url
+    }
+
+    func chooseLibraryFolder() {
+        guard let folder = chooseSaveFolder() else { return }
+        guard
+            let bookmark = try? folder.bookmarkData(
+                options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
+        else { return }
+        settings.update {
+            $0.libraryFolderBookmark = bookmark
+            $0.keepsLocalLibrary = true
+        }
+        libraryModel.reload(root: folder)
+        libraryWindow?.present(rootURL: folder)
+    }
+
+    func showLibrary() {
+        let controller =
+            libraryWindow
+            ?? LibraryWindowController(
+                model: libraryModel,
+                onChooseFolder: { [weak self] in self?.chooseLibraryFolder() },
+                onOpenInEditor: { [weak self] url in _ = self?.open([[url]]) },
+                onRevealInFinder: { url in NSWorkspace.shared.activateFileViewerSelecting([url]) })
+        libraryWindow = controller
+        controller.present(rootURL: resolvedLibraryFolder())
+    }
+
+    /// Saves a sanitized `ShareSnapshot` of `session` into the opt-in local library (ADR-015).
+    /// Only runs when `keepsLocalLibrary` is enabled, a valid folder bookmark is resolved, and
+    /// automatic masking is not pending. Never writes raw pixels or window titles.
+    private func archiveToLibraryIfEnabled(
+        for session: DocumentSession, editor: EditorModel?, masks: Bool
+    ) {
+        guard settings.preferences.keepsLocalLibrary, !masks, let root = resolvedLibraryFolder() else { return }
+        let organizeByApp = settings.preferences.libraryOrganizesByApp
+        let appName = NSWorkspace.shared.frontmostApplication?.localizedName
+        let options = settings.exportOptions
+        let exporter = features.export
+        Task { [weak self] in
+            guard let self else { return }
+            let liveSession: DocumentSession
+            if let editor {
+                guard !editor.isClosed, !editor.isMaskingPending else { return }
+                liveSession = editor.session
+            } else {
+                liveSession = session
+            }
+            guard let snapshot = try? await exporter.makeSanitizedSnapshot(for: liveSession, options: options) else {
+                return
+            }
+            guard self.settings.preferences.keepsLocalLibrary,
+                let currentRoot = self.resolvedLibraryFolder(), currentRoot == root
+            else { return }
+            if (try? LibraryStore().save(snapshot, in: currentRoot, appName: appName, organizeByApp: organizeByApp))
+                != nil
+            {
+                self.libraryModel.reload(root: currentRoot)
+            }
+        }
     }
 
     /// Called once from `applicationDidFinishLaunching`. Requests no permission. Opening Recortia
@@ -575,6 +670,7 @@ final class AppModel: AppActions {
     private func runAutomaticExports(
         _ plan: AutomaticExportPlan, for session: DocumentSession, editor: EditorModel?, masks: Bool
     ) {
+        archiveToLibraryIfEnabled(for: session, editor: editor, masks: masks)
         guard !plan.isEmpty else { return }
         let export = features.export
         let id = UUID()

@@ -248,12 +248,41 @@ public enum AfterCapture: String, Hashable, Sendable, Codable, CaseIterable {
     case pin
 }
 
-/// What a window capture is shown over (FR-02). The captured pixels keep their transparent
+/// What a new window capture is shown over (FR-02). The captured pixels keep their transparent
 /// corners and shadow; a solid colour is composited under them when the document is rendered.
 public enum WindowCaptureBackground: Hashable, Sendable, Codable {
     case transparent
     /// Always opaque once sanitized, so an export of the window has no transparent pixel.
     case solid(RGBA)
+}
+
+/// Interface appearance override (FR-14). Never alters exported or pinned image pixels.
+public enum AppAppearance: String, CaseIterable, Hashable, Sendable, Codable {
+    case system
+    case light
+    case dark
+}
+
+/// In-app language preference applied via macOS `AppleLanguages` on next launch (FR-14).
+public enum AppLanguagePreference: String, CaseIterable, Hashable, Sendable, Codable {
+    case automatic
+    case english = "en"
+    case portugueseBrazil = "pt-BR"
+
+    public var appleLanguagesValue: [String]? {
+        switch self {
+        case .automatic: nil
+        case .english: ["en"]
+        case .portugueseBrazil: ["pt-BR"]
+        }
+    }
+
+    public static func from(appleLanguages: [String]?) -> AppLanguagePreference {
+        guard let first = appleLanguages?.first?.lowercased() else { return .automatic }
+        if first.hasPrefix("pt") { return .portugueseBrazil }
+        if first.hasPrefix("en") { return .english }
+        return .automatic
+    }
 }
 
 /// User preferences. No screenshots, OCR text, or other content is ever stored here (SPEC.md §7).
@@ -344,6 +373,16 @@ public struct Preferences: Hashable, Sendable, Codable {
     public var downscalesRetinaExportsChoice: Bool?
     /// Stored only once the person changes it; read `quickActionsTimeoutSeconds` (G-11).
     public var quickActionsTimeoutSecondsChoice: Int?
+    /// Stored only once the person picks one; read `appAppearance` (FR-14).
+    public var appAppearanceChoice: AppAppearance?
+    /// Stored only once the person changes it; read `alwaysShowsInDock` (ADR-007).
+    public var alwaysShowsInDockChoice: Bool?
+    /// Stored only once the person enables the opt-in sanitized local library (ADR-015).
+    public var keepsLocalLibraryChoice: Bool?
+    /// Security-scoped bookmark for the user-chosen local library folder (ADR-015).
+    public var libraryFolderBookmark: Data?
+    /// Whether the opt-in local library groups captures into per-app subfolders (ADR-015).
+    public var libraryOrganizesByAppChoice: Bool?
 
     public init() {}
 
@@ -474,6 +513,31 @@ public struct Preferences: Hashable, Sendable, Codable {
         set { showsMenuBarIconChoice = newValue }
     }
 
+    /// Interface appearance override; follows the system by default.
+    public var appAppearance: AppAppearance {
+        get { appAppearanceChoice ?? .system }
+        set { appAppearanceChoice = newValue == .system ? nil : newValue }
+    }
+
+    /// Whether Recortia stays in the Dock even when no switchable window is open (ADR-007). Off by default.
+    public var alwaysShowsInDock: Bool {
+        get { alwaysShowsInDockChoice ?? false }
+        set { alwaysShowsInDockChoice = newValue ? true : nil }
+    }
+
+    /// Whether completed captures are saved as sanitized PNGs in the user's chosen local library folder (ADR-015).
+    /// Off by default and sealed under `grantsSideEffects`.
+    public var keepsLocalLibrary: Bool {
+        get { keepsLocalLibraryChoice ?? false }
+        set { keepsLocalLibraryChoice = newValue ? true : nil }
+    }
+
+    /// Whether local library saves group into per-app subfolders (source app name only, never window titles).
+    public var libraryOrganizesByApp: Bool {
+        get { libraryOrganizesByAppChoice ?? true }
+        set { libraryOrganizesByAppChoice = newValue ? nil : false }
+    }
+
     /// Whether a new capture opens with secure masks over the e-mail addresses and phone numbers
     /// that on-device recognition finds (FR-06 amendment). Off by default.
     public var autoRedactsSensitiveText: Bool {
@@ -517,6 +581,7 @@ extension Preferences {
         autoCopy || autoSave || automaticScrollingEnabled || preferredSaveFolderBookmark != nil
             || githubUpload != nil || checksForUpdatesAutomatically
             || snapsToInterfaceElements || writesDiagnosticsFile
+            || keepsLocalLibrary || libraryFolderBookmark != nil
     }
 
     public var withoutSideEffectConsent: Preferences {
@@ -529,6 +594,8 @@ extension Preferences {
         copy.checksForUpdatesAutomaticallyChoice = nil
         copy.snapsToInterfaceElementsChoice = nil
         copy.writesDiagnosticsFileChoice = nil
+        copy.keepsLocalLibraryChoice = nil
+        copy.libraryFolderBookmark = nil
         return copy
     }
 }

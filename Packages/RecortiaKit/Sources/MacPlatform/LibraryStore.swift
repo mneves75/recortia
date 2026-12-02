@@ -1,0 +1,251 @@
+import CoreGraphics
+import Darwin
+import Domain
+import Foundation
+import ImageIO
+
+/// Errors reported by the opt-in sanitized local library store (ADR-015).
+public enum LibraryStoreError: Error, Equatable, Sendable {
+    case invalidRoot
+    case unsafePath
+    case writeFailed(SinkError)
+    case trashFailed
+    case restoreFailed
+}
+
+/// Plain-folder storage for sanitized `ShareSnapshot` captures (ADR-015).
+///
+/// Safety guarantees:
+/// - Writes ONLY sanitized `ShareSnapshot` bytes via `FileSink.saveUnique` (never raw `ImageAsset`s).
+/// - Scans at most 1 subfolder level under `root` with `O_NOFOLLOW | O_NONBLOCK`, rejecting symlinks
+///   and dotfiles, capped at `maxItems`.
+/// - Decodes thumbnails off-main via `O_NOFOLLOW | O_NONBLOCK` + `fstat` (`S_IFREG`, bounded bytes)
+///   and bounded `CGImageSourceCreateThumbnailAtIndex`.
+/// - Deletes strictly via `FileManager.default.trashItem(at:resultingItemURL:)`, returning exact
+///   undo records so deleted items can be restored safely.
+public struct LibraryStore: Sendable {
+    public static let maxItems = 10_000
+    private static let maxThumbnailFileBytes: Int64 = 64 * 1024 * 1024
+    private static let allowedExtensions: Set<String> = ["png", "jpg", "jpeg", "heic"]
+
+    public init() {}
+
+    /// Saves one sanitized `ShareSnapshot` into `root`, optionally inside a sanitized app subfolder.
+    public func save(
+        _ snapshot: ShareSnapshot, in root: URL, appName: String?, organizeByApp: Bool
+    ) throws(LibraryStoreError) -> LibraryItem {
+        let canonicalRoot = try validatedDirectory(root)
+        let folderName = organizeByApp ? LibraryFolderNameSanitizer.sanitize(appName) : nil
+        let targetDir: URL
+        if let folderName {
+            let sub = canonicalRoot.appendingPathComponent(folderName, isDirectory: true)
+            do {
+                try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: false)
+            } catch let error as NSError
+                where error.domain == NSCocoaErrorDomain && error.code == NSFileWriteFileExistsError
+            {
+                // Existing subfolder: verify it is a real directory (not a symlink) below.
+            } catch {
+                throw .invalidRoot
+            }
+            targetDir = try validatedDirectory(sub, inside: canonicalRoot)
+        } else {
+            targetDir = canonicalRoot
+        }
+
+        let savedURL: URL
+        do throws(SinkError) {
+            savedURL = try FileSink().saveUnique(snapshot, in: targetDir)
+        } catch {
+            throw .writeFailed(error)
+        }
+        let filename = savedURL.lastPathComponent
+        let relative = folderName.map { "\($0)/\(filename)" } ?? filename
+        return LibraryItem(
+            relativePath: relative, filename: filename, folderName: folderName,
+            createdAt: Date(), byteCount: Int64(snapshot.bytes.count))
+    }
+
+    /// Scans `root` and its immediate non-hidden, non-symlink subdirectories for image files.
+    public func scan(root: URL) throws(LibraryStoreError) -> [LibraryItem] {
+        let canonicalRoot = try validatedDirectory(root)
+        var items: [LibraryItem] = []
+        try scanDirectory(canonicalRoot, folderName: nil, into: &items)
+
+        let topEntries = (try? FileManager.default.contentsOfDirectory(atPath: canonicalRoot.path)) ?? []
+        for entry in topEntries.sorted() {
+            guard items.count < Self.maxItems else { break }
+            guard !entry.hasPrefix("."), entry != ".", entry != ".." else { continue }
+            let sub = canonicalRoot.appendingPathComponent(entry, isDirectory: true)
+            guard let safeSub = try? validatedDirectory(sub, inside: canonicalRoot) else { continue }
+            try scanDirectory(safeSub, folderName: entry, into: &items)
+        }
+        items.sort { $0.createdAt > $1.createdAt }
+        return items
+    }
+
+    /// Loads a bounded thumbnail for `item` inside `root` without following symlinks or blocking on
+    /// FIFOs (ADR-015 §4). Safe to call off the main actor.
+    public func loadThumbnail(for item: LibraryItem, in root: URL, maxPixelSize: Int = 360) -> CGImage? {
+        guard maxPixelSize > 0, maxPixelSize <= 1024,
+            let canonicalRoot = try? validatedDirectory(root),
+            let fileURL = try? validatedFile(relativePath: item.relativePath, inside: canonicalRoot)
+        else { return nil }
+        let fd = unsafe open(fileURL.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+        var st = stat()
+        guard unsafe fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG,
+            st.st_size > 0, st.st_size <= Self.maxThumbnailFileBytes
+        else { return nil }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: false)
+        guard let data = try? handle.read(upToCount: Int(Self.maxThumbnailFileBytes)), !data.isEmpty,
+            let source = CGImageSourceCreateWithData(data as CFData, nil)
+        else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+    }
+
+    /// Moves each item to the macOS Trash via `FileManager.trashItem(at:resultingItemURL:)`.
+    /// Never calls permanent `removeItem`.
+    public func trash(_ items: [LibraryItem], in root: URL) throws(LibraryStoreError) -> [LibraryTrashUndoRecord] {
+        let canonicalRoot = try validatedDirectory(root)
+        var records: [LibraryTrashUndoRecord] = []
+        records.reserveCapacity(items.count)
+        for item in items {
+            let target = try validatedFile(relativePath: item.relativePath, inside: canonicalRoot)
+            var resulting: NSURL?
+            do {
+                try unsafe FileManager.default.trashItem(at: target, resultingItemURL: &resulting)
+            } catch {
+                throw .trashFailed
+            }
+            if let trashedURL = resulting as URL? {
+                records.append(
+                    LibraryTrashUndoRecord(
+                        originalRelativePath: item.relativePath, trashedURL: trashedURL, item: item))
+            }
+        }
+        return records
+    }
+
+    /// Restores previously trashed items back to their original paths inside `root`.
+    /// Validates `trashedURL` is a regular file (never a symlink), refuses to overwrite an existing
+    /// file or dangling symlink at the destination, and skips items already emptied from Trash.
+    @discardableResult
+    public func restore(_ records: [LibraryTrashUndoRecord], in root: URL) throws(LibraryStoreError) -> Int {
+        let canonicalRoot = try validatedDirectory(root)
+        var restored = 0
+        for record in records {
+            let components = try validatedRelativeComponents(record.originalRelativePath)
+            guard record.trashedURL.isFileURL else { throw .unsafePath }
+            var srcStat = stat()
+            if unsafe lstat(record.trashedURL.path, &srcStat) != 0 {
+                // Item may already have been emptied from Trash; continue restoring remaining items.
+                continue
+            }
+            guard (srcStat.st_mode & S_IFMT) == S_IFREG else { throw .unsafePath }
+
+            let destination = components.reduce(canonicalRoot) { $0.appendingPathComponent($1) }
+            let parent = destination.deletingLastPathComponent()
+            if parent.standardizedFileURL != canonicalRoot.standardizedFileURL {
+                if !FileManager.default.fileExists(atPath: parent.path) {
+                    try? FileManager.default.createDirectory(at: parent, withIntermediateDirectories: false)
+                }
+                _ = try validatedDirectory(parent, inside: canonicalRoot)
+            }
+            var dstStat = stat()
+            // `lstat` detects both real files and dangling symlinks so we never overwrite or follow one.
+            guard unsafe lstat(destination.path, &dstStat) != 0 else { continue }
+            do {
+                try FileManager.default.moveItem(at: record.trashedURL, to: destination)
+                restored += 1
+            } catch {
+                throw .restoreFailed
+            }
+        }
+        return restored
+    }
+
+    /// Returns items whose `createdAt` is strictly older than `age` relative to `now`.
+    public static func itemsOlderThan(
+        _ age: LibraryCleanupAge, from items: [LibraryItem], now: Date = Date()
+    ) -> [LibraryItem] {
+        let cutoff = age.cutoffDate(relativeTo: now)
+        return items.filter { $0.createdAt < cutoff }
+    }
+
+    // MARK: - Descriptor & containment checks
+
+    private func scanDirectory(
+        _ dir: URL, folderName: String?, into items: inout [LibraryItem]
+    ) throws(LibraryStoreError) {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+        for name in names.sorted() {
+            guard items.count < Self.maxItems else { break }
+            guard !name.hasPrefix("."), name != ".", name != ".." else { continue }
+            let ext = (name as NSString).pathExtension.lowercased()
+            guard Self.allowedExtensions.contains(ext) else { continue }
+            let url = dir.appendingPathComponent(name)
+            var st = stat()
+            guard unsafe lstat(url.path, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else { continue }
+            let created = Date(timeIntervalSince1970: TimeInterval(st.st_mtimespec.tv_sec))
+            let relative = folderName.map { "\($0)/\(name)" } ?? name
+            items.append(
+                LibraryItem(
+                    relativePath: relative, filename: name, folderName: folderName,
+                    createdAt: created, byteCount: st.st_size))
+        }
+    }
+
+    private func validatedRelativeComponents(_ relativePath: String) throws(LibraryStoreError) -> [String] {
+        let components = relativePath.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        guard (1...2).contains(components.count),
+            components.allSatisfy({ !$0.isEmpty && !$0.hasPrefix(".") && $0 != "." && $0 != ".." })
+        else {
+            throw .unsafePath
+        }
+        if components.count == 2 {
+            guard LibraryFolderNameSanitizer.sanitize(components[0]) == components[0] else { throw .unsafePath }
+        }
+        let ext = (components.last! as NSString).pathExtension.lowercased()
+        guard Self.allowedExtensions.contains(ext) else { throw .unsafePath }
+        return components
+    }
+
+    private func validatedDirectory(_ url: URL, inside parent: URL? = nil) throws(LibraryStoreError) -> URL {
+        guard url.isFileURL else { throw .invalidRoot }
+        let fd = unsafe open(url.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_NONBLOCK)
+        guard fd >= 0 else { throw .invalidRoot }
+        defer { close(fd) }
+        var st = stat()
+        guard unsafe fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFDIR else { throw .invalidRoot }
+        let resolved = url.resolvingSymlinksInPath().standardizedFileURL
+        if let parent {
+            let prefix = parent.path.hasSuffix("/") ? parent.path : parent.path + "/"
+            guard resolved.path.hasPrefix(prefix) else { throw .unsafePath }
+        }
+        return resolved
+    }
+
+    private func validatedFile(relativePath: String, inside root: URL) throws(LibraryStoreError) -> URL {
+        let components = try validatedRelativeComponents(relativePath)
+        if components.count == 2 {
+            _ = try validatedDirectory(root.appendingPathComponent(components[0], isDirectory: true), inside: root)
+        }
+        let target = components.reduce(root) { $0.appendingPathComponent($1) }
+        var st = stat()
+        guard unsafe lstat(target.path, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else {
+            throw .unsafePath
+        }
+        let resolved = target.resolvingSymlinksInPath().standardizedFileURL
+        let prefix = root.path.hasSuffix("/") ? root.path : root.path + "/"
+        guard resolved.path.hasPrefix(prefix) else { throw .unsafePath }
+        return resolved
+    }
+}

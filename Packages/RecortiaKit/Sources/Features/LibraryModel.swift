@@ -1,0 +1,114 @@
+import CoreGraphics
+import Domain
+import Foundation
+import MacPlatform
+import Observation
+
+/// Manages the opt-in sanitized local capture library UI state (ADR-015).
+@MainActor
+@Observable
+public final class LibraryModel {
+    public var rootURL: URL?
+    public private(set) var items: [LibraryItem] = []
+    public var selectedFolder: String? = nil
+    public var searchQuery: String = ""
+    public var viewMode: LibraryViewMode = .grid
+    public var selection: Set<UUID> = []
+    public private(set) var undoStack: [[LibraryTrashUndoRecord]] = []
+    public private(set) var lastError: String?
+
+    @ObservationIgnored private let store = LibraryStore()
+    private static let maxUndoBatches = 20
+
+    public init() {}
+
+    public var folders: [LibraryFolderSummary] {
+        var grouped: [String: (count: Int, latest: Date)] = [:]
+        for item in items {
+            let key = item.folderName ?? ""
+            guard !key.isEmpty else { continue }
+            if let existing = grouped[key] {
+                grouped[key] = (existing.count + 1, max(existing.latest, item.createdAt))
+            } else {
+                grouped[key] = (1, item.createdAt)
+            }
+        }
+        return grouped.map { LibraryFolderSummary(name: $0.key, count: $0.value.count, latestDate: $0.value.latest) }
+            .sorted { $0.latestDate > $1.latestDate }
+    }
+
+    public var filteredItems: [LibraryItem] {
+        let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        return items.filter { item in
+            if let folder = selectedFolder {
+                if folder.isEmpty {
+                    guard item.folderName == nil else { return false }
+                } else {
+                    guard item.folderName == folder else { return false }
+                }
+            }
+            guard !query.isEmpty else { return true }
+            if item.filename.localizedCaseInsensitiveContains(query) { return true }
+            if let folderName = item.folderName, folderName.localizedCaseInsensitiveContains(query) { return true }
+            return false
+        }
+    }
+
+    public var canUndoTrash: Bool { !undoStack.isEmpty }
+
+    public func reload(root: URL?) {
+        rootURL = root
+        guard let root else {
+            items = []
+            selection = []
+            lastError = nil
+            return
+        }
+        do {
+            items = try store.scan(root: root)
+            let validIDs = Set(items.map(\.id))
+            selection = selection.intersection(validIDs)
+            lastError = nil
+        } catch {
+            lastError = "Could not read the library folder."
+        }
+    }
+
+    @concurrent
+    public func loadThumbnail(for item: LibraryItem, in root: URL) async -> CGImage? {
+        store.loadThumbnail(for: item, in: root)
+    }
+
+    public func trashItems(_ targets: [LibraryItem], in root: URL) {
+        guard !targets.isEmpty else { return }
+        do {
+            let records = try store.trash(targets, in: root)
+            if !records.isEmpty {
+                undoStack.append(records)
+                if undoStack.count > Self.maxUndoBatches { undoStack.removeFirst() }
+            }
+            reload(root: root)
+        } catch {
+            lastError = "Could not move selected captures to the Trash."
+        }
+    }
+
+    public func trashOlderThan(_ age: LibraryCleanupAge, in root: URL, now: Date = Date()) {
+        let aged = LibraryStore.itemsOlderThan(age, from: items, now: now)
+        trashItems(aged, in: root)
+    }
+
+    public func undoLastTrash(in root: URL) {
+        guard let batch = undoStack.popLast() else { return }
+        do {
+            _ = try store.restore(batch, in: root)
+            reload(root: root)
+        } catch {
+            lastError = "Could not restore items from the Trash."
+        }
+    }
+
+    public func fileURL(for item: LibraryItem, in root: URL) -> URL {
+        item.relativePath.split(separator: "/").reduce(root) { $0.appendingPathComponent(String($1)) }
+    }
+}

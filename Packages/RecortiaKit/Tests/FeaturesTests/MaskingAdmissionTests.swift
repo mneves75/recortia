@@ -214,6 +214,18 @@ struct MaskingAdmissionTests {
             Step(name: "setAspect", expectation: .refused) { model.setAspect(.square) },
             Step(name: "setBalancesContent", expectation: .refused) { model.setBalancesContent(false) },
             Step(name: "setFramingAlignment", expectation: .refused) { model.setFramingAlignment(.topLeft) },
+            Step(name: "setFramingPlacement", expectation: .refused) {
+                model.setFramingPlacement(FramingPlacement.Preset.bleedRight.placement)
+            },
+            Step(name: "applyPlacementPreset", expectation: .refused) {
+                model.applyPlacementPreset(.bleedRight)
+            },
+            Step(name: "setBackgroundImage", expectation: .explains) {
+                _ = await model.setBackgroundImage(from: .file(URL(fileURLWithPath: "/tmp/unused.png")))
+            },
+            Step(name: "exportCarouselSlices", expectation: .explains) {
+                _ = await model.exportCarouselSlices(count: 2, to: URL(fileURLWithPath: "/tmp"))
+            },
             Step(name: "setFramingInset", expectation: .refused) {
                 model.setFramingInset(Presentation.Inset(width: 16))
             },

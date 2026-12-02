@@ -6188,6 +6188,96 @@
           }
         }
       }
+    },
+    "Choose Background Image…": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Escolher imagem de fundo…"
+          }
+        }
+      }
+    },
+    "Placement": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Posicionamento"
+          }
+        }
+      }
+    },
+    "Centered": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Centralizado"
+          }
+        }
+      }
+    },
+    "Bleed Right": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sangrar à direita"
+          }
+        }
+      }
+    },
+    "Bleed Left": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sangrar à esquerda"
+          }
+        }
+      }
+    },
+    "Bleed Bottom": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sangrar na base"
+          }
+        }
+      }
+    },
+    "Bleed Top": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sangrar no topo"
+          }
+        }
+      }
+    },
+    "Content scale": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Escala do conteúdo"
+          }
+        }
+      }
+    },
+    "Split Carousel": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dividir carrossel"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

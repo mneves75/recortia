@@ -21,6 +21,8 @@ struct MenuContent: View {
             Divider()
             item(.openImage)
             item(.pasteImage)
+            Button(String(localized: "Open Library…")) { model.showLibrary() }
+                .keyboardShortcut("0", modifiers: .command)
             item(.reopenClosedCapture)
                 .keyboardShortcut("t", modifiers: [.command, .shift])
             Divider()

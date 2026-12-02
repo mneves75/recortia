@@ -1439,7 +1439,7 @@ private struct BackgroundSection: View {
     let model: EditorModel
     let coalescer: ChangeCoalescer
 
-    private enum BackgroundKind: Hashable { case plain, solid, gradient, radial }
+    private enum BackgroundKind: Hashable { case plain, solid, gradient, radial, image }
 
     var body: some View {
         let presentation = model.document.presentation
@@ -1452,6 +1452,7 @@ private struct BackgroundSection: View {
                 Text(String(localized: "Color", table: "Editor")).tag(BackgroundKind.solid)
                 Text(String(localized: "Gradient", table: "Editor")).tag(BackgroundKind.gradient)
                 Text(String(localized: "Radial Gradient", table: "Editor")).tag(BackgroundKind.radial)
+                Text(String(localized: "Image", table: "Editor")).tag(BackgroundKind.image)
             }
             .accessibilityIdentifier("image.background")
             BackgroundSwatches(model: model, current: presentation.background)
@@ -1474,6 +1475,11 @@ private struct BackgroundSection: View {
                 backgroundColorPicker(String(localized: "Edge color", table: "Editor"), edge) {
                     .radialGradient(center: center, edge: $0)
                 }
+            case .image:
+                Button(String(localized: "Choose Background Image…", table: "Editor")) {
+                    chooseBackgroundImage()
+                }
+                .accessibilityIdentifier("image.backgroundImage.choose")
             }
             Picker(
                 String(localized: "Aspect Ratio", table: "Editor"),
@@ -1503,6 +1509,32 @@ private struct BackgroundSection: View {
                     }
                 }
                 .accessibilityIdentifier("image.alignment")
+            }
+            if presentation.background != .none || presentation.aspect != .free || presentation.padding > 0 {
+                Picker(
+                    String(localized: "Placement", table: "Editor"),
+                    selection: Binding(
+                        get: {
+                            FramingPlacement.Preset.allCases.first { $0.placement == presentation.placement }
+                                ?? .centered
+                        },
+                        set: { model.applyPlacementPreset($0) })
+                ) {
+                    Text(String(localized: "Centered", table: "Editor")).tag(FramingPlacement.Preset.centered)
+                    Text(String(localized: "Bleed Right", table: "Editor")).tag(FramingPlacement.Preset.bleedRight)
+                    Text(String(localized: "Bleed Left", table: "Editor")).tag(FramingPlacement.Preset.bleedLeft)
+                    Text(String(localized: "Bleed Bottom", table: "Editor")).tag(FramingPlacement.Preset.bleedBottom)
+                    Text(String(localized: "Bleed Top", table: "Editor")).tag(FramingPlacement.Preset.bleedTop)
+                }
+                .accessibilityIdentifier("image.placementPreset")
+                UndoableSlider(
+                    title: String(localized: "Content scale", table: "Editor"),
+                    value: presentation.placement.scale, range: FramingPlacement.scaleRange, model: model
+                ) { scale in
+                    var updated = presentation.placement
+                    updated.scale = (scale * 100).rounded() / 100
+                    model.setFramingPlacement(updated)
+                }
             }
             UndoableSlider(
                 title: String(localized: "Padding", table: "Editor"), value: presentation.padding, range: 0...256,
@@ -1566,11 +1598,27 @@ private struct BackgroundSection: View {
             .help(String(localized: "Show exactly what Copy and Save produce, including framing", table: "Editor"))
             ButtonRow {
                 Button(String(localized: "Save as Default Framing", table: "Editor")) { model.saveDefaultFraming() }
-                    .disabled(model.defaultFraming == presentation)
+                    .disabled(presentation.validSavedFraming == nil || model.defaultFraming == presentation)
                     .accessibilityIdentifier("image.saveDefaultFraming")
                 Button(String(localized: "Reset Default Framing", table: "Editor")) { model.resetDefaultFraming() }
                     .disabled(model.defaultFraming == nil)
                     .accessibilityIdentifier("image.resetDefaultFraming")
+            }
+            HStack(spacing: 6) {
+                Text(String(localized: "Split Carousel", table: "Editor"))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                ForEach([2, 3, 4], id: \.self) { count in
+                    Button {
+                        exportCarousel(count: count)
+                    } label: {
+                        Text(verbatim: "\(count)×")
+                    }
+                    .controlSize(.small)
+                    .disabled(!model.canStartExport)
+                    .accessibilityIdentifier("image.carouselSplit.\(count)")
+                }
             }
             FramingRecipesControls(model: model)
         } header: {
@@ -1593,6 +1641,7 @@ private struct BackgroundSection: View {
         case .solid: .solid
         case .linearGradient: .gradient
         case .radialGradient: .radial
+        case .image: .image
         }
     }
 
@@ -1606,6 +1655,22 @@ private struct BackgroundSection: View {
                 .linearGradient(from: RGBA(r: 99, g: 99, b: 102), to: RGBA(r: 44, g: 44, b: 46), angleDegrees: 135))
         case .radial:
             model.setBackground(.radialGradient(center: RGBA(r: 99, g: 99, b: 102), edge: RGBA(r: 44, g: 44, b: 46)))
+        case .image:
+            chooseBackgroundImage()
+        }
+    }
+
+    private func chooseBackgroundImage() {
+        Task {
+            guard let url = await FilePanelPresenter.openImage() else { return }
+            _ = await model.setBackgroundImage(from: .file(url))
+        }
+    }
+
+    private func exportCarousel(count: Int) {
+        Task {
+            guard let folder = await FilePanelPresenter.chooseFolder(prompt: "Export Slices") else { return }
+            _ = await model.exportCarouselSlices(count: count, to: folder)
         }
     }
 }
@@ -1799,6 +1864,8 @@ private struct BackgroundSwatches: View {
         case .radialGradient(let center, let edge):
             return AnyShapeStyle(
                 RadialGradient(colors: [color(center), color(edge)], center: .center, startRadius: 0, endRadius: 11))
+        case .image:
+            return AnyShapeStyle(Color(nsColor: .controlAccentColor).opacity(0.35))
         }
     }
 }
