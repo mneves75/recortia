@@ -48,7 +48,7 @@ T = {
         ],
         priv_h2='Privacidade nas capturas.',
         privs=[
-            ('wifi-slash', 'Envio opcional ao GitHub', 'O envio está desativado por padrão. Se você configurar um repositório privado no GitHub e ativar o envio automático, cada captura estática é enviada antes que você possa editá-la.'),
+            ('wifi-slash', 'Envio opcional ao GitHub', 'O envio está desativado por padrão. Quando ativado para um repositório privado no GitHub, o envio usa a nova captura estática, com ocultação automática se habilitada. Se precisar ocultar algo manualmente, mantenha o envio automático desativado.'),
             ('hand-palm', 'Cópia e salvamento', 'Você escolhe quando copiar, salvar ou arrastar. A cópia e o salvamento automáticos de capturas vêm desativados.'),
             ('file-lock', 'Exportação limpa', 'Cada imagem é codificada de novo, sem EXIF, GPS, blocos de texto nem camadas ocultas.'),
             ('shield-check', 'Permissões só quando precisa', 'Gravação de Tela na primeira captura. Acessibilidade se você ativar a rolagem automática ou o ajuste da seleção aos elementos da interface.'),
@@ -93,7 +93,7 @@ T = {
         ],
         priv_h2='Capture privacy.',
         privs=[
-            ('wifi-slash', 'Optional GitHub upload', 'Upload is off by default. If you configure a private repository on GitHub and enable automatic upload, still captures are sent before any later edits.'),
+            ('wifi-slash', 'Optional GitHub upload', 'Upload is off by default. When enabled for a private repository on GitHub, upload uses the new still capture, with automatic masking if enabled. Keep automatic upload off if you need to redact anything manually.'),
             ('hand-palm', 'Copying and saving', 'Choose when to copy, save, or drag out an image. Automatic copy and save for still captures are off by default.'),
             ('file-lock', 'Clean exports', 'Every image is freshly encoded, with no EXIF, GPS, text chunks, or hidden layers.'),
             ('shield-check', 'Permissions only when needed', 'Screen Recording at your first capture. Accessibility if you enable automatic scrolling or snap selections to interface elements.'),
@@ -206,7 +206,7 @@ def page(lang, t):
       <div class="compare" style="--v:50%">
         <img class="compare-before" src="{r}assets/img/{t['img']}/hook-clean.webp" alt="{e(t['before_alt'])}" width="1000" height="721" loading="lazy">
         <img class="compare-after" src="{r}assets/img/{t['img']}/hook-red.webp" alt="{e(t['after_alt'])}" width="1000" height="721" loading="lazy">
-        <span class="compare-handle" aria-hidden="true"></span>
+        <span class="compare-handle" aria-hidden="true"><span class="compare-knob"></span></span>
         <input class="compare-range" type="range" min="0" max="100" value="50" step="1" aria-label="{e(t['slider'])}">
       </div>
       <figcaption class="compare-cap"><span>{e(t['before'])}</span><span>{e(t['after'])}</span></figcaption>

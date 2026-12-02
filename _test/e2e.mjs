@@ -121,6 +121,9 @@ for (const [lang, S] of Object.entries(SPEC)) {
       const privateRepo = lang === 'pt-BR' ? /repositório privado/i : /private repository/i;
       check(`${tag}: privacy explains opt-in GitHub upload`,
         privacy.includes('GitHub') && defaultOff.test(privacy) && privateRepo.test(privacy), privacy);
+      const maskingWarning = lang === 'pt-BR' ? /ocultação automática/i : /automatic masking/i;
+      check(`${tag}: upload warning distinguishes automatic masking from later manual edits`,
+        maskingWarning.test(privacy) && /manua[li]/i.test(privacy), privacy);
       const accessibilityUses = lang === 'pt-BR'
         ? ['rolagem automática', 'elementos da interface'] : ['automatic scrolling', 'interface elements'];
       check(`${tag}: privacy lists both optional Accessibility uses`,
@@ -189,6 +192,39 @@ for (const [lang, S] of Object.entries(SPEC)) {
     check(`${tag}: no failed requests`, bad.length === 0, bad.join(' | '));
     await ctx.close();
   }
+  const demo = await browser.newPage({ viewport: { width: 400, height: 860 }, reducedMotion: 'no-preference' });
+  await demo.goto(url, { waitUntil: 'load' });
+  const sweep = await demo.locator('.compare').evaluate(async frame => {
+    const knob = frame.querySelector('.compare-knob');
+    if (!knob) return { aligned: false, traversed: false, shifts: [] };
+    const range = frame.querySelector('input');
+    const shifts = [];
+    const record = entries => {
+      for (const entry of entries) {
+        if (!entry.hadRecentInput && entry.sources.some(source => frame.contains(source.node))) shifts.push(entry.value);
+      }
+    };
+    const observer = new PerformanceObserver(list => record(list.getEntries()));
+    observer.observe({ type: 'layout-shift' });
+    frame.scrollIntoView({ block: 'center', behavior: 'instant' });
+    let low = 50, high = 50, aligned = true;
+    const end = performance.now() + 3000;
+    do {
+      await new Promise(requestAnimationFrame);
+      const value = Number(range.value);
+      low = Math.min(low, value);
+      high = Math.max(high, value);
+      const rect = knob.getBoundingClientRect();
+      const expected = frame.getBoundingClientRect().left + frame.clientLeft + frame.clientWidth * value / 100;
+      aligned &&= rect.width > 0 && Math.abs(rect.left + rect.width / 2 - expected) < 1;
+    } while (performance.now() < end);
+    record(observer.takeRecords());
+    observer.disconnect();
+    return { aligned, traversed: low < 40 && high > 60, shifts };
+  });
+  check(`${lang}: visible knob follows the automatic comparison sweep without shifting layout`,
+    sweep.aligned && sweep.traversed && sweep.shifts.length === 0, JSON.stringify(sweep));
+  await demo.close();
   // widths: no horizontal scroll, screenshots
   for (const w of [1024, 768, 400]) {
     for (const scheme of ['dark', 'light']) {
@@ -202,29 +238,8 @@ for (const [lang, S] of Object.entries(SPEC)) {
         const navH = await q(page, 'header nav', 'e.getBoundingClientRect().height') ?? 999;
         check(`${lang} 400px: nav fits`, navH <= 80, navH);
         const vid = await q(page, 'video', '({ paused: e.paused, controls: e.controls })') ?? { paused: null };
+        check(`${lang} reduced motion: custom sound button is hidden`, !await page.locator('.sound').isVisible());
         check(`${lang} reduced motion: video does not autoplay`, vid.paused === true, JSON.stringify(vid));
-      }
-      if (w === 400 && scheme === 'dark') {
-        // No recent input: measure the same handle movement as the automatic demo.
-        const slider = page.getByRole('slider', { name: S.slider });
-        await slider.scrollIntoViewIfNeeded();
-        const motion = await slider.evaluate(async input => {
-          const handle = input.parentElement.querySelector('.compare-handle');
-          const shifts = [];
-          const observer = new PerformanceObserver(list => shifts.push(...list.getEntries()));
-          observer.observe({ type: 'layout-shift' });
-          const start = handle.getBoundingClientRect().left;
-          input.value = '80';
-          input.dispatchEvent(new Event('input'));
-          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-          shifts.push(...observer.takeRecords());
-          observer.disconnect();
-          return { distance: handle.getBoundingClientRect().left - start,
-            expected: input.parentElement.clientWidth * 0.3,
-            shifted: shifts.some(e => e.sources.some(s => s.node === handle)) };
-        });
-        check(`${lang}: comparison handle tracks the reveal without layout shift`,
-          Math.abs(motion.distance - motion.expected) < 1 && !motion.shifted, JSON.stringify(motion));
       }
       const broken = await walk(page);
       check(`${lang} ${w}px ${scheme}: every image loads`, broken.length === 0, broken.join(' '));
