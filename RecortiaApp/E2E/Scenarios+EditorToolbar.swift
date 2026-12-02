@@ -57,9 +57,9 @@
 
             let effectsItems = try await choose(.blur, from: "toolMenu.effects", in: frameView, context)
             context.check(
-                "Effects lists blur, pixelate, spotlight and magnifier",
+                "Effects lists blur, pixelate, erase, spotlight and magnifier",
                 effectsItems.map(\.title)
-                    == [EditorTool.blur, .pixelate, .spotlight, .magnifier].map { EditorStrings.name($0) },
+                    == [EditorTool.blur, .pixelate, .erase, .spotlight, .magnifier].map { EditorStrings.name($0) },
                 "\(effectsItems.map(\.title))")
             try context.require("Effects chooses Blur", await E2EWait.until { model.tool == .blur })
             await E2ESnapshot.settle(frameView)
@@ -100,8 +100,8 @@
             // NSMenuItem tooltip for the entries' own help on macOS 27.3, so the entries are not checked.)
             let groups: [(String, [EditorTool], String)] = [
                 (
-                    "toolMenu.effects", [.blur, .pixelate, .spotlight, .magnifier],
-                    String(localized: "Effects: blur, pixelate, spotlight and magnifier", table: "Editor")
+                    "toolMenu.effects", [.blur, .pixelate, .erase, .spotlight, .magnifier],
+                    String(localized: "Effects: blur, pixelate, erase, spotlight and magnifier", table: "Editor")
                 ),
                 (
                     "toolMenu.measure", [.loupe, .ruler, .colorPicker],
