@@ -15,6 +15,31 @@ On 2026-10-16 the repository history was squashed into one commit and the releas
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-02
+
+Source candidate, build 36: not tagged, notarized or published from here. Requires macOS 26 or later.
+Completes the opt-in sanitized local library ([ADR-015](docs/adr/0015-opt-in-local-library.md)).
+
+### Added
+- **Library actions:** multiple selection (click, ⌘-click, ⇧-click, Select All ⌘A), Open (Return),
+  Copy (⌘C) as a fresh sanitized export, Move To a folder or a new folder, Move to Trash (⌘⌫),
+  and one Undo (⌘Z) for the last Trash, Move or Organize step.
+- **Organize Now:** files captures that were kept unfiled while Organize by app was on (because
+  their app folder could not be used) into that app's folder, after a preview, as one undoable step.
+  Only then is the app's display name kept, in an owner-only index beside the captures; window
+  titles, URLs and recognized text are never stored.
+
+### Fixed
+- Captures with automatic masking on were never kept in the library; they are now kept once the
+  masks land, and nothing is kept when masking fails, the editor closes or the Mac locks or sleeps.
+- Captures shown as a thumbnail or pin were never kept in the library.
+- The source app was read after the editor opened and could be Recortia itself; it is now read
+  when the capture completes.
+- Library scans, moves and Trash ran on the main thread; they now run on a background worker.
+- A Trash or Move that failed partway lost the Undo for the files it had already moved.
+- The selection was lost on every rescan, and library messages and the window title were not
+  translated.
+
 ## [0.19.0] - 2026-12-02
 
 Tagged source release, build 35 (not notarized or published as a release DMG). Requires macOS 26 or later. Adds Scrunny feature parity (App Shell polish, Post & Framing composition, and Opt-In Sanitized Local Library per [ADR-015](docs/adr/0015-opt-in-local-library.md)), formal TLC verification of `LibraryLifecycle.tla` (`5/5` models, `71,697` states, `0` errors), fresh-context adversarial security review (`11/11` findings remediated), `gitleaks`/`trivy` static security scans, and `scripts/check.sh --unsigned` (`918/918` `pt-BR` strings).

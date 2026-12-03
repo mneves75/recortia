@@ -204,6 +204,15 @@ Reference parity & 2026-11-30 security audit invariants (`docs/specs/reference-g
   materializes each slice via `ExportEncoder.redraw`. `RenderEngine.validate` / `checkBudget` gate
   `.image` background checks on `presented: true` so `renderBase` stays unaffected and reject
   masked source assets as `.image` backgrounds (`RED-01`).
+- **Library actions (`0.20.0`, ADR-015 amendment):** a capture is kept only as
+  `EditorModel.libraryArchiveBaseline()` leaves it (masks settled; failure, close, lock or sleep keep
+  nothing; the task lives in `pendingAutomaticExports`). Every library disk step runs on the
+  `LibraryWorker` actor. Moves use `renamex_np(RENAME_EXCL)` and never replace a file; Undo skips a
+  taken path. `.recortia-library.json` holds only sanitized app names, written only with Organize by
+  app on, is untrusted input
+  (`O_NOFOLLOW`, 4 MiB, validated entries) and is replaced through an `O_EXCL` temp file. Library
+  Copy decodes then exports a fresh `ShareSnapshot`. Tests and E2E inject `LibraryStore.Trasher`,
+  never the person's Trash. Keep `library` in bilingual E2E.
 
 Full-source review invariants (2026-10, `docs/specs/full-source-review/plan.md`): every
 independent document edit settles an active move/resize first (`settleTransformGesture`), so a

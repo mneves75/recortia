@@ -11,6 +11,10 @@ public enum LibraryStoreError: Error, Equatable, Sendable {
     case writeFailed(SinkError)
     case trashFailed
     case restoreFailed
+    case moveFailed
+    case invalidFolderName
+    /// The task asking for the write was cancelled (a lock or sleep) before it started.
+    case cancelled
 }
 
 /// Plain-folder storage for sanitized `ShareSnapshot` captures (ADR-015).
@@ -27,43 +31,55 @@ public struct LibraryStore: Sendable {
     public static let maxItems = 10_000
     private static let maxThumbnailFileBytes: Int64 = 64 * 1024 * 1024
     private static let allowedExtensions: Set<String> = ["png", "jpg", "jpeg", "heic"]
+    private static let maxUniqueAttempts = 999
 
-    public init() {}
+    /// Moves one validated file to a Trash and returns where it went.
+    public typealias Trasher = @Sendable (URL) throws -> URL
 
-    /// Saves one sanitized `ShareSnapshot` into `root`, optionally inside a sanitized app subfolder.
+    /// The macOS Trash via `FileManager.trashItem(at:resultingItemURL:)`; never `removeItem`.
+    public static let systemTrash: Trasher = { url in
+        var resulting: NSURL?
+        try unsafe FileManager.default.trashItem(at: url, resultingItemURL: &resulting)
+        guard let trashed = resulting as URL? else { throw CocoaError(.fileNoSuchFile) }
+        return trashed
+    }
+
+    private let trasher: Trasher
+
+    /// `trasher` exists for tests and the E2E runner, which must never fill the person's Trash.
+    public init(trasher: @escaping Trasher = LibraryStore.systemTrash) {
+        self.trasher = trasher
+    }
+
+    /// Saves one sanitized `ShareSnapshot` into `root`. With `organizeByApp` (the person's consent
+    /// to app attribution, ADR-015 §3) it goes into the app's folder; when that folder cannot be
+    /// used (say a plain file holds its name) it is saved unfiled and the app is remembered in the
+    /// index so Organize Now can file it later. Without `organizeByApp` no app name is stored.
     public func save(
         _ snapshot: ShareSnapshot, in root: URL, appName: String?, organizeByApp: Bool
     ) throws(LibraryStoreError) -> LibraryItem {
         let canonicalRoot = try validatedDirectory(root)
-        let folderName = organizeByApp ? LibraryFolderNameSanitizer.sanitize(appName) : nil
-        let targetDir: URL
-        if let folderName {
-            let sub = canonicalRoot.appendingPathComponent(folderName, isDirectory: true)
-            do {
-                try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: false)
-            } catch let error as NSError
-                where error.domain == NSCocoaErrorDomain && error.code == NSFileWriteFileExistsError
-            {
-                // Existing subfolder: verify it is a real directory (not a symlink) below.
-            } catch {
-                throw .invalidRoot
-            }
-            targetDir = try validatedDirectory(sub, inside: canonicalRoot)
-        } else {
-            targetDir = canonicalRoot
-        }
-
+        let app = organizeByApp ? LibraryFolderNameSanitizer.sanitize(appName) : nil
+        let folderDir = app.flatMap { try? folderDirectory($0, in: canonicalRoot, create: true) }
+        let folderName = folderDir == nil ? nil : app
         let savedURL: URL
         do throws(SinkError) {
-            savedURL = try FileSink().saveUnique(snapshot, in: targetDir)
+            savedURL = try FileSink().saveUnique(snapshot, in: folderDir ?? canonicalRoot)
         } catch {
             throw .writeFailed(error)
         }
         let filename = savedURL.lastPathComponent
-        let relative = folderName.map { "\($0)/\(filename)" } ?? filename
+        if folderName == nil {
+            // A new unfiled file never inherits an older entry that had the same name.
+            let remembered = app
+            let known = readIndex(in: canonicalRoot).sourceApps[filename]
+            if remembered != nil || known != nil {
+                updateIndex(in: canonicalRoot) { $0.sourceApps[filename] = remembered }
+            }
+        }
         return LibraryItem(
-            relativePath: relative, filename: filename, folderName: folderName,
-            createdAt: Date(), byteCount: Int64(snapshot.bytes.count))
+            relativePath: folderName.map { "\($0)/\(filename)" } ?? filename, filename: filename,
+            folderName: folderName, createdAt: Date(), byteCount: Int64(snapshot.bytes.count))
     }
 
     /// Scans `root` and its immediate non-hidden, non-symlink subdirectories for image files.
@@ -111,27 +127,31 @@ public struct LibraryStore: Sendable {
         return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
     }
 
-    /// Moves each item to the macOS Trash via `FileManager.trashItem(at:resultingItemURL:)`.
+    /// Moves each item to the Trash through `trasher` (the macOS Trash unless injected).
     /// Never calls permanent `removeItem`.
     public func trash(_ items: [LibraryItem], in root: URL) throws(LibraryStoreError) -> [LibraryTrashUndoRecord] {
-        let canonicalRoot = try validatedDirectory(root)
         var records: [LibraryTrashUndoRecord] = []
-        records.reserveCapacity(items.count)
+        try trash(items, in: root, recording: &records)
+        return records
+    }
+
+    /// As `trash(_:in:)`, appending each record as its file goes, so a failure partway still
+    /// leaves the caller an Undo for every file already in the Trash.
+    public func trash(
+        _ items: [LibraryItem], in root: URL, recording records: inout [LibraryTrashUndoRecord]
+    ) throws(LibraryStoreError) {
+        let canonicalRoot = try validatedDirectory(root)
         for item in items {
             let target = try validatedFile(relativePath: item.relativePath, inside: canonicalRoot)
-            var resulting: NSURL?
+            let trashedURL: URL
             do {
-                try unsafe FileManager.default.trashItem(at: target, resultingItemURL: &resulting)
+                trashedURL = try trasher(target)
             } catch {
                 throw .trashFailed
             }
-            if let trashedURL = resulting as URL? {
-                records.append(
-                    LibraryTrashUndoRecord(
-                        originalRelativePath: item.relativePath, trashedURL: trashedURL, item: item))
-            }
+            records.append(
+                LibraryTrashUndoRecord(originalRelativePath: item.relativePath, trashedURL: trashedURL, item: item))
         }
-        return records
     }
 
     /// Restores previously trashed items back to their original paths inside `root`.
@@ -172,6 +192,120 @@ public struct LibraryStore: Sendable {
         return restored
     }
 
+    /// The validated location of `item`: inside `root`, a regular file, never through a symlink.
+    public func validatedFileURL(for item: LibraryItem, in root: URL) throws(LibraryStoreError) -> URL {
+        try validatedFile(relativePath: item.relativePath, inside: try validatedDirectory(root))
+    }
+
+    /// Creates (or reuses) one app-level folder named by the sanitized `raw` and returns its name.
+    public func createFolder(named raw: String, in root: URL) throws(LibraryStoreError) -> String {
+        let canonicalRoot = try validatedDirectory(root)
+        guard let name = LibraryFolderNameSanitizer.sanitize(raw), name == raw.trimmingCharacters(in: .whitespaces)
+        else { throw .invalidFolderName }
+        _ = try folderDirectory(name, in: canonicalRoot, create: true)
+        return name
+    }
+
+    /// Moves `items` into the folder `folderName` (nil: the library root, Unfiled). An existing
+    /// file is never replaced: a taken name gets the next free ` (n)` suffix, claimed atomically.
+    /// Returns one record per moved item for Undo; items already in that folder are skipped.
+    public func move(
+        _ items: [LibraryItem], toFolder folderName: String?, in root: URL
+    ) throws(LibraryStoreError) -> [LibraryMoveRecord] {
+        var records: [LibraryMoveRecord] = []
+        try move(items, toFolder: folderName, in: root, recording: &records)
+        return records
+    }
+
+    /// As `move(_:toFolder:in:)`, appending each record as its file moves (see `trash`).
+    public func move(
+        _ items: [LibraryItem], toFolder folderName: String?, in root: URL,
+        recording records: inout [LibraryMoveRecord]
+    ) throws(LibraryStoreError) {
+        let canonicalRoot = try validatedDirectory(root)
+        if let folderName {
+            guard LibraryFolderNameSanitizer.sanitize(folderName) == folderName else { throw .invalidFolderName }
+        }
+        let targetDir =
+            try folderName.map { name throws(LibraryStoreError) in
+                try folderDirectory(name, in: canonicalRoot, create: true)
+            } ?? canonicalRoot
+        // On a case-insensitive volume `safari` is the same folder as `Safari`.
+        for item in items where !Self.sameFolder(item.folderName, folderName) {
+            let source = try validatedFile(relativePath: item.relativePath, inside: canonicalRoot)
+            let placed = try claimRename(from: source, named: source.lastPathComponent, in: targetDir)
+            records.append(
+                LibraryMoveRecord(
+                    fromRelativePath: item.relativePath,
+                    toRelativePath: folderName.map { "\($0)/\(placed)" } ?? placed))
+        }
+    }
+
+    private static func sameFolder(_ a: String?, _ b: String?) -> Bool {
+        guard let a, let b else { return a == nil && b == nil }
+        return a.caseInsensitiveCompare(b) == .orderedSame
+    }
+
+    /// Applies an Organize Now plan: each unfiled item goes to its recorded app folder.
+    public func organize(_ plan: [LibraryOrganizeMove], in root: URL) throws(LibraryStoreError) -> [LibraryMoveRecord] {
+        var records: [LibraryMoveRecord] = []
+        try organize(plan, in: root, recording: &records)
+        return records
+    }
+
+    /// As `organize(_:in:)`, appending each record as its file moves (see `trash`).
+    public func organize(
+        _ plan: [LibraryOrganizeMove], in root: URL, recording records: inout [LibraryMoveRecord]
+    ) throws(LibraryStoreError) {
+        for move in plan {
+            try self.move([move.item], toFolder: move.folderName, in: root, recording: &records)
+        }
+    }
+
+    /// Reverses move records, newest first. A record whose old path is taken again, or whose file
+    /// is gone, is skipped rather than replacing anything. Returns how many files went back.
+    @discardableResult
+    public func undoMoves(_ records: [LibraryMoveRecord], in root: URL) throws(LibraryStoreError) -> Int {
+        let canonicalRoot = try validatedDirectory(root)
+        var restored = 0
+        for record in records.reversed() {
+            let from = try validatedRelativeComponents(record.fromRelativePath)
+            guard let current = try? validatedFile(relativePath: record.toRelativePath, inside: canonicalRoot) else {
+                continue
+            }
+            let targetDir =
+                try from.count == 2
+                ? folderDirectory(from[0], in: canonicalRoot, create: true) : canonicalRoot
+            let destination = targetDir.appendingPathComponent(from[from.count - 1])
+            let result = unsafe renamex_np(current.path, destination.path, UInt32(RENAME_EXCL))
+            if result == 0 {
+                restored += 1
+            } else if errno != EEXIST {
+                throw .moveFailed
+            }
+        }
+        return restored
+    }
+
+    /// The source-app index, validated; empty when missing, unreadable, oversized or a symlink.
+    public func readIndex(in root: URL) -> LibraryIndex {
+        guard let canonicalRoot = try? validatedDirectory(root) else { return LibraryIndex() }
+        let path = canonicalRoot.appendingPathComponent(LibraryIndex.fileName).path
+        let fd = unsafe open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+        guard fd >= 0 else { return LibraryIndex() }
+        defer { close(fd) }
+        var st = stat()
+        guard unsafe fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG,
+            st.st_size > 0, st.st_size <= Int64(LibraryIndex.maxBytes)
+        else { return LibraryIndex() }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: false)
+        guard let data = try? handle.read(upToCount: LibraryIndex.maxBytes + 1),
+            data.count <= LibraryIndex.maxBytes,
+            let index = try? JSONDecoder().decode(LibraryIndex.self, from: data)
+        else { return LibraryIndex() }
+        return index.validated()
+    }
+
     /// Returns items whose `createdAt` is strictly older than `age` relative to `now`.
     public static func itemsOlderThan(
         _ age: LibraryCleanupAge, from items: [LibraryItem], now: Date = Date()
@@ -200,6 +334,59 @@ public struct LibraryStore: Sendable {
                 LibraryItem(
                     relativePath: relative, filename: name, folderName: folderName,
                     createdAt: created, byteCount: st.st_size))
+        }
+    }
+
+    /// The real (non-symlink) directory for an app folder directly under `root`.
+    private func folderDirectory(_ name: String, in root: URL, create: Bool) throws(LibraryStoreError) -> URL {
+        guard LibraryFolderNameSanitizer.sanitize(name) == name else { throw .invalidFolderName }
+        let sub = root.appendingPathComponent(name, isDirectory: true)
+        if create {
+            let made = unsafe mkdir(sub.path, 0o700)
+            guard made == 0 || errno == EEXIST else { throw .invalidRoot }
+        }
+        return try validatedDirectory(sub, inside: root)
+    }
+
+    /// Renames `source` into `dir` under `name` or its next free ` (n)` variant, atomically
+    /// refusing any existing entry (`RENAME_EXCL`). Returns the name it took.
+    private func claimRename(from source: URL, named name: String, in dir: URL) throws(LibraryStoreError) -> String {
+        for attempt in 1...Self.maxUniqueAttempts {
+            let candidate = ExportFilename.deduplicated(name, attempt: attempt)
+            let destination = dir.appendingPathComponent(candidate)
+            if unsafe renamex_np(source.path, destination.path, UInt32(RENAME_EXCL)) == 0 { return candidate }
+            guard errno == EEXIST else { throw .moveFailed }
+        }
+        throw .moveFailed
+    }
+
+    /// Read-modify-write of the index through a fresh owner-only file renamed into place, so a
+    /// planted symlink at the index path is replaced, never followed. Best effort: the index is a
+    /// convenience for Organize Now, never needed to read the library.
+    private func updateIndex(in root: URL, _ change: (inout LibraryIndex) -> Void) {
+        var index = readIndex(in: root)
+        change(&index)
+        if index.sourceApps.count > LibraryIndex.maxEntries {
+            // Forget entries whose file has left the root first, then the oldest names.
+            index.sourceApps = index.sourceApps.filter {
+                FileManager.default.fileExists(atPath: root.appendingPathComponent($0.key).path)
+            }
+            while index.sourceApps.count > LibraryIndex.maxEntries, let first = index.sourceApps.keys.min() {
+                index.sourceApps.removeValue(forKey: first)
+            }
+        }
+        guard let data = try? JSONEncoder().encode(index), data.count <= LibraryIndex.maxBytes else { return }
+        let temp = root.appendingPathComponent(".recortia-library-\(UUID().uuidString).tmp")
+        let fd = unsafe open(temp.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
+        guard fd >= 0 else { return }
+        let written = unsafe data.withUnsafeBytes { buffer in unsafe write(fd, buffer.baseAddress, buffer.count) }
+        let synced = fsync(fd) == 0
+        close(fd)
+        guard written == data.count, synced,
+            unsafe rename(temp.path, root.appendingPathComponent(LibraryIndex.fileName).path) == 0
+        else {
+            unsafe unlink(temp.path)
+            return
         }
     }
 

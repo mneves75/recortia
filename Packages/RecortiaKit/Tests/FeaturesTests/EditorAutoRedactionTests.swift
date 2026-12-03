@@ -353,6 +353,105 @@ struct EditorAutoRedactionTests {
         #expect(try capture.secretPixels(try #require(h.clipboard.writes.last)) > 0, "positive control")
     }
 
+    @Test("The opt-in library keeps only the capture as masking left it (ADR-015 §2)")
+    func libraryKeepsTheSettledMaskedCapture() async throws {
+        let capture = try await MaskingCapture()
+        defer { capture.model.close() }
+        let baseline = Task { await capture.model.libraryArchiveBaseline() }
+        await capture.waitForDetection()
+        await capture.finishDetection()
+        let kept = try #require(await baseline.value, "the library waits for the masks, then gets the capture")
+        #expect(!kept.document.masks.isEmpty, "the masks are part of what the library keeps")
+        let snapshot = try await capture.harness.export.makeSanitizedSnapshot(
+            for: kept, options: capture.harness.settings.exportOptions)
+        #expect(try capture.secretPixels(snapshot) == 0, "no secret pixel reaches the library file")
+    }
+
+    @Test("Failed masking or a closed editor gives the library nothing", arguments: [false, true])
+    func libraryFailsClosed(closing: Bool) async throws {
+        let capture = try await MaskingCapture()
+        defer { capture.model.close() }
+        let baseline = Task { await capture.model.libraryArchiveBaseline() }
+        await capture.waitForDetection()
+        if closing {
+            capture.model.close()
+        } else {
+            capture.harness.sensitiveText.error = TestError()
+            await capture.finishDetection()
+        }
+        #expect(await baseline.value == nil)
+    }
+
+    /// The library folder for one test, under the system temporary directory.
+    private func libraryRoot() throws -> URL {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("recortia-archive-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.resolvingSymlinksInPath()
+    }
+
+    private func keptFiles(_ root: URL) -> [URL] {
+        ((try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? [])
+            .filter { $0.hasSuffix(".png") }.map { root.appendingPathComponent($0) }
+    }
+
+    @Test("Archiving a masked capture keeps only masked pixels, after the masks land (ADR-015 §2)")
+    func archiveCaptureKeepsMaskedPixels() async throws {
+        let capture = try await MaskingCapture()
+        defer { capture.model.close() }
+        let root = try libraryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = LibraryModel()
+        let export = capture.harness.export
+        let options = capture.harness.settings.exportOptions
+        let archived = Task {
+            await library.archiveCapture(
+                capture.model.session, editor: capture.model, masks: true, root: root, appName: nil,
+                organizeByApp: false, render: { try await export.makeSanitizedSnapshot(for: $0, options: options) },
+                isStillEnabled: { true })
+        }
+        await capture.waitForDetection()
+        #expect(keptFiles(root).isEmpty, "nothing is kept while masking runs")
+        await capture.finishDetection()
+        #expect(await archived.value)
+        let file = try #require(keptFiles(root).first)
+        let pixels = try ContainerInspector.decodePixels(Data(contentsOf: file))
+        #expect(SecretExport.secretPixels(in: pixels, MaskingCapture.secret, green: 0) == 0)
+    }
+
+    enum ArchiveRefusal: String, CaseIterable { case noEditor, maskingFails, cancelled, turnedOff }
+
+    @Test(
+        "Archiving keeps nothing without an editor, on failed masking, when cancelled or turned off",
+        arguments: ArchiveRefusal.allCases)
+    func archiveCaptureFailsClosed(_ refusal: ArchiveRefusal) async throws {
+        let capture = try await MaskingCapture()
+        defer { capture.model.close() }
+        let root = try libraryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = LibraryModel()
+        let export = capture.harness.export
+        let options = capture.harness.settings.exportOptions
+        let archived = Task {
+            await library.archiveCapture(
+                capture.model.session, editor: refusal == .noEditor ? nil : capture.model, masks: true,
+                root: root, appName: nil, organizeByApp: false,
+                render: { try await export.makeSanitizedSnapshot(for: $0, options: options) },
+                isStillEnabled: { refusal != .turnedOff })
+        }
+        if refusal != .noEditor {
+            await capture.waitForDetection()
+            switch refusal {
+            case .maskingFails: capture.harness.sensitiveText.error = TestError()
+            case .cancelled: archived.cancel()
+            case .noEditor, .turnedOff: break
+            }
+            await capture.finishDetection()
+        }
+        #expect(await archived.value == false)
+        #expect(keptFiles(root).isEmpty)
+    }
+
     enum Failure: String, CaseIterable { case error, cancellation, deadline }
 
     @Test("Error, cancellation and deadline fail closed", arguments: Failure.allCases)

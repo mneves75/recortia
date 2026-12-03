@@ -68,6 +68,88 @@ public struct LibraryTrashUndoRecord: Hashable, Sendable {
     }
 }
 
+/// Reversible record of one item moved between library folders (ADR-015 amendment).
+public struct LibraryMoveRecord: Hashable, Sendable {
+    /// Where the item was before the move, relative to the library root.
+    public let fromRelativePath: String
+    /// Where the item is after the move, relative to the library root.
+    public let toRelativePath: String
+
+    public init(fromRelativePath: String, toRelativePath: String) {
+        self.fromRelativePath = fromRelativePath
+        self.toRelativePath = toRelativePath
+    }
+}
+
+/// One entry of the library's single, ordered Undo stack: a Trash batch or a move batch
+/// (a manual Move or an Organize Now), undone together.
+public enum LibraryUndoBatch: Hashable, Sendable {
+    case trash([LibraryTrashUndoRecord])
+    case move([LibraryMoveRecord])
+}
+
+/// One planned Organize Now move: an unfiled item and the app folder its index entry names.
+public struct LibraryOrganizeMove: Hashable, Sendable, Identifiable {
+    public var id: String { item.relativePath }
+    public let item: LibraryItem
+    public let folderName: String
+
+    public init(item: LibraryItem, folderName: String) {
+        self.item = item
+        self.folderName = folderName
+    }
+}
+
+/// The optional source-app index kept beside unfiled captures (`.recortia-library.json`, ADR-015 §3).
+/// It maps a root-level file name to the sanitized display name of the app it was captured from,
+/// so Organize Now can file it later. It never holds window titles, URLs or recognized text.
+/// The file is untrusted input: `validated` keeps only entries whose name is a plain image file
+/// name and whose app is already a sanitized folder name, up to `maxEntries`.
+public struct LibraryIndex: Hashable, Sendable, Codable {
+    public static let fileName = ".recortia-library.json"
+    public static let maxBytes = 4 * 1024 * 1024
+    public static let maxEntries = 10_000
+    public static let currentVersion = 1
+    private static let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "heic"]
+
+    public var version: Int
+    /// File name at the library root → sanitized source app name.
+    public var sourceApps: [String: String]
+
+    public init(sourceApps: [String: String] = [:]) {
+        self.version = Self.currentVersion
+        self.sourceApps = sourceApps
+    }
+
+    /// Whether `name` is a plain root-level image file name (no separators, dots or traversal).
+    public static func isPlainImageFileName(_ name: String) -> Bool {
+        guard !name.isEmpty, !name.hasPrefix("."), !name.contains("/"), name.utf8.count <= 255,
+            !name.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) })
+        else { return false }
+        return imageExtensions.contains((name as NSString).pathExtension.lowercased())
+    }
+
+    /// The entries a reader may trust, or an empty index for an unknown version.
+    public func validated() -> LibraryIndex {
+        guard version == Self.currentVersion else { return LibraryIndex() }
+        var kept: [String: String] = [:]
+        for (name, app) in sourceApps.sorted(by: { $0.key < $1.key }) {
+            guard kept.count < Self.maxEntries else { break }
+            guard Self.isPlainImageFileName(name), LibraryFolderNameSanitizer.sanitize(app) == app else { continue }
+            kept[name] = app
+        }
+        return LibraryIndex(sourceApps: kept)
+    }
+
+    /// The Organize Now plan: every unfiled item whose index entry names an app folder.
+    public func organizePlan(for items: [LibraryItem]) -> [LibraryOrganizeMove] {
+        items.compactMap { item in
+            guard item.folderName == nil, let app = sourceApps[item.filename] else { return nil }
+            return LibraryOrganizeMove(item: item, folderName: app)
+        }
+    }
+}
+
 /// Sanitizes application names into safe single-level subfolder names for the local library.
 /// Rejects path traversal (`.`, `..`), dotfiles, path separators, control characters, and empty strings.
 public enum LibraryFolderNameSanitizer {

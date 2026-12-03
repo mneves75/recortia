@@ -214,43 +214,61 @@ final class AppModel: AppActions {
                 model: libraryModel,
                 onChooseFolder: { [weak self] in self?.chooseLibraryFolder() },
                 onOpenInEditor: { [weak self] url in _ = self?.open([[url]]) },
-                onRevealInFinder: { url in NSWorkspace.shared.activateFileViewerSelecting([url]) })
+                onRevealInFinder: { url in NSWorkspace.shared.activateFileViewerSelecting([url]) },
+                onCopy: { [weak self] item in self?.copyLibraryItem(item) })
         libraryWindow = controller
         controller.present(rootURL: resolvedLibraryFolder())
     }
 
-    /// Saves a sanitized `ShareSnapshot` of `session` into the opt-in local library (ADR-015).
-    /// Only runs when `keepsLocalLibrary` is enabled, a valid folder bookmark is resolved, and
-    /// automatic masking is not pending. Never writes raw pixels or window titles.
+    /// Copies a library capture through the import admission and `ExportCoordinator` (ADR-015).
+    func copyLibraryItem(_ item: Domain.LibraryItem) {
+        let library = libraryModel
+        let features = features
+        Task {
+            await library.copy(
+                item, importer: features.importer.imageImporter, assets: features.services.assets,
+                export: features.export)
+        }
+    }
+
+    /// Keeps a sanitized `ShareSnapshot` of a new capture in the opt-in local library (ADR-015).
+    /// Decided when the capture completes: the library must be on with a resolved folder then.
+    /// With an editor it waits for automatic masking and keeps the frozen masked capture; masking
+    /// that fails, closing the editor, or a lock or sleep (which cancels this task) keeps nothing.
+    /// Never writes raw pixels or window titles; `sourceApp` is only an app's display name.
     private func archiveToLibraryIfEnabled(
-        for session: DocumentSession, editor: EditorModel?, masks: Bool
+        _ session: DocumentSession, editor: EditorModel?, masks: Bool, sourceApp: String?
     ) {
-        guard settings.preferences.keepsLocalLibrary, !masks, let root = resolvedLibraryFolder() else { return }
+        guard settings.preferences.keepsLocalLibrary, let root = resolvedLibraryFolder() else { return }
         let organizeByApp = settings.preferences.libraryOrganizesByApp
-        let appName = NSWorkspace.shared.frontmostApplication?.localizedName
         let options = settings.exportOptions
         let exporter = features.export
-        Task { [weak self] in
-            guard let self else { return }
-            let liveSession: DocumentSession
-            if let editor {
-                guard !editor.isClosed, !editor.isMaskingPending else { return }
-                liveSession = editor.session
-            } else {
-                liveSession = session
+        let library = libraryModel
+        let id = UUID()
+        automaticExportsInFlight += 1
+        pendingAutomaticExports[id] = Task { [weak self] in
+            defer {
+                self?.pendingAutomaticExports.removeValue(forKey: id)
+                self?.automaticExportsInFlight -= 1
             }
-            guard let snapshot = try? await exporter.makeSanitizedSnapshot(for: liveSession, options: options) else {
-                return
-            }
-            guard self.settings.preferences.keepsLocalLibrary,
-                let currentRoot = self.resolvedLibraryFolder(), currentRoot == root
-            else { return }
-            if (try? LibraryStore().save(snapshot, in: currentRoot, appName: appName, organizeByApp: organizeByApp))
-                != nil
-            {
-                self.libraryModel.reload(root: currentRoot)
-            }
+            _ = await library.archiveCapture(
+                session, editor: editor, masks: masks, root: root, appName: sourceApp,
+                organizeByApp: organizeByApp,
+                render: { try await exporter.makeSanitizedSnapshot(for: $0, options: options) },
+                isStillEnabled: { [weak self] in
+                    guard let self else { return false }
+                    return self.settings.preferences.keepsLocalLibrary && self.resolvedLibraryFolder() == root
+                })
         }
+    }
+
+    /// The display name of the app the person was in when the capture ended; nil for Recortia.
+    /// Capture panels never activate Recortia, so this is read before any editor opens.
+    private static func captureSourceAppName() -> String? {
+        guard let app = NSWorkspace.shared.frontmostApplication,
+            app.processIdentifier != ProcessInfo.processInfo.processIdentifier
+        else { return nil }
+        return app.localizedName
     }
 
     /// Called once from `applicationDidFinishLaunching`. Requests no permission. Opening Recortia
@@ -583,6 +601,8 @@ final class AppModel: AppActions {
         let followUp = CaptureFollowUp.decide(
             purpose: completion.purpose, preferences: settings.preferences,
             forcesMasking: settings.autoRedactsSensitiveTextEffective)
+        // Read before an editor can open and take the foreground.
+        let sourceApp = Self.captureSourceAppName()
         // Retire the old capture before the visibility observer can restore its suspended panels.
         quickActionsUI?.dismiss()
         switch followUp {
@@ -592,9 +612,11 @@ final class AppModel: AppActions {
             let toEditor = LatencySignposts.begin(.captureToEditor)
             let editor = openDocument?(completion.session, masks ? .maskSensitiveText : .none, nil)
             toEditor.end()
+            archiveToLibraryIfEnabled(completion.session, editor: editor, masks: masks, sourceApp: sourceApp)
             runAutomaticExports(plan, for: completion.session, editor: editor, masks: masks)
         case .quickActions, .pin:
             let permission = followUp == .pin ? features.services.screenPermission : nil
+            archiveToLibraryIfEnabled(completion.session, editor: nil, masks: false, sourceApp: sourceApp)
             presentCapture(
                 completion.session, plan: features.export.automaticExportPlan(), pinningIfAllowedBy: permission)
         case .recognizeText:
@@ -670,7 +692,6 @@ final class AppModel: AppActions {
     private func runAutomaticExports(
         _ plan: AutomaticExportPlan, for session: DocumentSession, editor: EditorModel?, masks: Bool
     ) {
-        archiveToLibraryIfEnabled(for: session, editor: editor, masks: masks)
         guard !plan.isEmpty else { return }
         let export = features.export
         let id = UUID()

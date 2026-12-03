@@ -1,4 +1,5 @@
 import AppKit
+import Domain
 import Features
 import SwiftUI
 
@@ -12,7 +13,8 @@ final class LibraryWindowController: NSWindowController {
         model: LibraryModel,
         onChooseFolder: @escaping @MainActor () -> Void,
         onOpenInEditor: @escaping @MainActor (URL) -> Void,
-        onRevealInFinder: @escaping @MainActor (URL) -> Void
+        onRevealInFinder: @escaping @MainActor (URL) -> Void,
+        onCopy: @escaping @MainActor (Domain.LibraryItem) -> Void
     ) {
         self.model = model
         let window = NSWindow(
@@ -20,14 +22,14 @@ final class LibraryWindowController: NSWindowController {
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
             defer: false)
-        window.title = "Recortia Library"
+        window.title = String(localized: "Recortia Library")
         window.isReleasedWhenClosed = false
         window.center()
         SpacePolicy.follow(window)
         window.contentViewController = NSHostingController(
             rootView: LibraryView(
                 model: model, onChooseFolder: onChooseFolder,
-                onOpenInEditor: onOpenInEditor, onRevealInFinder: onRevealInFinder))
+                onOpenInEditor: onOpenInEditor, onRevealInFinder: onRevealInFinder, onCopy: onCopy))
         super.init(window: window)
     }
 

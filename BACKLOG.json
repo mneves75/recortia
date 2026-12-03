@@ -2184,6 +2184,31 @@
       "evidence": ["PR #47 (train/t6)", "gate passed on 7bd7a2d", "docs/adr/0014-s3-upload.md"],
       "authorization": "owner request and decisions 2026-11-19 (docs/specs/program-2026-11/plan.md)",
       "status_note": "Partly built, the rest blocked on owner decisions. Merged on train/t6, PR #47: B-9a HEIC export and printing, B-9b horizontal scrolling capture, B-5 signed updater T1-T2 (FP-024; Sparkle 2.10.1, two cross-model rounds, three P1s fixed in b6be3be). B-8 is parked (ADR-013) and the S3 provider awaits the owner's signature on ADR-014; nothing is built for either. Gate passed on 7bd7a2d. Independent acceptance review: PASS, no P0/P1; one P2 (the HEIC allowlist admitted a thumbnail or a second picture) fixed test-first in 3c30c9d, and repeated meta boxes, a second dimg and a truncated iinf in 968b850. Cumulative native E2E on c5bd784 reported 68/73 per language. Scroll-horizontal, appearance-contrast and updater passed in both languages. HEIC-and-print reached the synthetic foreground control and failed that control in both languages. Physical Spaces, TCC, VoiceOver, print, horizontal scrolling and real Sparkle remain to qualify."
+    },
+    {
+      "id": "FP-054",
+      "milestone": "M7",
+      "title": "Library actions and archive fixes (0.20.0, ADR-015 amendment)",
+      "status": "awaiting_manual_validation",
+      "depends_on": [],
+      "requirement_ids": ["FR-06", "FR-07", "FR-14"],
+      "acceptance_test_ids": [],
+      "scope": "Keep masked, thumbnail and pin captures in the opt-in library after masking settles; read the source app at capture completion; off-main LibraryWorker; multi-select, Open, Copy through ShareSnapshot, Move To and New Folder, Move to Trash, one Undo stack; Organize Now from an owner-only source-app index; localized messages; bilingual library E2E.",
+      "deliverables": ["Packages/RecortiaKit/Sources/MacPlatform/LibraryStore.swift", "Packages/RecortiaKit/Sources/Features/LibraryModel.swift", "RecortiaApp/Library/LibraryView.swift", "RecortiaApp/E2E/Scenarios+Library.swift", "docs/adr/0015-opt-in-local-library.md"],
+      "completion_contract": "Package tests, scripts/check.sh --unsigned, bilingual library E2E, fresh-context review, verified signed local installation.",
+      "evidence": [
+        "2026-12-02 Xcode 27.2 (27B52): ./init.sh check --unsigned passed (all gates; local log .scratch/check-0.20.0.log).",
+        "2026-12-02: python3 scripts/verify-tla.py --tlc passed (LibraryLifecycle unchanged).",
+        "2026-12-02 bilingual E2E (.scratch/e2e/20261202-210349-89333): library, auto-redaction, auto-redaction-sources, automatic-export and appearance-contrast PASS in en and pt-BR. The whole run was on a locked console (IOConsoleLocked true): these passes are provisional for anything foreground-dependent, and settings and quick-actions failed only the owned-foreground readiness control, void per AGENTS.md. An unlocked, idle bilingual rerun remains owner-pending.",
+        "2026-12-02 fresh-context review: root change mid-action, partial-batch Undo, index without consent, real Trash in a test, write after lock, untested archive wiring, stale index entries, busy Copy and case-only folder moves fixed with tests (LibraryStoreReviewTests, LibraryModelReviewTests, EditorAutoRedactionTests, MaskingAdmissionTests). That review predates LibraryModel.archiveCapture, the AppModel rewiring and the adaptive selection bar.",
+        "2026-12-02 independent read-only security review of 4d5c43b..0fdaa54 (after the dry run and installation, not before): PASS, no critical/high/medium; six low findings (stale isStillEnabled before a busy worker save, Finder folder names the sanitizer refuses, unpruned index entries, case-sensitive volume folder moves, pre-existing Trash Undo and unconfirmed Clean Up). Private record .scratch/security-gate/0fdaa54/local-install.json.",
+        "2026-12-02 PR #70 (draft) CI 6/6 passed after rerunning package-tests-core, whose first run failed only ImageInputTests' FIFO test on a 5 s runner timeout (file not in the diff).",
+        "2026-12-02 signed local installation of 0.20.0 (36) from scripts/release.sh --dry-run at 0fdaa54 in a clean worktree: codesign --verify --deep --strict, Hardened Runtime, embedded profile, keychain group Q96FUTC5G8.dev.mvneves.Recortia, no get-task-allow, spctl accepted (Developer ID, not notarized). Installed executable SHA-256 40932e8d2f9b8a68bde6f1cd29cb854238e53d55513581773cb9f8f790dddf4f equals the export; previous 0.18.0 (34) 781a968953673b37f81c167f96be6399182905605f2d7f10c704cc15d569add0 kept at .scratch/install-0.20.0-20261202/Recortia-prev.app. Installed with ditto over the bundle: the running 0.18.0 process (PID 14807) keeps its old executable inode but now reads 0.20.0 resources; it was not restarted.",
+        "2026-12-02 owner request: the same signed 0.20.0 (36) export installed on mac-mini (Mac-mini-de-Marcus.local, macOS 27.3) over the 0.18.0 (34) brew-cask bundle: identical file set, codesign --verify --deep --strict and spctl accepted, executable SHA-256 40932e8d2f9b8a68bde6f1cd29cb854238e53d55513581773cb9f8f790dddf4f. Recortia was not running there; previous bundle kept at ~/recortia-install-0.20.0-20261202/Recortia-prev.app on the mini.",
+        "Not verified: dark-mode Library sidebar labels render dark in the offscreen snapshot (likely the uncaptured vibrancy blend of the NavigationSplitView sidebar; the editor's non-vibrant sidebar renders light); needs a look on the installed app in dark mode."
+      ],
+      "authorization": "owner request 2026-12-02: implement the remaining reference features and install on macOS. Screen recording, the agent server, cloud, licensing and taking the system screenshot shortcut stay excluded by AGENTS.md and ADR-005.",
+      "status_note": "Implemented on feat/library-parity-2026-12 (PR #70, draft) and installed locally. Awaiting an unlocked bilingual E2E rerun, a dark-mode look at the Library sidebar, and the owner's merge/tag decision."
     }
   ],
   "deferred_scope": [
