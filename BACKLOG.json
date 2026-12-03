@@ -2184,6 +2184,26 @@
       "evidence": ["PR #47 (train/t6)", "gate passed on 7bd7a2d", "docs/adr/0014-s3-upload.md"],
       "authorization": "owner request and decisions 2026-11-19 (docs/specs/program-2026-11/plan.md)",
       "status_note": "Partly built, the rest blocked on owner decisions. Merged on train/t6, PR #47: B-9a HEIC export and printing, B-9b horizontal scrolling capture, B-5 signed updater T1-T2 (FP-024; Sparkle 2.10.1, two cross-model rounds, three P1s fixed in b6be3be). B-8 is parked (ADR-013) and the S3 provider awaits the owner's signature on ADR-014; nothing is built for either. Gate passed on 7bd7a2d. Independent acceptance review: PASS, no P0/P1; one P2 (the HEIC allowlist admitted a thumbnail or a second picture) fixed test-first in 3c30c9d, and repeated meta boxes, a second dimg and a truncated iinf in 968b850. Cumulative native E2E on c5bd784 reported 68/73 per language. Scroll-horizontal, appearance-contrast and updater passed in both languages. HEIC-and-print reached the synthetic foreground control and failed that control in both languages. Physical Spaces, TCC, VoiceOver, print, horizontal scrolling and real Sparkle remain to qualify."
+    },
+    {
+      "id": "FP-054",
+      "milestone": "M7",
+      "title": "Library actions and archive fixes (0.20.0, ADR-015 amendment)",
+      "status": "in_progress",
+      "depends_on": [],
+      "requirement_ids": ["FR-06", "FR-07", "FR-14"],
+      "acceptance_test_ids": [],
+      "scope": "Keep masked, thumbnail and pin captures in the opt-in library after masking settles; read the source app at capture completion; off-main LibraryWorker; multi-select, Open, Copy through ShareSnapshot, Move To and New Folder, Move to Trash, one Undo stack; Organize Now from an owner-only source-app index; localized messages; bilingual library E2E.",
+      "deliverables": ["Packages/RecortiaKit/Sources/MacPlatform/LibraryStore.swift", "Packages/RecortiaKit/Sources/Features/LibraryModel.swift", "RecortiaApp/Library/LibraryView.swift", "RecortiaApp/E2E/Scenarios+Library.swift", "docs/adr/0015-opt-in-local-library.md"],
+      "completion_contract": "Package tests, scripts/check.sh --unsigned, bilingual library E2E, fresh-context review, verified signed local installation.",
+      "evidence": [
+        "2026-12-02 Xcode 27.2 (27B52): ./init.sh check --unsigned passed (all gates; local log .scratch/check-0.20.0.log).",
+        "2026-12-02: python3 scripts/verify-tla.py --tlc passed (LibraryLifecycle unchanged).",
+        "2026-12-02 bilingual E2E (.scratch/e2e/20261202-210349-89333): library, auto-redaction, auto-redaction-sources, automatic-export and appearance-contrast PASS in en and pt-BR. settings and quick-actions failed only the owned-foreground readiness control on a locked console (IOConsoleLocked true): void per AGENTS.md, not product evidence.",
+        "2026-12-02 fresh-context review: root change mid-action, partial-batch Undo, index without consent, real Trash in a test, write after lock, untested archive wiring, stale index entries, busy Copy and case-only folder moves fixed with tests (LibraryStoreReviewTests, LibraryModelReviewTests, EditorAutoRedactionTests, MaskingAdmissionTests)."
+      ],
+      "authorization": "owner request 2026-12-02: implement the remaining reference features and install on macOS. Screen recording, the agent server, cloud, licensing and taking the system screenshot shortcut stay excluded by AGENTS.md and ADR-005.",
+      "status_note": "In progress on feat/library-parity-2026-12."
     }
   ],
   "deferred_scope": [

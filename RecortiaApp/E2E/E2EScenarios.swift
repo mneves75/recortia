@@ -33,6 +33,9 @@
                 run: DesktopScenarios.captureMenuFocus),
             E2EScenario(id: "settings", title: "Settings tabs", run: ShellScenarios.settings),
             E2EScenario(
+                id: "library", title: "The opt-in library keeps, organizes, copies and trashes captures",
+                run: LibraryScenarios.library),
+            E2EScenario(
                 id: "updater", title: "Check for Updates reports each result without network",
                 run: UpdaterScenarios.updater),
             E2EScenario(

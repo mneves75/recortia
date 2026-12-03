@@ -69,6 +69,17 @@ extension EditorModel {
         return await autoRedactionWaiters.wait(cancelledValue: nil)
     }
 
+    /// The capture as the opt-in library may keep it (ADR-015 §2): frozen when automatic masking
+    /// settled, exactly what the automatic batch exports. Nil when masking failed, was cancelled
+    /// or missed its deadline, when the editor closed, or when the waiting task was cancelled:
+    /// the library then keeps nothing.
+    public func libraryArchiveBaseline() async -> DocumentSession? {
+        guard !isClosed, !Task.isCancelled else { return nil }
+        let baseline = await autoRedactionSettled()
+        guard !isClosed, !Task.isCancelled else { return nil }
+        return baseline
+    }
+
     /// Closing while pending: detection is cancelled and nothing waits for it any more.
     func cancelAutoRedaction() {
         guard autoRedaction == .pending else { return }

@@ -127,6 +127,10 @@ candidate is recorded.
   `AXUIElementGetPid` on children and scrollbars; `scripts/xcodegen.sh` re-verifies cached zip and
   unpacked files against `TOOLCHAIN.json`; and `scripts/release.sh` enforces annotated tag on exact
   advertised `origin/main`, TeamIdentifier/Authority, and DMG `codesign --verify --strict`.
+- Library (ADR-015 and its 0.20.0 amendment): `AppModel.archiveToLibraryIfEnabled` waits for
+  `EditorModel.libraryArchiveBaseline()`; `LibraryModel` runs disk steps on the `LibraryWorker`
+  actor; moves are `RENAME_EXCL`; `.recortia-library.json` is untrusted input; tests and E2E inject
+  `LibraryStore.Trasher`. Keep `library` in bilingual E2E.
 
 ## Repository facts
 

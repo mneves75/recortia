@@ -163,6 +163,7 @@ struct MaskingAdmissionTests {
         let rect = Rect<DocumentSpace>(x: 10, y: 10, width: 60, height: 40)
         let plan = h.export.automaticExportPlan()
         var batch: Task<[ExportOutcome], Never>?
+        var archive: Task<DocumentSession?, Never>?
         let dropped = ImportSource.droppedData(Data([0x89, 0x50, 0x4E, 0x47]))
 
         let steps: [Step] = [
@@ -312,6 +313,10 @@ struct MaskingAdmissionTests {
             },
             Step(name: "decodeQR", expectation: .explains) { await model.decodeQR() },
             // The capture's automatic batch waits for the masks (checked after closing).
+            // The library waits for the masks like the batch; it never gets the unmasked session.
+            Step(name: "libraryArchiveBaseline", expectation: .inert) {
+                archive = Task { await model.libraryArchiveBaseline() }
+            },
             Step(name: "runAutomaticExports", expectation: .inert) {
                 batch = Task { await model.runAutomaticExports(plan) }
             },
@@ -410,6 +415,7 @@ struct MaskingAdmissionTests {
         model.close()
         let outcomes = await batch?.value
         #expect(outcomes == [.canceled], "\(String(describing: outcomes))")
+        #expect(await archive?.value == nil, "closing while pending keeps nothing in the library")
         #expect(Observed(model, h).sinks == beforeClose.sinks, "closing exported nothing")
 
         let driven = Set(steps.map(\.name)).union(["close"])

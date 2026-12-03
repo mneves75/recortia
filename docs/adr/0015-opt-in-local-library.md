@@ -47,3 +47,37 @@ A naive library implementation (such as storing `original.png` alongside a remov
 - `Preferences.grantsSideEffects` and `withoutSideEffectConsent` cover `keepsLocalLibrary` and `libraryFolderBookmark`.
 - `LibraryWindowController` uses `AppPresence.present(_:)` and `SpacePolicy.follow(_:)` like every ordinary Recortia window.
 - Physical Finder / Trash "Put Back" and cross-volume Trash behavior remain `awaiting_manual_validation` until exercised on hardware.
+
+## Amendment (2026-12-02, 0.20.0): moves, Organize Now and the source-app index
+
+- **Archive timing.** The decision to keep a capture is made when it completes, like the automatic
+  export plan. With an editor, the library waits for `EditorModel.libraryArchiveBaseline()`: the
+  session frozen when automatic masking settled. Failure, cancellation, the deadline, closing the
+  editor, or a lock or sleep (the task sits in `AppModel.pendingAutomaticExports`) keeps nothing.
+  Thumbnail and pin captures are kept too. The source app is the frontmost app's display name read
+  when the capture completes, never Recortia itself.
+- **Moves.** Move To, New Folder and Organize Now rename within the library root with
+  `renamex_np(RENAME_EXCL)`: an existing file is never replaced, a taken name gets the next free
+  ` (n)` suffix, and Undo skips a record whose old path is taken again. Folder names pass
+  `LibraryFolderNameSanitizer` and must resolve to a real directory directly under the root.
+- **Index.** `.recortia-library.json` (owner-only `0600`, at most 4 MiB and 10,000 entries) maps a
+  root-level file name to a sanitized app name. It is written only with Organize by app on (the
+  person's consent to keeping app names) for a capture that still had to be saved unfiled because
+  its app folder could not be used; a capture saved unfiled with the option off clears any stale
+  entry for its file name, so it never inherits another capture's app. It is
+  untrusted input: read with `O_NOFOLLOW | O_NONBLOCK`, refused when oversized, and every entry
+  must be a plain image file name and an already-sanitized app name. It is rewritten through a new
+  `O_EXCL` file renamed into place, so a planted symlink is replaced rather than followed.
+- **Copy.** Library Copy admits and decodes the file like File › Open, then copies a fresh
+  `ShareSnapshot` through `ExportCoordinator`; file bytes never go to the pasteboard directly.
+- **Isolation.** All disk steps run serially on `LibraryWorker` (an actor) off the main actor. The
+  Trash is injectable (`LibraryStore.Trasher`), so tests and the E2E runner never use the person's
+  Trash. Moves leave `LibraryStateMachine` counts unchanged, so `LibraryLifecycle.tla` still holds;
+  the single Undo stack orders Trash and Move batches together. A batch that fails partway still
+  pushes Undo for the files it already moved, and a result that arrives after the person chose
+  another library folder is dropped rather than applied to the new one.
+- **Verification.** `LibraryStoreTests` and `LibraryStoreReviewTests` (moves, collisions, hostile
+  folders and index, partial batches, injected Trash), `LibraryModelReviewTests` (folder change
+  mid-action), `EditorAutoRedactionTests` (`LibraryModel.archiveCapture` keeps a masked capture only
+  after masking and fails closed) and the bilingual `library` E2E scenario.
+
