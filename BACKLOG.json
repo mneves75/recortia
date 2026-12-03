@@ -2189,7 +2189,7 @@
       "id": "FP-054",
       "milestone": "M7",
       "title": "Library actions and archive fixes (0.20.0, ADR-015 amendment)",
-      "status": "in_progress",
+      "status": "awaiting_manual_validation",
       "depends_on": [],
       "requirement_ids": ["FR-06", "FR-07", "FR-14"],
       "acceptance_test_ids": [],
@@ -2199,11 +2199,15 @@
       "evidence": [
         "2026-12-02 Xcode 27.2 (27B52): ./init.sh check --unsigned passed (all gates; local log .scratch/check-0.20.0.log).",
         "2026-12-02: python3 scripts/verify-tla.py --tlc passed (LibraryLifecycle unchanged).",
-        "2026-12-02 bilingual E2E (.scratch/e2e/20261202-210349-89333): library, auto-redaction, auto-redaction-sources, automatic-export and appearance-contrast PASS in en and pt-BR. settings and quick-actions failed only the owned-foreground readiness control on a locked console (IOConsoleLocked true): void per AGENTS.md, not product evidence.",
-        "2026-12-02 fresh-context review: root change mid-action, partial-batch Undo, index without consent, real Trash in a test, write after lock, untested archive wiring, stale index entries, busy Copy and case-only folder moves fixed with tests (LibraryStoreReviewTests, LibraryModelReviewTests, EditorAutoRedactionTests, MaskingAdmissionTests)."
+        "2026-12-02 bilingual E2E (.scratch/e2e/20261202-210349-89333): library, auto-redaction, auto-redaction-sources, automatic-export and appearance-contrast PASS in en and pt-BR. The whole run was on a locked console (IOConsoleLocked true): these passes are provisional for anything foreground-dependent, and settings and quick-actions failed only the owned-foreground readiness control, void per AGENTS.md. An unlocked, idle bilingual rerun remains owner-pending.",
+        "2026-12-02 fresh-context review: root change mid-action, partial-batch Undo, index without consent, real Trash in a test, write after lock, untested archive wiring, stale index entries, busy Copy and case-only folder moves fixed with tests (LibraryStoreReviewTests, LibraryModelReviewTests, EditorAutoRedactionTests, MaskingAdmissionTests). That review predates LibraryModel.archiveCapture, the AppModel rewiring and the adaptive selection bar.",
+        "2026-12-02 independent read-only security review of 4d5c43b..0fdaa54 (after the dry run and installation, not before): PASS, no critical/high/medium; six low findings (stale isStillEnabled before a busy worker save, Finder folder names the sanitizer refuses, unpruned index entries, case-sensitive volume folder moves, pre-existing Trash Undo and unconfirmed Clean Up). Private record .scratch/security-gate/0fdaa54/local-install.json.",
+        "2026-12-02 PR #70 (draft) CI 6/6 passed after rerunning package-tests-core, whose first run failed only ImageInputTests' FIFO test on a 5 s runner timeout (file not in the diff).",
+        "2026-12-02 signed local installation of 0.20.0 (36) from scripts/release.sh --dry-run at 0fdaa54 in a clean worktree: codesign --verify --deep --strict, Hardened Runtime, embedded profile, keychain group Q96FUTC5G8.dev.mvneves.Recortia, no get-task-allow, spctl accepted (Developer ID, not notarized). Installed executable SHA-256 40932e8d2f9b8a68bde6f1cd29cb854238e53d55513581773cb9f8f790dddf4f equals the export; previous 0.18.0 (34) 781a968953673b37f81c167f96be6399182905605f2d7f10c704cc15d569add0 kept at .scratch/install-0.20.0-20261202/Recortia-prev.app. Installed with ditto over the bundle: the running 0.18.0 process (PID 14807) keeps its old executable inode but now reads 0.20.0 resources; it was not restarted.",
+        "Not verified: dark-mode Library sidebar labels render dark in the offscreen snapshot (likely the uncaptured vibrancy blend of the NavigationSplitView sidebar; the editor's non-vibrant sidebar renders light); needs a look on the installed app in dark mode."
       ],
       "authorization": "owner request 2026-12-02: implement the remaining reference features and install on macOS. Screen recording, the agent server, cloud, licensing and taking the system screenshot shortcut stay excluded by AGENTS.md and ADR-005.",
-      "status_note": "In progress on feat/library-parity-2026-12."
+      "status_note": "Implemented on feat/library-parity-2026-12 (PR #70, draft) and installed locally. Awaiting an unlocked bilingual E2E rerun, a dark-mode look at the Library sidebar, and the owner's merge/tag decision."
     }
   ],
   "deferred_scope": [
