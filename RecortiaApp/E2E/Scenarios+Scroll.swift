@@ -71,6 +71,7 @@
             model.chooseTarget(.region(region, display: display))
             context.check("choosing the area arms the session", model.state == .armed, "\(model.state)")
             context.check("manual mode without automatic scrolling", model.mode == .manual)
+            try await checkHUDProgress(context)
             model.start()
 
             let held = await E2EWait.until(timeout: .seconds(20)) {
@@ -342,6 +343,32 @@
     }
 
     extension ScrollScenarios {
+        private static func checkHUDProgress(_ context: ScenarioContext) async throws {
+            // Change only the metrics, so a pixel difference reveals the progress row.
+            func render(_ state: ScrollState, direction: ScrollCaptureDirection, frames: Int) async throws -> Data {
+                let window = E2ESnapshot.host(
+                    ScrollHUDView(
+                        hud: ScrollHUDState(
+                            source: "", state: state, mode: .manual, direction: direction, notice: nil,
+                            acceptedFrames: frames, outputLength: frames == 0 ? 0 : 480),
+                        onStart: {}, onPause: {}, onResume: {}, onStop: {}, onCancel: {}))
+                defer { window.close() }
+                let root = try context.unwrap("progress HUD hosted", window.contentView)
+                await E2ESnapshot.settle(root)
+                return try E2ESnapshot.png(of: root, background: .windowBackgroundColor)
+            }
+
+            for direction in ScrollCaptureDirection.allCases {
+                for state in [ScrollState.armed, .collecting, .paused(.userPaused)] {
+                    let empty = try await render(state, direction: direction, frames: 0)
+                    let populated = try await render(state, direction: direction, frames: 2)
+                    context.check(
+                        "progress changes the \(direction) HUD only after Start (\(state))",
+                        (empty != populated) == (state != .armed))
+                }
+            }
+        }
+
         /// Review R3-D19: the HUD's progress line and the preview's accessibility label, as rendered,
         /// for one and two in the run's language ("1 frames" and "1 junções" read wrong).
         private static func checkCountWording(_ context: ScenarioContext) async throws {
