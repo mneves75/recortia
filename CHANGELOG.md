@@ -17,7 +17,7 @@ On 2026-10-16 the repository history was squashed into one commit and the releas
 
 ## [0.21.0] - 2026-12-07
 
-Source candidate, build 37. Requires macOS 26 or later. Native AppKit menu-bar & window-management upgrade informed by clean-room lessons from `macshot`, `Snapzy`, and `Capso`. Not verified on this build: unlocked native GUI E2E (`scripts/e2e.sh`), physical multi-display/Space/fullscreen checks, macOS 26.0 hosts, and VoiceOver.
+Published release `v0.21.0`, build 37 (signed with Developer ID, Apple-notarized and stapled; `Recortia-0.21.0.dmg` SHA-256 `f9c23e31e25573b464f6e2d1179e26f8837326d8e50fbbd769df2b93be94e174`). Requires macOS 26 or later. Native AppKit menu-bar & window-management upgrade informed by clean-room lessons from `macshot`, `Snapzy`, and `Capso`. Not verified on this build: unlocked native GUI E2E (`scripts/e2e.sh`), physical multi-display/Space/fullscreen checks, macOS 26.0 hosts, and VoiceOver.
 
 ### Added
 - **AppKit `NSStatusItem` (`StatusBarController`):** Replaced SwiftUI `MenuBarExtra` with a dedicated AppKit `NSStatusBar.system.statusItem` (`behavior = .removalAllowed`, `autosaveName`, bidirectional KVO sync with `showsMenuBarIcon` guarded by a synchronous revision token), using a screen-space `RunLoop.main` pop-up anchor designed to avoid attaching the menu to another Space's status-bar window (physical fullscreen Space qualification pending).

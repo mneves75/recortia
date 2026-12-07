@@ -4,14 +4,13 @@ A native, local-first macOS screenshot utility: capture, annotate, redact for re
 and share from the menu bar. Nothing leaves your Mac unless you turn on the optional GitHub
 upload, and Recortia keeps no screenshot archive.
 
-The latest published release is **0.20.0** (build 36), signed with Developer ID and notarized,
-available as a DMG from the [0.20.0 release](https://github.com/mneves75/recortia/releases/tag/v0.20.0).
-The source candidate is **0.21.0** (build 37); it upgrades menu-bar and window lifecycle management
-with an AppKit `NSStatusItem` status bar (fullscreen-safe screen-space pop-up), universal `⌘W`
-window closing across Settings/Library/Onboarding/Editors, `Close All Windows (⌥⌘W)`, cooperative
-focus return on last-window close, custom Dock window lists, and `.userInitiatedAllowingIdleSystemSleep`
-hotkey responsiveness. The physical checks listed under
-[Known limitations](#known-limitations) have not run. What changed in each version is in
+The latest published release is **0.21.0** (build 37), signed with Developer ID and notarized,
+available as a DMG from the [0.21.0 release](https://github.com/mneves75/recortia/releases/tag/v0.21.0).
+It upgrades menu-bar and window lifecycle management with an AppKit `NSStatusItem` status bar
+(screen-space pop-up anchor), universal `⌘W` window closing across Settings/Library/Onboarding/Editors,
+`Close All Windows (⌥⌘W)`, cooperative focus return on last-window close, sanitized Dock window
+lists, and `.userInitiatedAllowingIdleSystemSleep` hotkey responsiveness. The physical checks listed
+under [Known limitations](#known-limitations) have not run. What changed in each version is in
 [CHANGELOG.md](CHANGELOG.md). Qualification and local installation records are in
 [BACKLOG.json](BACKLOG.json).
 
@@ -22,8 +21,8 @@ app.
 
 Recortia requires macOS 26 or later on Apple Silicon.
 
-Download `Recortia-0.20.0.dmg` from the
-[0.20.0 release](https://github.com/mneves75/recortia/releases/tag/v0.20.0), open it and drag
+Download `Recortia-0.21.0.dmg` from the
+[0.21.0 release](https://github.com/mneves75/recortia/releases/tag/v0.21.0), open it and drag
 Recortia to Applications. To update, install a newer DMG the same way; there is no in-app updater
 yet.
 
