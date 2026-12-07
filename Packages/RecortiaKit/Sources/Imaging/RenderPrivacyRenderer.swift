@@ -64,12 +64,18 @@ public struct PrivacyRenderer: Sendable {
 
     @concurrent
     package func renderOutcome(_ document: Document, scale: Double) async throws(RenderError) -> RenderOutcome {
+        let image = try await renderForExport(document, scale: scale).image
+        return RenderOutcome(image: image, renderedOnMainThread: RenderEngine.isMainThread())
+    }
+
+    @concurrent
+    package func renderForExport(_ document: Document, scale: Double) async throws(RenderError)
+        -> (image: CGImage, isOpaque: Bool)
+    {
         var needed = Set(document.layers.map(\.assetID))
         if case .image(let bgID) = document.presentation.background { needed.insert(bgID) }
         let sources = await store.images(for: needed)
         if Task.isCancelled { throw RenderError.canceled }
-        let onMain = RenderEngine.isMainThread()
-        let image = try RenderEngine.render(document, sources: sources, scale: scale)
-        return RenderOutcome(image: image, renderedOnMainThread: onMain)
+        return try RenderEngine.renderWithOpacity(document, sources: sources, scale: scale)
     }
 }

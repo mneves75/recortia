@@ -17,6 +17,12 @@ enum RenderEngine {
     static func render(_ document: Document, sources: [AssetID: CGImage], scale: Double) throws(RenderError)
         -> CGImage
     {
+        try renderWithOpacity(document, sources: sources, scale: scale).image
+    }
+
+    static func renderWithOpacity(_ document: Document, sources: [AssetID: CGImage], scale: Double) throws(RenderError)
+        -> (image: CGImage, isOpaque: Bool)
+    {
         guard scale.isFinite, scale > 0, document.resizeScale.isFinite, document.resizeScale > 0 else {
             throw RenderError.invalidScale
         }
@@ -79,9 +85,9 @@ enum RenderEngine {
                 backgroundImage: backgroundImage)
             : raster
         try decorate(&final, with: document.presentation, scale: s)
-        final.normalizeTransparentPixels()
+        let isOpaque = final.normalizeTransparentPixels()
         guard let image = final.makeImage() else { throw RenderError.allocationFailed }
-        return image
+        return (image, isOpaque)
     }
 
     static func renderBase(_ document: Document, sources: [AssetID: CGImage], scale: Double) throws(RenderError)

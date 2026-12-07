@@ -20,14 +20,15 @@ public struct ExportPipeline: Sendable {
         try Self.validate(options)
         let document = session.document
         let image: CGImage
+        let isOpaque: Bool
         do {
-            image = try await renderer.render(document, scale: options.scale)
+            (image, isOpaque) = try await renderer.renderForExport(document, scale: options.scale)
         } catch {
             throw ExportError.render(error)
         }
         return try Self.encode(
             image, documentID: document.id, revision: session.revision, privacyEpoch: session.privacyEpoch,
-            options: options, date: date)
+            options: options, date: date, knownOpaque: isOpaque)
     }
 
     /// Renders the document once through the sanitizing pipeline and partitions the sanitized raster
@@ -107,9 +108,10 @@ public struct ExportPipeline: Sendable {
 
     private static func encode(
         _ image: CGImage, documentID: DocumentID, revision: UInt64, privacyEpoch: UInt64, options: ExportOptions,
-        date: Date, sliceIndex: Int? = nil
+        date: Date, sliceIndex: Int? = nil, knownOpaque: Bool? = nil
     ) throws(ExportError) -> ShareSnapshot {
-        let (bytes, format) = try ExportEncoder.encodeResolvingFormat(image, options: options)
+        let (bytes, format) = try ExportEncoder.encodeResolvingFormat(
+            image, options: options, knownOpaque: knownOpaque)
         let baseName = options.filenameTemplate.name(for: date, format: format)
         let exportName =
             sliceIndex.map { ExportName(literal: Self.numberedSliceFilename(baseName.name(attempt: 1), index: $0)) }
