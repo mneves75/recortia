@@ -1,6 +1,7 @@
 import Compression
 import Domain
 import Foundation
+
 // Only pure checksum and byte-scan functions; no file or process APIs enter Imaging.
 import func Darwin.memchr
 import func zlib.adler32_z

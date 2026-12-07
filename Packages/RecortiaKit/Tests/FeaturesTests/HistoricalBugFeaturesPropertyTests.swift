@@ -3,6 +3,7 @@ import CryptoKit
 import Domain
 import Foundation
 import Imaging
+import MacPlatform
 import RecortiaFixtures
 import Testing
 
@@ -378,6 +379,169 @@ struct HistoricalBugFeaturesPropertyTests {
             if let snappedFrame = h.model.frame(of: item) {
                 #expect(abs(snappedFrame.midX - 200) < 1e-6)
                 #expect(abs(snappedFrame.midY - 150) < 1e-6)
+            }
+        }
+    }
+
+    @Test("CaptureCoordinator freeze: stale read, expiry, display change, and permission loss invariants")
+    func captureCoordinatorFreezeFuzzer() async throws {
+        var rng = SeededGenerator(seed: 0xF2EE_0005)
+        let display = DisplayInfo(
+            id: 1, frame: Rect(x: 0, y: 0, width: 100, height: 80), pointPixelScale: 1, fingerprint: "1-100x80@1")
+        let otherDisplay = DisplayInfo(
+            id: 2, frame: Rect(x: 100, y: 0, width: 100, height: 80), pointPixelScale: 1, fingerprint: "2-100x80@1")
+        let img = try #require(makeImage(width: 100, height: 80))
+        let geometry = CaptureGeometry(
+            source: .display(id: display.id),
+            desktopBounds: display.frame,
+            pointPixelScale: display.pointPixelScale,
+            pixelSize: PixelSize(width: 100, height: 80),
+            capturedAt: Date(timeIntervalSince1970: 0))
+
+        for trial in 0..<20 {
+            let h = CaptureHarness()
+            h.capture.displayList = [display]
+            let pending = Pending<Result<(CGImage, CaptureGeometry), CaptureError>>()
+            h.capture.pendingCapture = pending
+            h.coordinator.start(.region)
+            h.coordinator.toggleRegionFreeze(on: display)
+            await waitFor("freeze read started") { pending.waiterCount == 1 }
+
+            let mode = Int.random(in: 0...4, using: &rng)
+            switch mode {
+            case 0:
+                // Toggle off before read returns: late read must never publish .frozen.
+                h.coordinator.toggleRegionFreeze(on: display)
+                #expect(h.coordinator.regionFreeze == nil)
+                _ = pending.resolve(.success((img, geometry)))
+                await drain()
+                #expect(h.coordinator.regionFreeze == nil)
+            case 1:
+                // Replace request before read returns: late read must not affect new request.
+                h.coordinator.start(.region)
+                _ = pending.resolve(.success((img, geometry)))
+                await drain()
+                #expect(h.coordinator.regionFreeze == nil)
+            case 2:
+                // Resolve valid freeze, then stall clock past 60s without timer running: commit must fail closed.
+                _ = pending.resolve(.success((img, geometry)))
+                await waitFor("frozen") {
+                    if case .frozen = h.coordinator.regionFreeze { return true }
+                    return false
+                }
+                h.clock.stall(bySeconds: 60)
+                let committed = h.coordinator.commitRegion(Rect(x: 10, y: 10, width: 20, height: 20), on: display)
+                #expect(!committed, "trial \(trial): expired freeze committed")
+                #expect(h.coordinator.regionFreeze == nil)
+                #expect(h.coordinator.notice == .freezeExpired)
+            case 3:
+                // Display change drops freeze and fails capture cleanly.
+                _ = pending.resolve(.success((img, geometry)))
+                await waitFor("frozen") {
+                    if case .frozen = h.coordinator.regionFreeze { return true }
+                    return false
+                }
+                h.capture.displayList = [otherDisplay]
+                h.coordinator.displayConfigurationChanged()
+                #expect(h.coordinator.regionFreeze == nil)
+                #expect(h.coordinator.state == .failed(.displayChanged))
+            default:
+                // Permission loss before expiry/commit fails closed.
+                _ = pending.resolve(.success((img, geometry)))
+                await waitFor("frozen") {
+                    if case .frozen = h.coordinator.regionFreeze { return true }
+                    return false
+                }
+                h.permission.isGranted = false
+                h.clock.advance(bySeconds: 1)
+                await waitFor("permission denied") { h.coordinator.state == .failed(.permissionDenied) }
+                #expect(h.coordinator.regionFreeze == nil)
+            }
+        }
+    }
+
+    @Test("QuickActionsModel: randomized presentation, replacement, OCR, preview, and expiry release all assets")
+    func quickActionsLifecycleFuzzer() async {
+        var rng = SeededGenerator(seed: 0x2A1C_0006)
+        for trial in 0..<15 {
+            let h = QuickActionsHarness()
+            var heldAssets: Set<AssetID> = []
+            var handedToEditor: Set<AssetID> = []
+            h.model.onOpenInEditor = { session in
+                handedToEditor.formUnion(session.document.assets.keys)
+            }
+
+            for step in 0..<10 {
+                let op = Int.random(in: 0...6, using: &rng)
+                switch op {
+                case 0, 1:
+                    let session = TestFixtures.session()
+                    heldAssets.formUnion(session.document.assets.keys)
+                    _ = await h.model.present(session, after: h.export.automaticExportPlan())
+                case 2 where h.model.isShown:
+                    h.model.setPointerInside(!h.model.isPointerInside)
+                case 3 where h.model.isShown:
+                    let res = await h.model.copyText()
+                    if res.outcome == .copied {
+                        #expect(!h.textClipboard.writes.isEmpty)
+                    }
+                case 4 where h.model.canOpenPreview:
+                    try? await h.model.openPreview()
+                    if h.model.expandedPreview != nil {
+                        _ = h.model.closePreview()
+                    }
+                case 5 where h.model.isShown:
+                    h.model.openInEditor()
+                default:
+                    h.model.dismiss()
+                }
+                await drain(5)
+                if h.model.capture == nil {
+                    let expectedReleased = heldAssets.subtracting(handedToEditor)
+                    #expect(
+                        Set(h.assets.released) == expectedReleased,
+                        "trial \(trial) step \(step): asset release mismatch")
+                }
+            }
+            h.model.dismiss()
+            await drain()
+            let expectedReleased = heldAssets.subtracting(handedToEditor)
+            #expect(Set(h.assets.released) == expectedReleased)
+        }
+    }
+
+    @Test("EditorGeometry.hits and resize: randomized shapes and handles stay finite with positive dimensions")
+    func editorGeometryHitsAndResizeFuzzer() {
+        var rng = SeededGenerator(seed: 0xE6E0_0007)
+        let rectHandles: [EditorHandle] = [
+            .topLeft, .top, .topRight, .right, .bottomRight, .bottom, .bottomLeft, .left,
+        ]
+        for _ in 0..<200 {
+            let orig = Rect<DocumentSpace>(
+                x: Double(Int.random(in: -200...400, using: &rng)),
+                y: Double(Int.random(in: -200...400, using: &rng)),
+                width: Double(Int.random(in: 10...300, using: &rng)),
+                height: Double(Int.random(in: 10...300, using: &rng)))
+            let handle = rectHandles[Int.random(in: 0...(rectHandles.count - 1), using: &rng)]
+            let target = Point<DocumentSpace>(
+                x: Double(Int.random(in: -400...800, using: &rng)),
+                y: Double(Int.random(in: -400...800, using: &rng)))
+            let keepAspect = (rng.next() & 1) == 1
+            let resized = EditorGeometry.resize(orig, handle: handle, to: target, keepAspect: keepAspect, minimum: 4)
+            #expect(resized.isValid)
+            #expect(resized.width >= 4 - 1e-9 && resized.height >= 4 - 1e-9)
+
+            let rectAnn = Annotation(
+                kind: .rectangle(resized),
+                style: Annotation.Style(
+                    stroke: RGBA(r: 255, g: 0, b: 0),
+                    fill: keepAspect ? RGBA(r: 0, g: 0, b: 255) : nil,
+                    lineWidth: 2))
+            // Center hits iff filled; corner always hits within tolerance.
+            let corner = Point<DocumentSpace>(x: resized.minX, y: resized.minY)
+            #expect(EditorGeometry.hits(rectAnn, at: corner, tolerance: 2))
+            if keepAspect && resized.width >= 20 && resized.height >= 20 {
+                #expect(EditorGeometry.hits(rectAnn, at: Point(x: resized.midX, y: resized.midY), tolerance: 1))
             }
         }
     }

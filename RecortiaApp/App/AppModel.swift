@@ -125,9 +125,9 @@ final class AppModel: AppActions {
     @ObservationIgnored private var pendingAutomaticExports: [UUID: Task<Void, Never>] = [:]
     /// Open With requests from their start until their refusals were reported.
     private var openRequestsInFlight = 0
-    /// Identifies the current quit-after-last-window decision; a newer close, accepted capture
-    /// or final answer makes earlier pending re-evaluations do nothing.
-    @ObservationIgnored private var quitDecision = 0
+    /// State machine owning the quit-after-last-window decision token so a newer close,
+    /// accepted capture, or final answer invalidates stale observation re-evaluations.
+    @ObservationIgnored private var quitMachine = QuitAfterLastWindowStateMachine()
 
     init(
         settings: SettingsStore, services: AppServices, shortcutRegistry: any ShortcutRegistry,
@@ -221,7 +221,9 @@ final class AppModel: AppActions {
 
     /// Saves a sanitized `ShareSnapshot` of `session` into the opt-in local library (ADR-015).
     /// Only runs when `keepsLocalLibrary` is enabled, a valid folder bookmark is resolved, and
-    /// automatic masking is not pending. Never writes raw pixels or window titles.
+    /// automatic masking is not pending. Tracked in `pendingAutomaticExports` and counted in
+    /// `automaticExportsInFlight` so `.screenLocked`, `.sleeping`, editor close, privacy-epoch
+    /// edits, and `QuitAfterLastWindow` govern it identically to every other automatic export.
     private func archiveToLibraryIfEnabled(
         for session: DocumentSession, editor: EditorModel?, masks: Bool
     ) {
@@ -230,8 +232,14 @@ final class AppModel: AppActions {
         let appName = NSWorkspace.shared.frontmostApplication?.localizedName
         let options = settings.exportOptions
         let exporter = features.export
-        Task { [weak self] in
-            guard let self else { return }
+        let id = UUID()
+        automaticExportsInFlight += 1
+        pendingAutomaticExports[id] = Task { [weak self] in
+            defer {
+                self?.pendingAutomaticExports.removeValue(forKey: id)
+                self?.automaticExportsInFlight -= 1
+            }
+            guard let self, !Task.isCancelled else { return }
             let liveSession: DocumentSession
             if let editor {
                 guard !editor.isClosed, !editor.isMaskingPending else { return }
@@ -241,6 +249,10 @@ final class AppModel: AppActions {
             }
             guard let snapshot = try? await exporter.makeSanitizedSnapshot(for: liveSession, options: options) else {
                 return
+            }
+            guard !Task.isCancelled else { return }
+            if let editor {
+                guard !editor.isClosed, !editor.isMaskingPending, editor.session.accepts(snapshot) else { return }
             }
             guard self.settings.preferences.keepsLocalLibrary,
                 let currentRoot = self.resolvedLibraryFolder(), currentRoot == root
@@ -316,7 +328,7 @@ final class AppModel: AppActions {
         if AppCommand.captureModes.contains(command) {
             features.quickActions.cancelAutomaticPin()
             // A capture can start and cancel before an observation task re-evaluates the quit.
-            quitDecision += 1
+            quitMachine.onCaptureStarted()
             let quickPanels = [quickActionsUI?.previewPanel, quickActionsUI?.panel].compactMap { $0 }
             captureWindowVisibility?.suspend(including: quickPanels)
         }
@@ -384,15 +396,16 @@ final class AppModel: AppActions {
     /// The person closed Recortia's last window (FR-01). With "keep running in the menu bar" off
     /// this requests normal termination, after any export in progress has finished.
     private func lastWindowClosed() {
-        quitDecision += 1
-        decideQuit(quitDecision)
+        let token = quitMachine.onLastWindowClosed()
+        decideQuit(token)
     }
 
     /// Decides now, or again whenever an input it read changes, until it quits or stays.
-    private func decideQuit(_ decision: Int) {
-        guard decision == quitDecision else { return }
+    private func decideQuit(_ decision: UInt64) {
+        guard decision == quitMachine.decisionToken else { return }
         let outcome = withObservationTracking {
-            QuitAfterLastWindow.decide(
+            quitMachine.evaluate(
+                token: decision,
                 keepsRunningInMenuBar: settings.preferences.keepsRunningInMenuBar,
                 isExporting: features.export.isBusy || automaticExportsInFlight > 0,
                 isOpeningFiles: openRequestsInFlight > 0,
@@ -402,13 +415,8 @@ final class AppModel: AppActions {
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in self?.decideQuit(decision) }
         }
-        switch outcome {
-        case .wait: return
-        case .stay: quitDecision += 1
-        case .quit:
-            quitDecision += 1
-            requestTermination()
-        }
+        guard let outcome else { return }
+        if outcome == .quit { requestTermination() }
     }
 
     func report(_ message: UserMessage) {

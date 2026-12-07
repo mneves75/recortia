@@ -17,6 +17,12 @@ enum RenderEngine {
     static func render(_ document: Document, sources: [AssetID: CGImage], scale: Double) throws(RenderError)
         -> CGImage
     {
+        try renderWithOpacity(document, sources: sources, scale: scale).image
+    }
+
+    static func renderWithOpacity(_ document: Document, sources: [AssetID: CGImage], scale: Double) throws(RenderError)
+        -> (image: CGImage, isOpaque: Bool)
+    {
         guard scale.isFinite, scale > 0, document.resizeScale.isFinite, document.resizeScale > 0 else {
             throw RenderError.invalidScale
         }
@@ -39,13 +45,17 @@ enum RenderEngine {
             document, sources: sources, outputSize: size, map: map, presented: presented, drawsCallouts: true,
             watermarkOpacityLayer: (document.presentation.watermark?.opacity ?? 1) < 1)
 
-        var images: [CGImage]? = try sanitizedLayerImages(document, sources: sources)
         var raster = try RenderRaster(width: size.width, height: size.height)
         let contentPixels = content.cg.applying(map)
         guard let contentBounds = PixelRect.outward(contentPixels, within: raster.bounds) else {
             throw RenderError.invalidGeometry
         }
-        if let layerImages = images {
+        let usedDirect = try composeDirectSingleLayer(
+            into: &raster, document, sources: sources, map: map, content: content, pixelClip: contentBounds)
+        var images: [CGImage]?
+        if !usedDirect {
+            let layerImages = try sanitizedLayerImages(document, sources: sources)
+            images = layerImages
             try composeBase(
                 into: &raster, document, images: layerImages, map: map, clip: content, pixelClip: contentBounds)
         }
@@ -58,11 +68,11 @@ enum RenderEngine {
         if let layerImages = images {
             try drawCallouts(
                 &raster, document, images: layerImages, map: map, content: content, pixelClip: contentBounds)
+            images = nil
+            // Secure masks are the topmost layer: a mask drawn over a callout (a magnifier's
+            // destination) must hide what the callout draws there.
+            applyOutputMasks(&raster, document, map: map, pixelClip: contentBounds)
         }
-        images = nil
-        // Secure masks are the topmost layer: a mask drawn over a callout (a magnifier's
-        // destination) must hide what the callout draws there.
-        applyOutputMasks(&raster, document, map: map, pixelClip: contentBounds)
 
         let backgroundImage: CGImage? =
             if case .image(let assetID) = framing.background { sources[assetID] } else { nil }
@@ -75,9 +85,9 @@ enum RenderEngine {
                 backgroundImage: backgroundImage)
             : raster
         try decorate(&final, with: document.presentation, scale: s)
-        final.normalizeTransparentPixels()
+        let isOpaque = final.normalizeTransparentPixels()
         guard let image = final.makeImage() else { throw RenderError.allocationFailed }
-        return image
+        return (image, isOpaque)
     }
 
     static func renderBase(_ document: Document, sources: [AssetID: CGImage], scale: Double) throws(RenderError)
@@ -449,6 +459,84 @@ enum RenderEngine {
                     image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height), context)
             }
         }
+        applyEffects(&raster, document, map: map, pixelClip: pixelClip)
+    }
+
+    /// Direct single-layer 1:1 path when no callouts exist: copies canonical pixels into `raster`
+    /// and applies source-bound + under-layer masks in place before output masks and effects,
+    /// avoiding a duplicate full-frame copy in `sanitizedLayerImages`.
+    private static func composeDirectSingleLayer(
+        into raster: inout RenderRaster, _ document: Document, sources: [AssetID: CGImage],
+        map: CGAffineTransform, content: Rect<DocumentSpace>, pixelClip: PixelRect
+    ) throws(RenderError) -> Bool {
+        guard document.callouts.isEmpty, document.layers.count == 1,
+            let layer = document.layers.first,
+            layer.opacity == 1, layer.placement == LayerPlacement(), layer.sourceCrop == nil,
+            let raw = sources[layer.assetID],
+            let asset = document.assets[layer.assetID],
+            Double(raw.width) == document.canvasSize.width,
+            Double(raw.height) == document.canvasSize.height
+        else { return false }
+        if Task.isCancelled { throw RenderError.canceled }
+        let visible = layer.visibleSourceRect(assetSize: asset.pixelSize)
+        let imageToDocument = AffineMap<SourcePixelSpace, SourcePixelSpace>
+            .translation(dx: Double(visible.x), dy: Double(visible.y))
+            .then(layer.sourceToDocument(assetSize: asset.pixelSize))
+        let totalTransform = imageToDocument.cg.concatenating(map)
+        guard totalTransform.b == 0, totalTransform.c == 0, totalTransform.a == 1, totalTransform.d == 1,
+            totalTransform.tx.isFinite, totalTransform.ty.isFinite,
+            totalTransform.tx == totalTransform.tx.rounded(), totalTransform.ty == totalTransform.ty.rounded(),
+            raw.width <= raster.width, raw.height <= raster.height,
+            totalTransform.tx >= 0, totalTransform.ty >= 0,
+            totalTransform.tx <= CGFloat(raster.width - raw.width),
+            totalTransform.ty <= CGFloat(raster.height - raw.height)
+        else { return false }
+        let dx = Int(totalTransform.tx)
+        let dy = Int(totalTransform.ty)
+        let targetRect = CGRect(x: dx, y: dy, width: raw.width, height: raw.height)
+        guard dx >= 0, dy >= 0, dx + raw.width <= raster.width, dy + raw.height <= raster.height,
+            content.cg.applying(map).contains(targetRect)
+        else { return false }
+        // Compute under-layer mask regions before copying so geometry errors throw cleanly.
+        let underMasks: [(fill: RGBA, regions: [AssetID: [PixelRect]])]
+        if document.masks.isEmpty {
+            underMasks = []
+        } else {
+            do {
+                underMasks = try document.masks.map { ($0.fill, try document.sourceRegions(for: $0.outputRect)) }
+            } catch {
+                throw RenderError.invalidGeometry
+            }
+        }
+        guard raster.copyCanonicalPixels(from: raw, toOffsetX: dx, y: dy) else { return false }
+        let rawBounds = PixelRect(x: 0, y: 0, width: raw.width, height: raw.height)
+        for mask in document.masks {
+            for region in mask.sourceRegions[layer.assetID] ?? [] {
+                if let clipped = region.clipped(to: rawBounds) {
+                    raster.fill(
+                        PixelRect(
+                            x: clipped.x + dx, y: clipped.y + dy, width: clipped.width, height: clipped.height),
+                        with: mask.fill)
+                }
+            }
+        }
+        for mask in underMasks {
+            for region in mask.regions[layer.assetID] ?? [] {
+                if let clipped = region.clipped(to: rawBounds) {
+                    raster.fill(
+                        PixelRect(
+                            x: clipped.x + dx, y: clipped.y + dy, width: clipped.width, height: clipped.height),
+                        with: mask.fill)
+                }
+            }
+        }
+        applyEffects(&raster, document, map: map, pixelClip: pixelClip)
+        return true
+    }
+
+    private static func applyEffects(
+        _ raster: inout RenderRaster, _ document: Document, map: CGAffineTransform, pixelClip: PixelRect
+    ) {
         // Output-space coverage before any neighborhood effect: a layer added or moved under an
         // existing mask has no source-bound region for it, and blur/pixelate must never sample the
         // pixels that mask hides (FR-06). Masks are filled again after annotations.
@@ -708,7 +796,9 @@ enum RenderEngine {
 
         try output.withTopLeftContext { (context: CGContext) throws(RenderError) in
             if opaqueSolid == nil {
-                try drawBackground(presentation.background, backgroundImage: backgroundImage, in: full, context)
+                try drawBackground(
+                    presentation.background, backgroundImage: backgroundImage, sanitizedContent: contentImage,
+                    in: full, context)
             }
             if let shadow = presentation.shadow, shadow.opacity > 0 {
                 var savedCorners: [(rect: CGRect, image: CGImage)] = []
@@ -769,7 +859,9 @@ enum RenderEngine {
                         DrawingPrimitives.drawUpright(corner.image, in: corner.rect, context)
                     }
                 } else {
-                    try drawBackground(presentation.background, backgroundImage: backgroundImage, in: full, context)
+                    try drawBackground(
+                        presentation.background, backgroundImage: backgroundImage, sanitizedContent: contentImage,
+                        in: full, context)
                 }
                 context.restoreGState()
             }
@@ -860,7 +952,8 @@ enum RenderEngine {
     }
 
     private static func drawBackground(
-        _ background: Presentation.Background, backgroundImage: CGImage?, in rect: CGRect, _ context: CGContext
+        _ background: Presentation.Background, backgroundImage: CGImage?, sanitizedContent: CGImage,
+        in rect: CGRect, _ context: CGContext
     ) throws(RenderError) {
         switch background {
         case .none:
@@ -868,6 +961,8 @@ enum RenderEngine {
         case .solid(let color):
             context.setFillColor(color.cgColor)
             context.fill(rect)
+        case .blurredCapture:
+            try drawBlurredCaptureBackdrop(sanitizedContent, in: rect, context)
         case .image:
             guard let backgroundImage, backgroundImage.width > 0, backgroundImage.height > 0 else {
                 throw RenderError.missingPixels
@@ -914,6 +1009,41 @@ enum RenderEngine {
                 gradient, startCenter: middle, startRadius: 0, endCenter: middle,
                 endRadius: hypot(rect.width, rect.height) / 2, options: [.drawsAfterEndLocation])
         }
+    }
+
+    /// Ambient blurred backdrop computed strictly from the post-mask sanitized `contentImage`
+    /// (`RED-01` safe): downscales to <= 64 px wide, runs a 3-pass box blur, draws aspect-fill
+    /// with high-quality interpolation, and applies a subtle dark scrim so light captures pop.
+    private static func drawBlurredCaptureBackdrop(
+        _ sanitizedContent: CGImage, in rect: CGRect, _ context: CGContext
+    ) throws(RenderError) {
+        let srcW = sanitizedContent.width
+        let srcH = sanitizedContent.height
+        guard srcW > 0, srcH > 0 else { throw RenderError.missingPixels }
+        let thumbW = max(1, min(64, srcW))
+        let thumbH = max(1, min(64, Int((Double(srcH) * Double(thumbW) / Double(srcW)).rounded())))
+        var ambient = try RenderRaster(width: thumbW, height: thumbH)
+        try ambient.withTopLeftContext { ctx in
+            ctx.interpolationQuality = .medium
+            DrawingPrimitives.drawUpright(
+                sanitizedContent, in: CGRect(x: 0, y: 0, width: thumbW, height: thumbH), ctx)
+        }
+        RenderEffects.blur(&ambient, rect: ambient.bounds, radius: 5)
+        guard let blurred = ambient.makeImage() else { throw RenderError.allocationFailed }
+        let imgW = CGFloat(blurred.width)
+        let imgH = CGFloat(blurred.height)
+        let fillScale = max(rect.width / imgW, rect.height / imgH)
+        let drawW = imgW * fillScale
+        let drawH = imgH * fillScale
+        let drawRect = CGRect(
+            x: rect.midX - drawW / 2, y: rect.midY - drawH / 2, width: drawW, height: drawH)
+        context.saveGState()
+        context.clip(to: rect)
+        context.interpolationQuality = .high
+        DrawingPrimitives.drawUpright(blurred, in: drawRect, context)
+        context.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.14))
+        context.fill(rect)
+        context.restoreGState()
     }
 }
 

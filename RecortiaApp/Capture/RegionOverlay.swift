@@ -1,6 +1,7 @@
 import AppKit
 import Domain
 import Features
+import Imaging
 import MacPlatform
 
 extension DisplayInfo {
@@ -33,6 +34,7 @@ final class RegionOverlayController {
     var onSwitchToWindow: (() -> Void)?
     var onAspectChange: ((SelectionAspect) -> Void)?
     var onFreezeToggle: ((DisplayInfo?) -> Void)?
+    var isFrozenActive: (() -> Bool)?
 
     private var windows: [CGDirectDisplayID: OverlayWindow] = [:]
     private let pool: WindowSparePool<DisplayInfo, OverlayWindow>
@@ -88,6 +90,7 @@ final class RegionOverlayController {
                 let target = self.windows.values.first { $0.frame.contains(pointer) }
                 self.onFreezeToggle?(target?.display ?? (self.windows.count == 1 ? display : nil))
             }
+            view.isFrozenActive = { [weak self] in self?.isFrozenActive?() ?? false }
             view.onSelectionBegan = { [weak self, weak view] in
                 guard let self else { return }
                 for other in self.windows.values where other.selectionView !== view {
@@ -179,6 +182,7 @@ final class RegionSelectionView: NSView {
     var onSwitchToWindow: (() -> Void)?
     var onAspectChange: ((SelectionAspect) -> Void)?
     var onFreezeToggle: (() -> Void)?
+    var isFrozenActive: (() -> Bool)?
     /// A drag began here, so the other displays' overlays drop their selections.
     var onSelectionBegan: (() -> Void)?
     var notice: String? {
@@ -415,11 +419,14 @@ final class RegionSelectionView: NSView {
     }
 
     override func keyDown(with event: NSEvent) {
-        if allowsFreeze, event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
-            event.charactersIgnoringModifiers?.lowercased() == "f"
-        {
+        let bareMods = event.modifierFlags.intersection([.command, .control, .option]).isEmpty
+        if allowsFreeze, bareMods, event.charactersIgnoringModifiers?.lowercased() == "f" {
             if !event.isARepeat { onFreezeToggle?() }
             return
+        }
+        if bareMods, !event.isARepeat, let key = event.charactersIgnoringModifiers?.lowercased() {
+            if key == "s", autoAdjustFrozenSelection() { return }
+            if key == "c", copyFrozenColorUnderPointer() { return }
         }
         switch event.keyCode {
         case 53:  // Escape
@@ -458,6 +465,50 @@ final class RegionSelectionView: NSView {
             rect, direction, keys: Self.keys(event.modifierFlags), aspect: aspect, within: localBounds,
             minimumSide: RegionSelection.minimumSide)
         selectionDidChange()
+    }
+
+    /// Snaps the current frozen selection's four sides to nearby visual UI boundaries (`S` key).
+    private func autoAdjustFrozenSelection() -> Bool {
+        guard isFrozenActive?() == true, let frozenImage, let rect = committable, bounds.width > 0, bounds.height > 0
+        else { return false }
+        let scaleX = Double(frozenImage.width) / Double(bounds.width)
+        let scaleY = Double(frozenImage.height) / Double(bounds.height)
+        guard scaleX.isFinite, scaleY.isFinite, scaleX > 0, scaleY > 0 else { return false }
+        let pixelRect = PixelRect(
+            x: Int((rect.minX * scaleX).rounded()),
+            y: Int((rect.minY * scaleY).rounded()),
+            width: max(1, Int((rect.width * scaleX).rounded())),
+            height: max(1, Int((rect.height * scaleY).rounded())))
+        let minSidePx = max(8, Int((RegionSelection.minimumSide * min(scaleX, scaleY)).rounded()))
+        guard let snapped = BoundarySnap.tightenedRect(around: pixelRect, in: frozenImage, minimumSide: minSidePx)
+        else { return false }
+        let snappedDisplay = Rect<DisplaySpace>(
+            x: Double(snapped.x) / scaleX,
+            y: Double(snapped.y) / scaleY,
+            width: Double(snapped.width) / scaleX,
+            height: Double(snapped.height) / scaleY)
+        held = snappedDisplay
+        selectionDidChange()
+        return true
+    }
+
+    /// Copies the sRGB hex color under the pointer while frozen with no active selection (`C` key).
+    private func copyFrozenColorUnderPointer() -> Bool {
+        guard isFrozenActive?() == true, let frozenImage, !isDragging, held == nil, let pt = magnifierPointer,
+            bounds.contains(pt), bounds.width > 0, bounds.height > 0
+        else { return false }
+        let px = Int((Double(pt.x) * Double(frozenImage.width) / Double(bounds.width)).rounded(.down))
+        let py = Int((Double(pt.y) * Double(frozenImage.height) / Double(bounds.height)).rounded(.down))
+        let clampedX = min(max(px, 0), frozenImage.width - 1)
+        let clampedY = min(max(py, 0), frozenImage.height - 1)
+        guard let color = PixelSampler.color(atX: clampedX, y: clampedY, in: frozenImage) else {
+            return false
+        }
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(color.formatted(.hex), forType: .string)
+        onCancel?()
+        return true
     }
 
     @objc private func aspectChosen(_ sender: NSSegmentedControl) {

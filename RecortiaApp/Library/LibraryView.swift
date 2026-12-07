@@ -113,6 +113,16 @@ struct LibraryView: View {
             .labelsHidden()
             .frame(width: 72)
             Spacer()
+            Button("Export PDF…") {
+                let targets = model.filteredItems
+                guard !targets.isEmpty else { return }
+                Task {
+                    guard let destination = await FilePanelPresenter.savePDFPanel() else { return }
+                    _ = await model.exportPDF(targets, in: root, to: destination)
+                }
+            }
+            .disabled(model.filteredItems.isEmpty)
+            .accessibilityIdentifier("library.exportPDF")
             Menu("Clean Up") {
                 Button("Move Older Than 7 Days to Trash") {
                     model.trashOlderThan(.sevenDays, in: root)

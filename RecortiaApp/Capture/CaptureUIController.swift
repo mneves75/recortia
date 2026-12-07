@@ -41,6 +41,7 @@ final class CaptureUIController {
         overlay.onSwitchToWindow = { [weak coordinator] in coordinator?.switchToWindowSelection() }
         overlay.onAspectChange = { [weak coordinator] in coordinator?.setRegionAspect($0) }
         overlay.onFreezeToggle = { [weak coordinator] display in coordinator?.toggleRegionFreeze(on: display) }
+        overlay.isFrozenActive = { [weak coordinator] in coordinator?.checkFrozenRegionActive() ?? false }
         loop = ObservationLoop { [weak self] in self?.render() }
     }
 

@@ -15,6 +15,29 @@ On 2026-10-16 the repository history was squashed into one commit and the releas
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-07
+
+Source candidate, build 36 (not yet tagged, notarized, or published as a release DMG). Requires macOS 26 or later. Multi-track engineering overhaul integrating clean-room features (PR #73), CI acceleration (PR #71), interleaved 19-scenario Release `-O` performance hillclimb (PR #75), 4 new explicit Domain state machines with 10 TLA+ models and 27/27 `everystate conform` Swift trace checks (PR #74), six-phase security audit remediation (`SEC-43`, `SEC-44`, ACL/dirfd TOCTOU, `AppModel` library task lifecycle; [docs/specs/security-audit-2026-12-06/REPORT.md](docs/specs/security-audit-2026-12-06/REPORT.md)), and `gh-pages` site optimization (-66.7% wire bytes, `CLS = 0.0000`; PR #72). Full report: [docs/specs/distinguished-overhaul-2026-12/REPORT.md](docs/specs/distinguished-overhaul-2026-12/REPORT.md).
+
+### Added
+- **Clean-room imaging, capture, pin & library upgrades (PR #73):**
+  - Opt-in `.paymentCard` (Luhn + issuer-prefix validated) and `.credential` (AWS, GitHub, Stripe, Slack, `sk-proj`/`sk-ant`, JWT, `Bearer`) detection in `SensitiveTextMatcher` while preserving `defaultCaptureKinds = [.email, .phone]` for FR-06 compatibility.
+  - Document-scoped `Presentation.Background.blurredCapture` computed strictly from post-mask sanitized pixels (`RED-01` verified, excluded from `UserDefaults`).
+  - Frozen-selection `S` edge-tightening (`BoundarySnap`) and `C` pixel hex color copy in `RegionOverlay`.
+  - Hover-fade (`alpha = 0.08`) for locked click-through pins (`PinPanels`) with clean restore across leave, unlock, close, and capture suspend/restore.
+  - Metadata-free multi-page PDF export from the opt-in sanitized Local Library (`LibraryPDFExporter`, `LibraryView`, `FilePanelPresenter`).
+- **Explicit Domain state machines & runtime conformance (PR #74):**
+  - Extracted `ClosedCaptureSlotStateMachine`, `QuickActionsStateMachine`, `CaptureFreezeStateMachine`, and `QuitAfterLastWindowStateMachine` into pure `Domain`, backed by 10 TLA+ models (`1,956,589` generated / `163,597` distinct states, `0` errors on both `everystate` and `TLC`) and 27/27 `everystate conform` Swift runtime trace checks (`scripts/verify-tla.py --conform`).
+
+### Performance & CI
+- **19-scenario Release `-O` hillclimb (PR #75, 19/19 SHA-256 exact match):** Cut `github_upload_payload_8m` by **-27.8% CPU / -10.1 MB RAM** (single-buffer LUT Base64), `export_jpeg_5k` by **-16.0% CPU** and `export_heic_5k` by **-14.5% CPU** (skip duplicate `AlphaScan` via `knownOpaque`), `export_auto_batch_5k` by **-9.7% CPU / -71.2 MB RAM**, `export_png_photo` by **-69.7 MB RAM (-35.6%)**, `export_png_5k` by **-57.1 MB RAM**, `render_effects_5k` by **-56.3 MB RAM** (direct 1:1 single-layer render), and `decode_png_5k` by **-5.1% CPU / -28.6 MB RAM** (uninitialized decode buffer + SIMD32 `Up` unfilter).
+- **CI acceleration (PR #71):** Parallelized `ScrollCalibrationTests` (`79.7s -> 6.7s`, 11.8x faster), pooled `FileSinkVolumeTests` sparseimages (`61.3s -> 1.8s`, 33.3x faster), added SHA-pinned `actions/cache` for XcodeGen and SwiftPM checkouts, and fixed `scripts/verify-tla.py` `everystate` CLI flags.
+
+### Security & Fixed
+- **SEC-43 (`medium`):** Routed `LibraryStore.loadThumbnail` through `ImageDecoder.decode` and pinned `O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC` `openat` directory descriptors, rejecting non-PNG/JPEG formats, oversized dimensions, and malformed chunks fail-closed.
+- **SEC-44 (`low`):** Scrubbed Quartz-injected `/Info` metadata (`/Producer`, `/CreationDate`, `/ModDate`) in `LibraryPDFExporter.renderPDF` and verified zero `/Info` keys in `LibraryPDFExporterTests`.
+- **Library PDF staging & lifecycle hardening:** Delegated `LibraryPDFExporter.export` to `POSIXFileSystem.save` (pinned dirfd, `0700` ACL-cleared stage, `renameatx_np`, non-owner read-back), added `autoreleasepool` + 200 MP cumulative pixel cap, tracked `AppModel.archiveToLibraryIfEnabled` in `pendingAutomaticExports` and `automaticExportsInFlight` with post-await cancellation/close/masking/session checks, fixed spurious early-wakeup timer loops in `ClosedCaptureSlot` and `QuickActionsModel`, replaced unaligned SIMD `storeBytes` in `DirectPNGEncoder.encodeRGB24` with `memcpy`, hardened `.paymentCard` trailing punctuation lookahead (`rightEdge`), and validated `scripts/verify-tla.py` spec names.
+
 ## [0.19.0] - 2026-12-02
 
 Tagged source release, build 35 (not notarized or published as a release DMG). Requires macOS 26 or later. Adds Scrunny feature parity (App Shell polish, Post & Framing composition, and Opt-In Sanitized Local Library per [ADR-015](docs/adr/0015-opt-in-local-library.md)), formal TLC verification of `LibraryLifecycle.tla` (`5/5` models, `71,697` states, `0` errors), fresh-context adversarial security review (`11/11` findings remediated), `gitleaks`/`trivy` static security scans, and `scripts/check.sh --unsigned` (`918/918` `pt-BR` strings).

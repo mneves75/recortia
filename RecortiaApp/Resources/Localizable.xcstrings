@@ -5912,6 +5912,16 @@
         }
       }
     },
+    "Export PDF…": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Exportar PDF…"
+          }
+        }
+      }
+    },
     "Move Older Than 7 Days to Trash": {
       "localizations": {
         "pt-BR": {

@@ -1,3 +1,5 @@
+import Domain
+
 public enum QuitAfterLastWindow: Equatable, Sendable {
     /// Keep running in the menu bar.
     case stay
@@ -12,8 +14,16 @@ public enum QuitAfterLastWindow: Equatable, Sendable {
     public static func decide(
         keepsRunningInMenuBar: Bool, isExporting: Bool, isOpeningFiles: Bool, hasUserWindow: Bool, isCapturing: Bool
     ) -> QuitAfterLastWindow {
-        if keepsRunningInMenuBar || isCapturing { return .stay }
-        if isExporting || isOpeningFiles { return .wait }
-        return hasUserWindow ? .stay : .quit
+        switch QuitAfterLastWindowDecision.decide(
+            keepsRunningInMenuBar: keepsRunningInMenuBar,
+            isExporting: isExporting,
+            isOpeningFiles: isOpeningFiles,
+            hasUserWindow: hasUserWindow,
+            isCapturing: isCapturing)
+        {
+        case .stay: .stay
+        case .wait: .wait
+        case .quit: .quit
+        }
     }
 }

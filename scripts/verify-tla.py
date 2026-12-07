@@ -85,6 +85,13 @@ def parse_everystate_result(output: str) -> tuple[bool, int | None, int | None, 
             return False, None, None, None
 
     # Require the final JSON event to be an unambiguous terminal success with positive integers.
+    for ev in events:
+        ev_status = str(ev.get("status", "")).lower()
+        if ev_status in {"error", "violation", "counterexample", "failed"}:
+            return False, None, None, None
+        if ev.get("error"):
+            return False, None, None, None
+
     final = events[-1]
     status = str(final.get("status", "")).lower()
     generated = final.get("generated")
@@ -103,7 +110,73 @@ def parse_everystate_result(output: str) -> tuple[bool, int | None, int | None, 
 
 
 def run_everystate(binary: str, tla_path: Path, cfg_path: Path) -> tuple[int, str]:
-    cmd = [binary, "check", "--json", str(tla_path), "--config", str(cfg_path)]
+    cmd = [binary, "-json", "-config", str(cfg_path), str(tla_path)]
+    try:
+        proc = subprocess.run(
+            cmd, cwd=ROOT, capture_output=True, text=True, timeout=SUBPROCESS_TIMEOUT_SECONDS
+        )
+        return proc.returncode, proc.stdout + proc.stderr
+    except subprocess.TimeoutExpired as exc:
+        return 124, f"timeout after {SUBPROCESS_TIMEOUT_SECONDS}s: {exc}"
+
+
+def parse_everystate_conform_result(output: str) -> tuple[bool, int | None, int | None, int | None]:
+    events: list[dict[str, object]] = []
+    for line in output.splitlines():
+        stripped = line.strip()
+        if not stripped.startswith("{"):
+            continue
+        try:
+            payload = json.loads(stripped)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(payload, dict):
+            events.append(payload)
+
+    if not events:
+        return False, None, None, None
+
+    for ev in events:
+        ev_status = str(ev.get("status", "")).lower()
+        if ev_status in {"error", "violation", "counterexample", "failed"}:
+            return False, None, None, None
+        if ev.get("error"):
+            return False, None, None, None
+
+    final = events[-1]
+    status = str(final.get("status", "")).lower()
+    observations = final.get("observations")
+    matched = final.get("matched")
+    ignored = final.get("ignored")
+    candidates = final.get("candidates")
+    if (
+        status == "conforms"
+        and _is_strict_int(observations)
+        and _is_strict_int(matched)
+        and _is_strict_int(ignored)
+        and _is_strict_int(candidates)
+        and observations > 0
+        and matched == observations
+        and ignored == 0
+        and candidates > 0
+    ):
+        return True, observations, matched, candidates
+    return False, None, None, None
+
+
+def run_everystate_conform(
+    binary: str, tla_path: Path, cfg_path: Path, trace_path: Path
+) -> tuple[int, str]:
+    cmd = [
+        binary,
+        "conform",
+        "-json",
+        "-config",
+        str(cfg_path),
+        "-trace",
+        str(trace_path),
+        str(tla_path),
+    ]
     try:
         proc = subprocess.run(
             cmd, cwd=ROOT, capture_output=True, text=True, timeout=SUBPROCESS_TIMEOUT_SECONDS
@@ -140,6 +213,29 @@ def run_tlc(
         return 124, f"timeout after {SUBPROCESS_TIMEOUT_SECONDS}s: {exc}"
 
 
+def generate_swift_traces(trace_dir: Path) -> tuple[int, str]:
+    env = os.environ.copy()
+    env.setdefault("DEVELOPER_DIR", "/Applications/Xcode.app/Contents/Developer")
+    env["RECORTIA_TLA_TRACE_DIR"] = str(trace_dir)
+    cmd = [
+        "xcrun",
+        "swift",
+        "test",
+        "--force-resolved-versions",
+        "--package-path",
+        "Packages/RecortiaKit",
+        "--filter",
+        "StateMachineConformanceTests",
+    ]
+    try:
+        proc = subprocess.run(
+            cmd, cwd=ROOT, env=env, capture_output=True, text=True, timeout=SUBPROCESS_TIMEOUT_SECONDS
+        )
+        return proc.returncode, proc.stdout + proc.stderr
+    except subprocess.TimeoutExpired as exc:
+        return 124, f"timeout after {SUBPROCESS_TIMEOUT_SECONDS}s: {exc}"
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -152,6 +248,17 @@ def main() -> int:
         action="store_true",
         help="Force TLC via tla2tools.jar even if everystate is present",
     )
+    parser.add_argument(
+        "--conform",
+        action="store_true",
+        help="Verify Swift state machine execution traces against TLA+ specs via everystate conform",
+    )
+    parser.add_argument(
+        "--trace-dir",
+        type=Path,
+        default=None,
+        help="Directory containing <Spec>.jsonl traces for --conform (otherwise generated via swift test)",
+    )
     args = parser.parse_args()
 
     if not TLA_DIR.is_dir():
@@ -159,6 +266,10 @@ def main() -> int:
         return 1
 
     if args.specs:
+        for name in args.specs:
+            if not re.fullmatch(r"[A-Za-z0-9_-]+", name):
+                print(f"error: invalid spec name: {name}", file=sys.stderr)
+                return 1
         tla_files = [TLA_DIR / f"{name}.tla" for name in args.specs]
     else:
         tla_files = sorted(TLA_DIR.glob("*.tla"))
@@ -171,7 +282,12 @@ def main() -> int:
     java_bin = find_java()
     jar_path = find_tla2tools_jar()
 
-    if everystate_bin is None and (java_bin is None or jar_path is None):
+    if args.conform:
+        conform_bin = find_everystate()
+        if conform_bin is None:
+            print("error: everystate is required for --conform", file=sys.stderr)
+            return 1
+    elif everystate_bin is None and (java_bin is None or jar_path is None):
         print(
             "error: neither everystate nor (java + tla2tools.jar) is available",
             file=sys.stderr,
@@ -181,6 +297,48 @@ def main() -> int:
     head = subprocess.run(
         ["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, capture_output=True, text=True
     ).stdout.strip() or "unknown"
+
+    if args.conform:
+        assert conform_bin is not None
+        print(f"Using TLA+ trace conformance: {conform_bin} (commit={head})")
+        failures = 0
+        with tempfile.TemporaryDirectory(prefix="recortia-tla-traces-") as tmpdir:
+            trace_dir = args.trace_dir if args.trace_dir is not None else Path(tmpdir)
+            if args.trace_dir is None:
+                code, output = generate_swift_traces(trace_dir)
+                if code != 0:
+                    print(f"FAIL trace generation (exit={code}):", file=sys.stderr)
+                    print(output, file=sys.stderr)
+                    return 1
+            trace_files = sorted(trace_dir.glob("*.jsonl"))
+            if args.specs:
+                wanted = set(args.specs)
+                trace_files = [p for p in trace_files if p.stem.split("__", 1)[0] in wanted]
+            if not trace_files:
+                print(f"error: no .jsonl trace files found in {trace_dir}", file=sys.stderr)
+                return 1
+            for trace_path in trace_files:
+                spec_name = trace_path.stem.split("__", 1)[0]
+                tla_path = TLA_DIR / f"{spec_name}.tla"
+                cfg_path = TLA_DIR / f"{spec_name}.cfg"
+                if not tla_path.is_file() or not cfg_path.is_file():
+                    print(f"FAIL CONFORM {trace_path.stem}: missing spec/cfg", file=sys.stderr)
+                    failures += 1
+                    continue
+                started = time.monotonic()
+                code, output = run_everystate_conform(conform_bin, tla_path, cfg_path, trace_path)
+                ok, observations, matched, candidates = parse_everystate_conform_result(output)
+                elapsed = time.monotonic() - started
+                if code == 0 and ok:
+                    print(
+                        f"CONFORM {trace_path.stem}: observations={observations} matched={matched} candidates={candidates} ({elapsed:.2f}s)"
+                    )
+                else:
+                    failures += 1
+                    print(f"FAIL CONFORM {trace_path.stem} (exit={code}, {elapsed:.2f}s):", file=sys.stderr)
+                    print(output, file=sys.stderr)
+        return 1 if failures else 0
+
     backend = f"everystate ({everystate_bin})" if everystate_bin else f"TLC ({jar_path})"
     print(f"Using TLA+ checker: {backend} (commit={head})")
 

@@ -6,13 +6,13 @@ upload, and Recortia keeps no screenshot archive.
 
 The latest published release is **0.16.0** (build 31), signed with Developer ID and notarized,
 available as a DMG from the [0.16.0 release](https://github.com/mneves75/recortia/releases/tag/v0.16.0).
-The source is tagged **v0.19.0** (build 35); it is not notarized or published as a release. It adds
-in-app Appearance/Dock/Language controls, `4:3` aspect and bleed framing presets, custom image
-backgrounds, 2×–4× sanitized Carousel Split export, and an optional HMAC-sealed sanitized Local
-Library ([ADR-015](docs/adr/0015-opt-in-local-library.md)) with formal TLA+ verification, building
-on the 0.18.0 overhaul (single-pass validated PNG decoding, direct PNG streaming, scroll/render
-optimizations, pure-Domain state machines, deterministic historical bug property tests, and parallel
-hosted CI). The physical checks listed under
+The source candidate is **0.20.0** (build 36); it is not yet tagged, notarized, or published as a release. It adds
+blurred-capture framing backdrops, frozen-selection edge-tightening (`S`) and pixel hex copy (`C`),
+click-through pin hover-fade, opt-in payment-card/credential detection, metadata-free multi-page
+Local Library PDF export, 19-scenario Release `-O` performance improvements, 10 formally verified
+TLA+ state-machine models with 27/27 Swift conformance traces, and six-phase security audit
+remediation (`SEC-43`/`SEC-44`), building on the 0.19.0 Local Library ([ADR-015](docs/adr/0015-opt-in-local-library.md))
+and 0.18.0 performance/CI overhaul. The physical checks listed under
 [Known limitations](#known-limitations) have not run. What changed in each version is in
 [CHANGELOG.md](CHANGELOG.md). Qualification and local installation records are in
 [BACKLOG.json](BACKLOG.json).
@@ -73,11 +73,13 @@ The Homebrew cask (`brew install --cask mneves75/tap/recortia`) still installs t
 - **Pixel tools**: nearest-neighbor loupe, ruler with edge-to-edge span measurement, and an sRGB
   color picker (HEX/RGB), which can average a 3×3 or 5×5 area.
 - **Compose and present** several images on one canvas: side by side, background (solid, gradient,
-  or document-scoped custom image), padding, rounded corners, shadow, nine-position alignment, `4:3`
+  sanitized blurred-capture backdrop, or document-scoped custom image), padding, rounded corners, shadow, nine-position alignment, `4:3`
   and social aspect ratios, bleed placement presets, an inner mat, spotlight and magnifier callouts,
   and 2×–4× sanitized Carousel Split export. Auto-Trim removes uniform outer margins in one undoable crop.
 - **Optional sanitized Local Library (`⌘0`):** off by default and HMAC-sealed (`ADR-015`). Saves only
   flattened, sanitized PNGs to your chosen folder (never unredacted originals or window titles),
+  supports metadata-free multi-page PDF export (`LibraryPDFExporter`), validates every thumbnail via
+  `ImageDecoder`, and deletes strictly to macOS Trash with Undo restore.
   organized by app name, with Grid/List browsing, `⌘K` search, and Trash-first cleanup (7/30 days)
   with Undo.
 - **Works on every desktop**: windows open on the Space you are using, including another app's

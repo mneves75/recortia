@@ -66,72 +66,103 @@ struct ScrollCalibrationTests {
         return stats
     }
 
-    @Test("Held-out seeds: zero false accepts across every scenario family")
-    func heldOutValidation() throws {
-        var falseAccepts: [String] = []
-        var movingFrames = 0, acceptedMoving = 0, pauses = 0, sessions = 0
-        for seed in Self.heldOutSeeds {
-            var rng = ScrollPageRandom(seed: seed)
-            let width = [180, 240, 300][Int(rng.next() % 3)]
-            let viewport = [260, 320, 380][Int(rng.next() % 3)]
-            let header = [0, 30, 44][Int(rng.next() % 3)]
-            let footer = [0, 20][Int(rng.next() % 2)]
-            let family = Int(seed % 6)
-            let kind: ScrollPageFixture.Kind = family == 1 ? .lowTexture : family == 2 ? .repeatedRows : .text
-            let fixture = ScrollPageFixture(
-                seed: seed, kind: kind, width: width, viewportHeight: viewport, headerHeight: header,
-                footerHeight: footer,
-                pageHeight: 1500)
-            var frames = ScrollHarness.script(
-                fixture, offsets: fixture.forwardOffsets(steps: 3...(fixture.contentHeight / 2), stationaryChance: 0.1))
-            switch family {
-            case 3:  // reverse movement in the middle
-                let pivot = frames.count / 2
-                let back = max(0, frames[pivot].offset - 45)
-                frames.insert(ScrollScriptFrame(offset: back), at: pivot + 1)
-            case 4:  // lazy-load reflow while the insertion row is visible
-                let pivot = frames.count / 2
-                let insertAt = min(fixture.maxOffset, frames[pivot].offset + fixture.contentHeight / 2)
-                let reflowed = fixture.reflowedPage(insertingRows: 48, at: insertAt)
-                let content = fixture.contentHeight
-                frames = Array(frames.prefix(pivot + 1))
-                for step in stride(
-                    from: frames[pivot].offset, through: min(fixture.maxOffset, frames[pivot].offset + 300), by: 37)
-                {
-                    frames.append(
-                        ScrollScriptFrame(
-                            reflowedOffset: step, page: reflowed, insertAt: insertAt, rows: 48, contentHeight: content))
-                }
-            case 5:  // frame gap larger than the viewport
-                let pivot = frames.count / 2
-                let jump = min(fixture.maxOffset, frames[pivot].offset + fixture.contentHeight + 30)
-                frames.insert(ScrollScriptFrame(offset: jump), at: pivot + 1)
-            default:
-                break
-            }
-            var stitcher = ScrollStitcher()
-            let log = ScrollHarness.run(fixture, frames: frames, stitcher: &stitcher)
-            sessions += 1
-            let geometry = "w\(width) v\(viewport) h\(header) f\(footer) C\(fixture.contentHeight)"
-            falseAccepts += log.falseAccepts.map { "seed \(seed) (\(kind), family \(family), \(geometry)): \($0)" }
-            pauses += log.pauses.count
-            // Every session's output must be row-exact against the reference page, whatever was accepted.
-            if log.falseAccepts.isEmpty, let last = log.lastAcceptedOffset,
-                let image = try? stitcher.assemble(), let output = ScrollHarness.rgba(image)
+    private struct HeldOutSeedOutcome: Sendable {
+        var seed: UInt64
+        var falseAccepts: [String]
+        var movingFrames: Int
+        var acceptedMoving: Int
+        var pauses: Int
+    }
+
+    private static func runHeldOutSeed(_ seed: UInt64) -> HeldOutSeedOutcome {
+        var rng = ScrollPageRandom(seed: seed)
+        let width = [180, 240, 300][Int(rng.next() % 3)]
+        let viewport = [260, 320, 380][Int(rng.next() % 3)]
+        let header = [0, 30, 44][Int(rng.next() % 3)]
+        let footer = [0, 20][Int(rng.next() % 2)]
+        let family = Int(seed % 6)
+        let kind: ScrollPageFixture.Kind = family == 1 ? .lowTexture : family == 2 ? .repeatedRows : .text
+        let fixture = ScrollPageFixture(
+            seed: seed, kind: kind, width: width, viewportHeight: viewport, headerHeight: header,
+            footerHeight: footer,
+            pageHeight: 1500)
+        var frames = ScrollHarness.script(
+            fixture, offsets: fixture.forwardOffsets(steps: 3...(fixture.contentHeight / 2), stationaryChance: 0.1))
+        switch family {
+        case 3:  // reverse movement in the middle
+            let pivot = frames.count / 2
+            let back = max(0, frames[pivot].offset - 45)
+            frames.insert(ScrollScriptFrame(offset: back), at: pivot + 1)
+        case 4:  // lazy-load reflow while the insertion row is visible
+            let pivot = frames.count / 2
+            let insertAt = min(fixture.maxOffset, frames[pivot].offset + fixture.contentHeight / 2)
+            let reflowed = fixture.reflowedPage(insertingRows: 48, at: insertAt)
+            let content = fixture.contentHeight
+            frames = Array(frames.prefix(pivot + 1))
+            for step in stride(
+                from: frames[pivot].offset, through: min(fixture.maxOffset, frames[pivot].offset + 300), by: 37)
             {
-                let bad = ScrollHarness.mismatchedRows(
-                    output: output, expected: fixture.expectedOutput(lastOffset: last), fixture: fixture)
-                if !bad.isEmpty {
-                    falseAccepts.append(
-                        "seed \(seed) (\(kind), family \(family), \(geometry)): output rows \(bad.prefix(3)) wrong")
-                }
+                frames.append(
+                    ScrollScriptFrame(
+                        reflowedOffset: step, page: reflowed, insertAt: insertAt, rows: 48, contentHeight: content))
             }
-            if family == 0 {
-                for index in 1..<frames.count where frames[index].offset != frames[index - 1].offset {
-                    movingFrames += 1
-                    if log.results[index].isAccepted { acceptedMoving += 1 }
-                }
+        case 5:  // frame gap larger than the viewport
+            let pivot = frames.count / 2
+            let jump = min(fixture.maxOffset, frames[pivot].offset + fixture.contentHeight + 30)
+            frames.insert(ScrollScriptFrame(offset: jump), at: pivot + 1)
+        default:
+            break
+        }
+        var stitcher = ScrollStitcher()
+        let log = ScrollHarness.run(fixture, frames: frames, stitcher: &stitcher)
+        let geometry = "w\(width) v\(viewport) h\(header) f\(footer) C\(fixture.contentHeight)"
+        var falseAccepts = log.falseAccepts.map { "seed \(seed) (\(kind), family \(family), \(geometry)): \($0)" }
+        // Every session's output must be row-exact against the reference page, whatever was accepted.
+        if log.falseAccepts.isEmpty, let last = log.lastAcceptedOffset,
+            let image = try? stitcher.assemble(), let output = ScrollHarness.rgba(image)
+        {
+            let bad = ScrollHarness.mismatchedRows(
+                output: output, expected: fixture.expectedOutput(lastOffset: last), fixture: fixture)
+            if !bad.isEmpty {
+                falseAccepts.append(
+                    "seed \(seed) (\(kind), family \(family), \(geometry)): output rows \(bad.prefix(3)) wrong")
             }
+        }
+        var movingFrames = 0
+        var acceptedMoving = 0
+        if family == 0 {
+            for index in 1..<frames.count where frames[index].offset != frames[index - 1].offset {
+                movingFrames += 1
+                if log.results[index].isAccepted { acceptedMoving += 1 }
+            }
+        }
+        return HeldOutSeedOutcome(
+            seed: seed, falseAccepts: falseAccepts, movingFrames: movingFrames,
+            acceptedMoving: acceptedMoving, pauses: log.pauses.count)
+    }
+
+    @Test("Held-out seeds: zero false accepts across every scenario family")
+    func heldOutValidation() async throws {
+        var outcomes: [HeldOutSeedOutcome] = []
+        outcomes.reserveCapacity(Self.heldOutSeeds.count)
+        await withTaskGroup(of: HeldOutSeedOutcome.self) { group in
+            for seed in Self.heldOutSeeds {
+                group.addTask { Self.runHeldOutSeed(seed) }
+            }
+            for await outcome in group {
+                outcomes.append(outcome)
+            }
+        }
+        outcomes.sort { $0.seed < $1.seed }
+
+        var falseAccepts: [String] = []
+        var movingFrames = 0, acceptedMoving = 0, pauses = 0
+        let sessions = outcomes.count
+        for outcome in outcomes {
+            falseAccepts += outcome.falseAccepts
+            movingFrames += outcome.movingFrames
+            acceptedMoving += outcome.acceptedMoving
+            pauses += outcome.pauses
         }
         let recall = movingFrames == 0 ? 0 : Double(acceptedMoving) / Double(movingFrames)
         print(

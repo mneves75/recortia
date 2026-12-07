@@ -3,6 +3,7 @@ import CoreGraphics
 import Darwin
 import Domain
 import Foundation
+
 import var zlib.Z_BUF_ERROR
 import var zlib.Z_NO_FLUSH
 import var zlib.Z_OK
@@ -77,14 +78,15 @@ enum DecodePNGDirect {
         let srcRowBytes = width * bpp
         let stride = 1 + srcRowBytes
         let stripCap = max(stride, min(expected, 256 * 1024))
-        var stripBuf = [UInt8](repeating: 0, count: stripCap)
+        let sBase = unsafe UnsafeMutablePointer<UInt8>.allocate(capacity: stripCap)
+        defer { unsafe sBase.deallocate() }
         var prevRow = [UInt8](repeating: 0, count: srcRowBytes)
 
-        var outData = Data(count: outBytes)
-        let ok: Bool = try unsafe outData.withUnsafeMutableBytes { outRaw throws(ImportError) in
-            guard let outBase = unsafe outRaw.baseAddress?.assumingMemoryBound(to: UInt8.self) else {
-                throw ImportError.corrupt
-            }
+        guard let outRawMem = unsafe malloc(outBytes) else { throw ImportError.corrupt }
+        var ownershipTransferred = false
+        defer { if !ownershipTransferred { unsafe free(outRawMem) } }
+        let outBase = unsafe outRawMem.assumingMemoryBound(to: UInt8.self)
+        let ok: Bool = try { () throws(ImportError) -> Bool in
             var stream = unsafe z_stream()
             return try withUnsafeMutablePointer(to: &stream) { strm throws(ImportError) in
                 let initStatus = unsafe inflateInit2_(
@@ -102,106 +104,105 @@ enum DecodePNGDirect {
                     guard let dataBase = unsafe dataRaw.baseAddress?.assumingMemoryBound(to: UInt8.self) else {
                         throw ImportError.corrupt
                     }
-                    return try stripBuf.withUnsafeMutableBufferPointer { stripPtr throws(ImportError) in
-                        guard let sBase = stripPtr.baseAddress else { throw ImportError.corrupt }
-                        return try prevRow.withUnsafeMutableBufferPointer { prevPtr throws(ImportError) in
-                            guard let pBase = prevPtr.baseAddress else { throw ImportError.corrupt }
-                            return try paletteLUT.withUnsafeBufferPointer { lutBuf throws(ImportError) in
-                                guard let lutPtr = lutBuf.baseAddress else { throw ImportError.corrupt }
+                    return try prevRow.withUnsafeMutableBufferPointer { prevPtr throws(ImportError) in
+                        guard let pBase = prevPtr.baseAddress else { throw ImportError.corrupt }
+                        return try paletteLUT.withUnsafeBufferPointer { lutBuf throws(ImportError) in
+                            guard let lutPtr = lutBuf.baseAddress else { throw ImportError.corrupt }
 
-                                for range in layout.imageData {
-                                    if range.isEmpty { continue }
-                                    if streamEnded { throw ImportError.corrupt }
-                                    var offset = range.lowerBound
-                                    while offset < range.upperBound {
-                                        let chunkIn = min(range.upperBound - offset, 1 << 30)
-                                        unsafe strm.pointee.next_in = UnsafeMutablePointer(mutating: dataBase + offset)
-                                        unsafe strm.pointee.avail_in = UInt32(chunkIn)
-                                        offset += chunkIn
+                            for range in layout.imageData {
+                                if range.isEmpty { continue }
+                                if streamEnded { throw ImportError.corrupt }
+                                var offset = range.lowerBound
+                                while offset < range.upperBound {
+                                    let chunkIn = min(range.upperBound - offset, 1 << 30)
+                                    unsafe strm.pointee.next_in = UnsafeMutablePointer(mutating: dataBase + offset)
+                                    unsafe strm.pointee.avail_in = UInt32(chunkIn)
+                                    offset += chunkIn
 
-                                        while unsafe strm.pointee.avail_in > 0 {
-                                            if streamEnded { throw ImportError.corrupt }
-                                            let maxWrite = min(stripCap - buffered, expected - totalInflated)
-                                            if maxWrite == 0 {
-                                                let status = withUnsafeMutablePointer(to: &dummyByte) { dPtr in
-                                                    unsafe strm.pointee.next_out = dPtr
-                                                    unsafe strm.pointee.avail_out = 1
-                                                    return unsafe inflate(strm, Z_NO_FLUSH)
-                                                }
-                                                if unsafe strm.pointee.avail_out == 0 {
-                                                    // Inflation bomb: stream attempts to expand past `expected`.
-                                                    throw ImportError.corrupt
-                                                }
-                                                if status == Z_STREAM_END {
-                                                    streamEnded = true
-                                                } else if status != Z_OK && status != Z_BUF_ERROR {
-                                                    throw ImportError.corrupt
-                                                }
-                                            } else {
-                                                unsafe strm.pointee.next_out = sBase + buffered
-                                                unsafe strm.pointee.avail_out = UInt32(maxWrite)
-                                                let status = unsafe inflate(strm, Z_NO_FLUSH)
-                                                let produced = maxWrite - Int(unsafe strm.pointee.avail_out)
-                                                buffered += produced
-                                                totalInflated += produced
-                                                if status == Z_STREAM_END {
-                                                    streamEnded = true
-                                                } else if status != Z_OK && status != Z_BUF_ERROR {
-                                                    throw ImportError.corrupt
-                                                }
+                                    while unsafe strm.pointee.avail_in > 0 {
+                                        if streamEnded { throw ImportError.corrupt }
+                                        let maxWrite = min(stripCap - buffered, expected - totalInflated)
+                                        if maxWrite == 0 {
+                                            let status = withUnsafeMutablePointer(to: &dummyByte) { dPtr in
+                                                unsafe strm.pointee.next_out = dPtr
+                                                unsafe strm.pointee.avail_out = 1
+                                                return unsafe inflate(strm, Z_NO_FLUSH)
                                             }
+                                            if unsafe strm.pointee.avail_out == 0 {
+                                                // Inflation bomb: stream attempts to expand past `expected`.
+                                                throw ImportError.corrupt
+                                            }
+                                            if status == Z_STREAM_END {
+                                                streamEnded = true
+                                            } else if status != Z_OK && status != Z_BUF_ERROR {
+                                                throw ImportError.corrupt
+                                            }
+                                        } else {
+                                            unsafe strm.pointee.next_out = sBase + buffered
+                                            unsafe strm.pointee.avail_out = UInt32(maxWrite)
+                                            let status = unsafe inflate(strm, Z_NO_FLUSH)
+                                            let produced = maxWrite - Int(unsafe strm.pointee.avail_out)
+                                            buffered += produced
+                                            totalInflated += produced
+                                            if status == Z_STREAM_END {
+                                                streamEnded = true
+                                            } else if status != Z_OK && status != Z_BUF_ERROR {
+                                                throw ImportError.corrupt
+                                            }
+                                        }
 
-                                            var consumed = 0
-                                            var currentPrev = unsafe pBase
-                                            while buffered - consumed >= stride {
-                                                guard rowIndex < height else { throw ImportError.corrupt }
-                                                let rowStart = unsafe sBase + consumed
-                                                let filter = unsafe rowStart[0]
-                                                let payload = unsafe rowStart + 1
+                                        var consumed = 0
+                                        var currentPrev = unsafe pBase
+                                        while buffered - consumed >= stride {
+                                            guard rowIndex < height else { throw ImportError.corrupt }
+                                            let rowStart = unsafe sBase + consumed
+                                            let filter = unsafe rowStart[0]
+                                            let payload = unsafe rowStart + 1
+                                            guard
+                                                unsafe unfilterRow(
+                                                    filter: filter, row: payload, prev: currentPrev,
+                                                    byteCount: srcRowBytes, bpp: bpp)
+                                            else { throw ImportError.corrupt }
+                                            let dstRow = unsafe outBase + rowIndex * width * 4
+                                            switch layout.colorType {
+                                            case 3:
                                                 guard
-                                                    unsafe unfilterRow(
-                                                        filter: filter, row: payload, prev: currentPrev,
-                                                        byteCount: srcRowBytes, bpp: bpp)
+                                                    unsafe expandPaletteRow(
+                                                        payload, count: width, paletteCount: paletteCount,
+                                                        lut: lutPtr, into: dstRow)
                                                 else { throw ImportError.corrupt }
-                                                let dstRow = unsafe outBase + rowIndex * width * 4
-                                                switch layout.colorType {
-                                                case 3:
-                                                    guard
-                                                        unsafe expandPaletteRow(
-                                                            payload, count: width, paletteCount: paletteCount,
-                                                            lut: lutPtr, into: dstRow)
-                                                    else { throw ImportError.corrupt }
-                                                case 2:
-                                                    unsafe expandRGB24Row(payload, width: width, into: dstRow)
-                                                case 6:
-                                                    unsafe expandRGBARow(payload, width: width, into: dstRow)
-                                                default:
-                                                    throw ImportError.corrupt
-                                                }
-                                                unsafe currentPrev = payload
-                                                consumed += stride
-                                                rowIndex += 1
+                                            case 2:
+                                                unsafe expandRGB24Row(payload, width: width, into: dstRow)
+                                            case 6:
+                                                unsafe expandRGBARow(payload, width: width, into: dstRow)
+                                            default:
+                                                throw ImportError.corrupt
                                             }
-                                            if consumed > 0 {
-                                                _ = unsafe memcpy(pBase, currentPrev, srcRowBytes)
-                                                let remaining = buffered - consumed
-                                                if remaining > 0 {
-                                                    _ = unsafe memmove(sBase, sBase + consumed, remaining)
-                                                }
-                                                buffered = remaining
+                                            unsafe currentPrev = payload
+                                            consumed += stride
+                                            rowIndex += 1
+                                        }
+                                        if consumed > 0 {
+                                            _ = unsafe memcpy(pBase, currentPrev, srcRowBytes)
+                                            let remaining = buffered - consumed
+                                            if remaining > 0 {
+                                                _ = unsafe memmove(sBase, sBase + consumed, remaining)
                                             }
+                                            buffered = remaining
                                         }
                                     }
                                 }
-                                return streamEnded && totalInflated == expected && rowIndex == height && buffered == 0
                             }
+                            return streamEnded && totalInflated == expected && rowIndex == height && buffered == 0
                         }
                     }
                 }
             }
-        }
+        }()
 
         guard ok else { throw ImportError.corrupt }
+        ownershipTransferred = true
+        let outData = unsafe Data(bytesNoCopy: outRawMem, count: outBytes, deallocator: .free)
         guard let space = RenderRaster.colorSpace,
             let provider = CGDataProvider(data: outData as CFData),
             // `decode: nil` passes no pointer.
@@ -226,6 +227,15 @@ enum DecodePNGDirect {
             return true
         case 2:
             var i = 0
+            while i + 32 <= byteCount {
+                let cur = unsafe UnsafeRawPointer(row + i).loadUnaligned(as: SIMD32<UInt8>.self)
+                let up = unsafe UnsafeRawPointer(prev + i).loadUnaligned(as: SIMD32<UInt8>.self)
+                let sum = cur &+ up
+                withUnsafeBytes(of: sum) { raw in
+                    if let base = raw.baseAddress { _ = unsafe memcpy(row + i, base, 32) }
+                }
+                i += 32
+            }
             while i + 16 <= byteCount {
                 let cur = unsafe UnsafeRawPointer(row + i).loadUnaligned(as: SIMD16<UInt8>.self)
                 let up = unsafe UnsafeRawPointer(prev + i).loadUnaligned(as: SIMD16<UInt8>.self)
