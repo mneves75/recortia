@@ -304,6 +304,8 @@ final class AppModel: AppActions {
             return openDocument != nil && !features.importer.isImporting
         case .reopenClosedCapture:
             return openDocument != nil && !features.closedCapture.isEmpty
+        case .closeAllWindows:
+            return AppPresence.shared.hasUserWindow || !features.pins.pins.isEmpty
         case .repeatLastRegion:
             return features.capture.hasRepeatRegion && openDocument != nil && !features.scroll.state.isActive
         case .captureText:
@@ -346,6 +348,8 @@ final class AppModel: AppActions {
         case .reopenClosedCapture:
             // A new editor through the normal open path; masking already settled before the close.
             if let session = features.closedCapture.take() { _ = openDocument?(session, .none, nil) }
+        case .closeAllWindows:
+            closeAllWindows()
         case .bringPinsForward: features.pins.bringForward()
         case .closeAllPins:
             features.quickActions.cancelAutomaticPin()
@@ -431,6 +435,21 @@ final class AppModel: AppActions {
 
     func showSettings() {
         settingsWindow.show()
+    }
+
+    /// Closes every open window (editors, Settings, Library, onboarding, scrolling review, About,
+    /// pins) while leaving Recortia running in the menu bar when `keepsRunningInMenuBar` is on.
+    /// Editors still confirm unexported edits through `performClose(nil)`.
+    func closeAllWindows() {
+        features.quickActions.cancelAutomaticPin()
+        if !features.pins.pins.isEmpty { features.pins.closeAll() }
+        for window in AppPresence.shared.switchableWindows where !(window is PinPanel) {
+            if window.styleMask.contains(.closable) {
+                window.performClose(nil)
+            } else {
+                window.close()
+            }
+        }
     }
 
     /// A Dock click or relaunch: restores a minimized window, else opens Settings so the app stays

@@ -24,6 +24,12 @@ final class AppPresence {
     #endif
     /// Called when a closed switchable window left none, nothing holds the app, and it is not hidden.
     @ObservationIgnored var onLastWindowClosed: (@MainActor () -> Void)?
+    /// Yields focus back to the app that was frontmost before Recortia activated a window.
+    /// Overridable by tests so offscreen E2E never activates external apps.
+    @ObservationIgnored var returnFocus: @MainActor (NSRunningApplication) -> Void = { app in
+        NSApp.yieldActivation(to: app)
+        app.activate()
+    }
     /// When true, Recortia stays `.regular` (visible in the Dock) even with no switchable window open.
     /// Off by default (ADR-007).
     var alwaysShowsInDock = false {
@@ -43,7 +49,10 @@ final class AppPresence {
     @ObservationIgnored private var refreshScheduled = false
     /// A switchable window closed since the last refresh.
     @ObservationIgnored private var closedSwitchableWindow = false
+    /// The app that owned focus before Recortia promoted and activated a window.
+    @ObservationIgnored private var previousApp: NSRunningApplication?
     @ObservationIgnored private var observers: [any NSObjectProtocol] = []
+    @ObservationIgnored private var workspaceObservers: [any NSObjectProtocol] = []
 
     private init() {}
 
@@ -76,6 +85,15 @@ final class AppPresence {
                 let window = notification.object as? NSWindow
                 MainActor.assumeIsolated { AppPresence.shared.windowWillClose(window) }
             })
+        workspaceObservers.append(
+            NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
+            ) { _ in
+                MainActor.assumeIsolated {
+                    AppPresence.shared.syncObservedPresence()
+                    AppPresence.shared.setNeedsRefresh()
+                }
+            })
         syncObservedPresence()
     }
 
@@ -88,6 +106,7 @@ final class AppPresence {
     /// the Space policy, then order and activate, so the window moves to the person instead of macOS
     /// switching to the Space where it was last shown (FR-01).
     func present(_ window: NSWindow) {
+        rememberPreviousAppIfNeeded()
         windowWillAppear()
         SpacePolicy.follow(window)
         window.makeKeyAndOrderFront(nil)
@@ -98,8 +117,19 @@ final class AppPresence {
     /// Becomes regular, then activates: for code about to show a switchable window it does not
     /// order itself (alerts, About, open panels, pins).
     func activate() {
+        rememberPreviousAppIfNeeded()
         windowWillAppear()
         NSApp.activate()
+    }
+
+    /// Records the currently active external app before Recortia takes focus so closing the last
+    /// window can return focus cooperatively without calling `NSApp.hide(nil)`.
+    private func rememberPreviousAppIfNeeded() {
+        guard !NSApp.isActive else { return }
+        guard let frontmost = NSWorkspace.shared.frontmostApplication,
+            frontmost.processIdentifier != ProcessInfo.processInfo.processIdentifier
+        else { return }
+        previousApp = frontmost
     }
 
     /// Becomes regular now, for a switchable window about to be ordered in.
@@ -136,6 +166,12 @@ final class AppPresence {
         setNeedsRefresh()
     }
 
+    /// Every switchable window currently visible or miniaturized (single source of truth for
+    /// Dock menus and Close All Windows).
+    var switchableWindows: [NSWindow] {
+        NSApp.windows.filter(Self.isSwitchable)
+    }
+
     /// The most recent minimized switchable window, restored by a Dock click.
     var minimizedWindow: NSWindow? {
         NSApp.windows.last { Self.isSwitchable($0) && $0.isMiniaturized }
@@ -168,11 +204,18 @@ final class AppPresence {
             return
         }
         guard holds == 0, !NSApp.isHidden else { return }
+        let previous = previousApp
+        previousApp = nil
         if !alwaysShowsInDock, NSApp.activationPolicy() == .regular {
             NSApp.setActivationPolicy(.accessory)
             #if DEBUG
                 demotions += 1
             #endif
+        }
+        if closed, NSApp.isActive, let previous, !previous.isTerminated,
+            previous.processIdentifier != ProcessInfo.processInfo.processIdentifier
+        {
+            returnFocus(previous)
         }
         if closed { onLastWindowClosed?() }
     }

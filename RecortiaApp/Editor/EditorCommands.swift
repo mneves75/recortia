@@ -66,6 +66,32 @@ final class EditorCommands: ObservableObject {
 
     private(set) weak var keyEditor: EditorWindowController?
     @Published private var revision = 0
+    private var windowObservers: [any NSObjectProtocol] = []
+    private var presenceLoop: ObservationLoop?
+
+    init() {
+        let names: [Notification.Name] = [
+            NSWindow.didBecomeKeyNotification,
+            NSWindow.didResignKeyNotification,
+            NSWindow.willCloseNotification,
+            NSWindow.willBeginSheetNotification,
+            NSWindow.didEndSheetNotification,
+        ]
+        for name in names {
+            windowObservers.append(
+                NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.changed() }
+                })
+        }
+        presenceLoop = ObservationLoop { [weak self] in
+            guard NSApp != nil else { return }
+            _ = AppPresence.shared.hasUserWindow
+            self?.changed()
+        }
+    }
+
+    var canCloseKeyWindow: Bool { Self.closableKeyWindow() != nil }
+    var canCloseAllWindows: Bool { NSApp != nil && AppPresence.shared.hasUserWindow }
 
     func editorBecameKey(_ editor: EditorWindowController) {
         keyEditor = editor
@@ -114,17 +140,27 @@ final class EditorCommands: ObservableObject {
     private func changed() {
         revision &+= 1
         DispatchQueue.main.async {
-            for item in NSApp.mainMenu?.items ?? [] {
+            for item in NSApp?.mainMenu?.items ?? [] {
                 guard let menu = item.submenu else { continue }
                 menu.delegate?.menuNeedsUpdate?(menu)
             }
         }
     }
 
+    /// Any key window that can be closed via File › Close (⌘W): editors, Settings, Library,
+    /// onboarding, scrolling review, and About. Non-closable windows and windows showing a sheet
+    /// are excluded.
+    static func closableKeyWindow() -> NSWindow? {
+        guard let window = NSApp?.keyWindow, window.attachedSheet == nil,
+            window.styleMask.contains(.closable)
+        else { return nil }
+        return window
+    }
+
     /// The editor a menu command acts on, resolved when the command runs rather than when the
     /// menu was built: the editor whose window is key with no sheet attached, or none.
     static func targetEditor() -> EditorWindowController? {
-        guard let window = NSApp.keyWindow, window.attachedSheet == nil else { return nil }
+        guard let window = NSApp?.keyWindow, window.attachedSheet == nil else { return nil }
         return window.windowController as? EditorWindowController
     }
 }
@@ -191,9 +227,18 @@ struct EditorMenuCommands: Commands {
             appCommand(.pasteImage)
         }
         CommandGroup(replacing: .saveItem) {
-            Button(String(localized: "Close", table: "Editor")) { onKeyEditor { $0.window?.performClose(nil) } }
-                .keyboardShortcut("w")
-                .disabled(editor == nil)
+            Button(String(localized: "Close", table: "Editor")) {
+                guard let window = EditorCommands.closableKeyWindow() else { return NSSound.beep() }
+                window.performClose(nil)
+            }
+            .keyboardShortcut("w")
+            .disabled(!commands.canCloseKeyWindow)
+            Button(AppCommand.closeAllWindows.title) {
+                guard app.isEnabled(.closeAllWindows) else { return NSSound.beep() }
+                app.perform(.closeAllWindows)
+            }
+            .keyboardShortcut("w", modifiers: [.option, .command])
+            .disabled(!commands.canCloseAllWindows)
             Button(String(localized: "Save…", table: "Editor")) { onKeyEditor { $0.saveImage() } }
                 .keyboardShortcut("s")
                 .disabled(!canExport)

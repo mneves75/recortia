@@ -1291,6 +1291,22 @@
         }
       }
     },
+    "Close All Windows": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close All Windows"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fechar todas as janelas"
+          }
+        }
+      }
+    },
     "Close Pin": {
       "localizations": {
         "en": {

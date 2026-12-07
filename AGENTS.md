@@ -219,6 +219,16 @@ Reference parity & 2026-11-30 security audit invariants (`docs/specs/reference-g
   while exposing opt-in `.paymentCard` (Luhn + issuer prefix) and `.credential`. Ten pure-`Domain`
   state machines are formally verified by `specs/tla/*.tla` (`1,956,589` states, `0` errors) and
   `scripts/verify-tla.py --conform` (`27/27` Swift traces).
+- **2026-12-07 AppKit menu-bar & window management (`0.21.0`):** `StatusBarController` owns the
+  menu-bar icon in AppKit (`NSStatusBar.system.statusItem`, `.removalAllowed`, KVO synced with
+  `showsMenuBarIcon`, screen-space `RunLoop.main` pop-up for fullscreen Spaces) rather than SwiftUI
+  `MenuBarExtra`. `AppDelegate.applicationShouldTerminateAfterLastWindowClosed` always returns
+  `false` (`QuitAfterLastWindow` owns optional quit when `keepsRunningInMenuBar` is off) and
+  `applicationDockMenu` lists switchable windows from `AppPresence.shared.switchableWindows`.
+  `File › Close (⌘W)` works for any `.closable` key window without a sheet; `Close All Windows (⌥⌘W)`
+  closes all switchable windows and pins while keeping Recortia in the menu bar when
+  `keepsRunningInMenuBar` is on; `AppPresence` cooperatively returns focus to `previousApp` on
+  last-window close without calling `NSApp.hide(nil)`.
 
 Full-source review invariants (2026-10, `docs/specs/full-source-review/plan.md`): every
 independent document edit settles an active move/resize first (`settleTransformGesture`), so a

@@ -16,6 +16,9 @@ enum AppCommand: String, CaseIterable, Identifiable, Sendable {
     case pasteImage
     /// The last closed editor's document, kept in memory for a while (B-6, `ClosedCaptureSlot`).
     case reopenClosedCapture
+    /// Closes every open window (editors, Settings, Library, onboarding, pins) while keeping
+    /// Recortia running in the menu bar when `keepsRunningInMenuBar` is on.
+    case closeAllWindows
     case bringPinsForward
     case closeAllPins
     /// Turns click-through off on every pin; a click-through pin cannot be clicked (ADR-007).
@@ -48,6 +51,7 @@ enum AppCommand: String, CaseIterable, Identifiable, Sendable {
         case .openImage: String(localized: "Open Image…")
         case .pasteImage: String(localized: "Paste Image")
         case .reopenClosedCapture: String(localized: "Reopen Closed Capture")
+        case .closeAllWindows: String(localized: "Close All Windows")
         case .bringPinsForward: String(localized: "Bring Pins Forward")
         case .closeAllPins: String(localized: "Close All Pins")
         case .unlockAllPins: String(localized: "Unlock All Pins")

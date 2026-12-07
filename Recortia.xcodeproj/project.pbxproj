@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		0157A19E6F03E20435EB72DD /* E2EHarness.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E0B4F72D48030816743075C /* E2EHarness.swift */; };
 		01DD6F970229DB8FA2B2DA21 /* Scenarios+Shell.swift in Sources */ = {isa = PBXBuildFile; fileRef = 414F0482B18ABC99932B5236 /* Scenarios+Shell.swift */; };
+		028D8866443B745E01FC32D2 /* StatusBarController.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCED926338AE7C861C76D20F /* StatusBarController.swift */; };
 		047BE41C254E51245516E371 /* RecortiaFixtures in Frameworks */ = {isa = PBXBuildFile; productRef = 252C5CAB42D41B5EC1759BE7 /* RecortiaFixtures */; };
 		06650EB2D93E1F2271D9AF96 /* AppServices.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8122F2A3706BEFC20DE3331B /* AppServices.swift */; };
 		08711520EFC5693E6C071CB4 /* Scenarios+ReopenClosed.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BAA0F29EBC69DAF2524D55F /* Scenarios+ReopenClosed.swift */; };
@@ -115,6 +116,7 @@
 		86C00E2E2FFA0E88047FA20A /* MessagePresenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38AB1BC9C7BD09C89EF72F3D /* MessagePresenter.swift */; };
 		8AA6EB196CBF1628ED3A8961 /* EditorPreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1FCF94E91512C394BD839071 /* EditorPreview.swift */; };
 		903193BD2B60CF8D8B4E2E84 /* SettingsWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2BB042ABB66368D5ABDCE3E /* SettingsWindowController.swift */; };
+		923A23E2141E7AB85481CE5C /* StatusBarController.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCED926338AE7C861C76D20F /* StatusBarController.swift */; };
 		9325096169A5F984CE9D27C6 /* HostMain.swift in Sources */ = {isa = PBXBuildFile; fileRef = 157FFAAB86E949F9B49035CB /* HostMain.swift */; };
 		9574817EAC04B1ED3B058F71 /* Scenarios+Appearance.swift in Sources */ = {isa = PBXBuildFile; fileRef = 06F8DB2553F5E84FA2A3FFC3 /* Scenarios+Appearance.swift */; };
 		9B66009877EDC38A4359066A /* E2EForegroundState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E65BE730BC431A6770FF18A /* E2EForegroundState.swift */; };
@@ -326,6 +328,7 @@
 		F98A132D54EA8B060BEBA0EF /* Scenarios+CurvedArrows.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Scenarios+CurvedArrows.swift"; sourceTree = "<group>"; };
 		FBEF619B471E0C3284F9AED2 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		FCAB7EF3FA5FDB0D49479754 /* Editor.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Editor.xcstrings; sourceTree = "<group>"; };
+		FCED926338AE7C861C76D20F /* StatusBarController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatusBarController.swift; sourceTree = "<group>"; };
 		FF9F946730694E96C940CE84 /* LibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -397,6 +400,7 @@
 				BFAA916D5D458FADC7481398 /* RecortiaApp.swift */,
 				DED2B14CE42AB62F1B1F016E /* ScreenChoice.swift */,
 				6606E40D90DE7108819150A3 /* SpacePolicy.swift */,
+				FCED926338AE7C861C76D20F /* StatusBarController.swift */,
 				E19D5CCF6317257AD50E778A /* SystemEventMonitor.swift */,
 			);
 			path = App;
@@ -865,6 +869,7 @@
 				F92B254B4F2A5021F338BAFF /* SettingsWindowController.swift in Sources */,
 				30D34F21A538DECAD6DDA000 /* ShortcutRecorderRow.swift in Sources */,
 				70F09348F93F717784EDADBE /* SpacePolicy.swift in Sources */,
+				923A23E2141E7AB85481CE5C /* StatusBarController.swift in Sources */,
 				86A1C1B0D1C683EBB2C8CB6D /* SyntheticImages.swift in Sources */,
 				147B112BD770EFE925854414 /* SyntheticServices.swift in Sources */,
 				4BDF947C072D9CDA91F7771D /* SystemEventMonitor.swift in Sources */,
@@ -926,6 +931,7 @@
 				903193BD2B60CF8D8B4E2E84 /* SettingsWindowController.swift in Sources */,
 				B98350ECD19829B350F52DFD /* ShortcutRecorderRow.swift in Sources */,
 				FC936A982CD8C0C69D3F0824 /* SpacePolicy.swift in Sources */,
+				028D8866443B745E01FC32D2 /* StatusBarController.swift in Sources */,
 				C4B185E0117961F2B3801409 /* SystemEventMonitor.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -1056,7 +1062,7 @@
 				CODE_SIGN_IDENTITY = "Developer ID Application";
 				CODE_SIGN_STYLE = Manual;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 36;
+				CURRENT_PROJECT_VERSION = 37;
 				DEAD_CODE_STRIPPING = YES;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = Q96FUTC5G8;
@@ -1075,7 +1081,7 @@
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 0.20.0;
+				MARKETING_VERSION = 0.21.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -1127,7 +1133,7 @@
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Manual;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 36;
+				CURRENT_PROJECT_VERSION = 37;
 				DEAD_CODE_STRIPPING = YES;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = Q96FUTC5G8;
@@ -1152,7 +1158,7 @@
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 0.20.0;
+				MARKETING_VERSION = 0.21.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;

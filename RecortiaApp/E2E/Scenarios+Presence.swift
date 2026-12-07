@@ -115,6 +115,32 @@
             context.check(
                 "closing the editor returns Recortia to accessory",
                 await E2EWait.until(timeout: .seconds(3)) { NSApp.activationPolicy() == .accessory }, policy())
+
+            // Close All Windows closes ordinary windows + pins, leaves Recortia alive in the menu
+            // bar, and Dock menu lists switchable windows while open.
+            let winA = plainWindow()
+            winA.title = "Window A"
+            let winB = plainWindow()
+            winB.title = "Window B"
+            show(winA, presence)
+            show(winB, presence)
+            context.check(
+                "Close All Windows is enabled while switchable windows are open",
+                harness.app.isEnabled(.closeAllWindows))
+            let dockMenu = StatusBarController.makeDockMenu(for: harness.app)
+            let dockTitles = dockMenu.items.map(\.title)
+            context.check(
+                "Dock menu lists every open switchable window",
+                dockTitles.contains("Window A") && dockTitles.contains("Window B"),
+                dockTitles.joined(separator: ", "))
+            let terminationsBeforeCloseAll = harness.terminations.count
+            harness.app.perform(.closeAllWindows)
+            context.check(
+                "Close All Windows closes every switchable window and returns to accessory without quitting",
+                await E2EWait.until(timeout: .seconds(3)) {
+                    !winA.isVisible && !winB.isVisible && NSApp.activationPolicy() == .accessory
+                } && harness.terminations.count == terminationsBeforeCloseAll,
+                policy())
             harness.reset()
         }
 
