@@ -98,19 +98,18 @@ final class StatusBarController: NSObject {
 
     private func syncVisibilityFromPreferences() {
         guard !isInvalidated else { return }
-        let revision = model.settings.menuBarIconRevision
-        let alreadySynced = visibilitySyncState.withLock { $0.prefRevision == revision }
+        let iconState = model.settings.menuBarIconState
+        let alreadySynced = visibilitySyncState.withLock { $0.prefRevision == iconState.revision }
         guard !hasSyncedVisibility || !alreadySynced else { return }
         hasSyncedVisibility = true
-        let shouldShow = model.settings.preferences.showsMenuBarIcon
         visibilitySyncState.withLock { state in
             state.generation &+= 1
-            state.prefRevision = revision
+            state.prefRevision = iconState.revision
             state.syncing = true
         }
         defer { visibilitySyncState.withLock { $0.syncing = false } }
-        if statusItem.isVisible != shouldShow {
-            statusItem.isVisible = shouldShow
+        if statusItem.isVisible != iconState.isVisible {
+            statusItem.isVisible = iconState.isVisible
         }
     }
 

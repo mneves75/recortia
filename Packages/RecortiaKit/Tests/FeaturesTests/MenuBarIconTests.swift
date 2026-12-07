@@ -1,6 +1,8 @@
 import Domain
 import Foundation
+import Observation
 import Testing
+import os
 
 @testable import Features
 
@@ -55,19 +57,52 @@ struct MenuBarIconTests {
         #expect(store.preferences.keepsRunningInMenuBar)
     }
 
-    @Test("menuBarIconRevision increments only on visibility changes or reset, not unrelated edits")
+    @Test("menuBarIconState wakes observation only on visibility changes or reset, never unrelated edits")
     func menuBarIconRevisionTracksVisibilityOnly() {
         let store = SettingsStore(storage: MemoryPreferenceStorage())
-        let initial = store.menuBarIconRevision
+        let initial = store.menuBarIconState
+        #expect(initial.isVisible)
+
+        let wokeOnUnrelatedBefore = OSAllocatedUnfairLock(initialState: false)
+        withObservationTracking {
+            _ = store.menuBarIconState
+        } onChange: {
+            wokeOnUnrelatedBefore.withLock { $0 = true }
+        }
         store.update { $0.pinDefaultOpacity = 0.7 }
-        #expect(store.menuBarIconRevision == initial)
+        #expect(!wokeOnUnrelatedBefore.withLock { $0 })
+        #expect(store.menuBarIconRevision == initial.revision)
+
+        let wokeOnVisibility = OSAllocatedUnfairLock(initialState: false)
+        withObservationTracking {
+            _ = store.menuBarIconState
+        } onChange: {
+            wokeOnVisibility.withLock { $0 = true }
+        }
         store.setShowsMenuBarIcon(false)
-        let afterHide = store.menuBarIconRevision
-        #expect(afterHide == initial + 1)
+        #expect(wokeOnVisibility.withLock { $0 })
+        let afterHide = store.menuBarIconState
+        #expect(!afterHide.isVisible && afterHide.revision == initial.revision + 1)
+
+        let wokeOnUnrelatedAfter = OSAllocatedUnfairLock(initialState: false)
+        withObservationTracking {
+            _ = store.menuBarIconState
+        } onChange: {
+            wokeOnUnrelatedAfter.withLock { $0 = true }
+        }
         store.update { $0.keepsRunningInMenuBar = false }
-        #expect(store.menuBarIconRevision == afterHide)
+        #expect(!wokeOnUnrelatedAfter.withLock { $0 })
+        #expect(store.menuBarIconState == afterHide)
+
+        let wokeOnReset = OSAllocatedUnfairLock(initialState: false)
+        withObservationTracking {
+            _ = store.menuBarIconState
+        } onChange: {
+            wokeOnReset.withLock { $0 = true }
+        }
         store.resetToDefaults()
-        #expect(store.menuBarIconRevision == afterHide + 1)
+        #expect(wokeOnReset.withLock { $0 })
+        #expect(store.menuBarIconState.isVisible && store.menuBarIconRevision == afterHide.revision + 1)
     }
 
     @Test("Opening Recortia shows Settings once onboarding is done; Open at login stays silent")

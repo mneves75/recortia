@@ -30,11 +30,16 @@ public final class SettingsStore {
     static let sealKey = "RecortiaPreferencesSeal"
     public static let opacityRange: ClosedRange<Double> = 0.2...1
 
+    public struct MenuBarIconState: Equatable, Sendable {
+        public let isVisible: Bool
+        public let revision: UInt64
+    }
+
     public private(set) var preferences: Preferences
-    /// Monotonically incremented synchronously whenever `preferences.showsMenuBarIcon` changes or
-    /// preferences reset, allowing AppKit KVO observers to observe icon-visibility changes alone
-    /// without waking on unrelated settings edits.
-    public private(set) var menuBarIconRevision: UInt64 = 0
+    /// Observable snapshot updated synchronously only when `preferences.showsMenuBarIcon` changes
+    /// or preferences reset, so AppKit KVO observers never wake on unrelated settings edits.
+    public private(set) var menuBarIconState: MenuBarIconState
+    public var menuBarIconRevision: UInt64 { menuBarIconState.revision }
     public var loadIssue: LoadIssue? { privacyMachine.loadIssue.map(LoadIssue.init) }
     /// Session-only identity: restoring the same settings cannot revive a revoked upload.
     public private(set) var githubUploadConsentID = UUID()
@@ -74,6 +79,7 @@ public final class SettingsStore {
         self.explicitEncodesHEIC = encodesHEIC
         let (loaded, machine) = Self.load(from: storage, integrity: integrity)
         preferences = loaded
+        menuBarIconState = MenuBarIconState(isVisible: loaded.showsMenuBarIcon, revision: 0)
         privacyMachine = machine
     }
 
@@ -102,7 +108,10 @@ public final class SettingsStore {
         updated = Self.sanitized(updated)
         guard updated != preferences else { return }
         if updated.githubUpload != preferences.githubUpload { githubUploadConsentID = UUID() }
-        if updated.showsMenuBarIcon != preferences.showsMenuBarIcon { menuBarIconRevision &+= 1 }
+        if updated.showsMenuBarIcon != preferences.showsMenuBarIcon {
+            menuBarIconState = MenuBarIconState(
+                isVisible: updated.showsMenuBarIcon, revision: menuBarIconState.revision &+ 1)
+        }
         privacyMachine.applyRoutineUpdate(autoRedactsChoice: updated.autoRedactsSensitiveTextChoice)
         preferences = updated
         persist()
@@ -160,8 +169,10 @@ public final class SettingsStore {
     public func resetToDefaults() {
         githubUploadConsentID = UUID()
         saveFolderSelection += 1
-        menuBarIconRevision &+= 1
-        preferences = Preferences()
+        let defaults = Preferences()
+        preferences = defaults
+        menuBarIconState = MenuBarIconState(
+            isVisible: defaults.showsMenuBarIcon, revision: menuBarIconState.revision &+ 1)
         privacyMachine.applyResetToDefaults()
         persist()
     }
