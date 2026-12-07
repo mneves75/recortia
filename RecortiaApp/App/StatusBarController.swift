@@ -94,10 +94,15 @@ final class StatusBarController: NSObject {
         button.sendAction(on: [.leftMouseUp, .rightMouseUp])
     }
 
+    private var hasSyncedVisibility = false
+
     private func syncVisibilityFromPreferences() {
         guard !isInvalidated else { return }
-        let shouldShow = model.settings.preferences.showsMenuBarIcon
         let revision = model.settings.menuBarIconRevision
+        let alreadySynced = visibilitySyncState.withLock { $0.prefRevision == revision }
+        guard !hasSyncedVisibility || !alreadySynced else { return }
+        hasSyncedVisibility = true
+        let shouldShow = model.settings.preferences.showsMenuBarIcon
         visibilitySyncState.withLock { state in
             state.generation &+= 1
             state.prefRevision = revision
@@ -233,10 +238,12 @@ final class StatusBarController: NSObject {
                 menu.addItem(item)
             }
             menu.addItem(.separator())
+        }
+        if model.isEnabled(.closeAllWindows) {
             let closeAll = ClosureMenuItem.make(AppCommand.closeAllWindows.title) { [weak model] in
                 model?.perform(.closeAllWindows)
             }
-            closeAll.isEnabled = model.isEnabled(.closeAllWindows)
+            closeAll.isEnabled = true
             menu.addItem(closeAll)
             menu.addItem(.separator())
         }

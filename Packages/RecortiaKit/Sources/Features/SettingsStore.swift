@@ -32,8 +32,9 @@ public final class SettingsStore {
 
     public private(set) var preferences: Preferences
     /// Monotonically incremented synchronously whenever `preferences.showsMenuBarIcon` changes or
-    /// preferences reset, allowing AppKit KVO observers to drop stale queued callbacks.
-    @ObservationIgnored public private(set) var menuBarIconRevision: UInt64 = 0
+    /// preferences reset, allowing AppKit KVO observers to observe icon-visibility changes alone
+    /// without waking on unrelated settings edits.
+    public private(set) var menuBarIconRevision: UInt64 = 0
     public var loadIssue: LoadIssue? { privacyMachine.loadIssue.map(LoadIssue.init) }
     /// Session-only identity: restoring the same settings cannot revive a revoked upload.
     public private(set) var githubUploadConsentID = UUID()

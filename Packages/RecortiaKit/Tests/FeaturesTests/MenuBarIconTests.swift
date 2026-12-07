@@ -55,6 +55,21 @@ struct MenuBarIconTests {
         #expect(store.preferences.keepsRunningInMenuBar)
     }
 
+    @Test("menuBarIconRevision increments only on visibility changes or reset, not unrelated edits")
+    func menuBarIconRevisionTracksVisibilityOnly() {
+        let store = SettingsStore(storage: MemoryPreferenceStorage())
+        let initial = store.menuBarIconRevision
+        store.update { $0.pinDefaultOpacity = 0.7 }
+        #expect(store.menuBarIconRevision == initial)
+        store.setShowsMenuBarIcon(false)
+        let afterHide = store.menuBarIconRevision
+        #expect(afterHide == initial + 1)
+        store.update { $0.keepsRunningInMenuBar = false }
+        #expect(store.menuBarIconRevision == afterHide)
+        store.resetToDefaults()
+        #expect(store.menuBarIconRevision == afterHide + 1)
+    }
+
     @Test("Opening Recortia shows Settings once onboarding is done; Open at login stays silent")
     func launchWindow() {
         #expect(LaunchWindow.choose(onboardingPending: false, kind: .user, opensFiles: false) == .settings)
