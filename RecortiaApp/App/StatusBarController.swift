@@ -1,6 +1,7 @@
 import AppKit
 import Features
 import KeyboardShortcuts
+import os
 
 /// AppKit status-bar controller (`NSStatusBar.system.statusItem`) replacing SwiftUI `MenuBarExtra`.
 ///
@@ -16,6 +17,9 @@ final class StatusBarController: NSObject {
     private let menu = NSMenu()
     private var visibilityLoop: ObservationLoop?
     private var visibilityObservation: NSKeyValueObservation?
+    /// Synchronously suppresses KVO echo while applying preference-driven `statusItem.isVisible`
+    /// writes so rapid toggles never enqueue a stale callback that overwrites a newer choice.
+    private let isSyncingVisibility = OSAllocatedUnfairLock(initialState: false)
     private var isPopUpPending = false
     private var isInvalidated = false
 
@@ -33,12 +37,21 @@ final class StatusBarController: NSObject {
         visibilityLoop = ObservationLoop { [weak self] in
             self?.syncVisibilityFromPreferences()
         }
+        let syncing = isSyncingVisibility
         visibilityObservation = statusItem.observe(\.isVisible, options: [.new]) { [weak self] _, change in
-            guard let visible = change.newValue else { return }
-            Task { @MainActor [weak self] in
-                guard let self, !self.isInvalidated else { return }
-                guard visible != self.model.settings.preferences.showsMenuBarIcon else { return }
-                self.model.setShowsMenuBarIcon(visible)
+            guard !syncing.withLock({ $0 }), let visible = change.newValue else { return }
+            if Thread.isMainThread {
+                MainActor.assumeIsolated {
+                    guard let self, !self.isInvalidated else { return }
+                    guard visible != self.model.settings.preferences.showsMenuBarIcon else { return }
+                    self.model.setShowsMenuBarIcon(visible)
+                }
+            } else {
+                Task { @MainActor [weak self] in
+                    guard let self, !self.isInvalidated else { return }
+                    guard visible != self.model.settings.preferences.showsMenuBarIcon else { return }
+                    self.model.setShowsMenuBarIcon(visible)
+                }
             }
         }
     }
@@ -71,6 +84,8 @@ final class StatusBarController: NSObject {
         guard !isInvalidated else { return }
         let shouldShow = model.settings.preferences.showsMenuBarIcon
         guard statusItem.isVisible != shouldShow else { return }
+        isSyncingVisibility.withLock { $0 = true }
+        defer { isSyncingVisibility.withLock { $0 = false } }
         statusItem.isVisible = shouldShow
     }
 
@@ -178,23 +193,17 @@ final class StatusBarController: NSObject {
         model.showLibrary()
     }
 
-    /// Builds the Dock right-click menu listing open switchable windows (non-`NSDocument` apps do
-    /// not get one automatically) plus quick actions and Close All Windows.
+    /// Builds the Dock right-click menu listing open switchable windows using sanitized, localized
+    /// labels (never exposing imported file basenames) plus quick actions and Close All Windows.
     static func makeDockMenu(for model: AppModel) -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
-        let windows = AppPresence.shared.switchableWindows.sorted { lhs, rhs in
-            let left = lhs.title.isEmpty ? String(localized: "Recortia") : lhs.title
-            let right = rhs.title.isEmpty ? String(localized: "Recortia") : rhs.title
-            return left.localizedStandardCompare(right) == .orderedAscending
-        }
-        if !windows.isEmpty {
-            for window in windows {
-                let title = window.title.isEmpty ? String(localized: "Recortia") : window.title
+        let labeledWindows = sanitizedDockEntries(for: AppPresence.shared.switchableWindows)
+        if !labeledWindows.isEmpty {
+            for (title, window) in labeledWindows {
                 let item = ClosureMenuItem.make(title) { [weak window] in
                     guard let window else { return }
-                    if window.isMiniaturized { window.deminiaturize(nil) }
-                    AppPresence.shared.present(window)
+                    Self.activateFromDock(window)
                 }
                 if window.isMiniaturized {
                     item.state = .mixed
@@ -225,5 +234,67 @@ final class StatusBarController: NSObject {
                 model?.perform(.settings)
             })
         return menu
+    }
+
+    /// Activates a switchable window chosen from the Dock menu without stripping `.canJoinAllSpaces`
+    /// from pins or other all-Spaces windows.
+    static func activateFromDock(_ window: NSWindow) {
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        if window is PinPanel || window.collectionBehavior.contains(.canJoinAllSpaces) {
+            AppPresence.shared.activate()
+            window.makeKeyAndOrderFront(nil)
+            AppPresence.shared.windowDidAppear()
+        } else {
+            AppPresence.shared.present(window)
+        }
+    }
+
+    private enum DockWindowKind: Int {
+        case editor
+        case pin
+        case library
+        case settings
+        case onboarding
+        case other
+
+        var baseTitle: String {
+            switch self {
+            case .editor: String(localized: "Editor")
+            case .pin: String(localized: "Pin")
+            case .library: String(localized: "Library")
+            case .settings: String(localized: "Settings")
+            case .onboarding: String(localized: "Welcome to Recortia")
+            case .other: String(localized: "Recortia")
+            }
+        }
+    }
+
+    private static func dockKind(of window: NSWindow) -> DockWindowKind {
+        if window is EditorWindow || window.windowController is EditorWindowController { return .editor }
+        if window is PinPanel { return .pin }
+        if window.windowController is LibraryWindowController { return .library }
+        if window.contentViewController is NSTabViewController { return .settings }
+        if window.identifier?.rawValue == "recortia.onboarding" { return .onboarding }
+        return .other
+    }
+
+    private static func sanitizedDockEntries(for windows: [NSWindow]) -> [(String, NSWindow)] {
+        let grouped = windows.map { (kind: dockKind(of: $0), window: $0) }
+            .sorted { lhs, rhs in
+                if lhs.kind.rawValue != rhs.kind.rawValue { return lhs.kind.rawValue < rhs.kind.rawValue }
+                return lhs.window.windowNumber < rhs.window.windowNumber
+            }
+        var totals: [DockWindowKind: Int] = [:]
+        for entry in grouped { totals[entry.kind, default: 0] += 1 }
+        var seen: [DockWindowKind: Int] = [:]
+        return grouped.map { entry in
+            let index = seen[entry.kind, default: 0] + 1
+            seen[entry.kind] = index
+            let title =
+                (totals[entry.kind] ?? 0) > 1
+                ? "\(entry.kind.baseTitle) \(index)"
+                : entry.kind.baseTitle
+            return (title, entry.window)
+        }
     }
 }

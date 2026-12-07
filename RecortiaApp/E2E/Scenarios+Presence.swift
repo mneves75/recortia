@@ -111,27 +111,43 @@
                 "a Dock click restores the minimized editor instead of opening Settings",
                 await E2EWait.until(timeout: .seconds(5)) { !editor.isMiniaturized })
 
+            // Dock menu exposes sanitized localized labels (never raw imported file basenames).
+            let editorDockTitles = StatusBarController.makeDockMenu(for: harness.app).items.map(\.title)
+            context.check(
+                "Dock menu shows sanitized localized Editor label without leaking imported filename",
+                editorDockTitles.contains(String(localized: "Editor")) && !editorDockTitles.contains("presence.png"),
+                editorDockTitles.joined(separator: ", "))
+
             editor.close()
             context.check(
                 "closing the editor returns Recortia to accessory",
                 await E2EWait.until(timeout: .seconds(3)) { NSApp.activationPolicy() == .accessory }, policy())
 
             // Close All Windows closes ordinary windows + pins, leaves Recortia alive in the menu
-            // bar, and Dock menu lists switchable windows while open.
+            // bar, and Dock menu lists switchable windows with sanitized labels while open.
             let winA = plainWindow()
-            winA.title = "Window A"
+            winA.title = "Sensitive Secret Name.png"
             let winB = plainWindow()
-            winB.title = "Window B"
+            winB.title = "Another Secret.png"
+            winB.collectionBehavior = SpacePolicy.joinsAllSpaces
             show(winA, presence)
             show(winB, presence)
+            StatusBarController.activateFromDock(winB)
+            context.check(
+                "activating an all-Spaces window from the Dock menu preserves its all-Spaces policy",
+                winB.collectionBehavior.isSuperset(of: SpacePolicy.joinsAllSpaces)
+                    && !winB.collectionBehavior.contains(.moveToActiveSpace),
+                "raw=\(winB.collectionBehavior.rawValue)")
             context.check(
                 "Close All Windows is enabled while switchable windows are open",
                 harness.app.isEnabled(.closeAllWindows))
             let dockMenu = StatusBarController.makeDockMenu(for: harness.app)
             let dockTitles = dockMenu.items.map(\.title)
             context.check(
-                "Dock menu lists every open switchable window",
-                dockTitles.contains("Window A") && dockTitles.contains("Window B"),
+                "Dock menu lists numbered sanitized labels and never raw window titles",
+                dockTitles.contains("\(String(localized: "Recortia")) 1")
+                    && dockTitles.contains("\(String(localized: "Recortia")) 2")
+                    && !dockTitles.contains("Sensitive Secret Name.png"),
                 dockTitles.joined(separator: ", "))
             let terminationsBeforeCloseAll = harness.terminations.count
             harness.app.perform(.closeAllWindows)
