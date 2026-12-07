@@ -338,19 +338,126 @@ public struct GitHubUploader: Sendable {
         }
     }
 
-    /// Builds `{"message":"Recortia screenshot","content":"<base64>"}` in one pre-sized buffer.
-    /// Standard Base64 uses only `[A-Za-z0-9+/=]`, none of which need JSON escaping (RFC 8259),
-    /// eliminating `JSONEncoder`'s `\/` escape bloat and intermediate `String` copies.
+    private static let uploadPayloadPrefix = Array(#"{"message":"Recortia screenshot","content":""#.utf8)
+    private static let uploadPayloadSuffix = Array(#""}"#.utf8)
+    private static let base64Alphabet = Array(
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".utf8)
+    private static let base64PairTable: [UInt16] = {
+        let alpha = base64Alphabet
+        var table = [UInt16](repeating: 0, count: 4096)
+        for i in 0..<4096 {
+            let hi = UInt16(alpha[i >> 6])
+            let lo = UInt16(alpha[i & 0x3F])
+            table[i] = hi | (lo << 8)
+        }
+        return table
+    }()
+
+    /// Builds `{"message":"Recortia screenshot","content":"<base64>"}` directly into a single
+    /// pre-sized buffer without intermediate `String` or `base64EncodedData()` allocations/copies.
     static func uploadPayload(for bytes: Data) -> Data {
-        let prefix = Data(#"{"message":"Recortia screenshot","content":""#.utf8)
-        let suffix = Data(#""}"#.utf8)
-        let encoded = bytes.base64EncodedData()
-        var body = Data()
-        body.reserveCapacity(prefix.count + encoded.count + suffix.count)
-        body.append(prefix)
-        body.append(encoded)
-        body.append(suffix)
-        return body
+        let prefix = uploadPayloadPrefix
+        let suffix = uploadPayloadSuffix
+        let encodedCount = ((bytes.count + 2) / 3) * 4
+        let totalCount = prefix.count + encodedCount + suffix.count
+        guard let raw = unsafe malloc(totalCount) else {
+            var body = Data()
+            body.reserveCapacity(totalCount)
+            body.append(contentsOf: prefix)
+            body.append(bytes.base64EncodedData())
+            body.append(contentsOf: suffix)
+            return body
+        }
+        let dst = unsafe raw
+        prefix.withUnsafeBytes { pBuf in
+            if let pBase = pBuf.baseAddress {
+                _ = unsafe memcpy(dst, pBase, prefix.count)
+            }
+        }
+        let outBase = unsafe dst.advanced(by: prefix.count)
+        let count = bytes.count
+        if count > 0 {
+            unsafe bytes.withUnsafeBytes { srcRaw in
+                base64PairTable.withUnsafeBufferPointer { pairBuf in
+                    base64Alphabet.withUnsafeBufferPointer { alphaBuf in
+                        guard let srcBase = srcRaw.baseAddress,
+                            let pairs = pairBuf.baseAddress, let alpha = alphaBuf.baseAddress
+                        else { return }
+                        let src = unsafe srcBase.assumingMemoryBound(to: UInt8.self)
+                        var i = 0
+                        var o = 0
+                        // Unrolled 12 input bytes -> 16 Base64 bytes per step.
+                        while i + 12 <= count {
+                            let v0 =
+                                (UInt32(unsafe src[i]) << 16) | (UInt32(unsafe src[i + 1]) << 8)
+                                | UInt32(unsafe src[i + 2])
+                            let v1 =
+                                (UInt32(unsafe src[i + 3]) << 16) | (UInt32(unsafe src[i + 4]) << 8)
+                                | UInt32(unsafe src[i + 5])
+                            let v2 =
+                                (UInt32(unsafe src[i + 6]) << 16) | (UInt32(unsafe src[i + 7]) << 8)
+                                | UInt32(unsafe src[i + 8])
+                            let v3 =
+                                (UInt32(unsafe src[i + 9]) << 16) | (UInt32(unsafe src[i + 10]) << 8)
+                                | UInt32(unsafe src[i + 11])
+                            let w0 =
+                                UInt32(unsafe pairs[Int(v0 >> 12)])
+                                | (UInt32(unsafe pairs[Int(v0 & 0xFFF)]) << 16)
+                            let w1 =
+                                UInt32(unsafe pairs[Int(v1 >> 12)])
+                                | (UInt32(unsafe pairs[Int(v1 & 0xFFF)]) << 16)
+                            let w2 =
+                                UInt32(unsafe pairs[Int(v2 >> 12)])
+                                | (UInt32(unsafe pairs[Int(v2 & 0xFFF)]) << 16)
+                            let w3 =
+                                UInt32(unsafe pairs[Int(v3 >> 12)])
+                                | (UInt32(unsafe pairs[Int(v3 & 0xFFF)]) << 16)
+                            unsafe outBase.storeBytes(of: w0.littleEndian, toByteOffset: o, as: UInt32.self)
+                            unsafe outBase.storeBytes(of: w1.littleEndian, toByteOffset: o + 4, as: UInt32.self)
+                            unsafe outBase.storeBytes(of: w2.littleEndian, toByteOffset: o + 8, as: UInt32.self)
+                            unsafe outBase.storeBytes(of: w3.littleEndian, toByteOffset: o + 12, as: UInt32.self)
+                            i += 12
+                            o += 16
+                        }
+                        while i + 3 <= count {
+                            let v =
+                                (UInt32(unsafe src[i]) << 16) | (UInt32(unsafe src[i + 1]) << 8)
+                                | UInt32(unsafe src[i + 2])
+                            let w =
+                                UInt32(unsafe pairs[Int(v >> 12)])
+                                | (UInt32(unsafe pairs[Int(v & 0xFFF)]) << 16)
+                            unsafe outBase.storeBytes(of: w.littleEndian, toByteOffset: o, as: UInt32.self)
+                            i += 3
+                            o += 4
+                        }
+                        let rem = count - i
+                        if rem == 1 {
+                            let b0 = Int(unsafe src[i])
+                            unsafe outBase.storeBytes(of: alpha[b0 >> 2], toByteOffset: o, as: UInt8.self)
+                            unsafe outBase.storeBytes(
+                                of: alpha[(b0 & 0x03) << 4], toByteOffset: o + 1, as: UInt8.self)
+                            unsafe outBase.storeBytes(of: UInt8(ascii: "="), toByteOffset: o + 2, as: UInt8.self)
+                            unsafe outBase.storeBytes(of: UInt8(ascii: "="), toByteOffset: o + 3, as: UInt8.self)
+                        } else if rem == 2 {
+                            let b0 = Int(unsafe src[i])
+                            let b1 = Int(unsafe src[i + 1])
+                            unsafe outBase.storeBytes(of: alpha[b0 >> 2], toByteOffset: o, as: UInt8.self)
+                            unsafe outBase.storeBytes(
+                                of: alpha[((b0 & 0x03) << 4) | (b1 >> 4)], toByteOffset: o + 1, as: UInt8.self)
+                            unsafe outBase.storeBytes(
+                                of: alpha[(b1 & 0x0F) << 2], toByteOffset: o + 2, as: UInt8.self)
+                            unsafe outBase.storeBytes(of: UInt8(ascii: "="), toByteOffset: o + 3, as: UInt8.self)
+                        }
+                    }
+                }
+            }
+        }
+        suffix.withUnsafeBytes { sBuf in
+            if let sBase = sBuf.baseAddress {
+                _ = unsafe memcpy(outBase.advanced(by: encodedCount), sBase, suffix.count)
+            }
+        }
+        return unsafe Data(bytesNoCopy: raw, count: totalCount, deallocator: .free)
     }
 
     /// Git's blob identifier, not an authentication or integrity security primitive.
