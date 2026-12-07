@@ -119,6 +119,8 @@ public final class LibraryModel {
             switch error {
             case .tooManyPages(let limit):
                 lastError = "PDF export supports up to \(limit) captures at once."
+            case .leftover(let name):
+                lastError = "Could not finish exporting the PDF; an incomplete file (\(name)) may remain."
             default:
                 lastError = "Could not export the selected captures as PDF."
             }

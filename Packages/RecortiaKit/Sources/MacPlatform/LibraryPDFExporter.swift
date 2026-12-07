@@ -13,22 +13,24 @@ public enum LibraryPDFExportError: Error, Equatable, Sendable {
     case unsafePath
     case unreadableItem
     case encodeFailed
+    case leftover(name: String)
 }
 
 /// Renders selected sanitized local library captures (`ShareSnapshot` files on disk, ADR-015) into
 /// a metadata-free multi-page PDF using Core Graphics directly.
 ///
 /// Safety guarantees:
-/// - Opens every library item via `LibraryStore.readBoundedLibraryFile` using pinned
-///   `O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC` descriptors and `openat` + `fstat` (`S_IFREG`,
-///   size `<= ImportLimits.maxCompressedBytes`) so symlinks, FIFOs, and oversized files are refused.
+/// - Pins one `O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC` root descriptor across the entire export
+///   (never resolving a symlinked root) and opens each library item relative to it via `openat`
+///   + `fstat` (`S_IFREG`, size `<= ImportLimits.maxCompressedBytes`).
 /// - Decodes every page through `ImageDecoder.decode` (enforcing `ImportLimits`).
 /// - Caps page count (`maxPages`) and cumulative decoded pixels (`maxTotalPixels`) with per-page
 ///   `autoreleasepool` drainage to bound memory and runtime.
 /// - Strips Quartz-injected `/Info` metadata (`/Producer`, `/CreationDate`, `/ModDate`) before
 ///   returning PDF bytes so exports contain zero metadata keys.
-/// - Writes to disk via `POSIXFileSystem.save` (pinned dirfd, private `0700` ACL-cleared stage,
-///   `FileIdentity` checks, `renameatx_np`, and non-owner volume read-back).
+/// - Writes to disk via `POSIXFileSystem.save` (pinned dirfd, private `0700` ACL-cleared stage
+///   and `renameatx_np` on owner-enforcing volumes, exclusive `O_CREAT | O_EXCL | O_NOFOLLOW` +
+///   read-back on non-owner volumes, preserving `.leftover(name:)` when cleanup leaves a file).
 public enum LibraryPDFExporter {
     public static let maxPages = 100
     public static let maxTotalPixels = 200_000_000
@@ -36,10 +38,14 @@ public enum LibraryPDFExporter {
     public static func renderPDF(items: [LibraryItem], in root: URL) throws(LibraryPDFExportError) -> Data {
         guard !items.isEmpty else { throw .emptySelection }
         guard items.count <= maxPages else { throw .tooManyPages(limit: maxPages) }
-        guard root.isFileURL else { throw .unsafePath }
 
-        let canonicalRoot = root.resolvingSymlinksInPath().standardizedFileURL
-        guard isRealDirectory(canonicalRoot) else { throw .unsafePath }
+        let rootFD: Int32
+        do throws(LibraryStoreError) {
+            rootFD = try LibraryStore.openLibraryRoot(root)
+        } catch {
+            throw .unsafePath
+        }
+        defer { close(rootFD) }
 
         let output = NSMutableData()
         guard let consumer = CGDataConsumer(data: output as CFMutableData) else { throw .encodeFailed }
@@ -54,7 +60,7 @@ public enum LibraryPDFExporter {
 
         var cumulativePixels = 0
         for item in items {
-            let bytes = try readBoundedLibraryFile(item: item, root: canonicalRoot)
+            let bytes = try readBoundedLibraryFile(item: item, rootFD: rootFD)
             let decoded: DecodedImage
             do {
                 decoded = try ImageDecoder.decode(bytes)
@@ -69,12 +75,13 @@ public enum LibraryPDFExporter {
 
             autoreleasepool {
                 let image = decoded.image
-                let pageRect = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+                var mediaBox = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+                let mediaBoxData = withUnsafeBytes(of: &mediaBox) { Data($0) } as CFData
                 let pageInfo: [CFString: Any] = [
-                    kCGPDFContextMediaBox: pageRect
+                    kCGPDFContextMediaBox: mediaBoxData
                 ]
                 context.beginPDFPage(pageInfo as CFDictionary)
-                context.draw(image, in: pageRect)
+                context.draw(image, in: mediaBox)
                 context.endPDFPage()
             }
         }
@@ -84,9 +91,9 @@ public enum LibraryPDFExporter {
         return try stripMetadata(from: output as Data)
     }
 
-    /// Renders `items` to a metadata-free multi-page PDF and writes it atomically to `destination`
-    /// via `POSIXFileSystem.save` (pinned parent dirfd, `0700` ACL-cleared stage, symlink refusal,
-    /// `renameatx_np`, and non-owner volume read-back).
+    /// Renders `items` to a metadata-free multi-page PDF and writes it to `destination` via
+    /// `POSIXFileSystem.save` (matching `FileSink`'s volume-aware staging, symlink refusal, and
+    /// `.leftover(name:)` reporting).
     public static func export(items: [LibraryItem], in root: URL, to destination: URL) throws(LibraryPDFExportError) {
         guard destination.isFileURL else { throw .unsafePath }
         let name = destination.lastPathComponent
@@ -97,6 +104,9 @@ public enum LibraryPDFExporter {
                 pdfData, in: destination.deletingLastPathComponent(), overwrite: true
             ) { _ in [name] }
         } catch {
+            if let leftover = error.leftover {
+                throw .leftover(name: leftover)
+            }
             if error.code == EPERM || error.code == ELOOP || error.code == ENOTDIR || error.code == EACCES {
                 throw .unsafePath
             }
@@ -111,17 +121,9 @@ public enum LibraryPDFExporter {
         return cleanData
     }
 
-    private static func isRealDirectory(_ url: URL) -> Bool {
-        let fd = unsafe open(
-            url.path(percentEncoded: false), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
-        guard fd >= 0 else { return false }
-        close(fd)
-        return true
-    }
-
-    private static func readBoundedLibraryFile(item: LibraryItem, root: URL) throws(LibraryPDFExportError) -> Data {
+    private static func readBoundedLibraryFile(item: LibraryItem, rootFD: Int32) throws(LibraryPDFExportError) -> Data {
         do throws(LibraryStoreError) {
-            return try LibraryStore.readBoundedLibraryFile(relativePath: item.relativePath, in: root)
+            return try LibraryStore.readBoundedLibraryFile(relativePath: item.relativePath, inRootFD: rootFD)
         } catch {
             throw .unsafePath
         }

@@ -50,6 +50,9 @@ struct LibraryPDFExporterTests {
         let provider = try #require(CGDataProvider(data: pdfData as CFData))
         let pdf = try #require(CGPDFDocument(provider))
         #expect(pdf.numberOfPages == 2)
+        // Media box must match exact image dimensions (passed as CFData per Core Graphics contract).
+        let page1 = try #require(pdf.page(at: 1))
+        #expect(page1.getBoxRect(.mediaBox) == CGRect(x: 0, y: 0, width: 32, height: 24))
         // SEC-44: zero Quartz /Info metadata keys (/Producer, /CreationDate, /ModDate).
         if let info = pdf.info {
             #expect(CGPDFDictionaryGetCount(info) == 0)
@@ -58,6 +61,16 @@ struct LibraryPDFExporterTests {
         #expect(!ascii.contains("/Producer"))
         #expect(!ascii.contains("/CreationDate"))
         #expect(!ascii.contains("/ModDate"))
+
+        // Symlinked library root must be rejected fail-closed (`O_NOFOLLOW` on root directly).
+        let symlinkRoot = root.deletingLastPathComponent()
+            .appendingPathComponent("recortia-lib-root-link-\(UUID().uuidString)")
+        try FileManager.default.createSymbolicLink(at: symlinkRoot, withDestinationURL: root)
+        defer { try? FileManager.default.removeItem(at: symlinkRoot) }
+        #expect(throws: LibraryPDFExportError.unsafePath) {
+            _ = try LibraryPDFExporter.renderPDF(items: [item1], in: symlinkRoot)
+        }
+        #expect(store.loadThumbnail(for: item1, in: symlinkRoot) == nil)
 
         // Export via POSIXFileSystem.save succeeds and refuses symlink destinations.
         let outPDF = root.appendingPathComponent("bundle.pdf")

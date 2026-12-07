@@ -781,6 +781,15 @@ public final class CaptureCoordinator {
         forgetSnapFrames()
     }
 
+    /// Returns true iff a frozen region frame is active and unexpired against the monotonic
+    /// deadline; expires and discards it synchronously if past deadline.
+    @discardableResult
+    public func checkFrozenRegionActive() -> Bool {
+        if expireFrozenRegion() { return false }
+        guard case .frozen = regionFreeze else { return false }
+        return true
+    }
+
     @discardableResult
     private func expireFrozenRegion() -> Bool {
         guard let display = regionFreeze?.display else { return false }

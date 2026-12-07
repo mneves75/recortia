@@ -111,11 +111,35 @@ public struct LibraryStore: Sendable {
         return context.makeImage()
     }
 
-    /// Reads one regular file inside `root` using pinned `O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC`
-    /// directory descriptors and `openat` so a concurrent subfolder symlink swap cannot escape
-    /// `root`. Rejects files that exceed `ImportLimits.maxCompressedBytes` or grow while reading.
-    static func readBoundedLibraryFile(relativePath: String, in root: URL) throws(LibraryStoreError) -> Data {
+    /// Opens `root` directly with `O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC`
+    /// (never resolving symlinks beforehand) so symlinked library roots are rejected fail-closed
+    /// and multi-file operations can pin one directory descriptor across all reads.
+    static func openLibraryRoot(_ root: URL) throws(LibraryStoreError) -> Int32 {
         guard root.isFileURL else { throw .invalidRoot }
+        var rootPath = root.standardizedFileURL.path(percentEncoded: false)
+        while rootPath.count > 1 && rootPath.hasSuffix("/") { rootPath.removeLast() }
+        let rootFD = unsafe open(rootPath, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard rootFD >= 0 else { throw .invalidRoot }
+        var rootStat = stat()
+        guard unsafe fstat(rootFD, &rootStat) == 0, (rootStat.st_mode & S_IFMT) == S_IFDIR else {
+            close(rootFD)
+            throw .invalidRoot
+        }
+        return rootFD
+    }
+
+    /// Reads one regular file inside `root` using pinned `O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC`
+    /// directory descriptors and `openat` so neither a symlinked root nor a concurrent subfolder
+    /// symlink swap can escape `root`. Rejects files exceeding `ImportLimits.maxCompressedBytes`
+    /// or growing while reading.
+    static func readBoundedLibraryFile(relativePath: String, in root: URL) throws(LibraryStoreError) -> Data {
+        let rootFD = try openLibraryRoot(root)
+        defer { close(rootFD) }
+        return try readBoundedLibraryFile(relativePath: relativePath, inRootFD: rootFD)
+    }
+
+    /// Reads one regular file relative to an already pinned `rootFD`.
+    static func readBoundedLibraryFile(relativePath: String, inRootFD rootFD: Int32) throws(LibraryStoreError) -> Data {
         let components = relativePath.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
         guard (1...2).contains(components.count),
             components.allSatisfy({ !$0.isEmpty && !$0.hasPrefix(".") && $0 != "." && $0 != ".." })
@@ -127,15 +151,6 @@ public struct LibraryStore: Sendable {
         }
         let ext = (components.last! as NSString).pathExtension.lowercased()
         guard Self.allowedExtensions.contains(ext) else { throw .unsafePath }
-
-        let rootPath = root.resolvingSymlinksInPath().standardizedFileURL.path(percentEncoded: false)
-        let rootFD = unsafe open(rootPath, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
-        guard rootFD >= 0 else { throw .invalidRoot }
-        defer { close(rootFD) }
-        var rootStat = stat()
-        guard unsafe fstat(rootFD, &rootStat) == 0, (rootStat.st_mode & S_IFMT) == S_IFDIR else {
-            throw .invalidRoot
-        }
 
         let dirFD: Int32
         let closesDirFD: Bool

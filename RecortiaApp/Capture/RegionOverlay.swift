@@ -34,6 +34,7 @@ final class RegionOverlayController {
     var onSwitchToWindow: (() -> Void)?
     var onAspectChange: ((SelectionAspect) -> Void)?
     var onFreezeToggle: ((DisplayInfo?) -> Void)?
+    var isFrozenActive: (() -> Bool)?
 
     private var windows: [CGDirectDisplayID: OverlayWindow] = [:]
     private let pool: WindowSparePool<DisplayInfo, OverlayWindow>
@@ -89,6 +90,7 @@ final class RegionOverlayController {
                 let target = self.windows.values.first { $0.frame.contains(pointer) }
                 self.onFreezeToggle?(target?.display ?? (self.windows.count == 1 ? display : nil))
             }
+            view.isFrozenActive = { [weak self] in self?.isFrozenActive?() ?? false }
             view.onSelectionBegan = { [weak self, weak view] in
                 guard let self else { return }
                 for other in self.windows.values where other.selectionView !== view {
@@ -180,6 +182,7 @@ final class RegionSelectionView: NSView {
     var onSwitchToWindow: (() -> Void)?
     var onAspectChange: ((SelectionAspect) -> Void)?
     var onFreezeToggle: (() -> Void)?
+    var isFrozenActive: (() -> Bool)?
     /// A drag began here, so the other displays' overlays drop their selections.
     var onSelectionBegan: (() -> Void)?
     var notice: String? {
@@ -466,7 +469,8 @@ final class RegionSelectionView: NSView {
 
     /// Snaps the current frozen selection's four sides to nearby visual UI boundaries (`S` key).
     private func autoAdjustFrozenSelection() -> Bool {
-        guard let frozenImage, let rect = committable, bounds.width > 0, bounds.height > 0 else { return false }
+        guard isFrozenActive?() == true, let frozenImage, let rect = committable, bounds.width > 0, bounds.height > 0
+        else { return false }
         let scaleX = Double(frozenImage.width) / Double(bounds.width)
         let scaleY = Double(frozenImage.height) / Double(bounds.height)
         guard scaleX.isFinite, scaleY.isFinite, scaleX > 0, scaleY > 0 else { return false }
@@ -490,8 +494,8 @@ final class RegionSelectionView: NSView {
 
     /// Copies the sRGB hex color under the pointer while frozen with no active selection (`C` key).
     private func copyFrozenColorUnderPointer() -> Bool {
-        guard let frozenImage, !isDragging, held == nil, let pt = magnifierPointer,
-            bounds.width > 0, bounds.height > 0
+        guard isFrozenActive?() == true, let frozenImage, !isDragging, held == nil, let pt = magnifierPointer,
+            bounds.contains(pt), bounds.width > 0, bounds.height > 0
         else { return false }
         let px = Int((Double(pt.x) * Double(frozenImage.width) / Double(bounds.width)).rounded(.down))
         let py = Int((Double(pt.y) * Double(frozenImage.height) / Double(bounds.height)).rounded(.down))

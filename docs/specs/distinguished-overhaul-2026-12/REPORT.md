@@ -27,7 +27,7 @@ Interleaved A/B benchmark (`docs/specs/performance-2026-11/ab.py`) against froze
 
 ## 4. Explicit Domain State Machines, 10 TLA+ Specs & Trace Conformance (PR #74)
 - Extracted 4 pure-`Domain` state machines (`ClosedCaptureSlotStateMachine`, `QuickActionsStateMachine`, `CaptureFreezeStateMachine`, `QuitAfterLastWindowStateMachine`), fixing 2 spurious early-wakeup timer bugs in `ClosedCaptureSlot` and `QuickActionsModel`.
-- Expanded `specs/tla/` to **10 TLA+ specs**: **1,956,295 generated / 163,570 distinct states, 0 errors** on both `everystate 0.4.6` and `TLC`.
+- Expanded `specs/tla/` to **10 TLA+ specs**: **1,956,295 generated / 163,549 distinct states, 0 errors** on both `everystate 0.4.6` and `TLC`.
 - Added `--conform` to `scripts/verify-tla.py` and `StateMachineConformanceTests.swift`: **27/27 randomized Swift execution traces conform** via `everystate conform -trace`.
 - Added deterministic `SplitMix64` property tests strictly targeting functions with `cccc` cognitive complexity `> 5` or regular expressions; pruned 2 pure duplicate state-machine tests via `mneves-prune-tests`.
 

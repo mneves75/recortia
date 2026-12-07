@@ -53,6 +53,7 @@ final class PinPanel: NSPanel, SwitchableAtAnyLevel {
     /// Fades a locked click-through pin while the pointer hovers over it so underlying content
     /// stays readable without unlocking (cancelled immediately when click-through ends or closed).
     private var clickThroughHoverTask: Task<Void, Never>?
+    private var clickThroughHoverGeneration: UInt64 = 0
     private var isClickThroughHoverFaded = false
     private var fittedImageSize: CGSize?
 
@@ -112,6 +113,7 @@ final class PinPanel: NSPanel, SwitchableAtAnyLevel {
 
     private func updateClickThroughHoverMonitor(active: Bool) {
         guard active else {
+            clickThroughHoverGeneration &+= 1
             clickThroughHoverTask?.cancel()
             clickThroughHoverTask = nil
             if isClickThroughHoverFaded {
@@ -121,9 +123,11 @@ final class PinPanel: NSPanel, SwitchableAtAnyLevel {
             return
         }
         guard clickThroughHoverTask == nil else { return }
+        clickThroughHoverGeneration &+= 1
+        let generation = clickThroughHoverGeneration
         clickThroughHoverTask = Task { @MainActor [weak self] in
             defer {
-                if let self {
+                if let self, self.clickThroughHoverGeneration == generation {
                     self.clickThroughHoverTask = nil
                     if self.isClickThroughHoverFaded {
                         self.isClickThroughHoverFaded = false
@@ -132,7 +136,7 @@ final class PinPanel: NSPanel, SwitchableAtAnyLevel {
                 }
             }
             while !Task.isCancelled {
-                guard let self, self.ignoresMouseEvents else { break }
+                guard let self, self.clickThroughHoverGeneration == generation, self.ignoresMouseEvents else { break }
                 if !self.isVisible {
                     if self.isClickThroughHoverFaded {
                         self.isClickThroughHoverFaded = false
