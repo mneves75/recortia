@@ -37,6 +37,13 @@ import Vision
 public enum SensitiveTextKind: String, Sendable, CaseIterable, Hashable {
     case email
     case phone
+    case paymentCard
+    case credential
+
+    /// Default FR-06 automatic-redaction kinds (e-mail addresses and phone numbers).
+    public static let defaultCaptureKinds: Set<SensitiveTextKind> = [.email, .phone]
+    /// Full on-device detection set including Luhn-validated payment cards and API credentials/JWTs.
+    public static let extendedKinds: Set<SensitiveTextKind> = Set(allCases)
 }
 
 public struct SensitiveTextMatch: Sendable, Equatable {
@@ -75,6 +82,8 @@ public struct SensitiveTextMatcher: Sendable {
         case acceptDamagedDomain
         case trimInternationalNumber
         case dropPhoneLabel
+        case validatePaymentCard
+        case dropBearerPrefix
     }
 
     enum PreFilter: Sendable {
@@ -83,6 +92,12 @@ public struct SensitiveTextMatcher: Sendable {
         case phone
         case phoneHyphen
         case phonePlus
+        case paymentCard
+        case credentialUnderscore
+        case credentialHyphen
+        case credentialJWT
+        case credentialBearer
+        case credentialAWS
     }
 
     struct Pattern: Sendable {
@@ -144,7 +159,12 @@ public struct SensitiveTextMatcher: Sendable {
         var hasAt = false
         var hasPlus = false
         var hasHyphen = false
+        var hasUnderscore = false
+        var hasDot = false
         var hasLostAtTail = false
+        var hasJWTMarker = false
+        var hasAWSMarker = false
+        var hasBearerMarker = false
         var asciiDigits = 0
         var hasHighUnicode = false
 
@@ -173,12 +193,15 @@ public struct SensitiveTextMatcher: Sendable {
                     hasPlus = true
                 } else if b == 0x2D {
                     hasHyphen = true
+                } else if b == 0x5F {
+                    hasUnderscore = true
                 } else if b >= 0x30 && b <= 0x39 {
                     asciiDigits += 1
                 } else if b >= 0xC4 {
                     hasHighUnicode = true
-                } else if b == 0x2E, !hasLostAtTail {
-                    if i + 2 < count {
+                } else if b == 0x2E {
+                    hasDot = true
+                    if !hasLostAtTail, i + 2 < count {
                         let b1 = unsafe ptr[i + 1] | 0x20
                         let b2 = unsafe ptr[i + 2] | 0x20
                         if b1 == 0x6D && b2 == 0x65 {
@@ -186,6 +209,24 @@ public struct SensitiveTextMatcher: Sendable {
                         } else if i + 3 < count, b1 == 0x63 && b2 == 0x6F, (unsafe ptr[i + 3] | 0x20) == 0x6D {
                             hasLostAtTail = true
                         }
+                    }
+                } else if b == 0x65, !hasJWTMarker, i + 2 < count {
+                    let b1 = unsafe ptr[i + 1]
+                    let b2 = unsafe ptr[i + 2]
+                    if b1 == 0x79 && b2 == 0x4A { hasJWTMarker = true }
+                } else if b == 0x41, !hasAWSMarker, i + 3 < count {
+                    let b1 = unsafe ptr[i + 1]
+                    if b1 == 0x4B || b1 == 0x53 || b1 == 0x47 || b1 == 0x49 || b1 == 0x52 || b1 == 0x4E {
+                        hasAWSMarker = true
+                    }
+                } else if (b | 0x20) == 0x62, !hasBearerMarker, i + 5 < count {
+                    let b1 = unsafe ptr[i + 1] | 0x20
+                    let b2 = unsafe ptr[i + 2] | 0x20
+                    let b3 = unsafe ptr[i + 3] | 0x20
+                    let b4 = unsafe ptr[i + 4] | 0x20
+                    let b5 = unsafe ptr[i + 5] | 0x20
+                    if b1 == 0x65 && b2 == 0x61 && b3 == 0x72 && b4 == 0x65 && b5 == 0x72 {
+                        hasBearerMarker = true
                     }
                 }
                 i += 1
@@ -200,19 +241,30 @@ public struct SensitiveTextMatcher: Sendable {
             case .phone: return hasHighUnicode || asciiDigits >= 8
             case .phoneHyphen: return hasHyphen && (hasHighUnicode || asciiDigits >= 8)
             case .phonePlus: return hasPlus && (hasHighUnicode || asciiDigits >= 8)
+            case .paymentCard: return asciiDigits >= 13
+            case .credentialUnderscore: return hasUnderscore
+            case .credentialHyphen: return hasHyphen
+            case .credentialJWT: return hasJWTMarker && hasDot
+            case .credentialBearer: return hasBearerMarker
+            case .credentialAWS: return hasAWSMarker
             }
         }
     }
 
     public func matches(
-        in text: String, kinds: Set<SensitiveTextKind> = Set(SensitiveTextKind.allCases)
+        in text: String, kinds: Set<SensitiveTextKind> = SensitiveTextKind.defaultCaptureKinds
     ) -> [SensitiveTextMatch] {
         guard !kinds.isEmpty, !text.isEmpty else { return [] }
         let features = LineFeatures(scanning: text)
         let wantEmailAt = kinds.contains(.email) && features.hasAt
         let wantEmailLostAt = kinds.contains(.email) && features.hasLostAtTail
         let wantPhone = kinds.contains(.phone) && (features.hasHighUnicode || features.asciiDigits >= 8)
-        guard wantEmailAt || wantEmailLostAt || wantPhone else { return [] }
+        let wantCard = kinds.contains(.paymentCard) && features.asciiDigits >= 13
+        let wantCredential =
+            kinds.contains(.credential)
+            && (features.hasUnderscore || features.hasHyphen || (features.hasJWTMarker && features.hasDot)
+                || features.hasBearerMarker || features.hasAWSMarker)
+        guard wantEmailAt || wantEmailLostAt || wantPhone || wantCard || wantCredential else { return [] }
         let source = text as NSString
         let bridged = source as String
         var found: [(kind: SensitiveTextKind, range: NSRange)] = []
@@ -257,10 +309,10 @@ public struct SensitiveTextMatcher: Sendable {
             var start = max(item.range.location, floor)
             var end = NSMaxRange(item.range)
             switch item.kind {
-            case .email:
+            case .email, .credential:
                 while start > floor, !isWhitespace(source.character(at: start - 1)) { start -= 1 }
                 while end < source.length, !isWhitespace(source.character(at: end)) { end += 1 }
-            case .phone:
+            case .phone, .paymentCard:
                 start = digitGroupsStart(before: start, floor: floor, in: source)
                 end = digitGroupsEnd(after: end, in: source)
             }
@@ -397,6 +449,8 @@ public struct SensitiveTextMatcher: Sendable {
         case .acceptDamagedDomain: return Self.acceptDamagedDomain(source, range)
         case .trimInternationalNumber: return trimInternationalNumber(source, range)
         case .dropPhoneLabel: return Self.dropPhoneLabel(source, range)
+        case .validatePaymentCard: return Self.validatePaymentCard(source, range)
+        case .dropBearerPrefix: return Self.dropBearerPrefix(source, range)
         }
     }
 
@@ -498,6 +552,42 @@ public struct SensitiveTextMatcher: Sendable {
         Pattern(
             name: "phone-international", kind: .phone, source: #"(?<![\d#])\+\d{1,3}(?:\#(sep)?\(?\d{1,12}\)?){1,8}"#,
             refinement: .trimInternationalNumber, preFilter: .phonePlus, maximumUTF16Length: 2 * (1 + 3 + 8 * 15)),
+        // Payment cards (13-19 digits, optionally grouped by spaces/hyphens/dots), Luhn + issuer prefix validated.
+        Pattern(
+            name: "payment-card", kind: .paymentCard,
+            source: #"(?<![\d#.,+\-])(?:\d[\s.\-‐-—]?){12,18}\d(?![\d.,\-])"#,
+            refinement: .validatePaymentCard, preFilter: .paymentCard, maximumUTF16Length: 40),
+        // High-confidence API keys, cloud access keys, and tokens (strictly bounded < windowOverlap).
+        Pattern(
+            name: "credential-aws", kind: .credential,
+            source: #"(?<![A-Za-z0-9])(?-i:(?:AKIA|ASIA|AGPA|AIDA|AROA|AIPA|ANPA|ANVA)[A-Z0-9]{16})(?![A-Za-z0-9])"#,
+            refinement: .none, preFilter: .credentialAWS, maximumUTF16Length: 20),
+        Pattern(
+            name: "credential-github", kind: .credential,
+            source:
+                #"(?<![A-Za-z0-9_])(?-i:(?:gh[pousr]_[A-Za-z0-9_]{30,255}|github_pat_[A-Za-z0-9_]{22,255}))(?![A-Za-z0-9_])"#,
+            refinement: .none, preFilter: .credentialUnderscore, maximumUTF16Length: 270),
+        Pattern(
+            name: "credential-stripe", kind: .credential,
+            source: #"(?<![A-Za-z0-9_])(?-i:[srp]k_(?:live|test)_[A-Za-z0-9]{16,128})(?![A-Za-z0-9_])"#,
+            refinement: .none, preFilter: .credentialUnderscore, maximumUTF16Length: 140),
+        Pattern(
+            name: "credential-slack", kind: .credential,
+            source: #"(?<![A-Za-z0-9\-])(?-i:xox[baprs]-[A-Za-z0-9\-]{10,128})(?![A-Za-z0-9\-])"#,
+            refinement: .none, preFilter: .credentialHyphen, maximumUTF16Length: 140),
+        Pattern(
+            name: "credential-sk-api", kind: .credential,
+            source: #"(?<![A-Za-z0-9_\-])(?-i:sk-(?:proj|ant|live|svcacct)-[A-Za-z0-9_\-]{20,200})(?![A-Za-z0-9_\-])"#,
+            refinement: .none, preFilter: .credentialHyphen, maximumUTF16Length: 220),
+        Pattern(
+            name: "credential-jwt", kind: .credential,
+            source:
+                #"(?<![A-Za-z0-9_\-])(?-i:eyJ[A-Za-z0-9_\-]{8,256}\.eyJ[A-Za-z0-9_\-]{8,512}\.[A-Za-z0-9_\-]{8,256})(?![A-Za-z0-9_\-])"#,
+            refinement: .none, preFilter: .credentialJWT, maximumUTF16Length: 1040),
+        Pattern(
+            name: "credential-bearer", kind: .credential,
+            source: #"\bBearer[ \t]{1,2}[A-Za-z0-9._~+/=\-]{20,256}(?![A-Za-z0-9._~+/=\-])"#,
+            refinement: .dropBearerPrefix, preFilter: .credentialBearer, maximumUTF16Length: 270),
     ]
 
     /// The e-mail forms without `localStart`, applied by `overlongRunMatches` only; a leading
@@ -528,6 +618,60 @@ public struct SensitiveTextMatcher: Sendable {
         let digit = source.rangeOfCharacter(from: .decimalDigits, options: [], range: range)
         guard digit.location != NSNotFound else { return nil }
         return NSRange(location: digit.location, length: NSMaxRange(range) - digit.location)
+    }
+
+    /// Validates a 13-19 digit candidate with the Luhn checksum and plausible card-issuer IIN
+    /// prefixes (Visa, Mastercard, Amex, Discover, JCB, UnionPay, Diners) so random IDs never match.
+    static func validatePaymentCard(_ source: NSString, _ range: NSRange) -> NSRange? {
+        let raw = source.substring(with: range)
+        var digits: [Int] = []
+        digits.reserveCapacity(19)
+        for byte in raw.utf8 where byte >= 0x30 && byte <= 0x39 {
+            digits.append(Int(byte - 0x30))
+        }
+        guard (13...19).contains(digits.count) else { return nil }
+        guard hasPlausibleCardPrefix(digits), passesLuhn(digits) else { return nil }
+        return range
+    }
+
+    private static func hasPlausibleCardPrefix(_ digits: [Int]) -> Bool {
+        let d0 = digits[0]
+        let p2 = d0 * 10 + digits[1]
+        let p4 = p2 * 100 + digits[2] * 10 + digits[3]
+        if d0 == 4 { return digits.count == 13 || digits.count == 16 || digits.count == 19 }  // Visa
+        if (51...55).contains(p2) || (2221...2720).contains(p4) { return digits.count == 16 }  // Mastercard
+        if p2 == 34 || p2 == 37 { return digits.count == 15 }  // Amex
+        if p4 == 6011 || p2 == 65 || (644...649).contains(p4 / 10) { return digits.count == 16 || digits.count == 19 }
+        if (3528...3589).contains(p4) { return (16...19).contains(digits.count) }  // JCB
+        if p2 == 62 { return (16...19).contains(digits.count) }  // UnionPay
+        if p2 == 36 || p2 == 38 || (300...305).contains(p4 / 10) { return digits.count == 14 }  // Diners
+        return false
+    }
+
+    private static func passesLuhn(_ digits: [Int]) -> Bool {
+        var sum = 0
+        var shouldDouble = false
+        for digit in digits.reversed() {
+            var value = digit
+            if shouldDouble {
+                value *= 2
+                if value > 9 { value -= 9 }
+            }
+            sum += value
+            shouldDouble.toggle()
+        }
+        return sum % 10 == 0
+    }
+
+    /// Masks the token itself in `Bearer <token>` while keeping the `Bearer` header keyword visible.
+    private static func dropBearerPrefix(_ source: NSString, _ range: NSRange) -> NSRange? {
+        let ws = source.rangeOfCharacter(from: .whitespaces, options: [], range: range)
+        guard ws.location != NSNotFound else { return nil }
+        var start = NSMaxRange(ws)
+        let end = NSMaxRange(range)
+        while start < end, isWhitespace(source.character(at: start)) { start += 1 }
+        guard end - start >= 20 else { return nil }
+        return NSRange(location: start, length: end - start)
     }
 
     /// Accepts "name@domain<sep><suffix>" when the suffix is a known one once the usual OCR
@@ -640,7 +784,7 @@ public struct SensitiveTextScanner: Sendable {
     @concurrent
     func sensitiveRegions(
         in image: CGImage, pixelsPerPoint: Double, languages: [Locale.Language],
-        kinds: Set<SensitiveTextKind> = Set(SensitiveTextKind.allCases),
+        kinds: Set<SensitiveTextKind> = SensitiveTextKind.defaultCaptureKinds,
         tileStarted: @escaping @Sendable () -> Void = {}
     ) async throws -> [SensitiveRegion] {
         try Task.checkCancellation()

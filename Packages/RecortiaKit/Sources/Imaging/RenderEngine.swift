@@ -796,7 +796,9 @@ enum RenderEngine {
 
         try output.withTopLeftContext { (context: CGContext) throws(RenderError) in
             if opaqueSolid == nil {
-                try drawBackground(presentation.background, backgroundImage: backgroundImage, in: full, context)
+                try drawBackground(
+                    presentation.background, backgroundImage: backgroundImage, sanitizedContent: contentImage,
+                    in: full, context)
             }
             if let shadow = presentation.shadow, shadow.opacity > 0 {
                 var savedCorners: [(rect: CGRect, image: CGImage)] = []
@@ -857,7 +859,9 @@ enum RenderEngine {
                         DrawingPrimitives.drawUpright(corner.image, in: corner.rect, context)
                     }
                 } else {
-                    try drawBackground(presentation.background, backgroundImage: backgroundImage, in: full, context)
+                    try drawBackground(
+                        presentation.background, backgroundImage: backgroundImage, sanitizedContent: contentImage,
+                        in: full, context)
                 }
                 context.restoreGState()
             }
@@ -948,7 +952,8 @@ enum RenderEngine {
     }
 
     private static func drawBackground(
-        _ background: Presentation.Background, backgroundImage: CGImage?, in rect: CGRect, _ context: CGContext
+        _ background: Presentation.Background, backgroundImage: CGImage?, sanitizedContent: CGImage,
+        in rect: CGRect, _ context: CGContext
     ) throws(RenderError) {
         switch background {
         case .none:
@@ -956,6 +961,8 @@ enum RenderEngine {
         case .solid(let color):
             context.setFillColor(color.cgColor)
             context.fill(rect)
+        case .blurredCapture:
+            try drawBlurredCaptureBackdrop(sanitizedContent, in: rect, context)
         case .image:
             guard let backgroundImage, backgroundImage.width > 0, backgroundImage.height > 0 else {
                 throw RenderError.missingPixels
@@ -1002,6 +1009,41 @@ enum RenderEngine {
                 gradient, startCenter: middle, startRadius: 0, endCenter: middle,
                 endRadius: hypot(rect.width, rect.height) / 2, options: [.drawsAfterEndLocation])
         }
+    }
+
+    /// Ambient blurred backdrop computed strictly from the post-mask sanitized `contentImage`
+    /// (`RED-01` safe): downscales to <= 64 px wide, runs a 3-pass box blur, draws aspect-fill
+    /// with high-quality interpolation, and applies a subtle dark scrim so light captures pop.
+    private static func drawBlurredCaptureBackdrop(
+        _ sanitizedContent: CGImage, in rect: CGRect, _ context: CGContext
+    ) throws(RenderError) {
+        let srcW = sanitizedContent.width
+        let srcH = sanitizedContent.height
+        guard srcW > 0, srcH > 0 else { throw RenderError.missingPixels }
+        let thumbW = max(1, min(64, srcW))
+        let thumbH = max(1, min(64, Int((Double(srcH) * Double(thumbW) / Double(srcW)).rounded())))
+        var ambient = try RenderRaster(width: thumbW, height: thumbH)
+        try ambient.withTopLeftContext { ctx in
+            ctx.interpolationQuality = .medium
+            DrawingPrimitives.drawUpright(
+                sanitizedContent, in: CGRect(x: 0, y: 0, width: thumbW, height: thumbH), ctx)
+        }
+        RenderEffects.blur(&ambient, rect: ambient.bounds, radius: 5)
+        guard let blurred = ambient.makeImage() else { throw RenderError.allocationFailed }
+        let imgW = CGFloat(blurred.width)
+        let imgH = CGFloat(blurred.height)
+        let fillScale = max(rect.width / imgW, rect.height / imgH)
+        let drawW = imgW * fillScale
+        let drawH = imgH * fillScale
+        let drawRect = CGRect(
+            x: rect.midX - drawW / 2, y: rect.midY - drawH / 2, width: drawW, height: drawH)
+        context.saveGState()
+        context.clip(to: rect)
+        context.interpolationQuality = .high
+        DrawingPrimitives.drawUpright(blurred, in: drawRect, context)
+        context.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.14))
+        context.fill(rect)
+        context.restoreGState()
     }
 }
 

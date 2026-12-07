@@ -801,6 +801,22 @@
         }
       }
     },
+    "Blurred Capture": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Blurred Capture"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Captura desfocada"
+          }
+        }
+      }
+    },
     "Radial Gradient": {
       "localizations": {
         "en": {

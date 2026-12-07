@@ -111,4 +111,32 @@ public final class LibraryModel {
     public func fileURL(for item: LibraryItem, in root: URL) -> URL {
         item.relativePath.split(separator: "/").reduce(root) { $0.appendingPathComponent(String($1)) }
     }
+
+    public func exportPDF(_ targets: [LibraryItem], in root: URL, to destination: URL) async -> Bool {
+        guard !targets.isEmpty else { return false }
+        let error: LibraryPDFExportError? = await Self.exportPDFOffMain(targets, in: root, to: destination)
+        if let error {
+            switch error {
+            case .tooManyPages(let limit):
+                lastError = "PDF export supports up to \(limit) captures at once."
+            default:
+                lastError = "Could not export the selected captures as PDF."
+            }
+            return false
+        }
+        lastError = nil
+        return true
+    }
+
+    @concurrent
+    private static func exportPDFOffMain(
+        _ targets: [LibraryItem], in root: URL, to destination: URL
+    ) async -> LibraryPDFExportError? {
+        do throws(LibraryPDFExportError) {
+            try LibraryPDFExporter.export(items: targets, in: root, to: destination)
+            return nil
+        } catch {
+            return error
+        }
+    }
 }
