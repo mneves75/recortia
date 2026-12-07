@@ -59,7 +59,8 @@ final class StatusBarController: NSObject {
                     visible != self.model.settings.preferences.showsMenuBarIcon
                 else { return }
                 self.model.setShowsMenuBarIcon(visible)
-                syncState.withLock { $0.prefRevision = self.model.settings.menuBarIconRevision }
+                let updatedRevision = self.model.settings.menuBarIconRevision
+                syncState.withLock { $0.prefRevision = updatedRevision }
             }
             if Thread.isMainThread {
                 MainActor.assumeIsolated(apply)
