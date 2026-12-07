@@ -1,0 +1,1139 @@
+[
+  {
+    "coverage_id": ".github%2Fworkflows%2Fci.yml%23cacheAndVerifyTla::.github%2Fworkflows%2Fci.yml%23ciCacheAndScriptInputs::.github%2Fworkflows::SUPPLY-CHAIN-AND-RELEASE.md%23CI%20and%20automation%20attack%20classes",
+    "canonical_refs": {
+      "surface": ".github/workflows/ci.yml#cacheAndVerifyTla",
+      "boundary": ".github/workflows/ci.yml#ciCacheAndScriptInputs",
+      "subsystem": ".github/workflows",
+      "attack_class": "SUPPLY-CHAIN-AND-RELEASE.md#CI and automation attack classes"
+    },
+    "surface": "GitHub Actions workflow caching (XcodeGen, SwiftPM checkouts/SourcePackages) and scripts/verify-tla.py",
+    "boundary": "CI cache poisoning, build provenance, and script argument/path validation",
+    "subsystem": "CI & Verification Tooling",
+    "attack_class": "CI/automation supply chain and build input integrity",
+    "starting_paths": [
+      ".github/workflows/ci.yml",
+      "scripts/verify-tla.py",
+      "scripts/xcodegen.sh",
+      "TOOLCHAIN.json"
+    ],
+    "ordinary_attack_class_block": "ATTACK-CLASSES.md#Injection",
+    "selected_companion_blocks": [
+      "SUPPLY-CHAIN-AND-RELEASE.md#Core discipline",
+      "SUPPLY-CHAIN-AND-RELEASE.md#CI and automation attack classes",
+      "SUPPLY-CHAIN-AND-RELEASE.md#Dependency and build-input attack classes",
+      "SUPPLY-CHAIN-AND-RELEASE.md#Universal moves",
+      "SUPPLY-CHAIN-AND-RELEASE.md#Validation rules"
+    ],
+    "excluded_blocks": [
+      {
+        "block": "AI-AND-LLM.md#Core discipline",
+        "reason": "Recortia has no LLM, prompt, RAG, or MCP runtime."
+      },
+      {
+        "block": "CLIENT-SIDE.md#Core discipline",
+        "reason": "Native macOS AppKit/SwiftUI app with no embedded webview or browser DOM."
+      },
+      {
+        "block": "CLOUD-AND-DEPLOYMENT.md#Core discipline",
+        "reason": "No cloud infrastructure, Kubernetes, IAM, or serverless runtime in target scope."
+      },
+      {
+        "block": "PROTOCOLS-RPC-AND-MESSAGING.md#Core discipline",
+        "reason": "No gRPC, GraphQL, Protobuf, or message broker transport."
+      },
+      {
+        "block": "WEB-PROTOCOL-AND-AUTH.md#Core discipline",
+        "reason": "No HTTP server, web session, cookie, or OAuth/OIDC/JWT auth server."
+      }
+    ],
+    "prior_status": "prior_covered_changed_source",
+    "attempts": [],
+    "wave": 1,
+    "status": "candidate",
+    "agent_id": "hunter-ci-supply-chain",
+    "reviewed_paths": [
+      ".github/workflows/ci.yml",
+      "scripts/xcodegen.sh",
+      "TOOLCHAIN.json",
+      "scripts/verify-tla.py",
+      "RecortiaApp/Info.plist",
+      "scripts/release.sh",
+      "Packages/RecortiaKit/Sources/MacPlatform/SparkleUpdateService.swift"
+    ],
+    "local_checks": [
+      {
+        "agent_id": "hunter-ci-supply-chain",
+        "reviewed_paths": [
+          ".github/workflows/ci.yml",
+          "scripts/xcodegen.sh",
+          "TOOLCHAIN.json"
+        ],
+        "invariant": "actions/cache keys, SHA-pinning, permissions, and XcodeGen digest verification prevent untrusted cache/action poisoning",
+        "method": "source",
+        "result": "Source controls hold (contents: read, persist-credentials: false, SHA-pinned actions, exact cache keys, xcodegen.sh SHA-256 + byte-for-byte re-verification), but external GitHub runner/branch/Pages isolation for runs-on: xcode-27 on pull_request is outside source visibility.",
+        "artifact": null
+      },
+      {
+        "agent_id": "hunter-ci-supply-chain",
+        "reviewed_paths": [
+          "scripts/verify-tla.py"
+        ],
+        "invariant": "scripts/verify-tla.py argument, path, subprocess, and fail-closed parser safety",
+        "method": "source",
+        "result": "Verified: all subprocess calls use list args with shell=False and 120s timeout; parsers fail closed on errors.",
+        "artifact": null
+      },
+      {
+        "agent_id": "verifier-p3-2",
+        "reviewed_paths": [
+          ".github/workflows/ci.yml",
+          "RecortiaApp/Info.plist",
+          "scripts/xcodegen.sh",
+          "scripts/release.sh",
+          "Packages/RecortiaKit/Sources/MacPlatform/SparkleUpdateService.swift"
+        ],
+        "invariant": "Phase 3 validation of ci/github-actions-runner-and-control-plane-isolation",
+        "method": "source",
+        "result": "Phase 3 verifier rejected candidate: no source-to-sink path from ci.yml to Info.plist SUFeedURL.",
+        "artifact": null
+      }
+    ],
+    "result_fingerprints": [
+      "ci/github-actions-runner-and-control-plane-isolation"
+    ],
+    "unresolved": [],
+    "hardening_notes": [
+      "scripts/verify-tla.py:253-254: validate spec names against ^[A-Za-z0-9_-]+$, pass --force-resolved-versions in generate_swift_traces, scan all JSONL events in parse_everystate_conform_result.",
+      "scripts/xcodegen.sh:92-104: reject extraneous files inside cached install directory."
+    ]
+  },
+  {
+    "coverage_id": "Packages%2FRecortiaKit%2FSources%2FFeatures%2FCaptureCoordinator.swift%23freezeAndSlotAndQuickActions::Packages%2FRecortiaKit%2FSources%2FDomain%2FQuickActionsStateMachine.swift%23monotonicExpiryAndEpoch::Packages%2FRecortiaKit%2FSources%2FFeatures::ATTACK-CLASSES.md%23Business%20logic",
+    "canonical_refs": {
+      "surface": "Packages/RecortiaKit/Sources/Features/CaptureCoordinator.swift#freezeAndSlotAndQuickActions",
+      "boundary": "Packages/RecortiaKit/Sources/Domain/QuickActionsStateMachine.swift#monotonicExpiryAndEpoch",
+      "subsystem": "Packages/RecortiaKit/Sources/Features",
+      "attack_class": "ATTACK-CLASSES.md#Business logic"
+    },
+    "surface": "CaptureFreeze, ClosedCaptureSlot, and QuickActions state machines and runtime hosts",
+    "boundary": "Monotonic expiry enforcement, sleep/lock revocation, and pixel asset release",
+    "subsystem": "Features Capture/QuickActions/ClosedSlot Lifecycle",
+    "attack_class": "Business logic state-machine, expiry, and revocation races",
+    "starting_paths": [
+      "Packages/RecortiaKit/Sources/Domain/CaptureFreezeStateMachine.swift",
+      "Packages/RecortiaKit/Sources/Domain/ClosedCaptureSlotStateMachine.swift",
+      "Packages/RecortiaKit/Sources/Domain/QuickActionsStateMachine.swift",
+      "Packages/RecortiaKit/Sources/Features/CaptureCoordinator.swift",
+      "Packages/RecortiaKit/Sources/Features/ClosedCaptureSlot.swift",
+      "Packages/RecortiaKit/Sources/Features/QuickActionsModel.swift"
+    ],
+    "ordinary_attack_class_block": "ATTACK-CLASSES.md#Business logic",
+    "selected_companion_blocks": [
+      "DATA-ISOLATION-AND-LIFECYCLE.md#Core discipline",
+      "DATA-ISOLATION-AND-LIFECYCLE.md#Deletion, revocation, and lifecycle attack classes",
+      "DATA-ISOLATION-AND-LIFECYCLE.md#Universal moves",
+      "DATA-ISOLATION-AND-LIFECYCLE.md#Validation rules"
+    ],
+    "excluded_blocks": [
+      {
+        "block": "AI-AND-LLM.md#Core discipline",
+        "reason": "Recortia has no LLM, prompt, RAG, or MCP runtime."
+      },
+      {
+        "block": "CLIENT-SIDE.md#Core discipline",
+        "reason": "Native macOS AppKit/SwiftUI app with no embedded webview or browser DOM."
+      },
+      {
+        "block": "CLOUD-AND-DEPLOYMENT.md#Core discipline",
+        "reason": "No cloud infrastructure, Kubernetes, IAM, or serverless runtime in target scope."
+      },
+      {
+        "block": "PROTOCOLS-RPC-AND-MESSAGING.md#Core discipline",
+        "reason": "No gRPC, GraphQL, Protobuf, or message broker transport."
+      },
+      {
+        "block": "WEB-PROTOCOL-AND-AUTH.md#Core discipline",
+        "reason": "No HTTP server, web session, cookie, or OAuth/OIDC/JWT auth server."
+      }
+    ],
+    "prior_status": "prior_covered_changed_source",
+    "attempts": [],
+    "wave": 1,
+    "status": "covered",
+    "agent_id": "hunter-state-lifecycle",
+    "reviewed_paths": [
+      "Packages/RecortiaKit/Sources/Domain/CaptureFreezeStateMachine.swift",
+      "Packages/RecortiaKit/Sources/Features/CaptureCoordinator.swift",
+      "RecortiaApp/Capture/CaptureUIController.swift",
+      "Packages/RecortiaKit/Sources/Domain/ClosedCaptureSlotStateMachine.swift",
+      "Packages/RecortiaKit/Sources/Features/ClosedCaptureSlot.swift",
+      "Packages/RecortiaKit/Sources/Features/EditorModel+AutoRedaction.swift",
+      "Packages/RecortiaKit/Sources/Features/EditorModel+Export.swift",
+      "Packages/RecortiaKit/Sources/Domain/QuickActionsStateMachine.swift",
+      "Packages/RecortiaKit/Sources/Features/QuickActionsModel.swift",
+      "RecortiaApp/Capture/QuickActionsPanel.swift"
+    ],
+    "local_checks": [
+      {
+        "agent_id": "hunter-state-lifecycle",
+        "reviewed_paths": [
+          "Packages/RecortiaKit/Sources/Domain/CaptureFreezeStateMachine.swift",
+          "Packages/RecortiaKit/Sources/Features/CaptureCoordinator.swift",
+          "RecortiaApp/Capture/CaptureUIController.swift"
+        ],
+        "invariant": "Frozen region selection enforces single-slot readInFlight lock, generation fencing, monotonic uptime deadline, and 5s drain",
+        "method": "source",
+        "result": "Verified across CaptureFreezeStateMachine and CaptureCoordinator: readInFlight lock, generation fencing, permission/display revalidation before and after crop/register, and bounded 5s drain failing closed to .canceled.",
+        "artifact": null
+      },
+      {
+        "agent_id": "hunter-state-lifecycle",
+        "reviewed_paths": [
+          "Packages/RecortiaKit/Sources/Domain/ClosedCaptureSlotStateMachine.swift",
+          "Packages/RecortiaKit/Sources/Features/ClosedCaptureSlot.swift",
+          "Packages/RecortiaKit/Sources/Features/EditorModel+AutoRedaction.swift",
+          "Packages/RecortiaKit/Sources/Features/EditorModel+Export.swift"
+        ],
+        "invariant": "ClosedCaptureSlot refuses keeping pending/failed masking documents and enforces monotonic 10-minute deadline on every read",
+        "method": "source",
+        "result": "Verified: EditorModel.isKeptOnClose checks !isClosed && !isMaskingPending && autoRedaction != .failed; isEmpty/take check clock.uptime() against entry.deadline; AppModel.willTerminate clears the slot.",
+        "artifact": null
+      },
+      {
+        "agent_id": "hunter-state-lifecycle",
+        "reviewed_paths": [
+          "Packages/RecortiaKit/Sources/Domain/QuickActionsStateMachine.swift",
+          "Packages/RecortiaKit/Sources/Features/QuickActionsModel.swift",
+          "RecortiaApp/Capture/QuickActionsPanel.swift"
+        ],
+        "invariant": "QuickActionsModel preserves OCR/preview unwind slots across cancellation and verifies identity/epoch before clipboard write",
+        "method": "source",
+        "result": "Verified: textCopyTaskInFlight/previewTaskInFlight flags prevent slot reuse until unwind; copyText verifies acceptsTextCopyCompletion and session.accepts(identity); discard releases all asset IDs.",
+        "artifact": null
+      }
+    ],
+    "result_fingerprints": [],
+    "unresolved": [],
+    "hardening_notes": [
+      "Packages/RecortiaKit/Sources/Features/CaptureCoordinator.swift:585-589: toggling freeze off while freezeRead is suspended can emit spurious notice = .freezeUnavailable on .canceled.",
+      "Packages/RecortiaKit/Sources/Features/QuickActionsModel.swift:202: filter uploadedURL via ExternalLinkPolicy.canOpen for consistency with PinsModel."
+    ]
+  },
+  {
+    "coverage_id": "Packages%2FRecortiaKit%2FSources%2FImaging%2FDecodePNGDirect.swift%23decodeIfEligible::Packages%2FRecortiaKit%2FSources%2FImaging%2FDecodePNGDirect.swift%23zlibAndRawBufferBounds::Packages%2FRecortiaKit%2FSources%2FImaging::MEMORY-SAFETY-AND-BINARY.md%23Bounds%2C%20integer%2C%20and%20representation%20attack%20classes",
+    "canonical_refs": {
+      "surface": "Packages/RecortiaKit/Sources/Imaging/DecodePNGDirect.swift#decodeIfEligible",
+      "boundary": "Packages/RecortiaKit/Sources/Imaging/DecodePNGDirect.swift#zlibAndRawBufferBounds",
+      "subsystem": "Packages/RecortiaKit/Sources/Imaging",
+      "attack_class": "MEMORY-SAFETY-AND-BINARY.md#Bounds, integer, and representation attack classes"
+    },
+    "surface": "Untrusted PNG direct decoder fast path (H8)",
+    "boundary": "Manual malloc/uninitialized strip buffer, SIMD32 unfilter bounds, and zlib inflate limits",
+    "subsystem": "Imaging Direct PNG Decode",
+    "attack_class": "Memory safety, bounds, integer overflow, and uninitialized memory",
+    "starting_paths": [
+      "Packages/RecortiaKit/Sources/Imaging/DecodePNGDirect.swift",
+      "Packages/RecortiaKit/Sources/Imaging/DecodeContainerHeaders.swift",
+      "Packages/RecortiaKit/Sources/Imaging/DecodeImage.swift"
+    ],
+    "ordinary_attack_class_block": "ATTACK-CLASSES.md#Resource and file handling",
+    "selected_companion_blocks": [
+      "MEMORY-SAFETY-AND-BINARY.md#Core discipline",
+      "MEMORY-SAFETY-AND-BINARY.md#Bounds, integer, and representation attack classes",
+      "MEMORY-SAFETY-AND-BINARY.md#Lifetime, type, and concurrency attack classes",
+      "MEMORY-SAFETY-AND-BINARY.md#Universal moves",
+      "MEMORY-SAFETY-AND-BINARY.md#Validation rules"
+    ],
+    "excluded_blocks": [
+      {
+        "block": "AI-AND-LLM.md#Core discipline",
+        "reason": "Recortia has no LLM, prompt, RAG, or MCP runtime."
+      },
+      {
+        "block": "CLIENT-SIDE.md#Core discipline",
+        "reason": "Native macOS AppKit/SwiftUI app with no embedded webview or browser DOM."
+      },
+      {
+        "block": "CLOUD-AND-DEPLOYMENT.md#Core discipline",
+        "reason": "No cloud infrastructure, Kubernetes, IAM, or serverless runtime in target scope."
+      },
+      {
+        "block": "PROTOCOLS-RPC-AND-MESSAGING.md#Core discipline",
+        "reason": "No gRPC, GraphQL, Protobuf, or message broker transport."
+      },
+      {
+        "block": "WEB-PROTOCOL-AND-AUTH.md#Core discipline",
+        "reason": "No HTTP server, web session, cookie, or OAuth/OIDC/JWT auth server."
+      }
+    ],
+    "prior_status": "prior_covered_changed_source",
+    "attempts": [],
+    "wave": 1,
+    "status": "covered",
+    "agent_id": "hunter-imaging-mem",
+    "reviewed_paths": [
+      "Packages/RecortiaKit/Sources/Imaging/DecodePNGDirect.swift",
+      "Packages/RecortiaKit/Sources/Imaging/DecodeContainerHeaders.swift",
+      "Packages/RecortiaKit/Sources/Imaging/DecodeImage.swift",
+      "Packages/RecortiaKit/Sources/Imaging/RenderRaster.swift",
+      "Packages/RecortiaKit/Sources/Domain/Policies.swift"
+    ],
+    "local_checks": [
+      {
+        "agent_id": "hunter-imaging-mem",
+        "reviewed_paths": [
+          "Packages/RecortiaKit/Sources/Imaging/DecodePNGDirect.swift",
+          "Packages/RecortiaKit/Sources/Imaging/DecodeContainerHeaders.swift",
+          "Packages/RecortiaKit/Sources/Imaging/DecodeImage.swift"
+        ],
+        "invariant": "DecodePNGDirect.decodeIfEligible output buffer (malloc outRawMem) is freed on all error/failure paths and never double-freed or exposed uninitialized",
+        "method": "source",
+        "result": "Verified at DecodePNGDirect.swift:85-87 and 206-217: ownershipTransferred stays false across inflateInit2_, pointer binds, inflate loop, and guard ok else { throw ImportError.corrupt }, so defer frees outRawMem on every failure path. Ownership transfers to Data(bytesNoCopy:count:deallocator:.free) only after ok is true (rowIndex == height && buffered == 0).",
+        "artifact": null
+      },
+      {
+        "agent_id": "hunter-imaging-mem",
+        "reviewed_paths": [
+          "Packages/RecortiaKit/Sources/Imaging/DecodePNGDirect.swift"
+        ],
+        "invariant": "Uninitialized stripBuf and SIMD32/SIMD16 Up unfilter enforce strict bounds and reject trailing IDAT/inflation bombs",
+        "method": "source",
+        "result": "Verified at DecodePNGDirect.swift:77-82, 124-199, 220-330: stripCap >= stride, inflate writes at most min(stripCap - buffered, expected - totalInflated), unfilterRow uses loadUnaligned + withUnsafeBytes/memcpy within byteCount, expandPaletteRow checks indices < paletteCount, and dummyByte check rejects inflation bombs and trailing IDAT bytes.",
+        "artifact": null
+      },
+      {
+        "agent_id": "hunter-imaging-mem",
+        "reviewed_paths": [
+          "Packages/RecortiaKit/Sources/Imaging/DecodeContainerHeaders.swift",
+          "Packages/RecortiaKit/Sources/Imaging/DecodeImage.swift",
+          "Packages/RecortiaKit/Sources/Imaging/RenderRaster.swift",
+          "Packages/RecortiaKit/Sources/Domain/Policies.swift"
+        ],
+        "invariant": "PNG/JPEG header parsing and ImageDecoder dimension/subimage canonicalization enforce overflow-safe limits",
+        "method": "source",
+        "result": "Verified at DecodeContainerHeaders.swift:148-231, 359-417 and DecodeImage.swift:12-197: checks 40 MP area, 32,768 side, addingReportingOverflow chunk bounds, 0-length IEND truncation, PLTE before IDAT, and tight packing in fastCanonical.",
+        "artifact": null
+      }
+    ],
+    "result_fingerprints": [],
+    "unresolved": [],
+    "hardening_notes": []
+  },
+  {
+    "coverage_id": "Packages%2FRecortiaKit%2FSources%2FImaging%2FRenderEngine.swift%23render::Packages%2FRecortiaKit%2FSources%2FImaging%2FRenderPrivacyRenderer.swift%23sanitizedRenderAndExportFastPaths::Packages%2FRecortiaKit%2FSources%2FImaging::DATA-ISOLATION-AND-LIFECYCLE.md%23Derived-data%20and%20disclosure%20attack%20classes",
+    "canonical_refs": {
+      "surface": "Packages/RecortiaKit/Sources/Imaging/RenderEngine.swift#render",
+      "boundary": "Packages/RecortiaKit/Sources/Imaging/RenderPrivacyRenderer.swift#sanitizedRenderAndExportFastPaths",
+      "subsystem": "Packages/RecortiaKit/Sources/Imaging",
+      "attack_class": "DATA-ISOLATION-AND-LIFECYCLE.md#Derived-data and disclosure attack classes"
+    },
+    "surface": "RenderEngine direct single-layer path (H10), blurredCapture background, and knownOpaque export fast path (H14)",
+    "boundary": "RED-01 pixel sanitization, alpha preservation, and render memory budget",
+    "subsystem": "Imaging Render & Export Pipeline",
+    "attack_class": "Derived-data redaction leakage and render budget bypass",
+    "starting_paths": [
+      "Packages/RecortiaKit/Sources/Imaging/RenderEngine.swift",
+      "Packages/RecortiaKit/Sources/Imaging/RenderPrivacyRenderer.swift",
+      "Packages/RecortiaKit/Sources/Imaging/ExportPipeline.swift",
+      "Packages/RecortiaKit/Sources/Imaging/ExportEncoder.swift",
+      "Packages/RecortiaKit/Sources/Domain/Document.swift",
+      "Packages/RecortiaKit/Sources/Domain/Framing.swift"
+    ],
+    "ordinary_attack_class_block": "ATTACK-CLASSES.md#Feature abuse and data leakage",
+    "selected_companion_blocks": [
+      "DATA-ISOLATION-AND-LIFECYCLE.md#Core discipline",
+      "DATA-ISOLATION-AND-LIFECYCLE.md#Derived-data and disclosure attack classes",
+      "DATA-ISOLATION-AND-LIFECYCLE.md#Universal moves",
+      "DATA-ISOLATION-AND-LIFECYCLE.md#Validation rules",
+      "RESOURCE-EXHAUSTION-AND-AVAILABILITY.md#Core discipline",
+      "RESOURCE-EXHAUSTION-AND-AVAILABILITY.md#Computational amplification attack classes",
+      "RESOURCE-EXHAUSTION-AND-AVAILABILITY.md#Universal moves",
+      "RESOURCE-EXHAUSTION-AND-AVAILABILITY.md#Validation rules"
+    ],
+    "excluded_blocks": [
+      {
+        "block": "AI-AND-LLM.md#Core discipline",
+        "reason": "Recortia has no LLM, prompt, RAG, or MCP runtime."
+      },
+      {
+        "block": "CLIENT-SIDE.md#Core discipline",
+        "reason": "Native macOS AppKit/SwiftUI app with no embedded webview or browser DOM."
+      },
+      {
+        "block": "CLOUD-AND-DEPLOYMENT.md#Core discipline",
+        "reason": "No cloud infrastructure, Kubernetes, IAM, or serverless runtime in target scope."
+      },
+      {
+        "block": "PROTOCOLS-RPC-AND-MESSAGING.md#Core discipline",
+        "reason": "No gRPC, GraphQL, Protobuf, or message broker transport."
+      },
+      {
+        "block": "WEB-PROTOCOL-AND-AUTH.md#Core discipline",
+        "reason": "No HTTP server, web session, cookie, or OAuth/OIDC/JWT auth server."
+      }
+    ],
+    "prior_status": "prior_covered_changed_source",
+    "attempts": [],
+    "wave": 1,
+    "status": "covered",
+    "agent_id": "hunter-redaction-render",
+    "reviewed_paths": [
+      "Packages/RecortiaKit/Sources/Imaging/RenderEngine.swift",
+      "Packages/RecortiaKit/Sources/Imaging/RenderRaster.swift",
+      "Packages/RecortiaKit/Sources/Domain/Document.swift",
+      "Packages/RecortiaKit/Sources/Imaging/RenderPrivacyRenderer.swift",
+      "Packages/RecortiaKit/Sources/Imaging/ExportPipeline.swift",
+      "Packages/RecortiaKit/Sources/Imaging/ExportEncoder.swift",
+      "Packages/RecortiaKit/Sources/Imaging/RenderEffects.swift",
+      "Packages/RecortiaKit/Sources/Domain/Framing.swift",
+      "Packages/RecortiaKit/Sources/Domain/FramingRecipes.swift",
+      "Packages/RecortiaKit/Sources/Features/EditorModel+Composition.swift"
+    ],
+    "local_checks": [
+      {
+        "agent_id": "hunter-redaction-render",
+        "reviewed_paths": [
+          "Packages/RecortiaKit/Sources/Imaging/RenderEngine.swift",
+          "Packages/RecortiaKit/Sources/Imaging/RenderRaster.swift",
+          "Packages/RecortiaKit/Sources/Domain/Document.swift"
+        ],
+        "invariant": "RenderEngine.composeDirectSingleLayer (H10) preserves RED-01/RED-02 isolation and geometry equivalence",
+        "method": "source",
+        "result": "Verified at RenderEngine.swift:468-535: requires empty callouts, single opaque identity layer, nil sourceCrop, exact 1:1 integral translation, copies via RenderRaster.copyCanonicalPixels, fills source masks and underMasks, applies effects and final output masks before present/normalizeTransparentPixels.",
+        "artifact": null
+      },
+      {
+        "agent_id": "hunter-redaction-render",
+        "reviewed_paths": [
+          "Packages/RecortiaKit/Sources/Imaging/RenderEngine.swift",
+          "Packages/RecortiaKit/Sources/Imaging/RenderPrivacyRenderer.swift",
+          "Packages/RecortiaKit/Sources/Imaging/ExportPipeline.swift",
+          "Packages/RecortiaKit/Sources/Imaging/ExportEncoder.swift",
+          "Packages/RecortiaKit/Sources/Imaging/RenderRaster.swift"
+        ],
+        "invariant": "ExportPipeline/ExportEncoder knownOpaque (H14) preserves alpha and RED-02 safety",
+        "method": "source",
+        "result": "Verified at RenderEngine.swift:88-90 and ExportEncoder.swift:120-149: isOpaque derives exclusively from final.normalizeTransparentPixels() covering every pixel including odd remainder; opaqueView validates canonical sRGB layout and tight packing.",
+        "artifact": null
+      },
+      {
+        "agent_id": "hunter-redaction-render",
+        "reviewed_paths": [
+          "Packages/RecortiaKit/Sources/Imaging/RenderEngine.swift",
+          "Packages/RecortiaKit/Sources/Imaging/RenderEffects.swift",
+          "Packages/RecortiaKit/Sources/Domain/Document.swift",
+          "Packages/RecortiaKit/Sources/Domain/Framing.swift",
+          "Packages/RecortiaKit/Sources/Domain/FramingRecipes.swift",
+          "Packages/RecortiaKit/Sources/Features/EditorModel+Composition.swift"
+        ],
+        "invariant": "Presentation.Background.blurredCapture enforces RED-01 post-mask sanitization, bounded scratch memory, and UserDefaults exclusion",
+        "method": "source",
+        "result": "Verified at RenderEngine.swift:1017-1047 and Framing.swift:143: reads only post-mask sanitizedContent downscaled to <=64x64 (<100 KiB scratch) and is explicitly rejected by validSavedFraming.",
+        "artifact": null
+      }
+    ],
+    "result_fingerprints": [],
+    "unresolved": [],
+    "hardening_notes": [
+      "Packages/RecortiaKit/Sources/Imaging/RenderEngine.swift:186: reject any assetID present in document.layers as .image background whenever document.masks is non-empty."
+    ]
+  },
+  {
+    "coverage_id": "Packages%2FRecortiaKit%2FSources%2FImaging%2FSensitiveText.swift%23findSensitiveRanges::Packages%2FRecortiaKit%2FSources%2FImaging%2FBoundarySnap.swift%23snapAndColorCopy::Packages%2FRecortiaKit%2FSources%2FImaging::RESOURCE-EXHAUSTION-AND-AVAILABILITY.md%23Computational%20amplification%20attack%20classes",
+    "canonical_refs": {
+      "surface": "Packages/RecortiaKit/Sources/Imaging/SensitiveText.swift#findSensitiveRanges",
+      "boundary": "Packages/RecortiaKit/Sources/Imaging/BoundarySnap.swift#snapAndColorCopy",
+      "subsystem": "Packages/RecortiaKit/Sources/Imaging",
+      "attack_class": "RESOURCE-EXHAUSTION-AND-AVAILABILITY.md#Computational amplification attack classes"
+    },
+    "surface": "Extended SensitiveText regexes (.paymentCard/.credential) and BoundarySnap/RegionOverlay frozen C/S shortcuts",
+    "boundary": "ReDoS/O(N) scanning bounds, pixel buffer bounds, and clipboard/redaction isolation",
+    "subsystem": "Imaging SensitiveText & Capture Overlay",
+    "attack_class": "Computational amplification, buffer bounds, and pixel leakage",
+    "starting_paths": [
+      "Packages/RecortiaKit/Sources/Imaging/SensitiveText.swift",
+      "Packages/RecortiaKit/Sources/Imaging/BoundarySnap.swift",
+      "RecortiaApp/Capture/RegionOverlay.swift"
+    ],
+    "ordinary_attack_class_block": "ATTACK-CLASSES.md#Feature abuse and data leakage",
+    "selected_companion_blocks": [
+      "RESOURCE-EXHAUSTION-AND-AVAILABILITY.md#Core discipline",
+      "RESOURCE-EXHAUSTION-AND-AVAILABILITY.md#Computational amplification attack classes",
+      "RESOURCE-EXHAUSTION-AND-AVAILABILITY.md#Universal moves",
+      "RESOURCE-EXHAUSTION-AND-AVAILABILITY.md#Validation rules",
+      "MEMORY-SAFETY-AND-BINARY.md#Core discipline",
+      "MEMORY-SAFETY-AND-BINARY.md#Bounds, integer, and representation attack classes",
+      "MEMORY-SAFETY-AND-BINARY.md#Universal moves",
+      "MEMORY-SAFETY-AND-BINARY.md#Validation rules"
+    ],
+    "excluded_blocks": [
+      {
+        "block": "AI-AND-LLM.md#Core discipline",
+        "reason": "Recortia has no LLM, prompt, RAG, or MCP runtime."
+      },
+      {
+        "block": "CLIENT-SIDE.md#Core discipline",
+        "reason": "Native macOS AppKit/SwiftUI app with no embedded webview or browser DOM."
+      },
+      {
+        "block": "CLOUD-AND-DEPLOYMENT.md#Core discipline",
+        "reason": "No cloud infrastructure, Kubernetes, IAM, or serverless runtime in target scope."
+      },
+      {
+        "block": "PROTOCOLS-RPC-AND-MESSAGING.md#Core discipline",
+        "reason": "No gRPC, GraphQL, Protobuf, or message broker transport."
+      },
+      {
+        "block": "WEB-PROTOCOL-AND-AUTH.md#Core discipline",
+        "reason": "No HTTP server, web session, cookie, or OAuth/OIDC/JWT auth server."
+      }
+    ],
+    "prior_status": "new",
+    "attempts": [],
+    "wave": 1,
+    "status": "covered",
+    "agent_id": "hunter-redaction-render",
+    "reviewed_paths": [
+      "Packages/RecortiaKit/Sources/Imaging/SensitiveText.swift",
+      "Packages/RecortiaKit/Sources/Features/LiveSensitiveText.swift",
+      "Packages/RecortiaKit/Sources/Imaging/BoundarySnap.swift",
+      "Packages/RecortiaKit/Sources/Imaging/PixelSampler.swift",
+      "RecortiaApp/Capture/RegionOverlay.swift"
+    ],
+    "local_checks": [
+      {
+        "agent_id": "hunter-redaction-render",
+        "reviewed_paths": [
+          "Packages/RecortiaKit/Sources/Imaging/SensitiveText.swift",
+          "Packages/RecortiaKit/Sources/Features/LiveSensitiveText.swift"
+        ],
+        "invariant": "SensitiveTextMatcher regexes and sliding-window scanner prevent catastrophic backtracking (ReDoS) and enforce bounded O(N) scanning",
+        "method": "source",
+        "result": "Verified at SensitiveText.swift:158-252, 460-602: bounded quantifiers with disjoint delimiters, max match length 1063 < windowOverlap 2048, linear UTF-8 pre-filter, tile/match caps enforced.",
+        "artifact": null
+      },
+      {
+        "agent_id": "hunter-redaction-render",
+        "reviewed_paths": [
+          "Packages/RecortiaKit/Sources/Imaging/BoundarySnap.swift",
+          "Packages/RecortiaKit/Sources/Imaging/PixelSampler.swift",
+          "RecortiaApp/Capture/RegionOverlay.swift"
+        ],
+        "invariant": "BoundarySnap and RegionOverlay S/C frozen-selection handlers enforce pixel bounds and backing-store cleanup",
+        "method": "source",
+        "result": "Verified at BoundarySnap.swift:17-160 and RegionOverlay.swift:119-123, 468-508: tight-packing check or RenderRaster redraw, bounds clamped, panels with frozen frames closed rather than pooled.",
+        "artifact": null
+      }
+    ],
+    "result_fingerprints": [],
+    "unresolved": [],
+    "hardening_notes": [
+      "Packages/RecortiaKit/Sources/Imaging/SensitiveText.swift:558: payment-card trailing lookahead (?![\\d.,\\-]) misses card numbers followed by sentence punctuation (e.g. '.'); use SensitiveTextMatcher.rightEdge.",
+      "Packages/RecortiaKit/Sources/Imaging/SensitiveText.swift:585,589: credential-jwt payload cap {8,512} and credential-bearer cap {20,256} reject longer valid tokens; widen safely within windowOverlap.",
+      "Packages/RecortiaKit/Sources/Imaging/PixelSampler.swift:96-112 and SensitiveText.swift:1004-1201: enforce tight packing bytesPerRow == width * 4.",
+      "RecortiaApp/Capture/RegionOverlay.swift:493: guard bounds.contains(pt) before sampling color on C key."
+    ]
+  },
+  {
+    "coverage_id": "Packages%2FRecortiaKit%2FSources%2FMacPlatform%2FGitHubUploader.swift%23uploadPayload::Packages%2FRecortiaKit%2FSources%2FMacPlatform%2FGitHubUploader.swift%23singleBufferBase64AndDirectPNG::Packages%2FRecortiaKit%2FSources%2FMacPlatform::MEMORY-SAFETY-AND-BINARY.md%23Bounds%2C%20integer%2C%20and%20representation%20attack%20classes",
+    "canonical_refs": {
+      "surface": "Packages/RecortiaKit/Sources/MacPlatform/GitHubUploader.swift#uploadPayload",
+      "boundary": "Packages/RecortiaKit/Sources/MacPlatform/GitHubUploader.swift#singleBufferBase64AndDirectPNG",
+      "subsystem": "Packages/RecortiaKit/Sources/MacPlatform",
+      "attack_class": "MEMORY-SAFETY-AND-BINARY.md#Bounds, integer, and representation attack classes"
+    },
+    "surface": "GitHub JSON Base64 payload encoder (H1) and DirectPNGEncoder",
+    "boundary": "Manual malloc arithmetic, pointer bounds, and chunk/payload integrity",
+    "subsystem": "MacPlatform GitHubUploader & Imaging DirectPNGEncoder",
+    "attack_class": "Memory safety, pointer arithmetic, and encoding integrity",
+    "starting_paths": [
+      "Packages/RecortiaKit/Sources/MacPlatform/GitHubUploader.swift",
+      "Packages/RecortiaKit/Sources/Imaging/ExportEncoder.swift"
+    ],
+    "ordinary_attack_class_block": "ATTACK-CLASSES.md#Resource and file handling",
+    "selected_companion_blocks": [
+      "MEMORY-SAFETY-AND-BINARY.md#Core discipline",
+      "MEMORY-SAFETY-AND-BINARY.md#Bounds, integer, and representation attack classes",
+      "MEMORY-SAFETY-AND-BINARY.md#Lifetime, type, and concurrency attack classes",
+      "MEMORY-SAFETY-AND-BINARY.md#Universal moves",
+      "MEMORY-SAFETY-AND-BINARY.md#Validation rules"
+    ],
+    "excluded_blocks": [
+      {
+        "block": "AI-AND-LLM.md#Core discipline",
+        "reason": "Recortia has no LLM, prompt, RAG, or MCP runtime."
+      },
+      {
+        "block": "CLIENT-SIDE.md#Core discipline",
+        "reason": "Native macOS AppKit/SwiftUI app with no embedded webview or browser DOM."
+      },
+      {
+        "block": "CLOUD-AND-DEPLOYMENT.md#Core discipline",
+        "reason": "No cloud infrastructure, Kubernetes, IAM, or serverless runtime in target scope."
+      },
+      {
+        "block": "PROTOCOLS-RPC-AND-MESSAGING.md#Core discipline",
+        "reason": "No gRPC, GraphQL, Protobuf, or message broker transport."
+      },
+      {
+        "block": "WEB-PROTOCOL-AND-AUTH.md#Core discipline",
+        "reason": "No HTTP server, web session, cookie, or OAuth/OIDC/JWT auth server."
+      }
+    ],
+    "prior_status": "prior_covered_changed_source",
+    "attempts": [],
+    "wave": 1,
+    "status": "covered",
+    "agent_id": "hunter-imaging-mem",
+    "reviewed_paths": [
+      "Packages/RecortiaKit/Sources/MacPlatform/GitHubUploader.swift",
+      "Packages/RecortiaKit/Sources/Domain/GitHubUpload.swift",
+      "Packages/RecortiaKit/Sources/Imaging/ExportEncoder.swift",
+      "Packages/RecortiaKit/Sources/Imaging/ExportPipeline.swift",
+      "Packages/RecortiaKit/Sources/Imaging/RenderEngine.swift"
+    ],
+    "local_checks": [
+      {
+        "agent_id": "hunter-imaging-mem",
+        "reviewed_paths": [
+          "Packages/RecortiaKit/Sources/MacPlatform/GitHubUploader.swift",
+          "Packages/RecortiaKit/Sources/Domain/GitHubUpload.swift"
+        ],
+        "invariant": "GitHubUploader.uploadPayload malloc arithmetic, Base64 table lookups, tail handling, pointer alignment, and Data ownership bounds are sound",
+        "method": "source",
+        "result": "Verified at GitHubUploader.swift:297, 341-461: upload() bounds input to 1...8 MiB, encodedCount and totalCount match exact written bytes across 12-byte/3-byte/tail loops, outBase = dst + 44 is 4-byte aligned, all LUT indices stay in bounds.",
+        "artifact": null
+      },
+      {
+        "agent_id": "hunter-imaging-mem",
+        "reviewed_paths": [
+          "Packages/RecortiaKit/Sources/Imaging/ExportEncoder.swift",
+          "Packages/RecortiaKit/Sources/Imaging/ExportPipeline.swift",
+          "Packages/RecortiaKit/Sources/Imaging/RenderEngine.swift"
+        ],
+        "invariant": "DirectPNGEncoder, streamZlibPNG, opaqueView(knownOpaque:), and ExportContainerFilter enforce tight packing, chunk limits, and initialized output",
+        "method": "source",
+        "result": "Verified at ExportEncoder.swift:120-149, 232-471, 581-968: opaqueView verifies bytesPerRow == width * 4 and exact pixel count; DirectPNGEncoder caps IDAT at 0x7FFF_FFFF and initializes prevRow before y > 0.",
+        "artifact": null
+      }
+    ],
+    "result_fingerprints": [],
+    "unresolved": [],
+    "hardening_notes": [
+      "Packages/RecortiaKit/Sources/Imaging/ExportEncoder.swift:795-813: DirectPNGEncoder.encodeRGB24 uses storeBytes(of:SIMD32/SIMD16) at byte offset 1 (dRow + 1); replace with withUnsafeBytes + memcpy to eliminate alignment UB.",
+      "Packages/RecortiaKit/Sources/MacPlatform/GitHubUploader.swift:361-363,380-385: use overflow-checked arithmetic for Base64 length and handle nil baseAddress fallback.",
+      "Packages/RecortiaKit/Sources/Imaging/ExportEncoder.swift:243: use addingReportingOverflow for chunk end calculation."
+    ]
+  },
+  {
+    "coverage_id": "Packages%2FRecortiaKit%2FSources%2FMacPlatform%2FLibraryPDFExporter.swift%23export::Packages%2FRecortiaKit%2FSources%2FMacPlatform%2FLibraryPDFExporter.swift%23atomicStageAndRename::Packages%2FRecortiaKit%2FSources%2FMacPlatform::ATTACK-CLASSES.md%23Resource%20and%20file%20handling",
+    "canonical_refs": {
+      "surface": "Packages/RecortiaKit/Sources/MacPlatform/LibraryPDFExporter.swift#export",
+      "boundary": "Packages/RecortiaKit/Sources/MacPlatform/LibraryPDFExporter.swift#atomicStageAndRename",
+      "subsystem": "Packages/RecortiaKit/Sources/MacPlatform",
+      "attack_class": "ATTACK-CLASSES.md#Resource and file handling"
+    },
+    "surface": "Local library multi-page PDF file export and library store paths",
+    "boundary": "Filesystem symlink/TOCTOU and shared-directory replacement isolation",
+    "subsystem": "MacPlatform Library & PDF Export",
+    "attack_class": "Resource and file handling (symlink/TOCTOU/file staging)",
+    "starting_paths": [
+      "Packages/RecortiaKit/Sources/MacPlatform/LibraryPDFExporter.swift",
+      "Packages/RecortiaKit/Sources/MacPlatform/LibraryStore.swift",
+      "Packages/RecortiaKit/Sources/Features/LibraryModel.swift",
+      "RecortiaApp/App/FilePanelPresenter.swift",
+      "RecortiaApp/Library/LibraryView.swift"
+    ],
+    "ordinary_attack_class_block": "ATTACK-CLASSES.md#Resource and file handling",
+    "selected_companion_blocks": [
+      "DESKTOP-MOBILE-AND-LOCAL-IPC.md#Core discipline",
+      "DESKTOP-MOBILE-AND-LOCAL-IPC.md#Privileged-helper and local-file attack classes",
+      "DESKTOP-MOBILE-AND-LOCAL-IPC.md#Universal moves",
+      "DESKTOP-MOBILE-AND-LOCAL-IPC.md#Validation rules"
+    ],
+    "excluded_blocks": [
+      {
+        "block": "AI-AND-LLM.md#Core discipline",
+        "reason": "Recortia has no LLM, prompt, RAG, or MCP runtime."
+      },
+      {
+        "block": "CLIENT-SIDE.md#Core discipline",
+        "reason": "Native macOS AppKit/SwiftUI app with no embedded webview or browser DOM."
+      },
+      {
+        "block": "CLOUD-AND-DEPLOYMENT.md#Core discipline",
+        "reason": "No cloud infrastructure, Kubernetes, IAM, or serverless runtime in target scope."
+      },
+      {
+        "block": "PROTOCOLS-RPC-AND-MESSAGING.md#Core discipline",
+        "reason": "No gRPC, GraphQL, Protobuf, or message broker transport."
+      },
+      {
+        "block": "WEB-PROTOCOL-AND-AUTH.md#Core discipline",
+        "reason": "No HTTP server, web session, cookie, or OAuth/OIDC/JWT auth server."
+      }
+    ],
+    "prior_status": "new",
+    "attempts": [],
+    "wave": 1,
+    "status": "candidate",
+    "agent_id": "hunter-lib-pdf-fs",
+    "reviewed_paths": [
+      "Packages/RecortiaKit/Sources/MacPlatform/LibraryPDFExporter.swift",
+      "Packages/RecortiaKit/Sources/MacPlatform/LibraryStore.swift",
+      "Packages/RecortiaKit/Sources/MacPlatform/FileSink.swift",
+      "Packages/RecortiaKit/Sources/Features/LibraryModel.swift",
+      "RecortiaApp/Library/LibraryView.swift",
+      "RecortiaApp/App/FilePanelPresenter.swift",
+      "Packages/RecortiaKit/Sources/Domain/Library.swift"
+    ],
+    "local_checks": [
+      {
+        "agent_id": "hunter-lib-pdf-fs",
+        "reviewed_paths": [
+          "Packages/RecortiaKit/Sources/MacPlatform/LibraryPDFExporter.swift",
+          "Packages/RecortiaKit/Sources/MacPlatform/LibraryStore.swift",
+          "Packages/RecortiaKit/Sources/MacPlatform/FileSink.swift",
+          "Packages/RecortiaKit/Sources/Features/LibraryModel.swift",
+          "RecortiaApp/Library/LibraryView.swift"
+        ],
+        "invariant": "LibraryPDFExporter.export and LibraryStore enforce descriptor-pinned parent/subfolder handles, private 0700 ACL-cleared stage, and FileSink-grade atomic replacement",
+        "method": "source",
+        "result": "Failed in source: LibraryPDFExporter.export closes parent dirfd immediately, stages .recortia-pdf-*.tmp directly in destination folder without 0700 stage dir/clearACL/FileIdentity/read-back, and uses path-based lstat/rename/unlink. Sibling LibraryStore.validatedDirectory and LibraryPDFExporter.isRealDirectory also close O_NOFOLLOW dirfds before path-based save/scan/loadThumbnail/trash/restore/readBoundedLibraryFile.",
+        "artifact": null
+      },
+      {
+        "agent_id": "hunter-lib-pdf-fs",
+        "reviewed_paths": [
+          "RecortiaApp/App/FilePanelPresenter.swift",
+          "RecortiaApp/Library/LibraryView.swift",
+          "Packages/RecortiaKit/Sources/Domain/Library.swift"
+        ],
+        "invariant": "FilePanelPresenter.savePDFPanel and LibraryFolderNameSanitizer enforce SpacePolicy, AppPresence, and single-component subfolder sanitization",
+        "method": "source",
+        "result": "Verified: FilePanelPresenter applies SpacePolicy.follow and AppPresence.shared.activate; LibraryFolderNameSanitizer strips separators/control chars/leading dots and caps at 64 UTF-8 bytes.",
+        "artifact": null
+      },
+      {
+        "agent_id": "verifier-p3-6",
+        "reviewed_paths": [
+          "Packages/RecortiaKit/Sources/MacPlatform/LibraryPDFExporter.swift",
+          "Packages/RecortiaKit/Sources/MacPlatform/LibraryStore.swift",
+          "Packages/RecortiaKit/Sources/MacPlatform/FileSink.swift"
+        ],
+        "invariant": "Phase 3 validation of macplatform.library.unpinned-dirfd-and-stage-toctou",
+        "method": "source",
+        "result": "Phase 3 verifier confirmed ACL inheritance leak and unpinned dirfd TOCTOU (medium, high confidence); awaiting Phase 5 under strict 20-agent budget.",
+        "artifact": null
+      }
+    ],
+    "result_fingerprints": [
+      "macplatform.library.unpinned-dirfd-and-stage-toctou"
+    ],
+    "unresolved": [
+      "validation_budget_exhausted: macplatform.library.unpinned-dirfd-and-stage-toctou passed Phase 3 independent validation (confirmed, medium) but strict 20-agent budget was exhausted before Phase 5 final record verification."
+    ],
+    "hardening_notes": [
+      "Packages/RecortiaKit/Sources/MacPlatform/LibraryPDFExporter.swift:28-33,71-77: validate root.isFileURL and destination.isFileURL.",
+      "Packages/RecortiaKit/Sources/MacPlatform/LibraryPDFExporter.swift:125: reject empty path segments (omittingEmptySubsequences: false) and enforce allowedExtensions."
+    ]
+  },
+  {
+    "coverage_id": "Packages%2FRecortiaKit%2FSources%2FMacPlatform%2FLibraryPDFExporter.swift%23renderPDF::Packages%2FRecortiaKit%2FSources%2FMacPlatform%2FLibraryPDFExporter.swift%23maxPagesAndSanitizedSource::Packages%2FRecortiaKit%2FSources%2FMacPlatform::DATA-ISOLATION-AND-LIFECYCLE.md%23Export%2C%20backup%2C%20restore%2C%20and%20migration%20attack%20classes",
+    "canonical_refs": {
+      "surface": "Packages/RecortiaKit/Sources/MacPlatform/LibraryPDFExporter.swift#renderPDF",
+      "boundary": "Packages/RecortiaKit/Sources/MacPlatform/LibraryPDFExporter.swift#maxPagesAndSanitizedSource",
+      "subsystem": "Packages/RecortiaKit/Sources/MacPlatform",
+      "attack_class": "DATA-ISOLATION-AND-LIFECYCLE.md#Export, backup, restore, and migration attack classes"
+    },
+    "surface": "Library PDF rendering pipeline",
+    "boundary": "Metadata stripping, sanitized input enforcement, and memory/page bounds",
+    "subsystem": "MacPlatform Library & PDF Export",
+    "attack_class": "Export data isolation and resource accumulation",
+    "starting_paths": [
+      "Packages/RecortiaKit/Sources/MacPlatform/LibraryPDFExporter.swift",
+      "Packages/RecortiaKit/Sources/MacPlatform/LibraryStore.swift",
+      "Packages/RecortiaKit/Sources/Imaging/DecodeImage.swift"
+    ],
+    "ordinary_attack_class_block": "ATTACK-CLASSES.md#Feature abuse and data leakage",
+    "selected_companion_blocks": [
+      "DATA-ISOLATION-AND-LIFECYCLE.md#Core discipline",
+      "DATA-ISOLATION-AND-LIFECYCLE.md#Export, backup, restore, and migration attack classes",
+      "DATA-ISOLATION-AND-LIFECYCLE.md#Universal moves",
+      "DATA-ISOLATION-AND-LIFECYCLE.md#Validation rules",
+      "RESOURCE-EXHAUSTION-AND-AVAILABILITY.md#Core discipline",
+      "RESOURCE-EXHAUSTION-AND-AVAILABILITY.md#Resource accumulation attack classes",
+      "RESOURCE-EXHAUSTION-AND-AVAILABILITY.md#Universal moves",
+      "RESOURCE-EXHAUSTION-AND-AVAILABILITY.md#Validation rules"
+    ],
+    "excluded_blocks": [
+      {
+        "block": "AI-AND-LLM.md#Core discipline",
+        "reason": "Recortia has no LLM, prompt, RAG, or MCP runtime."
+      },
+      {
+        "block": "CLIENT-SIDE.md#Core discipline",
+        "reason": "Native macOS AppKit/SwiftUI app with no embedded webview or browser DOM."
+      },
+      {
+        "block": "CLOUD-AND-DEPLOYMENT.md#Core discipline",
+        "reason": "No cloud infrastructure, Kubernetes, IAM, or serverless runtime in target scope."
+      },
+      {
+        "block": "PROTOCOLS-RPC-AND-MESSAGING.md#Core discipline",
+        "reason": "No gRPC, GraphQL, Protobuf, or message broker transport."
+      },
+      {
+        "block": "WEB-PROTOCOL-AND-AUTH.md#Core discipline",
+        "reason": "No HTTP server, web session, cookie, or OAuth/OIDC/JWT auth server."
+      }
+    ],
+    "prior_status": "new",
+    "attempts": [],
+    "wave": 1,
+    "status": "candidate",
+    "agent_id": "hunter-lib-pdf-fs",
+    "reviewed_paths": [
+      "Packages/RecortiaKit/Sources/MacPlatform/LibraryPDFExporter.swift",
+      "Packages/RecortiaKit/Sources/Imaging/ExportEncoder.swift",
+      "Packages/RecortiaKit/Tests/MacPlatformTests/LibraryPDFExporterTests.swift",
+      "Packages/RecortiaKit/Sources/MacPlatform/LibraryStore.swift",
+      "Packages/RecortiaKit/Sources/Imaging/DecodeImage.swift",
+      "Packages/RecortiaKit/Sources/Imaging/DecodeContainerHeaders.swift",
+      "Packages/RecortiaKit/Sources/Domain/Policies.swift",
+      "RecortiaApp/Library/LibraryView.swift",
+      "Packages/RecortiaKit/Sources/Features/LibraryModel.swift"
+    ],
+    "local_checks": [
+      {
+        "agent_id": "hunter-lib-pdf-fs",
+        "reviewed_paths": [
+          "Packages/RecortiaKit/Sources/MacPlatform/LibraryPDFExporter.swift",
+          "Packages/RecortiaKit/Sources/Imaging/ExportEncoder.swift",
+          "Packages/RecortiaKit/Tests/MacPlatformTests/LibraryPDFExporterTests.swift"
+        ],
+        "invariant": "LibraryPDFExporter.renderPDF strips all PDF metadata keys (author, creator, producer, timestamps) before returning PDF bytes",
+        "method": "source",
+        "result": "Potential failure in source: renderPDF passes auxiliaryInfo: nil to CGContext(consumer:mediaBox:nil) and returns raw Quartz PDF output without stripping Quartz-injected /Info keys (/Producer, /CreationDate, /ModDate); existing tests do not inspect CGPDFDocument.info.",
+        "artifact": null
+      },
+      {
+        "agent_id": "hunter-lib-pdf-fs",
+        "reviewed_paths": [
+          "Packages/RecortiaKit/Sources/MacPlatform/LibraryStore.swift",
+          "Packages/RecortiaKit/Sources/Imaging/DecodeImage.swift",
+          "Packages/RecortiaKit/Sources/Imaging/DecodeContainerHeaders.swift"
+        ],
+        "invariant": "Library reads validate container headers and ImportLimits before invoking ImageIO decoders (ADR-015 \u00a74, SEC-02/SEC-16)",
+        "method": "source",
+        "result": "Failed in source: LibraryStore.loadThumbnail feeds up to 64 MiB of extension-matched raw bytes directly to CGImageSourceCreateWithData / CGImageSourceCreateThumbnailAtIndex without magic sniffing, DecodeContainerHeaders validation, or ImportLimits dimension checks.",
+        "artifact": null
+      },
+      {
+        "agent_id": "hunter-lib-pdf-fs",
+        "reviewed_paths": [
+          "Packages/RecortiaKit/Sources/MacPlatform/LibraryPDFExporter.swift",
+          "Packages/RecortiaKit/Sources/Domain/Policies.swift"
+        ],
+        "invariant": "LibraryPDFExporter.renderPDF bounds cumulative decoded pixels and buffered PDF output bytes across multi-page exports",
+        "method": "source",
+        "result": "Missing cumulative bound in source: caps at maxPages = 100 and per-page ImportLimits (40 MP) with no aggregate pixel/PDF-size budget and no autoreleasepool in loop.",
+        "artifact": null
+      },
+      {
+        "agent_id": "verifier-p3-3",
+        "reviewed_paths": [
+          "RecortiaApp/Library/LibraryView.swift",
+          "Packages/RecortiaKit/Sources/Features/LibraryModel.swift",
+          "Packages/RecortiaKit/Sources/MacPlatform/LibraryPDFExporter.swift",
+          "Packages/RecortiaKit/Tests/MacPlatformTests/LibraryPDFExporterTests.swift"
+        ],
+        "invariant": "Phase 3 validation of macplatform.library-pdf-exporter.quartz-pdf-metadata-leak",
+        "method": "source",
+        "result": "Phase 3 verifier confirmed Quartz /Producer, /CreationDate, /ModDate metadata leak (low, high confidence).",
+        "artifact": null
+      },
+      {
+        "agent_id": "verifier-p3-4",
+        "reviewed_paths": [
+          "RecortiaApp/Library/LibraryView.swift",
+          "Packages/RecortiaKit/Sources/MacPlatform/LibraryPDFExporter.swift",
+          "Packages/RecortiaKit/Sources/Domain/Policies.swift"
+        ],
+        "invariant": "Phase 3 validation of macplatform.library-pdf-exporter.unbounded-multipage-memory",
+        "method": "source",
+        "result": "Phase 3 verifier rejected candidate as owner self-impact/hardening.",
+        "artifact": null
+      },
+      {
+        "agent_id": "verifier-p3-5",
+        "reviewed_paths": [
+          "RecortiaApp/Library/LibraryView.swift",
+          "Packages/RecortiaKit/Sources/Features/LibraryModel.swift",
+          "Packages/RecortiaKit/Sources/MacPlatform/LibraryStore.swift",
+          "Packages/RecortiaKit/Sources/Imaging/DecodeImage.swift"
+        ],
+        "invariant": "Phase 3 validation of macplatform.library-store.load-thumbnail-bypasses-image-decoder",
+        "method": "source",
+        "result": "Phase 3 verifier confirmed ImageIO bypass across 6 synthetic payloads (medium, high confidence).",
+        "artifact": null
+      }
+    ],
+    "result_fingerprints": [
+      "macplatform.library-pdf-exporter.quartz-pdf-metadata-leak",
+      "macplatform.library-store.load-thumbnail-bypasses-image-decoder",
+      "macplatform.library-pdf-exporter.unbounded-multipage-memory"
+    ],
+    "unresolved": [],
+    "hardening_notes": [
+      "Packages/RecortiaKit/Sources/MacPlatform/LibraryStore.swift:29 and AppModel.swift:231-248: .heic library items fail LibraryPDFExporter.renderPDF because ImageDecoder.decode only accepts PNG/JPEG.",
+      "Packages/RecortiaKit/Sources/MacPlatform/LibraryStore.swift:98-102: read maxThumbnailFileBytes + 1 bytes instead of silently truncating growing files."
+    ]
+  },
+  {
+    "coverage_id": "Packages%2FRecortiaKit%2FSources%2FMacPlatform%2FSparkleUpdateService.swift%23obviousAndReleaseSurface::scripts%2Frelease.sh%23releaseSigningSecretsAndUpdater::scripts::ATTACK-CLASSES.md%23Obvious%20things",
+    "canonical_refs": {
+      "surface": "Packages/RecortiaKit/Sources/MacPlatform/SparkleUpdateService.swift#obviousAndReleaseSurface",
+      "boundary": "scripts/release.sh#releaseSigningSecretsAndUpdater",
+      "subsystem": "scripts",
+      "attack_class": "ATTACK-CLASSES.md#Obvious things"
+    },
+    "surface": "Secrets hygiene, debug/test gating, updater plist, and release script invariants",
+    "boundary": "Hardcoded secrets, debug leaks, updater pinning, and release signing verification",
+    "subsystem": "Release, Updater & Repo Hygiene",
+    "attack_class": "Obvious exposures, secrets, and release/update verification",
+    "starting_paths": [
+      "Packages/RecortiaKit/Sources/MacPlatform/SparkleUpdateService.swift",
+      "RecortiaApp/Info.plist",
+      "scripts/release.sh",
+      "scripts/check-release-entitlements.py",
+      "Packages/RecortiaKit/Tests/ImagingTests/Track4CleanRoomImagingTests.swift"
+    ],
+    "ordinary_attack_class_block": "ATTACK-CLASSES.md#Obvious things",
+    "selected_companion_blocks": [
+      "SUPPLY-CHAIN-AND-RELEASE.md#Core discipline",
+      "SUPPLY-CHAIN-AND-RELEASE.md#Release and update attack classes",
+      "SUPPLY-CHAIN-AND-RELEASE.md#Universal moves",
+      "SUPPLY-CHAIN-AND-RELEASE.md#Validation rules"
+    ],
+    "excluded_blocks": [
+      {
+        "block": "AI-AND-LLM.md#Core discipline",
+        "reason": "Recortia has no LLM, prompt, RAG, or MCP runtime."
+      },
+      {
+        "block": "CLIENT-SIDE.md#Core discipline",
+        "reason": "Native macOS AppKit/SwiftUI app with no embedded webview or browser DOM."
+      },
+      {
+        "block": "CLOUD-AND-DEPLOYMENT.md#Core discipline",
+        "reason": "No cloud infrastructure, Kubernetes, IAM, or serverless runtime in target scope."
+      },
+      {
+        "block": "PROTOCOLS-RPC-AND-MESSAGING.md#Core discipline",
+        "reason": "No gRPC, GraphQL, Protobuf, or message broker transport."
+      },
+      {
+        "block": "WEB-PROTOCOL-AND-AUTH.md#Core discipline",
+        "reason": "No HTTP server, web session, cookie, or OAuth/OIDC/JWT auth server."
+      }
+    ],
+    "prior_status": "prior_covered_changed_source",
+    "attempts": [],
+    "wave": 1,
+    "status": "covered",
+    "agent_id": "hunter-ci-supply-chain",
+    "reviewed_paths": [
+      "Packages/RecortiaKit/Sources/MacPlatform/SparkleUpdateService.swift",
+      "RecortiaApp/Info.plist",
+      "RecortiaApp/E2E/Info.plist",
+      "scripts/check-updater-plist.py",
+      "scripts/release.sh",
+      "scripts/check-release-entitlements.py",
+      "scripts/check-release-binary.sh",
+      "scripts/check-release-build.sh",
+      "RecortiaApp/Recortia-Release.entitlements",
+      "Packages/RecortiaKit/Tests/ImagingTests/Track4CleanRoomImagingTests.swift",
+      ".gitignore",
+      "Packages/RecortiaKit/Package.swift",
+      "Packages/RecortiaKit/Package.resolved",
+      "RecortiaApp/App/RecortiaApp.swift"
+    ],
+    "local_checks": [
+      {
+        "agent_id": "hunter-ci-supply-chain",
+        "reviewed_paths": [
+          "Packages/RecortiaKit/Sources/MacPlatform/SparkleUpdateService.swift",
+          "RecortiaApp/Info.plist",
+          "RecortiaApp/E2E/Info.plist",
+          "scripts/check-updater-plist.py"
+        ],
+        "invariant": "Sparkle updater remains dormant without SUPublicEDKey and overrides stored UserDefaults fail-closed",
+        "method": "source",
+        "result": "Verified: RecortiaApp/Info.plist omits SUPublicEDKey and SparkleUpdateService returns .unavailable before instantiating SPUStandardUpdaterController.",
+        "artifact": null
+      },
+      {
+        "agent_id": "hunter-ci-supply-chain",
+        "reviewed_paths": [
+          "scripts/release.sh",
+          "scripts/check-release-entitlements.py",
+          "scripts/check-release-binary.sh",
+          "scripts/check-release-build.sh",
+          "RecortiaApp/Recortia-Release.entitlements"
+        ],
+        "invariant": "Release build provenance, entitlements, test-code stripping, signing, and notarization enforcement",
+        "method": "source",
+        "result": "Verified: annotated tag on exact origin/main, Hardened Runtime, TeamIdentifier/Authority, 3-key entitlements check, zero Mach-O test markers, notarization/spctl.",
+        "artifact": null
+      },
+      {
+        "agent_id": "hunter-ci-supply-chain",
+        "reviewed_paths": [
+          "Packages/RecortiaKit/Tests/ImagingTests/Track4CleanRoomImagingTests.swift",
+          ".gitignore",
+          "Packages/RecortiaKit/Package.swift",
+          "Packages/RecortiaKit/Package.resolved",
+          "RecortiaApp/App/RecortiaApp.swift"
+        ],
+        "invariant": "Obvious exposures: hardcoded secrets, debug gating, plain HTTP endpoints, and pinned dependencies",
+        "method": "source",
+        "result": "Verified: only synthetic test fixtures (note gitleaks flags synthetic JWT literal in Track4CleanRoomImagingTests.swift:39), zero tracked secrets, debug hooks gated behind #if DEBUG/RECORTIA_E2E, exact-pinned SPM deps.",
+        "artifact": null
+      }
+    ],
+    "result_fingerprints": [],
+    "unresolved": [],
+    "hardening_notes": [
+      "Packages/RecortiaKit/Package.swift:23 pins Sparkle 2.10.1 (GHSA-gcjm-h3jh-p2vc, dormant while SUPublicEDKey is omitted); upgrade before ever provisioning SUPublicEDKey.",
+      "Packages/RecortiaKit/Tests/ImagingTests/Track4CleanRoomImagingTests.swift:39: split synthetic JWT fixture literal so gitleaks reports zero hits."
+    ]
+  },
+  {
+    "coverage_id": "RecortiaApp%2FApp%2FAppModel.swift%23quitAndPinHoverFade::RecortiaApp%2FPins%2FPinPanels.swift%23clickThroughRecoveryAndQuitPolicy::RecortiaApp::DESKTOP-MOBILE-AND-LOCAL-IPC.md%23Application-state%20and%20device-lifecycle%20attack%20classes",
+    "canonical_refs": {
+      "surface": "RecortiaApp/App/AppModel.swift#quitAndPinHoverFade",
+      "boundary": "RecortiaApp/Pins/PinPanels.swift#clickThroughRecoveryAndQuitPolicy",
+      "subsystem": "RecortiaApp",
+      "attack_class": "DESKTOP-MOBILE-AND-LOCAL-IPC.md#Application-state and device-lifecycle attack classes"
+    },
+    "surface": "QuitAfterLastWindow state machine, AppModel lock/sleep/library archival, and PinPanel hover-fade",
+    "boundary": "Device lock/sleep cancellation, unredacted library archive gating, and click-through pin recovery",
+    "subsystem": "RecortiaApp Lifecycle & Pins",
+    "attack_class": "Application-state, device-lifecycle, and UI containment",
+    "starting_paths": [
+      "Packages/RecortiaKit/Sources/Domain/QuitAfterLastWindowStateMachine.swift",
+      "Packages/RecortiaKit/Sources/Features/QuitAfterLastWindow.swift",
+      "RecortiaApp/App/AppModel.swift",
+      "RecortiaApp/Pins/PinPanels.swift"
+    ],
+    "ordinary_attack_class_block": "ATTACK-CLASSES.md#Business logic",
+    "selected_companion_blocks": [
+      "DESKTOP-MOBILE-AND-LOCAL-IPC.md#Core discipline",
+      "DESKTOP-MOBILE-AND-LOCAL-IPC.md#Application-state and device-lifecycle attack classes",
+      "DESKTOP-MOBILE-AND-LOCAL-IPC.md#Universal moves",
+      "DESKTOP-MOBILE-AND-LOCAL-IPC.md#Validation rules"
+    ],
+    "excluded_blocks": [
+      {
+        "block": "AI-AND-LLM.md#Core discipline",
+        "reason": "Recortia has no LLM, prompt, RAG, or MCP runtime."
+      },
+      {
+        "block": "CLIENT-SIDE.md#Core discipline",
+        "reason": "Native macOS AppKit/SwiftUI app with no embedded webview or browser DOM."
+      },
+      {
+        "block": "CLOUD-AND-DEPLOYMENT.md#Core discipline",
+        "reason": "No cloud infrastructure, Kubernetes, IAM, or serverless runtime in target scope."
+      },
+      {
+        "block": "PROTOCOLS-RPC-AND-MESSAGING.md#Core discipline",
+        "reason": "No gRPC, GraphQL, Protobuf, or message broker transport."
+      },
+      {
+        "block": "WEB-PROTOCOL-AND-AUTH.md#Core discipline",
+        "reason": "No HTTP server, web session, cookie, or OAuth/OIDC/JWT auth server."
+      }
+    ],
+    "prior_status": "prior_covered_changed_source",
+    "attempts": [],
+    "wave": 1,
+    "status": "candidate",
+    "agent_id": "hunter-state-lifecycle",
+    "reviewed_paths": [
+      "Packages/RecortiaKit/Sources/Domain/QuitAfterLastWindowStateMachine.swift",
+      "Packages/RecortiaKit/Sources/Features/QuitAfterLastWindow.swift",
+      "RecortiaApp/App/AppModel.swift",
+      "RecortiaApp/App/AppPresence.swift",
+      "RecortiaApp/App/SystemEventMonitor.swift",
+      "Packages/RecortiaKit/Sources/Features/ExportCoordinator.swift",
+      "Packages/RecortiaKit/Sources/MacPlatform/LibraryStore.swift",
+      "RecortiaApp/Pins/PinPanels.swift",
+      "Packages/RecortiaKit/Sources/Features/PinsModel.swift",
+      "Packages/RecortiaKit/Sources/Domain/CaptureMaskExportStateMachine.swift"
+    ],
+    "local_checks": [
+      {
+        "agent_id": "hunter-state-lifecycle",
+        "reviewed_paths": [
+          "Packages/RecortiaKit/Sources/Domain/QuitAfterLastWindowStateMachine.swift",
+          "Packages/RecortiaKit/Sources/Features/QuitAfterLastWindow.swift",
+          "RecortiaApp/App/AppModel.swift",
+          "RecortiaApp/App/AppPresence.swift"
+        ],
+        "invariant": "Quit-after-last-window waits for exports and invalidates stale tokens on capture start or menu-bar toggle",
+        "method": "source",
+        "result": "Partially verified: QuitAfterLastWindowStateMachine and AppPresence hold their invariants, except AppModel.archiveToLibraryIfEnabled spawns an untracked Task without incrementing automaticExportsInFlight.",
+        "artifact": null
+      },
+      {
+        "agent_id": "hunter-state-lifecycle",
+        "reviewed_paths": [
+          "RecortiaApp/App/AppModel.swift",
+          "RecortiaApp/App/SystemEventMonitor.swift",
+          "Packages/RecortiaKit/Sources/Features/ExportCoordinator.swift",
+          "Packages/RecortiaKit/Sources/MacPlatform/LibraryStore.swift"
+        ],
+        "invariant": "Screen lock and sleep cancel all pending automatic export/disk-write tasks and closed/modified editor sessions cannot commit stale snapshots to disk",
+        "method": "source",
+        "result": "Failed in source: AppModel.archiveToLibraryIfEnabled spawns an untracked Task outside pendingAutomaticExports and ExportCoordinator, and omits Task.isCancelled, !editor.isClosed, !editor.isMaskingPending, and editor.session.accepts checks before LibraryStore().save.",
+        "artifact": null
+      },
+      {
+        "agent_id": "hunter-state-lifecycle",
+        "reviewed_paths": [
+          "RecortiaApp/Pins/PinPanels.swift",
+          "Packages/RecortiaKit/Sources/Features/PinsModel.swift",
+          "Packages/RecortiaKit/Sources/Domain/CaptureMaskExportStateMachine.swift"
+        ],
+        "invariant": "Click-through pins keep SwitchableAtAnyLevel presence and recover via Unlock All Pins",
+        "method": "source",
+        "result": "Verified recovery path via PinsModel.unlockAll() and SwitchableAtAnyLevel; noted non-security hover-fade task break when CaptureWindowVisibility suspends pins.",
+        "artifact": null
+      },
+      {
+        "agent_id": "verifier-p3-1",
+        "reviewed_paths": [
+          "RecortiaApp/App/AppModel.swift",
+          "RecortiaApp/App/SystemEventMonitor.swift",
+          "Packages/RecortiaKit/Sources/Features/ExportCoordinator.swift",
+          "Packages/RecortiaKit/Sources/MacPlatform/LibraryStore.swift"
+        ],
+        "invariant": "Phase 3 validation of app.app-model.archive-to-library-untracked-task",
+        "method": "source",
+        "result": "Phase 3 verifier confirmed source trace and missing cancellation/close/epoch checks (verdict: needs_validation due to private RecortiaApp target).",
+        "artifact": null
+      }
+    ],
+    "result_fingerprints": [
+      "app.app-model.archive-to-library-untracked-task"
+    ],
+    "unresolved": [],
+    "hardening_notes": [
+      "RecortiaApp/Pins/PinPanels.swift:125-133: clickThroughHoverTask breaks on !isVisible without clearing clickThroughHoverTask = nil or restoring alphaValue = 1 after capture suspend/restore.",
+      "RecortiaApp/App/AppModel.swift:228: when keepsLocalLibrary and autoRedactsSensitiveText are both enabled, archiveToLibraryIfEnabled skips archiving instead of waiting for settled masks."
+    ]
+  }
+]

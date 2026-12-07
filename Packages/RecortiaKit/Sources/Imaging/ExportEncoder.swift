@@ -792,15 +792,18 @@ enum DirectPNGEncoder {
                                             _ = unsafe memcpy(dRow + 1, sRow, rowBytes3)
                                         } else {
                                             let pRow = unsafe (r == 0 ? prevBase : rgbBase + (r - 1) * rowBytes3)
-                                            let dstRaw = unsafe UnsafeMutableRawPointer(dRow + 1)
                                             var x = 0
                                             while x + 32 <= rowBytes3 {
                                                 let cur = unsafe UnsafeRawPointer(sRow + x)
                                                     .loadUnaligned(as: SIMD32<UInt8>.self)
                                                 let up = unsafe UnsafeRawPointer(pRow + x)
                                                     .loadUnaligned(as: SIMD32<UInt8>.self)
-                                                unsafe dstRaw.storeBytes(
-                                                    of: cur &- up, toByteOffset: x, as: SIMD32<UInt8>.self)
+                                                var diff = cur &- up
+                                                withUnsafeBytes(of: &diff) { srcBytes in
+                                                    if let base = srcBytes.baseAddress {
+                                                        _ = unsafe memcpy(dRow + 1 + x, base, 32)
+                                                    }
+                                                }
                                                 x += 32
                                             }
                                             while x + 16 <= rowBytes3 {
@@ -808,8 +811,12 @@ enum DirectPNGEncoder {
                                                     .loadUnaligned(as: SIMD16<UInt8>.self)
                                                 let up = unsafe UnsafeRawPointer(pRow + x)
                                                     .loadUnaligned(as: SIMD16<UInt8>.self)
-                                                unsafe dstRaw.storeBytes(
-                                                    of: cur &- up, toByteOffset: x, as: SIMD16<UInt8>.self)
+                                                var diff = cur &- up
+                                                withUnsafeBytes(of: &diff) { srcBytes in
+                                                    if let base = srcBytes.baseAddress {
+                                                        _ = unsafe memcpy(dRow + 1 + x, base, 16)
+                                                    }
+                                                }
                                                 x += 16
                                             }
                                             while x < rowBytes3 {

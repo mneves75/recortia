@@ -555,7 +555,7 @@ public struct SensitiveTextMatcher: Sendable {
         // Payment cards (13-19 digits, optionally grouped by spaces/hyphens/dots), Luhn + issuer prefix validated.
         Pattern(
             name: "payment-card", kind: .paymentCard,
-            source: #"(?<![\d#.,+\-])(?:\d[\s.\-‐-—]?){12,18}\d(?![\d.,\-])"#,
+            source: #"(?<![\d#.,+\-])(?:\d[\s.\-‐-—]?){12,18}\d\#(rightEdge)"#,
             refinement: .validatePaymentCard, preFilter: .paymentCard, maximumUTF16Length: 40),
         // High-confidence API keys, cloud access keys, and tokens (strictly bounded < windowOverlap).
         Pattern(

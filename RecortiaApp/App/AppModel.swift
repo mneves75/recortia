@@ -221,7 +221,9 @@ final class AppModel: AppActions {
 
     /// Saves a sanitized `ShareSnapshot` of `session` into the opt-in local library (ADR-015).
     /// Only runs when `keepsLocalLibrary` is enabled, a valid folder bookmark is resolved, and
-    /// automatic masking is not pending. Never writes raw pixels or window titles.
+    /// automatic masking is not pending. Tracked in `pendingAutomaticExports` and counted in
+    /// `automaticExportsInFlight` so `.screenLocked`, `.sleeping`, editor close, privacy-epoch
+    /// edits, and `QuitAfterLastWindow` govern it identically to every other automatic export.
     private func archiveToLibraryIfEnabled(
         for session: DocumentSession, editor: EditorModel?, masks: Bool
     ) {
@@ -230,8 +232,14 @@ final class AppModel: AppActions {
         let appName = NSWorkspace.shared.frontmostApplication?.localizedName
         let options = settings.exportOptions
         let exporter = features.export
-        Task { [weak self] in
-            guard let self else { return }
+        let id = UUID()
+        automaticExportsInFlight += 1
+        pendingAutomaticExports[id] = Task { [weak self] in
+            defer {
+                self?.pendingAutomaticExports.removeValue(forKey: id)
+                self?.automaticExportsInFlight -= 1
+            }
+            guard let self, !Task.isCancelled else { return }
             let liveSession: DocumentSession
             if let editor {
                 guard !editor.isClosed, !editor.isMaskingPending else { return }
@@ -241,6 +249,10 @@ final class AppModel: AppActions {
             }
             guard let snapshot = try? await exporter.makeSanitizedSnapshot(for: liveSession, options: options) else {
                 return
+            }
+            guard !Task.isCancelled else { return }
+            if let editor {
+                guard !editor.isClosed, !editor.isMaskingPending, editor.session.accepts(snapshot) else { return }
             }
             guard self.settings.preferences.keepsLocalLibrary,
                 let currentRoot = self.resolvedLibraryFolder(), currentRoot == root

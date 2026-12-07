@@ -17,7 +17,7 @@ struct Track4CleanRoomImagingTests {
         #expect(visaMatches.count == 1)
         #expect((visa as NSString).substring(with: visaMatches[0].range) == "4111 1111 1111 1111")
 
-        let amex = "Amex 3782-822463-10005"
+        let amex = "Amex 3782-822463-10005."
         let amexMatches = matcher.matches(in: amex, kinds: [.paymentCard])
         #expect(amexMatches.count == 1)
         #expect((amex as NSString).substring(with: amexMatches[0].range) == "3782-822463-10005")
@@ -36,7 +36,11 @@ struct Track4CleanRoomImagingTests {
         let stripeKey = "sk_" + "live_" + String(repeating: "B", count: 24)
         let slackToken = "xoxb-" + "123456789012-abcdefghij"
         let apiKey = "sk-proj-" + String(repeating: "C", count: 28)
-        let jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"
+        let jwt = [
+            "eyJhbGciOiJIUzI1NiJ9",
+            "eyJzdWIiOiIxMjM0NTY3ODkwIn0",
+            "SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c",
+        ].joined(separator: ".")
         let bearerToken = "tok_" + String(repeating: "9", count: 24)
         let bearer = "Authorization: Bearer \(bearerToken)"
 

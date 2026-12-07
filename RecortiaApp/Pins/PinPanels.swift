@@ -122,8 +122,25 @@ final class PinPanel: NSPanel, SwitchableAtAnyLevel {
         }
         guard clickThroughHoverTask == nil else { return }
         clickThroughHoverTask = Task { @MainActor [weak self] in
+            defer {
+                if let self {
+                    self.clickThroughHoverTask = nil
+                    if self.isClickThroughHoverFaded {
+                        self.isClickThroughHoverFaded = false
+                        self.alphaValue = 1
+                    }
+                }
+            }
             while !Task.isCancelled {
-                guard let self, self.isVisible, self.ignoresMouseEvents else { break }
+                guard let self, self.ignoresMouseEvents else { break }
+                if !self.isVisible {
+                    if self.isClickThroughHoverFaded {
+                        self.isClickThroughHoverFaded = false
+                        self.alphaValue = 1
+                    }
+                    try? await Task.sleep(for: .milliseconds(200))
+                    continue
+                }
                 let hovered = self.frame.contains(NSEvent.mouseLocation)
                 if hovered != self.isClickThroughHoverFaded {
                     self.isClickThroughHoverFaded = hovered

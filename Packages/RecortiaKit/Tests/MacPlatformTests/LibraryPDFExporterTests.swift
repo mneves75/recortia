@@ -50,6 +50,24 @@ struct LibraryPDFExporterTests {
         let provider = try #require(CGDataProvider(data: pdfData as CFData))
         let pdf = try #require(CGPDFDocument(provider))
         #expect(pdf.numberOfPages == 2)
+        // SEC-44: zero Quartz /Info metadata keys (/Producer, /CreationDate, /ModDate).
+        if let info = pdf.info {
+            #expect(CGPDFDictionaryGetCount(info) == 0)
+        }
+        let ascii = String(decoding: pdfData, as: UTF8.self)
+        #expect(!ascii.contains("/Producer"))
+        #expect(!ascii.contains("/CreationDate"))
+        #expect(!ascii.contains("/ModDate"))
+
+        // Export via POSIXFileSystem.save succeeds and refuses symlink destinations.
+        let outPDF = root.appendingPathComponent("bundle.pdf")
+        try LibraryPDFExporter.export(items: [item1, item2], in: root, to: outPDF)
+        #expect(FileManager.default.fileExists(atPath: outPDF.path))
+        let symlinkDest = root.appendingPathComponent("out-link.pdf")
+        try FileManager.default.createSymbolicLink(at: symlinkDest, withDestinationURL: outPDF)
+        #expect(throws: LibraryPDFExportError.unsafePath) {
+            try LibraryPDFExporter.export(items: [item1], in: root, to: symlinkDest)
+        }
 
         // Corrupt non-PNG file in library must fail closed as `.unreadableItem`.
         let corruptItem = try store.save(TestSupport.snapshot(), in: root, appName: nil, organizeByApp: false)

@@ -85,6 +85,13 @@ def parse_everystate_result(output: str) -> tuple[bool, int | None, int | None, 
             return False, None, None, None
 
     # Require the final JSON event to be an unambiguous terminal success with positive integers.
+    for ev in events:
+        ev_status = str(ev.get("status", "")).lower()
+        if ev_status in {"error", "violation", "counterexample", "failed"}:
+            return False, None, None, None
+        if ev.get("error"):
+            return False, None, None, None
+
     final = events[-1]
     status = str(final.get("status", "")).lower()
     generated = final.get("generated")
@@ -128,6 +135,13 @@ def parse_everystate_conform_result(output: str) -> tuple[bool, int | None, int 
 
     if not events:
         return False, None, None, None
+
+    for ev in events:
+        ev_status = str(ev.get("status", "")).lower()
+        if ev_status in {"error", "violation", "counterexample", "failed"}:
+            return False, None, None, None
+        if ev.get("error"):
+            return False, None, None, None
 
     final = events[-1]
     status = str(final.get("status", "")).lower()
@@ -207,6 +221,7 @@ def generate_swift_traces(trace_dir: Path) -> tuple[int, str]:
         "xcrun",
         "swift",
         "test",
+        "--force-resolved-versions",
         "--package-path",
         "Packages/RecortiaKit",
         "--filter",
@@ -251,6 +266,10 @@ def main() -> int:
         return 1
 
     if args.specs:
+        for name in args.specs:
+            if not re.fullmatch(r"[A-Za-z0-9_-]+", name):
+                print(f"error: invalid spec name: {name}", file=sys.stderr)
+                return 1
         tla_files = [TLA_DIR / f"{name}.tla" for name in args.specs]
     else:
         tla_files = sorted(TLA_DIR.glob("*.tla"))

@@ -204,6 +204,21 @@ Reference parity & 2026-11-30 security audit invariants (`docs/specs/reference-g
   materializes each slice via `ExportEncoder.redraw`. `RenderEngine.validate` / `checkBudget` gate
   `.image` background checks on `presented: true` so `renderBase` stays unaffected and reject
   masked source assets as `.image` backgrounds (`RED-01`).
+- **2026-12-07 distinguished overhaul & security audit (`0.20.0`, `docs/specs/distinguished-overhaul-2026-12/REPORT.md`, `docs/specs/security-audit-2026-12-06/REPORT.md`):**
+  `LibraryStore.loadThumbnail` and `LibraryPDFExporter.renderPDF` read library files solely through
+  pinned `O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC` `openat` descriptors (`LibraryStore.readBoundedLibraryFile`)
+  and validate every image through `ImageDecoder.decode` (`SEC-43`). `LibraryPDFExporter.renderPDF`
+  enforces `maxPages == 100`, `maxTotalPixels == 200_000_000`, per-page `autoreleasepool`, and strips
+  Quartz `/Info` metadata (`/Producer`, `/CreationDate`, `/ModDate`) via `PDFDocument` (`SEC-44`);
+  `LibraryPDFExporter.export` writes exclusively via `POSIXFileSystem.save` (`0700` ACL-cleared stage,
+  pinned dirfd, `renameatx_np`, non-owner read-back). `AppModel.archiveToLibraryIfEnabled` runs inside
+  `pendingAutomaticExports` and `automaticExportsInFlight` and rechecks `!Task.isCancelled`,
+  `!editor.isClosed`, `!editor.isMaskingPending`, and `editor.session.accepts(snapshot)` after await.
+  `Presentation.Background.blurredCapture` reads strictly post-mask sanitized pixels (`RED-01`) and
+  is excluded from `validSavedFraming`. `SensitiveTextMatcher` keeps `defaultCaptureKinds = [.email, .phone]`
+  while exposing opt-in `.paymentCard` (Luhn + issuer prefix) and `.credential`. Ten pure-`Domain`
+  state machines are formally verified by `specs/tla/*.tla` (`1,956,295` states, `0` errors) and
+  `scripts/verify-tla.py --conform` (`27/27` Swift traces).
 
 Full-source review invariants (2026-10, `docs/specs/full-source-review/plan.md`): every
 independent document edit settles an active move/resize first (`settleTransformGesture`), so a

@@ -1,0 +1,381 @@
+[
+  {
+    "verdict": "needs_validation",
+    "fingerprint": "app.app-model.archive-to-library-untracked-task",
+    "title": "Untracked library archive Task in AppModel writes captured screenshots to disk after screen lock, sleep, or editor close",
+    "description": "When the opt-in local library (keepsLocalLibrary) is enabled without automatic text masking, AppModel.archiveToLibraryIfEnabled(for:editor:masks:) spawns an untracked Task outside pendingAutomaticExports and ExportCoordinator. SystemEventMonitor .screenLocked (.deliverImmediately) and .sleeping handlers call cancelPendingAutomaticExports() and features.export.cancel(), neither of which cancels this Task or ExportCoordinator.makeSanitizedSnapshot(for:options:). While ExportPipeline.snapshot suspends off the main actor in PrivacyRenderer.renderForExport, the user can lock the screen, put the system to sleep, close the editor, start text-only redaction, or add a manual SecureMask; upon resumption on @MainActor, archiveToLibraryIfEnabled checks only keepsLocalLibrary and library folder root equality, omitting Task.isCancelled, !editor.isClosed, !editor.isMaskingPending, and editor.session.accepts(snapshot) before calling LibraryStore().save -> FileSink().saveUnique.",
+    "claimed_root_cause": "AppModel.archiveToLibraryIfEnabled spawns an untracked Task outside pendingAutomaticExports and ExportCoordinator, and omits post-await Task.isCancelled, !editor.isClosed, !editor.isMaskingPending, and editor.session.accepts(snapshot) checks before writing to LibraryStore.",
+    "trace": [
+      {
+        "kind": "entrypoint",
+        "file": "RecortiaApp/App/AppModel.swift",
+        "line": 576,
+        "scope": "AppModel.handleCapture(_:)",
+        "description": "Completed capture routes via CaptureFollowUp.decide to .editor(let masks) and invokes runAutomaticExports(plan, for: completion.session, editor: editor, masks: masks) at line 591."
+      },
+      {
+        "kind": "propagation",
+        "file": "RecortiaApp/App/AppModel.swift",
+        "line": 669,
+        "scope": "AppModel.runAutomaticExports(_:for:editor:masks:)",
+        "description": "Calls archiveToLibraryIfEnabled(for: session, editor: editor, masks: masks) before guard !plan.isEmpty and outside pendingAutomaticExports."
+      },
+      {
+        "kind": "propagation",
+        "file": "RecortiaApp/App/AppModel.swift",
+        "line": 233,
+        "scope": "AppModel.archiveToLibraryIfEnabled(for:editor:masks:)",
+        "description": "Spawns an untracked Task not cancelled by .screenLocked/.sleeping (lines 540-556) and awaits exporter.makeSanitizedSnapshot(for: liveSession, options: options) at line 242."
+      },
+      {
+        "kind": "propagation",
+        "file": "RecortiaApp/App/AppModel.swift",
+        "line": 245,
+        "scope": "AppModel.archiveToLibraryIfEnabled(for:editor:masks:)",
+        "description": "Post-await guard checks only keepsLocalLibrary and currentRoot == root, omitting Task.isCancelled, !editor.isClosed, !editor.isMaskingPending, and editor.session.accepts(snapshot)."
+      },
+      {
+        "kind": "sink",
+        "file": "RecortiaApp/App/AppModel.swift",
+        "line": 248,
+        "scope": "AppModel.archiveToLibraryIfEnabled(for:editor:masks:)",
+        "description": "Writes captured ShareSnapshot bytes to disk via LibraryStore().save -> FileSink().saveUnique."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "RecortiaApp/App/AppModel.swift",
+        "line": 225,
+        "description": "archiveToLibraryIfEnabled spawns an untracked Task at line 233, awaits makeSanitizedSnapshot at line 242, and omits post-await Task.isCancelled, !editor.isClosed, !editor.isMaskingPending, and editor.session.accepts(snapshot) checks before LibraryStore().save at line 248."
+      },
+      {
+        "file": "RecortiaApp/App/AppModel.swift",
+        "line": 540,
+        "description": ".screenLocked (lines 540-547) and .sleeping (lines 548-556) call cancelPendingAutomaticExports() and features.export.cancel(), neither of which cancels the untracked library Task or makeSanitizedSnapshot."
+      },
+      {
+        "file": "RecortiaApp/App/SystemEventMonitor.swift",
+        "line": 24,
+        "description": "SystemEventMonitor.start() observes com.apple.screenIsLocked via DistributedNotificationCenter with .deliverImmediately (lines 24-25, 61-63) and willSleepNotification/screensDidSleepNotification (lines 28-29)."
+      },
+      {
+        "file": "Packages/RecortiaKit/Sources/Features/ExportCoordinator.swift",
+        "line": 204,
+        "description": "makeSanitizedSnapshot(for:options:) invokes exporter.makeSnapshot directly at line 211 without registering operation or snapshotTask, so features.export.cancel() does not cancel it."
+      },
+      {
+        "file": "Packages/RecortiaKit/Sources/MacPlatform/LibraryStore.swift",
+        "line": 58,
+        "description": "LibraryStore.save(_:in:appName:organizeByApp:) persists the snapshot to the library directory via FileSink().saveUnique(snapshot, in: targetDir)."
+      }
+    ],
+    "blockers": [
+      "AppModel.archiveToLibraryIfEnabled is private inside the RecortiaApp app target (not exposed by Packages/RecortiaKit) and no existing RecortiaE2E scenario enables keepsLocalLibrary or exercises archiveToLibraryIfEnabled across .screenLocked, .sleeping, or editor.close() without modifying the read-only target.",
+      "Executing RecortiaApp/xcodebuild target code inside an OS-enforced sandbox (no external network, empty allowlisted environment, read-only target mounts, scratch-only writes, and explicit resource/wall-clock limits) is unavailable on this host."
+    ],
+    "validation_plan": {
+      "local": "In a disposable test branch/worktree using synthetic AppServices and a temporary library directory, add a RecortiaE2E scenario (wiring SystemEventMonitor for lock/sleep paths since E2EHarness.wire() omits it) enabling keepsLocalLibrary (autoRedactsSensitiveText = false), hold SyntheticExportGate.makeSnapshot, trigger .screenLocked, .sleeping, editor.close(), or a SecureMask edit, then release SyntheticExportGate and verify zero PNG files are written to the temporary library folder.",
+      "deployment": "On a macOS test user account running Recortia.app with the opt-in Local Library folder enabled and automatic masking disabled, trigger a capture and immediately lock the screen (Ctrl-Cmd-Q) or close the editor window, confirming no capture file is written to the chosen library folder."
+    }
+  },
+  {
+    "verdict": "rejected",
+    "fingerprint": "ci/github-actions-runner-and-control-plane-isolation",
+    "title": "Unobservable GitHub Actions runner isolation, fork-PR approval, and Pages/branch protection for ci.yml",
+    "description": "Candidate claimed that pull_request triggers and xcode-27 jobs using actions/cache in .github/workflows/ci.yml reach release SUFeedURL configuration at RecortiaApp/Info.plist:57 because external GitHub runner, branch/tag, and Pages policies are not encoded in repository files.",
+    "claimed_root_cause": "Repository source files do not encode GitHub control-plane policies (runner ephemerality, fork-PR approval gates, branch/tag rulesets, and GitHub Pages source restrictions).",
+    "trace": [
+      {
+        "kind": "entrypoint",
+        "file": ".github/workflows/ci.yml",
+        "line": 3,
+        "scope": "on",
+        "description": "Workflow triggers on pull_request and push to main with workflow-level permissions: contents: read (line 10)."
+      },
+      {
+        "kind": "propagation",
+        "file": ".github/workflows/ci.yml",
+        "line": 24,
+        "scope": "jobs.scripts-and-lint.runs-on",
+        "description": "Five CI jobs run on xcode-27 and check runs on ubuntu-latest, using SHA-pinned actions/cache and unsigned builds without publishing artifacts or Pages."
+      },
+      {
+        "kind": "sink",
+        "file": "RecortiaApp/Info.plist",
+        "line": 57,
+        "scope": "SUFeedURL",
+        "description": "Configures SUFeedURL https://mneves75.github.io/recortia/appcast.xml, which is dormant without SUPublicEDKey and is never written or consumed by ci.yml."
+      }
+    ],
+    "evidence": [
+      {
+        "file": ".github/workflows/ci.yml",
+        "line": 10,
+        "description": "Workflow sets least-privilege permissions: contents: read, persist-credentials: false, SHA-pinned actions, locked SwiftPM resolutions, unsigned builds, and zero release/Pages publish steps."
+      },
+      {
+        "file": "scripts/xcodegen.sh",
+        "line": 81,
+        "description": "Re-verifies cached .xcodegen.zip SHA-256 and unpacked files byte-for-byte on every run."
+      },
+      {
+        "file": "scripts/release.sh",
+        "line": 80,
+        "description": "Signed releases run strictly locally from an isolated worktree of an annotated origin/main tag without using CI caches."
+      },
+      {
+        "file": "Packages/RecortiaKit/Sources/MacPlatform/SparkleUpdateService.swift",
+        "line": 82,
+        "description": "SparkleUpdateService returns .unavailable when SUPublicEDKey is absent from Info.plist."
+      }
+    ],
+    "reason": "Source refutes the claimed trace and shows no cross-boundary path from ci.yml to RecortiaApp/Info.plist:57 (SUFeedURL). CI builds are unsigned with contents: read, persist-credentials: false, SHA-pinned actions, and zero publish steps; signed releases run locally via scripts/release.sh; and SUFeedURL is dormant while SUPublicEDKey is omitted."
+  },
+  {
+    "verdict": "confirmed",
+    "fingerprint": "macplatform.library-pdf-exporter.quartz-pdf-metadata-leak",
+    "title": "LibraryPDFExporter.renderPDF emits Core Graphics PDF output containing Quartz-injected /Info metadata",
+    "description": "LibraryPDFExporter documents that it renders selected sanitized local library captures into a metadata-free multi-page PDF with zero PDF metadata keys (including no timestamps). However, LibraryPDFExporter.renderPDF(items:in:) passes auxiliaryInfo: nil to CGContext(consumer:mediaBox:nil) and returns the raw NSMutableData buffer verbatim, which LibraryPDFExporter.export(items:in:to:) then writes directly to disk. On macOS, Quartz CGPDFContext automatically injects an /Info dictionary containing /Producer (exact macOS version and build number), /CreationDate, and /ModDate.",
+    "root_cause": "LibraryPDFExporter.renderPDF(items:in:) relies on passing auxiliaryInfo: nil to CGContext(consumer:mediaBox:nil) instead of stripping or clearing the Quartz-generated /Info dictionary before returning or writing the PDF bytes.",
+    "intended_behavior": "Exported library PDFs must contain zero PDF metadata keys (no author, creator, title, producer OS/build string, or export timestamps), matching LibraryPDFExporter's documented contract and Recortia's export metadata minimization policy.",
+    "trace": [
+      {
+        "kind": "entrypoint",
+        "file": "RecortiaApp/Library/LibraryView.swift",
+        "line": 121,
+        "scope": "LibraryView.toolbar(root:)",
+        "description": "User clicks Export PDF\u2026 and selects a destination URL, invoking model.exportPDF(targets, in: root, to: destination)."
+      },
+      {
+        "kind": "propagation",
+        "file": "Packages/RecortiaKit/Sources/Features/LibraryModel.swift",
+        "line": 136,
+        "scope": "LibraryModel.exportPDFOffMain(_:in:to:)",
+        "description": "Dispatches LibraryPDFExporter.export(items: targets, in: root, to: destination) off the main actor."
+      },
+      {
+        "kind": "propagation",
+        "file": "Packages/RecortiaKit/Sources/MacPlatform/LibraryPDFExporter.swift",
+        "line": 42,
+        "scope": "LibraryPDFExporter.renderPDF(items:in:)",
+        "description": "Creates CGContext(consumer: consumer, mediaBox: boxPtr, nil) and renders each sanitized library image as a PDF page."
+      },
+      {
+        "kind": "propagation",
+        "file": "Packages/RecortiaKit/Sources/MacPlatform/LibraryPDFExporter.swift",
+        "line": 66,
+        "scope": "LibraryPDFExporter.renderPDF(items:in:)",
+        "description": "Closes the PDF context and returns output as Data verbatim without clearing /Info metadata keys."
+      },
+      {
+        "kind": "sink",
+        "file": "Packages/RecortiaKit/Sources/MacPlatform/LibraryPDFExporter.swift",
+        "line": 113,
+        "scope": "LibraryPDFExporter.export(items:in:to:)",
+        "description": "Atomically renames the staged PDF file containing unstripped Quartz /Info metadata to the user-chosen destination path."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "Packages/RecortiaKit/Sources/MacPlatform/LibraryPDFExporter.swift",
+        "line": 24,
+        "description": "Doc comment guarantees: 'Writes zero PDF metadata keys (no author, creator, title, or timestamps).'"
+      },
+      {
+        "file": "Packages/RecortiaKit/Sources/MacPlatform/LibraryPDFExporter.swift",
+        "line": 42,
+        "description": "Calls CGContext(consumer: consumer, mediaBox: boxPtr, nil) with no post-processing or /Info metadata removal before returning output as Data at line 66."
+      },
+      {
+        "file": "Packages/RecortiaKit/Tests/MacPlatformTests/LibraryPDFExporterTests.swift",
+        "line": 49,
+        "description": "Existing test verifies only '%PDF-' prefix and pdf.numberOfPages == 2; it never inspects CGPDFDocument.info."
+      },
+      {
+        "file": "Packages/RecortiaKit/Sources/Imaging/ExportEncoder.swift",
+        "line": 231,
+        "description": "Comparable Recortia ExportContainerFilter explicitly strips timestamps and non-allowlisted metadata for PNG, JPEG, and HEIC exports."
+      }
+    ],
+    "conditions": [
+      {
+        "kind": "user_interaction",
+        "description": "The user exports selected captures from the Local Library via Export PDF\u2026 and shares or transfers the resulting PDF file across a trust boundary."
+      }
+    ],
+    "execution": {
+      "attacker_perspective": "External recipient of an exported Recortia library PDF inspecting the PDF /Info dictionary or raw PDF objects.",
+      "payloads": [
+        "CGContext(consumer: consumer, mediaBox: &box, nil) with a 32x24 sRGB image page"
+      ],
+      "instructions": [
+        "Create a CGPDFContext with CGContext(consumer:mediaBox:nil), draw a single 32x24 sRGB page via beginPDFPage/draw/endPDFPage, and call closePDF() matching LibraryPDFExporter.swift:35-66.",
+        "Inspect the resulting PDF bytes via CGPDFDocument.info and raw PDF dictionary lines."
+      ],
+      "observed_result": "CGPDFDocument.info returned three keys written into the raw PDF /Info dictionary: /Producer = \"macOS Version 27.3 (Build 26C5056a) Quartz PDFContext\", /CreationDate = \"D:20261207034553Z00'00'\", and /ModDate = \"D:20261207034553Z00'00'\"; raw trailer referenced /Info 10 0 R."
+    },
+    "remediation": {
+      "strategy": "After context.closePDF() in LibraryPDFExporter.renderPDF(items:in:), load the PDF bytes into PDFKit.PDFDocument(data:), clear documentAttributes = [:], and re-serialize via dataRepresentation() (or strip the /Info dictionary entries directly) and add a regression assertion in LibraryPDFExporterTests verifying CGPDFDocument.info contains no /Producer, /CreationDate, or /ModDate keys."
+    },
+    "severity": {
+      "likelihood": {
+        "score": "high",
+        "reason": "Occurs unconditionally on every PDF generated by LibraryPDFExporter.renderPDF(items:in:) and written by LibraryPDFExporter.export(items:in:to:)."
+      },
+      "impact": {
+        "score": "low",
+        "reason": "Leaks host OS version/build (/Producer) and exact UTC export timestamps (/CreationDate, /ModDate) to external recipients, contradicting Recortia's documented zero-metadata/no-timestamps guarantee; no unredacted pixels or source filenames are leaked."
+      },
+      "overall_severity": "low"
+    },
+    "confidence": {
+      "score": "high",
+      "reason": "Directly verified across LibraryView, LibraryModel, LibraryPDFExporter, and LibraryPDFExporterTests in source and reproduced with macOS Quartz CGContext(consumer:mediaBox:nil)."
+    }
+  },
+  {
+    "verdict": "rejected",
+    "fingerprint": "macplatform.library-pdf-exporter.unbounded-multipage-memory",
+    "title": "LibraryPDFExporter.renderPDF lacks cumulative pixel/byte budgets and autoreleasepool across up to 100 pages",
+    "description": "LibraryPDFExporter.renderPDF caps pages at 100 and per-page inputs at 40 MP (ImportLimits) while buffering the entire multi-page PDF in NSMutableData without an aggregate pixel budget, output byte cap, or autoreleasepool.",
+    "claimed_root_cause": "LibraryPDFExporter.renderPDF omits cumulative pixel/output-byte bounds and per-page autoreleasepool across multi-page exports.",
+    "trace": [
+      {
+        "kind": "entrypoint",
+        "file": "RecortiaApp/Library/LibraryView.swift",
+        "line": 117,
+        "scope": "LibraryView.toolbar(root:)",
+        "description": "Export PDF\u2026 passes model.filteredItems to model.exportPDF only after explicit owner click and destination selection."
+      },
+      {
+        "kind": "propagation",
+        "file": "Packages/RecortiaKit/Sources/MacPlatform/LibraryPDFExporter.swift",
+        "line": 35,
+        "scope": "LibraryPDFExporter.renderPDF(items:in:)",
+        "description": "Creates NSMutableData consumer and iterates up to maxPages = 100 items without aggregate pixel/byte cap or autoreleasepool."
+      },
+      {
+        "kind": "sink",
+        "file": "Packages/RecortiaKit/Sources/MacPlatform/LibraryPDFExporter.swift",
+        "line": 50,
+        "scope": "LibraryPDFExporter.renderPDF(items:in:)",
+        "description": "Reads each item with O_NOFOLLOW, S_IFREG, and 64 MiB checks, decodes through ImageDecoder.decode (40 MP / 32,768 px), and draws into in-memory CGPDFContext."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "Packages/RecortiaKit/Sources/MacPlatform/LibraryPDFExporter.swift",
+        "line": 26,
+        "description": "Enforces maxPages = 100, O_NOFOLLOW, S_IFREG, <= 64 MiB, and per-page ImageDecoder.decode with loop-local lifetimes."
+      },
+      {
+        "file": "Packages/RecortiaKit/Sources/Domain/Policies.swift",
+        "line": 584,
+        "description": "Preferences.grantsSideEffects HMAC-seals keepsLocalLibrary and libraryFolderBookmark."
+      }
+    ],
+    "reason": "Source inspection refutes a cross-trust-boundary exploitation path. LibraryPDFExporter.renderPDF is triggered solely by explicit owner action on the HMAC-sealed library folder and enforces maxPages = 100 and per-page ImportLimits; omitting a cumulative output byte cap or autoreleasepool is memory-efficiency hardening rather than a cross-boundary vulnerability."
+  },
+  {
+    "verdict": "confirmed",
+    "fingerprint": "macplatform.library-store.load-thumbnail-bypasses-image-decoder",
+    "title": "LibraryStore.loadThumbnail passes unvalidated files directly to ImageIO, bypassing DecodeContainerHeaders and ImportLimits",
+    "description": "LibraryStore.scanDirectory admits any non-dotfile regular file matching .png, .jpg, .jpeg, or .heic by filename extension alone. Opening the Library window renders LibraryView's default grid view, which calls LibraryModel.loadThumbnail and LibraryStore.loadThumbnail for visible items. LibraryStore.loadThumbnail reads up to 64 MiB and feeds raw bytes straight to CGImageSourceCreateWithData and CGImageSourceCreateThumbnailAtIndex without magic-byte sniffing, DecodePNGStructure chunk allowlisting / 4 MiB iCCP caps (SEC-02), DecodeJPEGStructure validation, or ImportLimits pixel/side bounds (40 MP / 32,768 px, SEC-16), contradicting ADR-015 \u00a74 and sibling reader LibraryPDFExporter.",
+    "root_cause": "LibraryStore.swift does not import Imaging or validate container headers, magic bytes, or ImportLimits before passing extension-matched file bytes to CGImageSourceCreateWithData and CGImageSourceCreateThumbnailAtIndex.",
+    "intended_behavior": "Per ADR-015 \u00a74, ImageDecoder, and sibling LibraryPDFExporter, every image read from the plain library directory must validate format magic bytes, container structure (allowed PNG chunks, <= 4 MiB iCCP, <= 1,024 non-IDAT chunks, JPEG scan/frame bounds), and ImportLimits (<= 40,000,000 px and <= 32,768 px per side) before ImageIO decoding or thumbnail generation.",
+    "trace": [
+      {
+        "kind": "entrypoint",
+        "file": "RecortiaApp/Library/LibraryView.swift",
+        "line": 239,
+        "scope": "LibraryThumbnail.body",
+        "description": "Opening the Library window in default grid mode triggers .task(id: item.relativePath) (line 238) and calls model.loadThumbnail(for: item, in: root) (line 239) for each scanned item."
+      },
+      {
+        "kind": "propagation",
+        "file": "Packages/RecortiaKit/Sources/Features/LibraryModel.swift",
+        "line": 79,
+        "scope": "LibraryModel.loadThumbnail(for:in:)",
+        "description": "Delegates extension-matched LibraryItem directly to store.loadThumbnail(for: item, in: root) off the main actor."
+      },
+      {
+        "kind": "sink",
+        "file": "Packages/RecortiaKit/Sources/MacPlatform/LibraryStore.swift",
+        "line": 103,
+        "scope": "LibraryStore.loadThumbnail(for:in:maxPixelSize:)",
+        "description": "Passes up to 64 MiB of unvalidated bytes directly to CGImageSourceCreateWithData(data as CFData, nil) and CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) (line 111) with kCGImageSourceCreateThumbnailFromImageAlways and kCGImageSourceShouldCacheImmediately enabled."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "Packages/RecortiaKit/Sources/MacPlatform/LibraryStore.swift",
+        "line": 29,
+        "description": "allowedExtensions permits png, jpg, jpeg, and heic without magic-byte or container validation."
+      },
+      {
+        "file": "Packages/RecortiaKit/Sources/MacPlatform/LibraryStore.swift",
+        "line": 192,
+        "description": "scanDirectory admits any non-dotfile regular file matching allowedExtensions by filename extension only."
+      },
+      {
+        "file": "Packages/RecortiaKit/Sources/MacPlatform/LibraryStore.swift",
+        "line": 103,
+        "description": "loadThumbnail invokes CGImageSourceCreateWithData and CGImageSourceCreateThumbnailAtIndex (line 111) directly on up to 64 MiB of raw bytes without DecodeFormat.sniff, DecodePNGStructure, DecodeJPEGStructure, or ImportLimits checks."
+      },
+      {
+        "file": "Packages/RecortiaKit/Sources/MacPlatform/LibraryPDFExporter.swift",
+        "line": 50,
+        "description": "Sibling library reader LibraryPDFExporter.renderPDF decodes every item through ImageDecoder.decode(bytes), enforcing magic sniffing, container checks, and ImportLimits."
+      },
+      {
+        "file": "docs/adr/0015-opt-in-local-library.md",
+        "line": 36,
+        "description": "ADR-015 \u00a74 requires library reads to decode images through ImageDecoder / ImportLimits."
+      }
+    ],
+    "conditions": [
+      {
+        "kind": "system_configuration",
+        "description": "Opt-in Local Library (keepsLocalLibrary and libraryFolderBookmark) is enabled and the user opens the Library window in grid view (the default viewMode)."
+      },
+      {
+        "kind": "data_state",
+        "description": "An untrusted or malformed file carrying a .png, .jpg, .jpeg, or .heic extension exists in the chosen library folder or an immediate subfolder (e.g., placed by another local UID, cloud sync, or external application)."
+      }
+    ],
+    "execution": {
+      "attacker_perspective": "A lower-trust local user, synced folder source, or external application places a crafted file named with an allowed image extension (.png/.jpg/.jpeg/.heic) inside the user's chosen library folder.",
+      "payloads": [
+        "35-byte 1x1 GIF89a named sample.png",
+        "3370-byte 1x1 TIFF named sample.png",
+        "4939-byte 40001x1000 1-bit grayscale PNG exceeding ImportLimits.maxPixelArea (40 MP) and maxSide (32,768 px)",
+        "2147-byte 1x1 PNG with a zTXt chunk inflating to 2 MiB",
+        "5204-byte 1x1 PNG with an iCCP chunk inflating to 5 MiB (> 4 MiB DecodePNGStructure.maxICCProfileBytes)",
+        "15445-byte 1x1 PNG with 1,025 tEXt chunks (> 1,024 DecodePNGStructure.maxNonImageDataChunks)"
+      ],
+      "instructions": [
+        "Run a standalone Swift script inside the isolated scratch directory with env -i invoking CGImageSourceCreateWithData(data as CFData, nil) and CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) using LibraryStore.swift:105-110 options on each synthetic payload.",
+        "Compare against ImageDecoder.decode rules in DecodeImage.swift and DecodeContainerHeaders.swift."
+      ],
+      "observed_result": "All six synthetic payloads returned non-nil CGImage thumbnails from CGImageSourceCreateThumbnailAtIndex (GIF-renamed-png: uti=com.compuserve.gif thumb=1x1; TIFF-renamed-png: uti=public.tiff thumb=1x1; 40001x1000-PNG: uti=public.png thumb=360x9; PNG-with-2MiB-zTXt: uti=public.png thumb=1x1; PNG-with-5MiB-iCCP: uti=public.png thumb=1x1; PNG-with-1025-tEXt: uti=public.png thumb=1x1), whereas ImageDecoder.decode rejects GIF/TIFF at DecodeFormat.sniff, 40001x1000 at ImportLimits.check(pixelSize:), 5 MiB iCCP at verifyICCProfile, and 1025 tEXt at maxNonImageDataChunks, and strips zTXt via decodableBytes."
+    },
+    "remediation": {
+      "strategy": "Import Imaging in LibraryStore.swift and validate every file before ImageIO thumbnail creation: route PNG and JPEG files through ImageDecoder.decode(data) (or enforce DecodeFormat.sniff, DecodePNGStructure.layout/decodableBytes/verifyImageData, DecodeJPEGStructure.header, and ImportLimits.check(pixelSize:) before CGImageSourceCreateThumbnailAtIndex), and reject unsupported or unvalidated formats fail-closed."
+    },
+    "severity": {
+      "likelihood": {
+        "score": "low",
+        "reason": "Requires opt-in Local Library to be enabled, a lower-trust source to place a crafted extension-matched file into the chosen library directory, and the user to open the Library window."
+      },
+      "impact": {
+        "score": "medium",
+        "reason": "Exposes ImageIO's full multi-format codec surface (GIF, TIFF, etc.) and unbounded PNG/JPEG container and metadata parsing (> 4 MiB iCCP, withheld zTXt/iTXt/iDOT, > 32,768 px / > 40 MP dimensions) in a non-sandboxed Hardened Runtime process."
+      },
+      "overall_severity": "medium"
+    },
+    "confidence": {
+      "score": "high",
+      "reason": "Confirmed directly by source inspection of LibraryView.swift, LibraryModel.swift, LibraryStore.swift, DecodeImage.swift, DecodeContainerHeaders.swift, and LibraryPDFExporter.swift, plus local execution of the exact ImageIO calls from LibraryStore.swift:103-111 against six synthetic payloads."
+    }
+  }
+]

@@ -3,6 +3,7 @@ import Darwin
 import Domain
 import Foundation
 import ImageIO
+import Imaging
 
 /// Errors reported by the opt-in sanitized local library store (ADR-015).
 public enum LibraryStoreError: Error, Equatable, Sendable {
@@ -85,30 +86,105 @@ public struct LibraryStore: Sendable {
     }
 
     /// Loads a bounded thumbnail for `item` inside `root` without following symlinks or blocking on
-    /// FIFOs (ADR-015 §4). Safe to call off the main actor.
+    /// FIFOs (ADR-015 §4). Validates format magic bytes, container structure, and `ImportLimits`
+    /// via `ImageDecoder.decode` before downscaling. Safe to call off the main actor.
     public func loadThumbnail(for item: LibraryItem, in root: URL, maxPixelSize: Int = 360) -> CGImage? {
         guard maxPixelSize > 0, maxPixelSize <= 1024,
-            let canonicalRoot = try? validatedDirectory(root),
-            let fileURL = try? validatedFile(relativePath: item.relativePath, inside: canonicalRoot)
+            let data = try? Self.readBoundedLibraryFile(relativePath: item.relativePath, in: root),
+            let decoded = try? ImageDecoder.decode(data)
         else { return nil }
-        let fd = unsafe open(fileURL.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
-        guard fd >= 0 else { return nil }
-        defer { close(fd) }
+        let image = decoded.image
+        let maxSide = max(image.width, image.height)
+        guard maxSide > maxPixelSize else { return image }
+        let scale = Double(maxPixelSize) / Double(maxSide)
+        let targetWidth = max(1, Int((Double(image.width) * scale).rounded()))
+        let targetHeight = max(1, Int((Double(image.height) * scale).rounded()))
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        guard
+            let context = unsafe CGContext(
+                data: nil, width: targetWidth, height: targetHeight, bitsPerComponent: 8,
+                bytesPerRow: targetWidth * 4, space: colorSpace,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue)
+        else { return nil }
+        context.interpolationQuality = .high
+        context.draw(image, in: CGRect(x: 0, y: 0, width: targetWidth, height: targetHeight))
+        return context.makeImage()
+    }
+
+    /// Reads one regular file inside `root` using pinned `O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC`
+    /// directory descriptors and `openat` so a concurrent subfolder symlink swap cannot escape
+    /// `root`. Rejects files that exceed `ImportLimits.maxCompressedBytes` or grow while reading.
+    static func readBoundedLibraryFile(relativePath: String, in root: URL) throws(LibraryStoreError) -> Data {
+        guard root.isFileURL else { throw .invalidRoot }
+        let components = relativePath.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        guard (1...2).contains(components.count),
+            components.allSatisfy({ !$0.isEmpty && !$0.hasPrefix(".") && $0 != "." && $0 != ".." })
+        else {
+            throw .unsafePath
+        }
+        if components.count == 2 {
+            guard LibraryFolderNameSanitizer.sanitize(components[0]) == components[0] else { throw .unsafePath }
+        }
+        let ext = (components.last! as NSString).pathExtension.lowercased()
+        guard Self.allowedExtensions.contains(ext) else { throw .unsafePath }
+
+        let rootPath = root.resolvingSymlinksInPath().standardizedFileURL.path(percentEncoded: false)
+        let rootFD = unsafe open(rootPath, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard rootFD >= 0 else { throw .invalidRoot }
+        defer { close(rootFD) }
+        var rootStat = stat()
+        guard unsafe fstat(rootFD, &rootStat) == 0, (rootStat.st_mode & S_IFMT) == S_IFDIR else {
+            throw .invalidRoot
+        }
+
+        let dirFD: Int32
+        let closesDirFD: Bool
+        if components.count == 2 {
+            let subFD = unsafe openat(
+                rootFD, components[0], O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+            guard subFD >= 0 else { throw .unsafePath }
+            var subStat = stat()
+            guard unsafe fstat(subFD, &subStat) == 0, (subStat.st_mode & S_IFMT) == S_IFDIR else {
+                close(subFD)
+                throw .unsafePath
+            }
+            dirFD = subFD
+            closesDirFD = true
+        } else {
+            dirFD = rootFD
+            closesDirFD = false
+        }
+        defer { if closesDirFD { close(dirFD) } }
+
+        let leafFD = unsafe openat(dirFD, components.last!, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard leafFD >= 0 else { throw .unsafePath }
+        defer { close(leafFD) }
+
         var st = stat()
-        guard unsafe fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG,
-            st.st_size > 0, st.st_size <= Self.maxThumbnailFileBytes
-        else { return nil }
-        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: false)
-        guard let data = try? handle.read(upToCount: Int(Self.maxThumbnailFileBytes)), !data.isEmpty,
-            let source = CGImageSourceCreateWithData(data as CFData, nil)
-        else { return nil }
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceShouldCacheImmediately: true,
-        ]
-        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+        guard unsafe fstat(leafFD, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else { throw .unsafePath }
+        guard st.st_size > 0, st.st_size <= Int64(ImportLimits.maxCompressedBytes) else { throw .unsafePath }
+
+        let targetCount = Int(st.st_size)
+        var data = Data(count: targetCount)
+        let readOK = unsafe data.withUnsafeMutableBytes { raw -> Bool in
+            guard let base = raw.baseAddress else { return false }
+            var offset = 0
+            while offset < targetCount {
+                let n = unsafe Darwin.read(leafFD, base.advanced(by: offset), targetCount - offset)
+                if n > 0 {
+                    offset += n
+                } else if n < 0 && errno == EINTR {
+                    continue
+                } else {
+                    return false
+                }
+            }
+            var extra: UInt8 = 0
+            let tail = unsafe Darwin.read(leafFD, &extra, 1)
+            return tail == 0
+        }
+        guard readOK else { throw .unsafePath }
+        return data
     }
 
     /// Moves each item to the macOS Trash via `FileManager.trashItem(at:resultingItemURL:)`.

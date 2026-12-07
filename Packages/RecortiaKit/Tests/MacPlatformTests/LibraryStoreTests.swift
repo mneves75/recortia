@@ -72,5 +72,18 @@ struct LibraryStoreTests {
             _ = try store.trash([hostileItem], in: root)
         }
         #expect(FileManager.default.fileExists(atPath: secretOutside.path))
+
+        // SEC-43: loadThumbnail must reject non-PNG/JPEG payloads (e.g. GIF89a renamed .png) fail-closed.
+        let gifBytes = Data([
+            0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x01, 0x00, 0x01, 0x00, 0x80, 0x00, 0x00,
+            0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x2C, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00,
+            0x01, 0x00, 0x00, 0x02, 0x02, 0x44, 0x01, 0x00, 0x3B,
+        ])
+        let spoofedURL = root.appendingPathComponent("spoofed-gif.png")
+        try gifBytes.write(to: spoofedURL)
+        let spoofedItem = LibraryItem(
+            relativePath: "spoofed-gif.png", filename: "spoofed-gif.png", folderName: nil,
+            createdAt: Date(), byteCount: Int64(gifBytes.count))
+        #expect(store.loadThumbnail(for: spoofedItem, in: root) == nil)
     }
 }
