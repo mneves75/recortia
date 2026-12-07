@@ -140,6 +140,21 @@
                 context.check("\(title) needs no editor", try command(title).isEnabled)
             }
             other.close()
+
+            // A closable non-editor window (Settings, Library, onboarding) keeps File › Close (⌘W)
+            // enabled while every editor-only command remains disabled.
+            let closableOther = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 200, height: 120), styleMask: [.titled, .closable],
+                backing: .buffered, defer: false)
+            closableOther.isReleasedWhenClosed = false
+            closableOther.collectionBehavior = SpacePolicy.followsActiveSpace
+            closableOther.makeKeyAndOrderFront(nil)
+            await E2ESnapshot.settle(canvas, for: .milliseconds(400))
+            context.check(
+                "File › Close is enabled while a closable non-editor window is key",
+                current(close)?.isEnabled == true, "key window is closableOther: \(closableOther.isKeyWindow)")
+            closableOther.close()
+
             try await E2EAccessibilityControl.showAndActivate(window, context)
             window.makeFirstResponder(canvas)
             await E2ESnapshot.settle(canvas, for: .milliseconds(400))

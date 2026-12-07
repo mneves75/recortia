@@ -24,6 +24,12 @@ final class AppPresence {
     #endif
     /// Called when a closed switchable window left none, nothing holds the app, and it is not hidden.
     @ObservationIgnored var onLastWindowClosed: (@MainActor () -> Void)?
+    /// Yields focus back to the app that was frontmost before Recortia activated a window.
+    /// Overridable by tests so offscreen E2E never activates external apps.
+    @ObservationIgnored var returnFocus: @MainActor (NSRunningApplication) -> Void = { app in
+        NSApp.yieldActivation(to: app)
+        app.activate()
+    }
     /// When true, Recortia stays `.regular` (visible in the Dock) even with no switchable window open.
     /// Off by default (ADR-007).
     var alwaysShowsInDock = false {
@@ -40,10 +46,15 @@ final class AppPresence {
     private var holds = 0
     /// Observed mirror of `liveHasUserWindow` so `withObservationTracking` wakes on window/hide changes.
     private var trackedHasUserWindow = false
+    /// Observed mirror of `holds == 0 && !switchableWindows.isEmpty` for Close All Windows.
+    private var trackedHasClosableSwitchableWindows = false
     @ObservationIgnored private var refreshScheduled = false
     /// A switchable window closed since the last refresh.
     @ObservationIgnored private var closedSwitchableWindow = false
+    /// The app that owned focus before Recortia promoted and activated a window.
+    @ObservationIgnored private var previousApp: NSRunningApplication?
     @ObservationIgnored private var observers: [any NSObjectProtocol] = []
+    @ObservationIgnored private var workspaceObservers: [any NSObjectProtocol] = []
 
     private init() {}
 
@@ -76,7 +87,31 @@ final class AppPresence {
                 let window = notification.object as? NSWindow
                 MainActor.assumeIsolated { AppPresence.shared.windowWillClose(window) }
             })
+        workspaceObservers.append(
+            NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
+            ) { _ in
+                MainActor.assumeIsolated {
+                    AppPresence.shared.syncObservedPresence()
+                    AppPresence.shared.setNeedsRefresh()
+                }
+            })
+        workspaceObservers.append(
+            NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+            ) { notification in
+                let activated =
+                    notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+                MainActor.assumeIsolated {
+                    AppPresence.shared.noteActivatedApplication(activated)
+                }
+            })
         syncObservedPresence()
+    }
+
+    private func noteActivatedApplication(_ app: NSRunningApplication?) {
+        guard let app, app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
+        previousApp = app
     }
 
     private func windowWillClose(_ window: NSWindow?) {
@@ -88,6 +123,7 @@ final class AppPresence {
     /// the Space policy, then order and activate, so the window moves to the person instead of macOS
     /// switching to the Space where it was last shown (FR-01).
     func present(_ window: NSWindow) {
+        rememberPreviousAppIfNeeded()
         windowWillAppear()
         SpacePolicy.follow(window)
         window.makeKeyAndOrderFront(nil)
@@ -98,8 +134,19 @@ final class AppPresence {
     /// Becomes regular, then activates: for code about to show a switchable window it does not
     /// order itself (alerts, About, open panels, pins).
     func activate() {
+        rememberPreviousAppIfNeeded()
         windowWillAppear()
         NSApp.activate()
+    }
+
+    /// Records the currently active external app before Recortia takes focus so closing the last
+    /// window can return focus cooperatively without calling `NSApp.hide(nil)`.
+    private func rememberPreviousAppIfNeeded() {
+        guard !NSApp.isActive else { return }
+        guard let frontmost = NSWorkspace.shared.frontmostApplication,
+            frontmost.processIdentifier != ProcessInfo.processInfo.processIdentifier
+        else { return }
+        previousApp = frontmost
     }
 
     /// Becomes regular now, for a switchable window about to be ordered in.
@@ -136,6 +183,24 @@ final class AppPresence {
         setNeedsRefresh()
     }
 
+    /// True while capture suspension temporarily holds Recortia's windows ordered out.
+    var isHeld: Bool {
+        _ = trackedHasClosableSwitchableWindows
+        return holds > 0
+    }
+
+    /// True when at least one visible or miniaturized switchable window can be closed now.
+    var hasClosableSwitchableWindows: Bool {
+        _ = trackedHasClosableSwitchableWindows
+        return holds == 0 && !switchableWindows.isEmpty
+    }
+
+    /// Every switchable window currently visible or miniaturized (single source of truth for
+    /// Dock menus and Close All Windows).
+    var switchableWindows: [NSWindow] {
+        NSApp.windows.filter(Self.isSwitchable)
+    }
+
     /// The most recent minimized switchable window, restored by a Dock click.
     var minimizedWindow: NSWindow? {
         NSApp.windows.last { Self.isSwitchable($0) && $0.isMiniaturized }
@@ -155,6 +220,8 @@ final class AppPresence {
     private func syncObservedPresence() {
         let live = liveHasUserWindow
         if trackedHasUserWindow != live { trackedHasUserWindow = live }
+        let closable = holds == 0 && NSApp.windows.contains(where: Self.isSwitchable)
+        if trackedHasClosableSwitchableWindows != closable { trackedHasClosableSwitchableWindows = closable }
     }
 
     private func refresh() {
@@ -174,7 +241,16 @@ final class AppPresence {
                 demotions += 1
             #endif
         }
-        if closed { onLastWindowClosed?() }
+        if closed {
+            let previous = previousApp
+            previousApp = nil
+            if NSApp.isActive, let previous, !previous.isTerminated,
+                previous.processIdentifier != ProcessInfo.processInfo.processIdentifier
+            {
+                returnFocus(previous)
+            }
+            onLastWindowClosed?()
+        }
     }
 
     /// A top-level window at the normal or modal level that is shown or minimized: the editor,

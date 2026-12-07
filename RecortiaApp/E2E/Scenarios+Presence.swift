@@ -111,10 +111,74 @@
                 "a Dock click restores the minimized editor instead of opening Settings",
                 await E2EWait.until(timeout: .seconds(5)) { !editor.isMiniaturized })
 
+            // Dock menu exposes sanitized localized labels (never raw imported file basenames).
+            let editorDockTitles = StatusBarController.makeDockMenu(for: harness.app).items.map(\.title)
+            context.check(
+                "Dock menu shows sanitized localized Editor label without leaking imported filename",
+                editorDockTitles.contains(String(localized: "Editor")) && !editorDockTitles.contains("presence.png"),
+                editorDockTitles.joined(separator: ", "))
+
             editor.close()
             context.check(
                 "closing the editor returns Recortia to accessory",
                 await E2EWait.until(timeout: .seconds(3)) { NSApp.activationPolicy() == .accessory }, policy())
+
+            // Close All Windows closes ordinary windows + pins, leaves Recortia alive in the menu
+            // bar, and Dock menu lists switchable windows with sanitized labels while open.
+            let winA = plainWindow()
+            winA.title = "Sensitive Secret Name.png"
+            let winB = plainWindow()
+            winB.title = "Another Secret.png"
+            winB.collectionBehavior = SpacePolicy.joinsAllSpaces
+            show(winA, presence)
+            show(winB, presence)
+            StatusBarController.activateFromDock(winB)
+            context.check(
+                "activating an all-Spaces window from the Dock menu preserves its all-Spaces policy",
+                winB.collectionBehavior.isSuperset(of: SpacePolicy.joinsAllSpaces)
+                    && !winB.collectionBehavior.contains(.moveToActiveSpace),
+                "raw=\(winB.collectionBehavior.rawValue)")
+            context.check(
+                "Close All Windows is enabled while switchable windows are open",
+                harness.app.isEnabled(.closeAllWindows))
+            let dockMenu = StatusBarController.makeDockMenu(for: harness.app)
+            let dockTitles = dockMenu.items.map(\.title)
+            context.check(
+                "Dock menu lists numbered sanitized labels and never raw window titles",
+                dockTitles.contains("\(String(localized: "Recortia")) 1")
+                    && dockTitles.contains("\(String(localized: "Recortia")) 2")
+                    && !dockTitles.contains("Sensitive Secret Name.png"),
+                dockTitles.joined(separator: ", "))
+            let terminationsBeforeCloseAll = harness.terminations.count
+            harness.app.perform(.closeAllWindows)
+            context.check(
+                "Close All Windows closes every switchable window and returns to accessory without quitting",
+                await E2EWait.until(timeout: .seconds(3)) {
+                    !winA.isVisible && !winB.isVisible && NSApp.activationPolicy() == .accessory
+                } && harness.terminations.count == terminationsBeforeCloseAll,
+                policy())
+
+            // Exercise real StatusBarController visibility sync & rapid toggle race immunity.
+            let originalShows = harness.settings.preferences.showsMenuBarIconChoice
+            let originalExplained = harness.settings.preferences.hasExplainedHiddenMenuBarIcon
+            defer {
+                harness.settings.update {
+                    $0.showsMenuBarIconChoice = originalShows
+                    $0.hasExplainedHiddenMenuBarIcon = originalExplained
+                }
+            }
+            harness.settings.update { $0.showsMenuBarIcon = true }
+            let statusBar = StatusBarController(model: harness.app)
+            defer { statusBar.invalidate() }
+            context.check("StatusBarController starts visible when showsMenuBarIcon is on", statusBar.isItemVisible)
+            harness.settings.update { $0.showsMenuBarIcon = false }
+            harness.settings.update { $0.showsMenuBarIcon = true }
+            harness.settings.update { $0.showsMenuBarIcon = false }
+            context.check(
+                "rapid showsMenuBarIcon toggles settle deterministically without KVO overwrite",
+                await E2EWait.until(timeout: .seconds(2)) {
+                    !statusBar.isItemVisible && !harness.settings.preferences.showsMenuBarIcon
+                })
             harness.reset()
         }
 

@@ -12,35 +12,35 @@ struct RecortiaApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     var body: some Scene {
-        let model = appDelegate.model
-        // Read here, not only in the binding, so the scene observes the preference.
-        let showsIcon = model.settings.preferences.showsMenuBarIcon
-        MenuBarExtra(isInserted: Binding(get: { showsIcon }, set: { model.setShowsMenuBarIcon($0) })) {
-            MenuContent(model: appDelegate.model)
-        } label: {
-            Label(String(localized: "Recortia"), systemImage: "viewfinder")
-        }
-        .menuBarExtraStyle(.menu)
-        // The app menu is visible while Recortia is regular (ADR-007).
-        .commands {
-            CommandGroup(replacing: .appSettings) {
-                Button(AppCommand.settings.title) { appDelegate.model.showSettings() }
-                    .keyboardShortcut(",")
+        // The menu-bar icon is owned in AppKit (`StatusBarController` / `NSStatusItem`) so closing
+        // all windows or toggling icon visibility never tears down the SwiftUI scene graph.
+        // Settings is an AppKit window (`SettingsWindowController`) reached through `.appSettings`
+        // below, so this empty scene never opens a window of its own.
+        Settings { EmptyView() }
+            // The app menu is visible while Recortia is regular (ADR-007).
+            .commands {
+                CommandGroup(replacing: .appSettings) {
+                    Button(AppCommand.settings.title) { appDelegate.model.showSettings() }
+                        .keyboardShortcut(",")
+                }
+                // The editor's commands act on the key editor window only; File › Close acts on any
+                // closable key window, Close All Windows closes every open window, and Open/Paste
+                // open a new editor.
+                EditorMenuCommands(commands: .shared, app: appDelegate.model)
+                ReopenMenuCommands(state: appDelegate.model.reopenMenu, app: appDelegate.model)
+                PinMenuCommands(state: appDelegate.model.pinMenu, app: appDelegate.model)
+                CommandGroup(replacing: .help) {}
             }
-            // The editor's commands act on the key editor window only; Open Image… and Paste Image
-            // open a new one.
-            EditorMenuCommands(commands: .shared, app: appDelegate.model)
-            ReopenMenuCommands(state: appDelegate.model.reopenMenu, app: appDelegate.model)
-            PinMenuCommands(state: appDelegate.model.pinMenu, app: appDelegate.model)
-            CommandGroup(replacing: .help) {}
-        }
-        // Settings is an AppKit window (SettingsWindowController) so it follows the active Space.
     }
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let integrity = KeychainPreferenceIntegrity()
     let model: AppModel
+    private var statusBar: StatusBarController?
+    /// Keeps global hotkeys responsive while idle with zero windows open without preventing idle
+    /// system sleep.
+    private var hotkeyActivity: (any NSObjectProtocol)?
     #if RECORTIA_E2E
         private let e2eRequest: E2ELaunchRequest
         private let e2eHarness: E2EHarness?
@@ -74,6 +74,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #else
             integrity.prepare()
             ShortcutDefaults.seedIfNeeded(isNewInstall: !model.settings.preferences.hasCompletedOnboarding)
+            statusBar = StatusBarController(model: model)
+            hotkeyActivity = ProcessInfo.processInfo.beginActivity(
+                options: [.userInitiatedAllowingIdleSystemSleep],
+                reason: "Global hotkey responsiveness")
             let kind = LaunchKind(openEvent: NSAppleEventManager.shared().currentAppleEvent)
             // Content-free: lets a real login confirm whether macOS marks Open at login (ADR-007).
             Logger(subsystem: "dev.mvneves.Recortia", category: "launch").notice(
@@ -93,16 +97,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #endif
     }
 
+    /// Closing the last window never auto-terminates Recortia at the AppKit level; optional quit
+    /// when `keepsRunningInMenuBar` is off is owned explicitly by `QuitAfterLastWindow`.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        false
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         model.shouldTerminate() ? .terminateNow : .terminateCancel
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        if let activity = hotkeyActivity {
+            ProcessInfo.processInfo.endActivity(activity)
+            hotkeyActivity = nil
+        }
+        statusBar?.invalidate()
+        statusBar = nil
         model.willTerminate()
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         model.handleReopen(hasVisibleWindows: flag)
         return true
+    }
+
+    func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
+        StatusBarController.makeDockMenu(for: model)
     }
 }

@@ -15,9 +15,23 @@ On 2026-10-16 the repository history was squashed into one commit and the releas
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-07
+
+Source candidate, build 37. Requires macOS 26 or later. Native AppKit menu-bar & window-management upgrade informed by clean-room lessons from `macshot`, `Snapzy`, and `Capso`. Not verified on this build: unlocked native GUI E2E (`scripts/e2e.sh`), physical multi-display/Space/fullscreen checks, macOS 26.0 hosts, and VoiceOver.
+
+### Added
+- **AppKit `NSStatusItem` (`StatusBarController`):** Replaced SwiftUI `MenuBarExtra` with a dedicated AppKit `NSStatusBar.system.statusItem` (`behavior = .removalAllowed`, `autosaveName`, bidirectional KVO sync with `showsMenuBarIcon` guarded by a synchronous revision token), using a screen-space `RunLoop.main` pop-up anchor designed to avoid attaching the menu to another Space's status-bar window (physical fullscreen Space qualification pending).
+- **Close All Windows (`⌥⌘W`):** Added `AppCommand.closeAllWindows` to `File`, the menu-bar menu, and the Dock menu so all open windows (editors, Settings, Library, onboarding, scrolling review, About, and pins) close in one action while keeping Recortia alive in the menu bar when `keepsRunningInMenuBar` is on.
+- **Custom Dock window menu (`applicationDockMenu`):** Right-clicking the Dock icon now lists every open or minimized switchable window for direct activation, alongside `Close All Windows`, `Capture Region`, `Open Library…`, and `Settings…`.
+- **Cooperative focus return & App Nap exemption:** `AppPresence` records the previously active external app and yields activation back cooperatively (`NSApp.yieldActivation(to:)` + `activate()`) when the last window closes; `AppDelegate` holds `.userInitiatedAllowingIdleSystemSleep` for responsive global hotkeys while idle in the menu bar and observes `NSWorkspace.activeSpaceDidChangeNotification`.
+
+### Fixed
+- **File › Close (`⌘W`) for non-editor windows:** `EditorCommands` now enables `File › Close (⌘W)` for any `.closable` key window without a sheet (Settings, Library, Onboarding, About, Editors) instead of restricting `⌘W` to editors only.
+- **Explicit non-termination guard:** Implemented `applicationShouldTerminateAfterLastWindowClosed(_:) -> false` in `AppDelegate` so closing all windows never terminates Recortia at the AppKit/SwiftUI scene boundary (optional quit when `keepsRunningInMenuBar` is off remains governed solely by `QuitAfterLastWindow`).
+
 ## [0.20.0] - 2026-12-07
 
-Source candidate, build 36 (not yet tagged, notarized, or published as a release DMG). Requires macOS 26 or later. Multi-track engineering overhaul integrating clean-room features (PR #73), CI acceleration (PR #71), interleaved 19-scenario Release `-O` performance hillclimb (PR #75), 4 new explicit Domain state machines with 10 TLA+ models and 27/27 `everystate conform` Swift trace checks (PR #74), six-phase security audit remediation (`SEC-43`, `SEC-44`, ACL/dirfd TOCTOU, `AppModel` library task lifecycle; [docs/specs/security-audit-2026-12-06/REPORT.md](docs/specs/security-audit-2026-12-06/REPORT.md)), and `gh-pages` site optimization (-66.7% wire bytes, `CLS = 0.0000`; PR #72). Full report: [docs/specs/distinguished-overhaul-2026-12/REPORT.md](docs/specs/distinguished-overhaul-2026-12/REPORT.md).
+Published release `v0.20.0`, build 36 (signed with Developer ID, Apple-notarized and stapled). Requires macOS 26 or later. Multi-track engineering overhaul integrating clean-room features (PR #73), CI acceleration (PR #71), interleaved 19-scenario Release `-O` performance hillclimb (PR #75), 4 new explicit Domain state machines with 10 TLA+ models and 27/27 `everystate conform` Swift trace checks (PR #74), six-phase security audit remediation (`SEC-43`, `SEC-44`, ACL/dirfd TOCTOU, `AppModel` library task lifecycle; [docs/specs/security-audit-2026-12-06/REPORT.md](docs/specs/security-audit-2026-12-06/REPORT.md)), and `gh-pages` site optimization (-66.7% wire bytes, `CLS = 0.0000`; PR #72). Full report: [docs/specs/distinguished-overhaul-2026-12/REPORT.md](docs/specs/distinguished-overhaul-2026-12/REPORT.md).
 
 ### Added
 - **Clean-room imaging, capture, pin & library upgrades (PR #73):**

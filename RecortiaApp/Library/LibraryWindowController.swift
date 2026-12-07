@@ -20,7 +20,7 @@ final class LibraryWindowController: NSWindowController {
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
             defer: false)
-        window.title = "Recortia Library"
+        window.title = String(localized: "Library")
         window.isReleasedWhenClosed = false
         window.center()
         SpacePolicy.follow(window)

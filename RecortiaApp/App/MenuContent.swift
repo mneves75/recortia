@@ -25,6 +25,8 @@ struct MenuContent: View {
                 .keyboardShortcut("0", modifiers: .command)
             item(.reopenClosedCapture)
                 .keyboardShortcut("t", modifiers: [.command, .shift])
+            item(.closeAllWindows)
+                .keyboardShortcut("w", modifiers: [.option, .command])
             Divider()
             Menu(String(localized: "Pins")) {
                 item(.bringPinsForward)

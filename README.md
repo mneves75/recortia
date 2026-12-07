@@ -4,15 +4,13 @@ A native, local-first macOS screenshot utility: capture, annotate, redact for re
 and share from the menu bar. Nothing leaves your Mac unless you turn on the optional GitHub
 upload, and Recortia keeps no screenshot archive.
 
-The latest published release is **0.16.0** (build 31), signed with Developer ID and notarized,
-available as a DMG from the [0.16.0 release](https://github.com/mneves75/recortia/releases/tag/v0.16.0).
-The source candidate is **0.20.0** (build 36); it is not yet tagged, notarized, or published as a release. It adds
-blurred-capture framing backdrops, frozen-selection edge-tightening (`S`) and pixel hex copy (`C`),
-click-through pin hover-fade, opt-in payment-card/credential detection, metadata-free multi-page
-Local Library PDF export, 19-scenario Release `-O` performance improvements, 10 formally verified
-TLA+ state-machine models with 27/27 Swift conformance traces, and six-phase security audit
-remediation (`SEC-43`/`SEC-44`), building on the 0.19.0 Local Library ([ADR-015](docs/adr/0015-opt-in-local-library.md))
-and 0.18.0 performance/CI overhaul. The physical checks listed under
+The latest published release is **0.20.0** (build 36), signed with Developer ID and notarized,
+available as a DMG from the [0.20.0 release](https://github.com/mneves75/recortia/releases/tag/v0.20.0).
+The source candidate is **0.21.0** (build 37); it upgrades menu-bar and window lifecycle management
+with an AppKit `NSStatusItem` status bar (fullscreen-safe screen-space pop-up), universal `⌘W`
+window closing across Settings/Library/Onboarding/Editors, `Close All Windows (⌥⌘W)`, cooperative
+focus return on last-window close, custom Dock window lists, and `.userInitiatedAllowingIdleSystemSleep`
+hotkey responsiveness. The physical checks listed under
 [Known limitations](#known-limitations) have not run. What changed in each version is in
 [CHANGELOG.md](CHANGELOG.md). Qualification and local installation records are in
 [BACKLOG.json](BACKLOG.json).
@@ -24,8 +22,8 @@ app.
 
 Recortia requires macOS 26 or later on Apple Silicon.
 
-Download `Recortia-0.16.0.dmg` from the
-[0.16.0 release](https://github.com/mneves75/recortia/releases/tag/v0.16.0), open it and drag
+Download `Recortia-0.20.0.dmg` from the
+[0.20.0 release](https://github.com/mneves75/recortia/releases/tag/v0.20.0), open it and drag
 Recortia to Applications. To update, install a newer DMG the same way; there is no in-app updater
 yet.
 
