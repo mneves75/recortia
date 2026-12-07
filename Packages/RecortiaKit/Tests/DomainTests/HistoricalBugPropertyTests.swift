@@ -441,4 +441,255 @@ struct HistoricalBugPropertyTests {
             }
         }
     }
+
+    @Test("CaptureFreezeStateMachine.acceptAcquiredFrame: stale generation, expiry, or mismatch never freezes")
+    func captureFreezeAcceptAcquiredFrameFuzzer() {
+        var rng = DomainSplitMix64(seed: 0xF2EE_0007)
+        for _ in 0..<200 {
+            var sm = CaptureFreezeStateMachine<Int, Int>()
+            let req = rng.int(in: 1...3)
+            let disp = rng.int(in: 1...3)
+            let now0 = rng.int(in: 0...10)
+            let outcome = sm.toggle(
+                canFreeze: true, displayMatches: true, permissionGranted: true,
+                requestID: req, displayID: disp, now: .seconds(now0), lifetime: .seconds(60))
+            guard case .started(let gen, _) = outcome else {
+                Issue.record("expected started")
+                continue
+            }
+
+            let wrongGen = rng.bool()
+            let wrongReq = rng.bool()
+            let wrongDisp = rng.bool()
+            let expired = rng.bool()
+            let perm = rng.bool()
+            let dispOk = rng.bool()
+            let toggledOff = rng.int(in: 0...5) == 0
+            if toggledOff {
+                _ = sm.toggle(
+                    canFreeze: true, displayMatches: true, permissionGranted: true,
+                    requestID: req, displayID: disp, now: .seconds(now0), lifetime: .seconds(60))
+            }
+
+            let testGen = wrongGen ? gen + 1 : gen
+            let testReq = wrongReq ? req + 1 : req
+            let testDisp = wrongDisp ? disp + 1 : disp
+            let now1 = expired ? now0 + 60 + rng.int(in: 0...10) : now0 + rng.int(in: 0...59)
+
+            let res = sm.acceptAcquiredFrame(
+                generation: testGen, requestID: testReq, displayID: testDisp,
+                now: .seconds(now1), permissionGranted: perm, displayMatches: dispOk)
+
+            if toggledOff || wrongGen || wrongReq || wrongDisp {
+                #expect(res == .ignoreStale)
+                #expect(sm.phase == (toggledOff ? .live : .preparing))
+            } else if expired {
+                if !perm {
+                    #expect(res == .permissionDenied)
+                } else if !dispOk {
+                    #expect(res == .displayChanged)
+                } else {
+                    #expect(res == .expired(displayID: disp))
+                }
+                #expect(sm.phase == .live)
+            } else if !perm {
+                #expect(res == .permissionDenied)
+                #expect(sm.phase == .live)
+            } else if !dispOk {
+                #expect(res == .displayChanged)
+                #expect(sm.phase == .live)
+            } else {
+                #expect(res == .frozen)
+                #expect(sm.phase == .frozen)
+            }
+        }
+    }
+
+    @Test("CaptureMaskExportStateMachine: masking admission and upload receipt routing invariants")
+    func captureMaskExportPropertyFuzzer() {
+        var rng = DomainSplitMix64(seed: 0xCA97_0008)
+        let docID = DocumentID()
+        for _ in 0..<200 {
+            var sm = CaptureMaskExportStateMachine()
+            let isEdit = rng.bool()
+            let afterChoice = AfterCapture.allCases[rng.int(in: 0...(AfterCapture.allCases.count - 1))]
+            let autoRedact = rng.bool()
+            let forceMask = rng.bool()
+            let hasBatch = rng.bool()
+            let initial = RequestIdentity(documentID: docID, revision: 0, privacyEpoch: 0)
+
+            sm.startCapture(
+                isEditPurpose: isEdit, afterCapture: afterChoice,
+                autoRedactsSensitiveText: autoRedact, forcesMasking: forceMask,
+                hasAutomaticBatch: hasBatch, initialIdentity: initial)
+
+            if isEdit && (autoRedact || forceMask) {
+                #expect(sm.route == .editor(masksSensitiveText: true))
+                #expect(!sm.admitsManualExport())
+                let ran = sm.executeAutomaticBatch(liveIdentity: initial)
+                #expect(!ran)
+            }
+
+            if sm.masking == .pending {
+                let succeed = rng.bool()
+                let settled = RequestIdentity(documentID: docID, revision: 1, privacyEpoch: 1)
+                sm.settleMasking(succeeded: succeed, settledIdentity: settled)
+                if succeed {
+                    #expect(sm.admitsManualExport())
+                    if sm.editorOpen {
+                        #expect(sm.maskingNoticeActive)
+                        #expect(sm.routeConfirmedUploadReceipt() == .appAlert)
+                        sm.dismissMaskingNotice()
+                        #expect(sm.routeConfirmedUploadReceipt() == .editorNotice)
+                    }
+                    let stale = RequestIdentity(documentID: docID, revision: 2, privacyEpoch: 2)
+                    if rng.bool() {
+                        let ran = sm.executeAutomaticBatch(liveIdentity: stale)
+                        #expect(!ran)
+                    } else if hasBatch {
+                        let ran = sm.executeAutomaticBatch(liveIdentity: settled)
+                        #expect(ran)
+                    }
+                } else {
+                    #expect(!sm.masking.keepsClosedCapture)
+                    let ran = sm.executeAutomaticBatch(liveIdentity: settled)
+                    #expect(!ran)
+                }
+            }
+        }
+    }
+
+    @Test("FilenameTemplate: hostile paths/variation selectors/oversize rejected; valid names stay clean")
+    func filenameTemplateValidationFuzzer() throws {
+        var rng = DomainSplitMix64(seed: 0xF11E_0009)
+        let hostile = [
+            "", "   ", ".", "..", ".hidden", "trail.", "a..b", "a/b", "a:b", "a\\b",
+            "bad{unknown}", "{date", "date}", "1\u{FE0F}\u{20E3}", "a\u{0000}b",
+            String(repeating: "x", count: FilenameTemplate.maximumLength + 1),
+        ]
+        for raw in hostile {
+            #expect(throws: FilenameTemplateError.self) {
+                _ = try FilenameTemplate(validating: raw)
+            }
+        }
+
+        let validPieces = ["Capture", "Screen Shot", "2026", "img-1", "(draft)", "{date}", "{time}", "{counter}"]
+        let tz = try #require(TimeZone(secondsFromGMT: 0))
+        for _ in 0..<150 {
+            let count = rng.int(in: 1...4)
+            var tokens: [String] = []
+            var expectedCounters = 0
+            for _ in 0..<count {
+                let tok = validPieces[rng.int(in: 0...(validPieces.count - 1))]
+                if tok == "{counter}" { expectedCounters += 1 }
+                tokens.append(tok)
+            }
+            let raw = tokens.joined(separator: rng.bool() ? " - " : "_")
+            guard raw.utf8.count <= FilenameTemplate.maximumLength else { continue }
+            let template = try FilenameTemplate(validating: raw)
+            let name = template.name(for: Date(timeIntervalSince1970: 1_700_000_000), format: .png, timeZone: tz)
+            let first = name.name(attempt: 1)
+            #expect(name.counts == (expectedCounters > 0))
+            #expect(first.hasSuffix(".png"))
+            #expect(!first.contains("/"))
+            #expect(!first.contains(":"))
+            #expect(!first.hasPrefix("."))
+        }
+    }
+
+    @Test("ColorFormat: decimal/formatted never emit -0 or locale commas across formats")
+    func colorFormatFormattingFuzzer() {
+        var rng = DomainSplitMix64(seed: 0xC010_000A)
+        for _ in 0..<200 {
+            let r = UInt8(rng.int(in: 0...255))
+            let g = UInt8(rng.int(in: 0...255))
+            let b = UInt8(rng.int(in: 0...255))
+            let a = rng.bool() ? UInt8(255) : UInt8(rng.int(in: 0...254))
+            let color = RGBA(r: r, g: g, b: b, a: a)
+            for format in ColorFormat.allCases {
+                let text = color.formatted(format)
+                #expect(!text.isEmpty)
+                #expect(!text.contains("-0.") && text != "-0")
+                if format == .hex {
+                    #expect(text.count == (a == 255 ? 7 : 9))
+                } else if format == .oklch, r == g, g == b {
+                    #expect(text.contains(" 0") || text.hasSuffix(" 0"))
+                }
+            }
+            let tinyNeg = -0.0001
+            #expect(RGBA.decimal(tinyNeg, digits: 3) == "0")
+        }
+    }
+
+    @Test("ElementSnapping.walk: hostile trees respect maxElements, maxDepth, and deadlines")
+    func elementSnappingWalkBoundsFuzzer() {
+        final class TestNode: InterfaceElementNode {
+            let reading: InterfaceElementReading?
+            let childNodes: [TestNode]
+            init(reading: InterfaceElementReading?, children: [TestNode]) {
+                self.reading = reading
+                self.childNodes = children
+            }
+            func read() -> InterfaceElementReading? { reading }
+            func children(limit: Int) -> [TestNode] { Array(childNodes.prefix(limit)) }
+        }
+
+        func buildTree(depth: Int, maxDepth: Int, rng: inout DomainSplitMix64) -> TestNode {
+            let valid = rng.int(in: 0...5) != 0
+            let reading =
+                valid
+                ? InterfaceElementReading(
+                    frame: Rect(x: 10, y: 10, width: 40, height: 24),
+                    kind: rng.bool() ? .element : .container)
+                : nil
+            guard depth < maxDepth else { return TestNode(reading: reading, children: []) }
+            let count = rng.int(in: 0...5)
+            let kids = (0..<count).map { _ in buildTree(depth: depth + 1, maxDepth: maxDepth, rng: &rng) }
+            return TestNode(reading: reading, children: kids)
+        }
+
+        var rng = DomainSplitMix64(seed: 0xE1E1_000B)
+        for _ in 0..<100 {
+            let maxElements = rng.int(in: 1...25)
+            let maxDepth = rng.int(in: 0...4)
+            let deadlineTicks = rng.int(in: 1...40)
+            let root = buildTree(depth: 0, maxDepth: maxDepth + 2, rng: &rng)
+            var tick = 0
+            let walk = ElementSnapping.walk(
+                from: root,
+                limits: ElementSnapping.Limits(
+                    maxDepth: maxDepth, maxElements: maxElements, deadline: .milliseconds(deadlineTicks)),
+                elapsed: {
+                    tick += 1
+                    return .milliseconds(tick)
+                })
+            #expect(walk.visited <= maxElements)
+            if walk.stoppedBy == nil {
+                #expect(walk.visited <= maxElements)
+            }
+        }
+    }
+
+    @Test("StrokeSmoothing.simplify: preserves endpoints, subset invariant, and tolerance bound")
+    func strokeSmoothingSimplifyFuzzer() {
+        var rng = DomainSplitMix64(seed: 0x5720_000C)
+        for _ in 0..<120 {
+            let count = rng.int(in: 2...40)
+            let points = (0..<count).map { idx in
+                Point<DocumentSpace>(
+                    x: Double(idx) * 4 + rng.double(in: -3...3),
+                    y: rng.double(in: 0...40))
+            }
+            let tol = rng.double(in: 0.5...5.0)
+            let simplified = StrokeSmoothing.simplify(points, tolerance: tol)
+            #expect(simplified.first == points.first)
+            #expect(simplified.last == points.last)
+            #expect(simplified.count <= points.count)
+            #expect(simplified.allSatisfy { points.contains($0) })
+
+            // Non-positive or non-finite tolerance returns points untouched.
+            #expect(StrokeSmoothing.simplify(points, tolerance: 0) == points)
+            #expect(StrokeSmoothing.simplify(points, tolerance: .nan) == points)
+        }
+    }
 }

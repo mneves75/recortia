@@ -455,4 +455,49 @@ struct HistoricalBugImagingPropertyTests {
             #expect(stitcher.endOfPageDetected)
         }
     }
+
+    @Test("SensitiveTextMatcher (regex): randomized emails, phones, git remotes, and long-line window boundaries")
+    func sensitiveTextMatcherRegexFuzzer() throws {
+        var rng = SeededGenerator(seed: 0x5E45_0006)
+        let matcher = try SensitiveTextMatcher.shared.get()
+        let locals = ["alice.smith", "ops!night", "billing+2026", "user_99"]
+        let domains = ["example.com", "corp.co.uk", "mail.example.org"]
+        let phones = [
+            "+1 (415) 555-0192", "(11) 98765-4321", "+55 11 91234-5678", "415-555-0142",
+            "٠١٢٣٤٥٦٧٨٩",
+        ]
+
+        for trial in 0..<80 {
+            let local = locals[Self.randomInt(&rng, in: 0...(locals.count - 1))]
+            let domain = domains[Self.randomInt(&rng, in: 0...(domains.count - 1))]
+            let email = "\(local)@\(domain)"
+            let phone = phones[Self.randomInt(&rng, in: 0...(phones.count - 1))]
+            let gitRemote = "git@github.com:org/repo\(trial).git"
+
+            let padCount =
+                (trial % 4 == 0) ? (SensitiveTextMatcher.windowLength - SensitiveTextMatcher.windowOverlap - 6) : 12
+            let pad = String(repeating: "a ", count: padCount / 2)
+            let line = "\(pad)\(email) and \(phone) beside \(gitRemote)"
+            let nsLine = line as NSString
+
+            let matches = matcher.matches(in: line)
+            // No overlaps and valid composed-character UTF-16 ranges.
+            var lastEnd = 0
+            for m in matches {
+                #expect(m.range.location >= lastEnd)
+                #expect(NSMaxRange(m.range) <= nsLine.length)
+                #expect(nsLine.rangeOfComposedCharacterSequences(for: m.range) == m.range)
+                lastEnd = NSMaxRange(m.range)
+            }
+
+            let matchedStrings = matches.map { nsLine.substring(with: $0.range) }
+            #expect(matchedStrings.contains(email), "trial \(trial): missed email \(email)")
+            #expect(
+                !matchedStrings.contains(where: { $0.contains("github.com:org") }), "trial \(trial): matched git remote"
+            )
+            if phone != "٠١٢٣٤٥٦٧٨٩" {
+                #expect(matches.contains(where: { $0.kind == .phone }), "trial \(trial): missed phone \(phone)")
+            }
+        }
+    }
 }
