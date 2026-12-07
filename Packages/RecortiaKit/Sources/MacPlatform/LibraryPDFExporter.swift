@@ -29,9 +29,10 @@ public enum LibraryPDFExportError: Error, Equatable, Sendable {
 /// - Strips Quartz-injected `/Info` metadata (`/Producer`, `/CreationDate`, `/ModDate`) before
 ///   returning PDF bytes so exports contain zero metadata keys.
 /// - Writes to disk via `POSIXFileSystem.save` (pinned dirfd; private `0700` ACL-cleared stage
-///   and `renameatx_np` on owner-enforcing volumes; on fallback volumes without enforced owners,
-///   exclusive `O_CREAT | O_EXCL | O_NOFOLLOW` direct write + read-back for new files or staged
-///   replacement with `renameat` + read-back, reporting `.leftover(name:)` on cleanup failure).
+///   and `renameatx_np` on volumes supporting both enforced owners and exclusive rename/swap;
+///   otherwise exclusive `O_CREAT | O_EXCL | O_NOFOLLOW` direct write + read-back for new files
+///   or staged replacement with `renameat` + read-back, reporting `.leftover(name:)` whenever a
+///   failed write, read-back mismatch, or cleanup leaves a named file behind).
 public enum LibraryPDFExporter {
     public static let maxPages = 100
     public static let maxTotalPixels = 200_000_000

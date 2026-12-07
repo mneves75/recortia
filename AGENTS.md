@@ -210,8 +210,9 @@ Reference parity & 2026-11-30 security audit invariants (`docs/specs/reference-g
   and validate every image through `ImageDecoder.decode` (`SEC-43`). `LibraryPDFExporter.renderPDF`
   enforces `maxPages == 100`, `maxTotalPixels == 200_000_000`, per-page `autoreleasepool`, and strips
   Quartz `/Info` metadata (`/Producer`, `/CreationDate`, `/ModDate`) via `PDFDocument` (`SEC-44`);
-  `LibraryPDFExporter.export` writes exclusively via `POSIXFileSystem.save` (`0700` ACL-cleared stage,
-  pinned dirfd, `renameatx_np`, non-owner read-back). `AppModel.archiveToLibraryIfEnabled` runs inside
+  `LibraryPDFExporter.export` writes exclusively via `POSIXFileSystem.save` (pinned dirfd; `0700`
+  ACL-cleared stage + `renameatx_np` where owners and exclusive rename/swap are supported, else
+  exclusive direct write or staged `renameat` + read-back + `.leftover(name:)`). `AppModel.archiveToLibraryIfEnabled` runs inside
   `pendingAutomaticExports` and `automaticExportsInFlight` and rechecks `!Task.isCancelled`,
   `!editor.isClosed`, `!editor.isMaskingPending`, and `editor.session.accepts(snapshot)` after await.
   `Presentation.Background.blurredCapture` reads strictly post-mask sanitized pixels (`RED-01`) and
