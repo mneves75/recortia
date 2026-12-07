@@ -46,6 +46,8 @@ final class AppPresence {
     private var holds = 0
     /// Observed mirror of `liveHasUserWindow` so `withObservationTracking` wakes on window/hide changes.
     private var trackedHasUserWindow = false
+    /// Observed mirror of `holds == 0 && !switchableWindows.isEmpty` for Close All Windows.
+    private var trackedHasClosableSwitchableWindows = false
     @ObservationIgnored private var refreshScheduled = false
     /// A switchable window closed since the last refresh.
     @ObservationIgnored private var closedSwitchableWindow = false
@@ -181,6 +183,18 @@ final class AppPresence {
         setNeedsRefresh()
     }
 
+    /// True while capture suspension temporarily holds Recortia's windows ordered out.
+    var isHeld: Bool {
+        _ = trackedHasClosableSwitchableWindows
+        return holds > 0
+    }
+
+    /// True when at least one visible or miniaturized switchable window can be closed now.
+    var hasClosableSwitchableWindows: Bool {
+        _ = trackedHasClosableSwitchableWindows
+        return holds == 0 && !switchableWindows.isEmpty
+    }
+
     /// Every switchable window currently visible or miniaturized (single source of truth for
     /// Dock menus and Close All Windows).
     var switchableWindows: [NSWindow] {
@@ -206,6 +220,8 @@ final class AppPresence {
     private func syncObservedPresence() {
         let live = liveHasUserWindow
         if trackedHasUserWindow != live { trackedHasUserWindow = live }
+        let closable = holds == 0 && NSApp.windows.contains(where: Self.isSwitchable)
+        if trackedHasClosableSwitchableWindows != closable { trackedHasClosableSwitchableWindows = closable }
     }
 
     private func refresh() {
@@ -219,20 +235,22 @@ final class AppPresence {
             return
         }
         guard holds == 0, !NSApp.isHidden else { return }
-        let previous = previousApp
-        previousApp = nil
         if !alwaysShowsInDock, NSApp.activationPolicy() == .regular {
             NSApp.setActivationPolicy(.accessory)
             #if DEBUG
                 demotions += 1
             #endif
         }
-        if closed, NSApp.isActive, let previous, !previous.isTerminated,
-            previous.processIdentifier != ProcessInfo.processInfo.processIdentifier
-        {
-            returnFocus(previous)
+        if closed {
+            let previous = previousApp
+            previousApp = nil
+            if NSApp.isActive, let previous, !previous.isTerminated,
+                previous.processIdentifier != ProcessInfo.processInfo.processIdentifier
+            {
+                returnFocus(previous)
+            }
+            onLastWindowClosed?()
         }
-        if closed { onLastWindowClosed?() }
     }
 
     /// A top-level window at the normal or modal level that is shown or minimized: the editor,

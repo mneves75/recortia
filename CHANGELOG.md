@@ -17,10 +17,10 @@ On 2026-10-16 the repository history was squashed into one commit and the releas
 
 ## [0.21.0] - 2026-12-07
 
-Source candidate, build 37. Requires macOS 26 or later. Native AppKit menu-bar & window-management upgrade informed by clean-room lessons from `macshot`, `Snapzy`, and `Capso`.
+Source candidate, build 37. Requires macOS 26 or later. Native AppKit menu-bar & window-management upgrade informed by clean-room lessons from `macshot`, `Snapzy`, and `Capso`. Not verified on this build: unlocked native GUI E2E (`scripts/e2e.sh`), physical multi-display/Space/fullscreen checks, macOS 26.0 hosts, and VoiceOver.
 
 ### Added
-- **AppKit `NSStatusItem` (`StatusBarController`):** Replaced SwiftUI `MenuBarExtra` with a dedicated AppKit `NSStatusBar.system.statusItem` (`behavior = .removalAllowed`, `autosaveName`, bidirectional KVO sync with `showsMenuBarIcon`), using a screen-space `RunLoop.main` pop-up anchor so the menu opens reliably over another app's fullscreen Space on macOS 26 and 27.
+- **AppKit `NSStatusItem` (`StatusBarController`):** Replaced SwiftUI `MenuBarExtra` with a dedicated AppKit `NSStatusBar.system.statusItem` (`behavior = .removalAllowed`, `autosaveName`, bidirectional KVO sync with `showsMenuBarIcon` guarded by a synchronous revision token), using a screen-space `RunLoop.main` pop-up anchor designed to avoid attaching the menu to another Space's status-bar window (physical fullscreen Space qualification pending).
 - **Close All Windows (`⌥⌘W`):** Added `AppCommand.closeAllWindows` to `File`, the menu-bar menu, and the Dock menu so all open windows (editors, Settings, Library, onboarding, scrolling review, About, and pins) close in one action while keeping Recortia alive in the menu bar when `keepsRunningInMenuBar` is on.
 - **Custom Dock window menu (`applicationDockMenu`):** Right-clicking the Dock icon now lists every open or minimized switchable window for direct activation, alongside `Close All Windows`, `Capture Region`, `Open Library…`, and `Settings…`.
 - **Cooperative focus return & App Nap exemption:** `AppPresence` records the previously active external app and yields activation back cooperatively (`NSApp.yieldActivation(to:)` + `activate()`) when the last window closes; `AppDelegate` holds `.userInitiatedAllowingIdleSystemSleep` for responsive global hotkeys while idle in the menu bar and observes `NSWorkspace.activeSpaceDidChangeNotification`.

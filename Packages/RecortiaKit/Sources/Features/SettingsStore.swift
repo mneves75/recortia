@@ -31,6 +31,9 @@ public final class SettingsStore {
     public static let opacityRange: ClosedRange<Double> = 0.2...1
 
     public private(set) var preferences: Preferences
+    /// Monotonically incremented synchronously whenever `preferences.showsMenuBarIcon` changes or
+    /// preferences reset, allowing AppKit KVO observers to drop stale queued callbacks.
+    @ObservationIgnored public private(set) var menuBarIconRevision: UInt64 = 0
     public var loadIssue: LoadIssue? { privacyMachine.loadIssue.map(LoadIssue.init) }
     /// Session-only identity: restoring the same settings cannot revive a revoked upload.
     public private(set) var githubUploadConsentID = UUID()
@@ -98,6 +101,7 @@ public final class SettingsStore {
         updated = Self.sanitized(updated)
         guard updated != preferences else { return }
         if updated.githubUpload != preferences.githubUpload { githubUploadConsentID = UUID() }
+        if updated.showsMenuBarIcon != preferences.showsMenuBarIcon { menuBarIconRevision &+= 1 }
         privacyMachine.applyRoutineUpdate(autoRedactsChoice: updated.autoRedactsSensitiveTextChoice)
         preferences = updated
         persist()
@@ -155,6 +159,7 @@ public final class SettingsStore {
     public func resetToDefaults() {
         githubUploadConsentID = UUID()
         saveFolderSelection += 1
+        menuBarIconRevision &+= 1
         preferences = Preferences()
         privacyMachine.applyResetToDefaults()
         persist()

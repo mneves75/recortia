@@ -18,9 +18,10 @@ final class StatusBarController: NSObject {
     private var visibilityLoop: ObservationLoop?
     private var visibilityObservation: NSKeyValueObservation?
     /// Synchronously suppresses KVO echo during preference-driven writes and orders any off-main
-    /// KVO delivery with a monotonic generation token so stale callbacks can never overwrite a
-    /// newer preference choice.
-    private let visibilitySyncState = OSAllocatedUnfairLock(initialState: (syncing: false, generation: UInt64(0)))
+    /// KVO delivery against both a monotonic local generation and `SettingsStore.menuBarIconRevision`
+    /// so stale callbacks can never overwrite a newer synchronous preference choice.
+    private let visibilitySyncState = OSAllocatedUnfairLock(
+        initialState: (syncing: false, generation: UInt64(0), prefRevision: UInt64(0)))
     private var isPopUpPending = false
     private var isInvalidated = false
 
@@ -44,28 +45,26 @@ final class StatusBarController: NSObject {
         let syncState = visibilitySyncState
         visibilityObservation = statusItem.observe(\.isVisible, options: [.new]) { [weak self] _, change in
             guard let visible = change.newValue else { return }
-            let ticket: UInt64? = syncState.withLock { state in
+            let token: (generation: UInt64, prefRevision: UInt64)? = syncState.withLock { state in
                 guard !state.syncing else { return nil }
                 state.generation &+= 1
-                return state.generation
+                return (state.generation, state.prefRevision)
             }
-            guard let ticket else { return }
+            guard let token else { return }
+            let apply: @MainActor () -> Void = { [weak self] in
+                guard let self, !self.isInvalidated,
+                    syncState.withLock({ $0.generation == token.generation }),
+                    self.model.settings.menuBarIconRevision == token.prefRevision,
+                    self.statusItem.isVisible == visible,
+                    visible != self.model.settings.preferences.showsMenuBarIcon
+                else { return }
+                self.model.setShowsMenuBarIcon(visible)
+                syncState.withLock { $0.prefRevision = self.model.settings.menuBarIconRevision }
+            }
             if Thread.isMainThread {
-                MainActor.assumeIsolated {
-                    guard let self, !self.isInvalidated,
-                        syncState.withLock({ $0.generation == ticket }),
-                        visible != self.model.settings.preferences.showsMenuBarIcon
-                    else { return }
-                    self.model.setShowsMenuBarIcon(visible)
-                }
+                MainActor.assumeIsolated(apply)
             } else {
-                Task { @MainActor [weak self] in
-                    guard let self, !self.isInvalidated,
-                        syncState.withLock({ $0.generation == ticket }),
-                        visible != self.model.settings.preferences.showsMenuBarIcon
-                    else { return }
-                    self.model.setShowsMenuBarIcon(visible)
-                }
+                Task { @MainActor in apply() }
             }
         }
     }
@@ -97,8 +96,10 @@ final class StatusBarController: NSObject {
     private func syncVisibilityFromPreferences() {
         guard !isInvalidated else { return }
         let shouldShow = model.settings.preferences.showsMenuBarIcon
+        let revision = model.settings.menuBarIconRevision
         visibilitySyncState.withLock { state in
             state.generation &+= 1
+            state.prefRevision = revision
             state.syncing = true
         }
         defer { visibilitySyncState.withLock { $0.syncing = false } }

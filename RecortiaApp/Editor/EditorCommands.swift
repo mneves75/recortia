@@ -85,13 +85,12 @@ final class EditorCommands: ObservableObject {
         }
         presenceLoop = ObservationLoop { [weak self] in
             guard NSApp != nil else { return }
-            _ = AppPresence.shared.hasUserWindow
+            _ = AppPresence.shared.hasClosableSwitchableWindows
             self?.changed()
         }
     }
 
     var canCloseKeyWindow: Bool { Self.closableKeyWindow() != nil }
-    var canCloseAllWindows: Bool { NSApp != nil && !AppPresence.shared.switchableWindows.isEmpty }
 
     func editorBecameKey(_ editor: EditorWindowController) {
         keyEditor = editor
@@ -238,7 +237,7 @@ struct EditorMenuCommands: Commands {
                 app.perform(.closeAllWindows)
             }
             .keyboardShortcut("w", modifiers: [.option, .command])
-            .disabled(!commands.canCloseAllWindows)
+            .disabled(!app.isEnabled(.closeAllWindows))
             Button(String(localized: "Save…", table: "Editor")) { onKeyEditor { $0.saveImage() } }
                 .keyboardShortcut("s")
                 .disabled(!canExport)

@@ -305,8 +305,7 @@ final class AppModel: AppActions {
         case .reopenClosedCapture:
             return openDocument != nil && !features.closedCapture.isEmpty
         case .closeAllWindows:
-            return !isCaptureHoldingWindows
-                && (!AppPresence.shared.switchableWindows.isEmpty || !features.pins.pins.isEmpty)
+            return canCloseAllWindows
         case .repeatLastRegion:
             return features.capture.hasRepeatRegion && openDocument != nil && !features.scroll.state.isActive
         case .captureText:
@@ -438,8 +437,12 @@ final class AppModel: AppActions {
         settingsWindow.show()
     }
 
-    private var isCaptureHoldingWindows: Bool {
-        features.capture.state.isActive || features.scroll.state.isActive || isStartingScrollingCapture
+    /// Single observable predicate shared by File › Close All Windows, the menu-bar menu, the Dock
+    /// menu, and `closeAllWindows()` execution. Disabled while capture suspension holds windows
+    /// ordered out (`AppPresence.shared.isHeld`).
+    private var canCloseAllWindows: Bool {
+        !AppPresence.shared.isHeld
+            && (!AppPresence.shared.switchableWindows.isEmpty || !features.pins.pins.isEmpty)
     }
 
     /// Closes every open window (editors, Settings, Library, onboarding, scrolling review, About,
@@ -447,7 +450,7 @@ final class AppModel: AppActions {
     /// Editors still confirm unexported edits through `performClose(nil)`. Disabled while capture
     /// temporarily holds windows ordered out.
     func closeAllWindows() {
-        guard !isCaptureHoldingWindows else { return }
+        guard canCloseAllWindows else { return }
         features.quickActions.cancelAutomaticPin()
         if !features.pins.pins.isEmpty { features.pins.closeAll() }
         for window in AppPresence.shared.switchableWindows where !(window is PinPanel) {
