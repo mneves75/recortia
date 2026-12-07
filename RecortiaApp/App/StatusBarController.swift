@@ -17,15 +17,19 @@ final class StatusBarController: NSObject {
     private let menu = NSMenu()
     private var visibilityLoop: ObservationLoop?
     private var visibilityObservation: NSKeyValueObservation?
-    /// Synchronously suppresses KVO echo while applying preference-driven `statusItem.isVisible`
-    /// writes so rapid toggles never enqueue a stale callback that overwrites a newer choice.
-    private let isSyncingVisibility = OSAllocatedUnfairLock(initialState: false)
+    /// Synchronously suppresses KVO echo during preference-driven writes and orders any off-main
+    /// KVO delivery with a monotonic generation token so stale callbacks can never overwrite a
+    /// newer preference choice.
+    private let visibilitySyncState = OSAllocatedUnfairLock(initialState: (syncing: false, generation: UInt64(0)))
     private var isPopUpPending = false
     private var isInvalidated = false
 
     private var commandItems: [(command: AppCommand, shortcut: KeyboardShortcuts.Name?, item: NSMenuItem)] = []
     private var openLibraryItem: NSMenuItem?
     private var checkForUpdatesItem: NSMenuItem?
+
+    /// Current AppKit visibility of the underlying `NSStatusItem`.
+    var isItemVisible: Bool { statusItem.isVisible }
 
     init(model: AppModel) {
         self.model = model
@@ -37,19 +41,29 @@ final class StatusBarController: NSObject {
         visibilityLoop = ObservationLoop { [weak self] in
             self?.syncVisibilityFromPreferences()
         }
-        let syncing = isSyncingVisibility
+        let syncState = visibilitySyncState
         visibilityObservation = statusItem.observe(\.isVisible, options: [.new]) { [weak self] _, change in
-            guard !syncing.withLock({ $0 }), let visible = change.newValue else { return }
+            guard let visible = change.newValue else { return }
+            let ticket: UInt64? = syncState.withLock { state in
+                guard !state.syncing else { return nil }
+                state.generation &+= 1
+                return state.generation
+            }
+            guard let ticket else { return }
             if Thread.isMainThread {
                 MainActor.assumeIsolated {
-                    guard let self, !self.isInvalidated else { return }
-                    guard visible != self.model.settings.preferences.showsMenuBarIcon else { return }
+                    guard let self, !self.isInvalidated,
+                        syncState.withLock({ $0.generation == ticket }),
+                        visible != self.model.settings.preferences.showsMenuBarIcon
+                    else { return }
                     self.model.setShowsMenuBarIcon(visible)
                 }
             } else {
                 Task { @MainActor [weak self] in
-                    guard let self, !self.isInvalidated else { return }
-                    guard visible != self.model.settings.preferences.showsMenuBarIcon else { return }
+                    guard let self, !self.isInvalidated,
+                        syncState.withLock({ $0.generation == ticket }),
+                        visible != self.model.settings.preferences.showsMenuBarIcon
+                    else { return }
                     self.model.setShowsMenuBarIcon(visible)
                 }
             }
@@ -83,10 +97,14 @@ final class StatusBarController: NSObject {
     private func syncVisibilityFromPreferences() {
         guard !isInvalidated else { return }
         let shouldShow = model.settings.preferences.showsMenuBarIcon
-        guard statusItem.isVisible != shouldShow else { return }
-        isSyncingVisibility.withLock { $0 = true }
-        defer { isSyncingVisibility.withLock { $0 = false } }
-        statusItem.isVisible = shouldShow
+        visibilitySyncState.withLock { state in
+            state.generation &+= 1
+            state.syncing = true
+        }
+        defer { visibilitySyncState.withLock { $0.syncing = false } }
+        if statusItem.isVisible != shouldShow {
+            statusItem.isVisible = shouldShow
+        }
     }
 
     private func buildMenu() {

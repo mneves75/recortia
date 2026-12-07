@@ -91,7 +91,7 @@ final class EditorCommands: ObservableObject {
     }
 
     var canCloseKeyWindow: Bool { Self.closableKeyWindow() != nil }
-    var canCloseAllWindows: Bool { NSApp != nil && AppPresence.shared.hasUserWindow }
+    var canCloseAllWindows: Bool { NSApp != nil && !AppPresence.shared.switchableWindows.isEmpty }
 
     func editorBecameKey(_ editor: EditorWindowController) {
         keyEditor = editor

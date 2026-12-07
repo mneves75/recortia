@@ -94,7 +94,22 @@ final class AppPresence {
                     AppPresence.shared.setNeedsRefresh()
                 }
             })
+        workspaceObservers.append(
+            NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+            ) { notification in
+                let activated =
+                    notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+                MainActor.assumeIsolated {
+                    AppPresence.shared.noteActivatedApplication(activated)
+                }
+            })
         syncObservedPresence()
+    }
+
+    private func noteActivatedApplication(_ app: NSRunningApplication?) {
+        guard let app, app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
+        previousApp = app
     }
 
     private func windowWillClose(_ window: NSWindow?) {

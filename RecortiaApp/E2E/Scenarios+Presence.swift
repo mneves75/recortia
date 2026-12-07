@@ -157,6 +157,28 @@
                     !winA.isVisible && !winB.isVisible && NSApp.activationPolicy() == .accessory
                 } && harness.terminations.count == terminationsBeforeCloseAll,
                 policy())
+
+            // Exercise real StatusBarController visibility sync & rapid toggle race immunity.
+            let originalShows = harness.settings.preferences.showsMenuBarIconChoice
+            let originalExplained = harness.settings.preferences.hasExplainedHiddenMenuBarIcon
+            defer {
+                harness.settings.update {
+                    $0.showsMenuBarIconChoice = originalShows
+                    $0.hasExplainedHiddenMenuBarIcon = originalExplained
+                }
+            }
+            harness.settings.update { $0.showsMenuBarIcon = true }
+            let statusBar = StatusBarController(model: harness.app)
+            defer { statusBar.invalidate() }
+            context.check("StatusBarController starts visible when showsMenuBarIcon is on", statusBar.isItemVisible)
+            harness.settings.update { $0.showsMenuBarIcon = false }
+            harness.settings.update { $0.showsMenuBarIcon = true }
+            harness.settings.update { $0.showsMenuBarIcon = false }
+            context.check(
+                "rapid showsMenuBarIcon toggles settle deterministically without KVO overwrite",
+                await E2EWait.until(timeout: .seconds(2)) {
+                    !statusBar.isItemVisible && !harness.settings.preferences.showsMenuBarIcon
+                })
             harness.reset()
         }
 
