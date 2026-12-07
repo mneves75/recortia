@@ -35,6 +35,11 @@ jobs:
           echo "DEVELOPER_DIR=$developer_dir" >> "$GITHUB_ENV"
       - name: Toolchain check
         run: scripts/doctor.sh
+      - name: Cache pinned XcodeGen
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: .build/tools
+          key: xcodegen-${{ runner.os }}-${{ hashFiles('TOOLCHAIN.json') }}
       - name: Fetch the pinned XcodeGen
         # scripts/xcodegen.sh downloads the version in TOOLCHAIN.json and verifies its sha256.
         run: scripts/xcodegen.sh --version
@@ -62,6 +67,11 @@ jobs:
           echo "DEVELOPER_DIR=$developer_dir" >> "$GITHUB_ENV"
       - name: Toolchain check
         run: scripts/doctor.sh
+      - name: Cache SwiftPM checkouts (imaging)
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: Packages/RecortiaKit/.build/checkouts
+          key: spm-checkouts-${{ runner.os }}-${{ hashFiles('Packages/RecortiaKit/Package.resolved') }}
       - name: Imaging package tests
         run: xcrun swift test --package-path Packages/RecortiaKit --force-resolved-versions --parallel --filter '^ImagingTests\.'
 
@@ -80,6 +90,11 @@ jobs:
           echo "DEVELOPER_DIR=$developer_dir" >> "$GITHUB_ENV"
       - name: Toolchain check
         run: scripts/doctor.sh
+      - name: Cache SwiftPM checkouts (core)
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: Packages/RecortiaKit/.build/checkouts
+          key: spm-checkouts-${{ runner.os }}-${{ hashFiles('Packages/RecortiaKit/Package.resolved') }}
       - name: Core package tests
         run: xcrun swift test --package-path Packages/RecortiaKit --force-resolved-versions --parallel --skip '^ImagingTests\.'
 
@@ -98,6 +113,11 @@ jobs:
           echo "DEVELOPER_DIR=$developer_dir" >> "$GITHUB_ENV"
       - name: Toolchain check
         run: scripts/doctor.sh
+      - name: Cache Xcode SourcePackages (debug)
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: .build/dd/SourcePackages
+          key: xcode-spm-debug-${{ runner.os }}-${{ hashFiles('Packages/RecortiaKit/Package.resolved', 'Recortia.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
       - name: Debug app build
         shell: bash
         run: |
@@ -133,6 +153,11 @@ jobs:
           sw_vers
           developer_dir=$(scripts/select-xcode.sh)
           echo "DEVELOPER_DIR=$developer_dir" >> "$GITHUB_ENV"
+      - name: Cache Xcode SourcePackages (release)
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: .build/dd-release/SourcePackages
+          key: xcode-spm-release-${{ runner.os }}-${{ hashFiles('Packages/RecortiaKit/Package.resolved', 'Recortia.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
       - name: Release build and test-only code scan
         # The Debug gate above never compiles Release; release.sh was the first Release check.
         run: scripts/check-release-build.sh

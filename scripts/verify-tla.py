@@ -103,7 +103,18 @@ def parse_everystate_result(output: str) -> tuple[bool, int | None, int | None, 
 
 
 def run_everystate(binary: str, tla_path: Path, cfg_path: Path) -> tuple[int, str]:
-    cmd = [binary, "check", "--json", str(tla_path), "--config", str(cfg_path)]
+    cmd = [binary, "-json", "-config", str(cfg_path), str(tla_path)]
+    try:
+        proc = subprocess.run(
+            cmd, cwd=ROOT, capture_output=True, text=True, timeout=SUBPROCESS_TIMEOUT_SECONDS
+        )
+        return proc.returncode, proc.stdout + proc.stderr
+    except subprocess.TimeoutExpired as exc:
+        return 124, f"timeout after {SUBPROCESS_TIMEOUT_SECONDS}s: {exc}"
+
+
+def run_everystate_conform(binary: str, trace_path: Path, tla_path: Path) -> tuple[int, str]:
+    cmd = [binary, "conform", "-trace", str(trace_path), str(tla_path)]
     try:
         proc = subprocess.run(
             cmd, cwd=ROOT, capture_output=True, text=True, timeout=SUBPROCESS_TIMEOUT_SECONDS

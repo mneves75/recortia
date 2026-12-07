@@ -358,34 +358,117 @@ enum ScratchVolume {
         let description: String
     }
 
-    /// Whether this environment can create, attach and detach an image; checked once per run.
+    private struct MountedPoolEntry: Sendable {
+        var work: URL
+        var mountPoint: URL
+    }
+
+    private struct PoolState: Sendable {
+        var mounted: [Format: MountedPoolEntry] = [:]
+        var cleanupRegistered = false
+    }
+
+    /// One lazily mounted sparseimage per volume format, shared across the serialized suite and
+    /// detached via `atexit`, so 25 test cases do not thrash `hdiutil` or flake on virtualized CI.
+    private static let pool = Mutex<PoolState>(PoolState())
+
+    /// Whether this environment can create, attach and detach an image; mounts the pooled exFAT
+    /// image once so the subsequent tests reuse it instead of paying an extra attach/detach cycle.
     static let isAvailable: Bool = (try? withMounted(.exFAT) { _ in }) != nil
 
-    /// Runs `body` with an empty folder on a fresh `format` volume, detaching and deleting the
-    /// image on every exit path.
+    /// Runs `body` with an isolated empty subdirectory on a mounted `format` volume, deleting that
+    /// subdirectory on every exit path and detaching the backing image on process exit.
     static func withMounted(_ format: Format, _ body: (URL) throws -> Void) throws {
-        let work = try TestSupport.makeTemporaryDirectory()
-        defer { TestSupport.removeDirectory(work) }
-        let image = work.appendingPathComponent("volume.sparseimage").path(percentEncoded: false)
-        let mountPoint = work.appendingPathComponent("mount", isDirectory: true)
-        try FileManager.default.createDirectory(at: mountPoint, withIntermediateDirectories: false)
-        let mountPath = mountPoint.path(percentEncoded: false)
-        // FAT volume names hold at most 11 characters; exFAT refuses a longer one.
-        guard hdiutil(["create", "-quiet", "-type", "SPARSE", "-volname", "RTEST"] + format.createArguments + [image])
-        else { throw Unavailable(description: "hdiutil could not create a \(format.rawValue) image") }
-        guard hdiutil(["attach", "-quiet", "-nobrowse", "-noverify", "-noautoopen", "-mountpoint", mountPath, image])
-        else { throw Unavailable(description: "hdiutil could not attach a \(format.rawValue) image") }
-        defer {
-            if !hdiutil(["detach", "-quiet", mountPath]) { _ = hdiutil(["detach", "-quiet", "-force", mountPath]) }
-        }
-        let folder = mountPoint.appendingPathComponent("exports", isDirectory: true)
+        let entry = try sharedMount(for: format)
+        let folder = entry.mountPoint.appendingPathComponent("exports-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { TestSupport.removeDirectory(folder) }
         // Control: a folder that is not on the intended volume type would prove nothing.
         let mounted = fileSystemType(of: folder)
         guard mounted == format.typeName else {
             throw Unavailable(description: "the folder is on \(mounted ?? "nothing"), not \(format.typeName)")
         }
         try body(folder)
+    }
+
+    private static func sharedMount(for format: Format) throws -> MountedPoolEntry {
+        if let existing = pool.withLock({ $0.mounted[format] }),
+            fileSystemType(of: existing.mountPoint) == format.typeName
+        {
+            return existing
+        }
+        let created = try mountWithRetry(format)
+        let needsExitHook: Bool = pool.withLock { state in
+            state.mounted[format] = created
+            if state.cleanupRegistered { return false }
+            state.cleanupRegistered = true
+            return true
+        }
+        if needsExitHook {
+            atexit { ScratchVolume.detachAll() }
+        }
+        return created
+    }
+
+    private static func mountWithRetry(_ format: Format) throws -> MountedPoolEntry {
+        var lastError: Unavailable = Unavailable(description: "hdiutil could not mount a \(format.rawValue) image")
+        for attempt in 0..<3 {
+            if attempt > 0 { usleep(250_000) }
+            let work = try TestSupport.makeTemporaryDirectory()
+            let image = work.appendingPathComponent("volume.sparseimage").path(percentEncoded: false)
+            let mountPoint = work.appendingPathComponent("mount", isDirectory: true)
+            do {
+                try FileManager.default.createDirectory(at: mountPoint, withIntermediateDirectories: false)
+                let mountPath = mountPoint.path(percentEncoded: false)
+                // FAT volume names hold at most 11 characters; exFAT refuses a longer one.
+                guard
+                    hdiutil(
+                        ["create", "-quiet", "-type", "SPARSE", "-volname", "RTEST"] + format.createArguments + [image]
+                    )
+                else {
+                    TestSupport.removeDirectory(work)
+                    lastError = Unavailable(description: "hdiutil could not create a \(format.rawValue) image")
+                    continue
+                }
+                guard
+                    hdiutil(
+                        ["attach", "-quiet", "-nobrowse", "-noverify", "-noautoopen", "-mountpoint", mountPath, image])
+                else {
+                    TestSupport.removeDirectory(work)
+                    lastError = Unavailable(description: "hdiutil could not attach a \(format.rawValue) image")
+                    continue
+                }
+                let mounted = fileSystemType(of: mountPoint)
+                guard mounted == format.typeName else {
+                    detach(mountPath)
+                    TestSupport.removeDirectory(work)
+                    lastError = Unavailable(
+                        description: "the mount is on \(mounted ?? "nothing"), not \(format.typeName)")
+                    continue
+                }
+                return MountedPoolEntry(work: work, mountPoint: mountPoint)
+            } catch {
+                TestSupport.removeDirectory(work)
+                throw error
+            }
+        }
+        throw lastError
+    }
+
+    private static func detach(_ mountPath: String) {
+        if !hdiutil(["detach", "-quiet", mountPath]) { _ = hdiutil(["detach", "-quiet", "-force", mountPath]) }
+    }
+
+    private static func detachAll() {
+        let entries = pool.withLock { state -> [MountedPoolEntry] in
+            let all = Array(state.mounted.values)
+            state.mounted.removeAll()
+            return all
+        }
+        for entry in entries {
+            detach(entry.mountPoint.path(percentEncoded: false))
+            TestSupport.removeDirectory(entry.work)
+        }
     }
 
     private static func fileSystemType(of url: URL) -> String? {
