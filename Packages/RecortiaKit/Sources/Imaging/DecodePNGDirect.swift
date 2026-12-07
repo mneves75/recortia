@@ -77,14 +77,16 @@ enum DecodePNGDirect {
         let srcRowBytes = width * bpp
         let stride = 1 + srcRowBytes
         let stripCap = max(stride, min(expected, 256 * 1024))
-        var stripBuf = [UInt8](repeating: 0, count: stripCap)
+        var stripBuf = unsafe [UInt8](unsafeUninitializedCapacity: stripCap) { _, count in
+            count = stripCap
+        }
         var prevRow = [UInt8](repeating: 0, count: srcRowBytes)
 
-        var outData = Data(count: outBytes)
-        let ok: Bool = try unsafe outData.withUnsafeMutableBytes { outRaw throws(ImportError) in
-            guard let outBase = unsafe outRaw.baseAddress?.assumingMemoryBound(to: UInt8.self) else {
-                throw ImportError.corrupt
-            }
+        guard let outRawMem = unsafe malloc(outBytes) else { throw ImportError.corrupt }
+        var ownershipTransferred = false
+        defer { if !ownershipTransferred { unsafe free(outRawMem) } }
+        let outBase = unsafe outRawMem.assumingMemoryBound(to: UInt8.self)
+        let ok: Bool = try { () throws(ImportError) -> Bool in
             var stream = unsafe z_stream()
             return try withUnsafeMutablePointer(to: &stream) { strm throws(ImportError) in
                 let initStatus = unsafe inflateInit2_(
@@ -199,9 +201,11 @@ enum DecodePNGDirect {
                     }
                 }
             }
-        }
+        }()
 
         guard ok else { throw ImportError.corrupt }
+        ownershipTransferred = true
+        let outData = unsafe Data(bytesNoCopy: outRawMem, count: outBytes, deallocator: .free)
         guard let space = RenderRaster.colorSpace,
             let provider = CGDataProvider(data: outData as CFData),
             // `decode: nil` passes no pointer.
@@ -226,6 +230,15 @@ enum DecodePNGDirect {
             return true
         case 2:
             var i = 0
+            while i + 32 <= byteCount {
+                let cur = unsafe UnsafeRawPointer(row + i).loadUnaligned(as: SIMD32<UInt8>.self)
+                let up = unsafe UnsafeRawPointer(prev + i).loadUnaligned(as: SIMD32<UInt8>.self)
+                let sum = cur &+ up
+                withUnsafeBytes(of: sum) { raw in
+                    if let base = raw.baseAddress { _ = unsafe memcpy(row + i, base, 32) }
+                }
+                i += 32
+            }
             while i + 16 <= byteCount {
                 let cur = unsafe UnsafeRawPointer(row + i).loadUnaligned(as: SIMD16<UInt8>.self)
                 let up = unsafe UnsafeRawPointer(prev + i).loadUnaligned(as: SIMD16<UInt8>.self)
