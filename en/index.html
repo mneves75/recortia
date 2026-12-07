@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Recortia: screenshots that keep your secrets</title>
-<meta name="description" content="A free, open-source macOS app: capture, mark up, redact for real, and share from the menu bar. Everything stays on your Mac: no account, no upload.">
+<meta name="description" content="A free, open-source macOS app: capture, mark up, redact for real, and share from the menu bar. Everything stays on your Mac: no account, no upload by default.">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#131518" media="(prefers-color-scheme: dark)">
 <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
@@ -16,7 +16,7 @@
 <meta property="og:site_name" content="Recortia">
 <meta property="og:locale" content="en_US">
 <meta property="og:title" content="Recortia: screenshots that keep your secrets">
-<meta property="og:description" content="A free, open-source macOS app: capture, mark up, redact for real, and share from the menu bar. Everything stays on your Mac: no account, no upload.">
+<meta property="og:description" content="A free, open-source macOS app: capture, mark up, redact for real, and share from the menu bar. Everything stays on your Mac: no account, no upload by default.">
 <meta property="og:url" content="https://mneves75.github.io/recortia/en/">
 <meta property="og:image" content="https://mneves75.github.io/recortia/assets/og-en.jpg">
 <meta property="og:image:width" content="1200">
@@ -25,6 +25,7 @@
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" type="image/png" href="../assets/favicon.png">
 <link rel="apple-touch-icon" href="../assets/apple-touch-icon.png">
+<link rel="preload" as="image" href="../assets/poster-en.webp" fetchpriority="high" type="image/webp">
 <link rel="stylesheet" href="../assets/site.css">
 <script src="../assets/site.js" defer></script>
 </head>
@@ -32,7 +33,7 @@
 <a class="skip" href="#conteudo">Skip to content</a>
 <header class="top">
   <nav class="wrap nav" aria-label="Main">
-    <a class="brand" href="./" aria-label="Recortia"><img src="../assets/img/icon.webp" alt="" width="32" height="32">Recortia</a>
+    <a class="brand" href="./" aria-label="Recortia"><img src="../assets/img/icon.webp" alt="" width="32" height="32" decoding="async">Recortia</a>
     <ul class="links">
       <li><a href="#recursos">Features</a></li>
       <li><a href="#privacidade">Privacy</a></li>
@@ -49,17 +50,17 @@
     <h1>Screenshots that keep your secrets.</h1>
     <div class="hero-row">
     <div class="hero-copy">
-      <p class="lede">Capture, mark up, redact, and share from the menu bar. Everything stays on your Mac: no account, no upload.</p>
+      <p class="lede">Capture, mark up, redact, and share from the menu bar. Everything stays on your Mac: no account, no upload by default.</p>
       <div class="ctas">
         <a class="btn cta-primary" href="https://github.com/mneves75/recortia/releases/latest"><svg class="ico" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,144v64a8,8,0,0,1-8,8H40a8,8,0,0,1-8-8V144a8,8,0,0,1,16,0v56H208V144a8,8,0,0,1,16,0Zm-101.66,5.66a8,8,0,0,0,11.32,0l40-40a8,8,0,0,0-11.32-11.32L136,124.69V32a8,8,0,0,0-16,0v92.69L93.66,98.34a8,8,0,0,0-11.32,11.32Z"/></svg>Download for Mac</a>
         <a class="btn btn-ghost" href="#instalar">Install with Homebrew</a>
       </div>
     </div>
     <figure class="player">
-      <video playsinline loop muted controls preload="auto" poster="../assets/poster-en.jpg" width="1920" height="1080" aria-label="15-second video: a screenshot is captured with ⇧⌘4, gets annotated, and turns into pixels; blur only disguises the text, and redaction replaces the pixels before the screenshot is shared without metadata.">
+      <video playsinline loop muted controls preload="metadata" poster="../assets/poster-en.webp" width="1920" height="1080" aria-label="15-second video: a screenshot is captured with ⇧⌘4, gets annotated, and turns into pixels; blur only disguises the text, and redaction replaces the pixels before the screenshot is shared without metadata.">
         <source src="../assets/recortia-en.mp4" type="video/mp4">
       </video>
-      <button class="sound" type="button" aria-pressed="false" hidden data-on="Sound on" data-off="Sound off"><svg class="ico off" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M53.92,34.62A8,8,0,1,0,42.08,45.38L73.55,80H32A16,16,0,0,0,16,96v64a16,16,0,0,0,16,16H77.25l69.84,54.31A8,8,0,0,0,160,224V175.09l42.08,46.29a8,8,0,1,0,11.84-10.76ZM32,96H72v64H32ZM144,207.64,88,164.09V95.89l56,61.6Zm42-63.77a24,24,0,0,0,0-31.72,8,8,0,1,1,12-10.57,40,40,0,0,1,0,52.88,8,8,0,0,1-12-10.59Zm-80.16-76a8,8,0,0,1,1.4-11.23l39.85-31A8,8,0,0,1,160,32v74.83a8,8,0,0,1-16,0V48.36l-26.94,21A8,8,0,0,1,105.84,67.91ZM248,128a79.9,79.9,0,0,1-20.37,53.34,8,8,0,0,1-11.92-10.67,64,64,0,0,0,0-85.33,8,8,0,1,1,11.92-10.67A79.83,79.83,0,0,1,248,128Z"/></svg><svg class="ico on" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M155.51,24.81a8,8,0,0,0-8.42.88L77.25,80H32A16,16,0,0,0,16,96v64a16,16,0,0,0,16,16H77.25l69.84,54.31A8,8,0,0,0,160,224V32A8,8,0,0,0,155.51,24.81ZM32,96H72v64H32ZM144,207.64,88,164.09V91.91l56-43.55Zm54-106.08a40,40,0,0,1,0,52.88,8,8,0,0,1-12-10.58,24,24,0,0,0,0-31.72,8,8,0,0,1,12-10.58ZM248,128a79.9,79.9,0,0,1-20.37,53.34,8,8,0,0,1-11.92-10.67,64,64,0,0,0,0-85.33,8,8,0,1,1,11.92-10.67A79.83,79.83,0,0,1,248,128Z"/></svg><span>Sound on</span></button>
+      <button class="sound" type="button" aria-pressed="false" hidden data-on="Sound on" data-off="Sound off"><svg class="ico off" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M53.92,34.62A8,8,0,1,0,42.08,45.38L73.55,80H32A16,16,0,0,0,16,96v64a16,16,0,0,0,16,16H77.25l69.84,54.31A8,8,0,0,0,160,224V175.09l42.08,46.29a8,8,0,1,0,11.84-10.76ZM32,96H72v64H32ZM144,207.64,88,164.09V95.89l56,61.6Zm42-63.77a24,24,0,0,0,0-31.72,8,8,0,1,1,12-10.57,40,40,0,0,1,0,52.88,8,8,0,0,1-12-10.59Zm-80.16-76a8,8,0,0,1,1.4-11.23l39.85-31A8,8,0,0,1,160,32v74.83a8,8,0,0,1-16,0V48.36l-26.94,21A8,8,0,0,1,105.84,67.91ZM248,128a79.9,79.9,0,0,1-20.37,53.34,8,8,0,0,1-11.92-10.67,64,64,0,0,0,0-85.33,8,8,0,1,1,11.92-10.67A79.83,79.83,0,0,1,248,128Z"/></svg><svg class="ico on" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M155.51,24.81a8,8,0,0,0-8.42.88L77.25,80H32A16,16,0,0,0,16,96v64a16,16,0,0,0,16,16H77.25l69.84,54.31A8,8,0,0,0,160,224V32A8,8,0,0,0,155.51,24.81ZM32,96H72v64H32ZM144,207.64,88,164.09V91.91l56-43.55Zm54-106.08a40,40,0,0,1,0,52.88,8,8,0,0,1-12-10.58,24,24,0,0,0,0-31.72,8,8,0,0,1,12-10.58ZM248,128a79.9,79.9,0,0,1-20.37,53.34,8,8,0,0,1-11.92-10.67,64,64,0,0,0,0-85.33,8,8,0,1,1,11.92-10.67A79.83,79.83,0,0,1,248,128Z"/></svg><span class="lbl" data-a="Sound on" data-b="Sound off"><span class="lbl-t">Sound on</span></span></button>
     </figure>
     </div>
   </section>
@@ -69,15 +70,15 @@
       <h2>Redaction replaces the pixels.</h2>
       <p>Blur and pixelation are cosmetic: hidden text can remain recoverable, and Recortia itself labels both as not secure. Redaction replaces the covered pixels with an opaque color in every copy, save, drag, and pin.</p>
       <ul class="chips" aria-label="The editor object list">
-        <li><img src="../assets/img/en/chip-sec.webp" alt="Redaction 1: Secure" width="220" height="28" loading="lazy"></li>
-        <li><img src="../assets/img/en/chip-pix.webp" alt="Pixelation 1: Not secure" width="220" height="28" loading="lazy"></li>
-        <li><img src="../assets/img/en/chip-blur.webp" alt="Blur 1: Not secure" width="220" height="28" loading="lazy"></li>
+        <li><img src="../assets/img/en/chip-sec.webp" alt="Redaction 1: Secure" width="220" height="28" loading="lazy" decoding="async"></li>
+        <li><img src="../assets/img/en/chip-pix.webp" alt="Pixelation 1: Not secure" width="220" height="28" loading="lazy" decoding="async"></li>
+        <li><img src="../assets/img/en/chip-blur.webp" alt="Blur 1: Not secure" width="220" height="28" loading="lazy" decoding="async"></li>
       </ul>
     </div>
     <figure class="compare-wrap" data-reveal>
       <div class="compare" style="--v:50%">
-        <img class="compare-before" src="../assets/img/en/hook-clean.webp" alt="A synthetic notes window with a report and the line API key: sk-live-4111-1111-1111-1111 in plain view." width="1000" height="721" loading="lazy">
-        <img class="compare-after" src="../assets/img/en/hook-red.webp" alt="The same window exported by Recortia: blurred title, two pixelated lines, and the key covered by a solid black bar." width="1000" height="721" loading="lazy">
+        <img class="compare-before" src="../assets/img/en/hook-clean.webp" alt="A synthetic notes window with a report and the line API key: sk-live-4111-1111-1111-1111 in plain view." width="1000" height="721" loading="lazy" decoding="async">
+        <img class="compare-after" src="../assets/img/en/hook-red.webp" alt="The same window exported by Recortia: blurred title, two pixelated lines, and the key covered by a solid black bar." width="1000" height="721" loading="lazy" decoding="async">
         <span class="compare-handle" aria-hidden="true"></span>
         <input class="compare-range" type="range" min="0" max="100" value="50" step="1" aria-label="Compare original and redacted">
       </div>
@@ -89,32 +90,32 @@
     <h2 data-reveal>From capture to share.</h2>
     <div class="bento">
         <article class="cell cell-cap" data-reveal>
-          <div class="shot"><img src="../assets/img/en/menu.webp" alt="The Recortia menu bar menu with the capture options." loading="lazy" decoding="async"></div>
+          <div class="shot"><img src="../assets/img/en/menu.webp" alt="The Recortia menu bar menu with the capture options." width="600" height="Capture your way" loading="lazy" decoding="async"></div>
           <h3>Capture your way</h3>
           <p>A region, a window, or the whole display, delayed or repeating the last region. The default shortcuts are the macOS ones: ⇧⌘3, ⇧⌘4, and ⇧⌘5.</p>
         </article>
         <article class="cell cell-ann" data-reveal>
-          <div class="shot"><img src="../assets/img/en/annot.webp" alt="A capture with a red arrow, ellipse, highlight, and numbered steps." loading="lazy" decoding="async"></div>
+          <div class="shot"><img src="../assets/img/en/annot.webp" alt="A capture with a red arrow, ellipse, highlight, and numbered steps." width="1000" height="Mark up" loading="lazy" decoding="async"></div>
           <h3>Mark up</h3>
           <p>Text, arrows, rectangles, ellipses, freehand, highlighter, and numbered steps, with grouped undo.</p>
         </article>
         <article class="cell cell-scr" data-reveal>
-          <div class="shot"><img src="../assets/img/en/scrollreview.webp" alt="Review of a scrolling capture with the full page stitched together." loading="lazy" decoding="async"></div>
+          <div class="shot"><img src="../assets/img/en/scrollreview.webp" alt="Review of a scrolling capture with the full page stitched together." width="600" height="Scrolling capture" loading="lazy" decoding="async"></div>
           <h3>Scrolling capture</h3>
           <p>Manual by default. When a match is ambiguous, it pauses instead of producing a wrong stitch.</p>
         </article>
         <article class="cell cell-ocr" data-reveal>
-          <div class="shot"><img src="../assets/img/en/ocrpanel.webp" alt="The Text and QR panel with recognized text and Copy Text and Clear buttons." loading="lazy" decoding="async"></div>
+          <div class="shot"><img src="../assets/img/en/ocrpanel.webp" alt="The Text and QR panel with recognized text and Copy Text and Clear buttons." width="520" height="Text and QR codes on device" loading="lazy" decoding="async"></div>
           <h3>Text and QR codes on device</h3>
           <p>Text recognition in English and Portuguese with Vision. QR links open only when you click.</p>
         </article>
         <article class="cell cell-pix" data-reveal>
-          <div class="shot"><img src="../assets/img/en/loupe.webp" alt="A loupe magnifying the pixels of a capture, with the coordinate and color." loading="lazy" decoding="async"></div>
+          <div class="shot"><img src="../assets/img/en/loupe.webp" alt="A loupe magnifying the pixels of a capture, with the coordinate and color." width="520" height="Pixel by pixel" loading="lazy" decoding="async"></div>
           <h3>Pixel by pixel</h3>
           <p>A nearest-neighbor loupe, a ruler, and an sRGB color picker in HEX and RGB.</p>
         </article>
         <article class="cell cell-pin" data-reveal>
-          <div class="shot"><img src="../assets/img/en/pins.webp" alt="Pinned captures floating above the desktop." loading="lazy" decoding="async"></div>
+          <div class="shot"><img src="../assets/img/en/pins.webp" alt="Pinned captures floating above the desktop." width="960" height="Pin it" loading="lazy" decoding="async"></div>
           <h3>Pin it</h3>
           <p>Up to five floating references with adjustable opacity and zoom.</p>
         </article>
@@ -126,13 +127,13 @@
     <div class="facts">
         <div class="fact" data-reveal>
           <svg class="ico" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M213.92,210.62a8,8,0,1,1-11.84,10.76l-52-57.15a60,60,0,0,0-57.41,7.24,8,8,0,1,1-9.42-12.93A75.43,75.43,0,0,1,128,144c1.28,0,2.55,0,3.82.1L104.9,114.49A108,108,0,0,0,61,135.31,8,8,0,0,1,49.73,134,8,8,0,0,1,51,122.77a124.27,124.27,0,0,1,41.71-21.66L69.37,75.4a155.43,155.43,0,0,0-40.29,24A8,8,0,0,1,18.92,87,171.87,171.87,0,0,1,58,62.86L42.08,45.38A8,8,0,1,1,53.92,34.62ZM128,192a12,12,0,1,0,12,12A12,12,0,0,0,128,192ZM237.08,87A172.3,172.3,0,0,0,106,49.4a8,8,0,1,0,2,15.87A158.33,158.33,0,0,1,128,64a156.25,156.25,0,0,1,98.92,35.37A8,8,0,0,0,237.08,87ZM195,135.31a8,8,0,0,0,11.24-1.3,8,8,0,0,0-1.3-11.24,124.25,124.25,0,0,0-51.73-24.2A8,8,0,1,0,150,114.24,108.12,108.12,0,0,1,195,135.31Z"/></svg>
-          <h3>No network requests</h3>
-          <p>Recortia talks to no server. There is no account, telemetry, or cloud.</p>
+          <h3>No cloud by default</h3>
+          <p>There is no account or telemetry. Optional GitHub upload runs only if you enable and confirm it.</p>
         </div>
         <div class="fact" data-reveal>
           <svg class="ico" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M188,88a27.75,27.75,0,0,0-12,2.71V60a28,28,0,0,0-41.36-24.6A28,28,0,0,0,80,44v6.71A27.75,27.75,0,0,0,68,48,28,28,0,0,0,40,76v76a88,88,0,0,0,176,0V116A28,28,0,0,0,188,88Zm12,64a72,72,0,0,1-144,0V76a12,12,0,0,1,24,0v44a8,8,0,0,0,16,0V44a12,12,0,0,1,24,0v68a8,8,0,0,0,16,0V60a12,12,0,0,1,24,0v68.67A48.08,48.08,0,0,0,120,176a8,8,0,0,0,16,0,32,32,0,0,1,32-32,8,8,0,0,0,8-8V116a12,12,0,0,1,24,0Z"/></svg>
           <h3>Nothing leaves until you ask</h3>
-          <p>Nothing is saved or copied until you choose Copy, Save, or drag the image out.</p>
+          <p>Nothing is copied or uploaded without your action. The optional local library is off by default and stores only flattened, redacted exports.</p>
         </div>
         <div class="fact" data-reveal>
           <svg class="ico" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M120,176h-8v-4a28,28,0,0,0-56,0v4H48a8,8,0,0,0-8,8v40a8,8,0,0,0,8,8h72a8,8,0,0,0,8-8V184A8,8,0,0,0,120,176Zm-48-4a12,12,0,0,1,24,0v4H72Zm40,44H56V192h56ZM213.66,82.34l-56-56A8,8,0,0,0,152,24H56A16,16,0,0,0,40,40v88a8,8,0,0,0,16,0V40h88V88a8,8,0,0,0,8,8h48V216H160a8,8,0,0,0,0,16h40a16,16,0,0,0,16-16V88A8,8,0,0,0,213.66,82.34ZM160,51.31,188.69,80H160Z"/></svg>
@@ -153,20 +154,20 @@
       <h2>Install with Homebrew.</h2>
       <div class="cmd">
         <code>brew install --cask mneves75/tap/recortia</code>
-        <button class="copy" type="button" aria-label="Copy the Homebrew command" data-copied="Copied" data-copy="Copy" data-cmd="brew install --cask mneves75/tap/recortia"><svg class="ico c1" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M216,32H88a8,8,0,0,0-8,8V80H40a8,8,0,0,0-8,8V216a8,8,0,0,0,8,8H168a8,8,0,0,0,8-8V176h40a8,8,0,0,0,8-8V40A8,8,0,0,0,216,32ZM160,208H48V96H160Zm48-48H176V88a8,8,0,0,0-8-8H96V48H208Z"/></svg><svg class="ico c2" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M229.66,77.66l-128,128a8,8,0,0,1-11.32,0l-56-56a8,8,0,0,1,11.32-11.32L96,188.69,218.34,66.34a8,8,0,0,1,11.32,11.32Z"/></svg><span>Copy</span></button>
+        <button class="copy" type="button" aria-label="Copy the Homebrew command" data-copied="Copied" data-copy="Copy" data-cmd="brew install --cask mneves75/tap/recortia"><svg class="ico c1" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M216,32H88a8,8,0,0,0-8,8V80H40a8,8,0,0,0-8,8V216a8,8,0,0,0,8,8H168a8,8,0,0,0,8-8V176h40a8,8,0,0,0,8-8V40A8,8,0,0,0,216,32ZM160,208H48V96H160Zm48-48H176V88a8,8,0,0,0-8-8H96V48H208Z"/></svg><svg class="ico c2" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M229.66,77.66l-128,128a8,8,0,0,1-11.32,0l-56-56a8,8,0,0,1,11.32-11.32L96,188.69,218.34,66.34a8,8,0,0,1,11.32,11.32Z"/></svg><span class="lbl" data-a="Copy" data-b="Copied"><span class="lbl-t">Copy</span></span></button>
       </div>
-      <p>Or download the notarized DMG. Requires macOS 15 or later on Apple Silicon.</p>
+      <p>Or download the notarized DMG. Requires macOS 26 or later on Apple Silicon.</p>
       <div class="ctas">
         <a class="btn cta-primary" href="https://github.com/mneves75/recortia/releases/latest"><svg class="ico" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,144v64a8,8,0,0,1-8,8H40a8,8,0,0,1-8-8V144a8,8,0,0,1,16,0v56H208V144a8,8,0,0,1,16,0Zm-101.66,5.66a8,8,0,0,0,11.32,0l40-40a8,8,0,0,0-11.32-11.32L136,124.69V32a8,8,0,0,0-16,0v92.69L93.66,98.34a8,8,0,0,0-11.32,11.32Z"/></svg>Download for Mac</a>
       </div>
       <p class="small">To use ⇧⌘3, ⇧⌘4, and ⇧⌘5 in Recortia, turn off the macOS ones in System Settings › Keyboard › Keyboard Shortcuts › Screenshots. Recortia never changes them itself.</p>
-      <p class="small">Beta version 0.9.0. Free and open source under the MIT license.</p>
+      <p class="small">Free and open source under the MIT license.</p>
     </div>
   </section>
 </main>
 <footer class="foot">
   <div class="wrap foot-in">
-    <p class="foot-brand"><img src="../assets/img/icon.webp" alt="" width="24" height="24">Recortia</p>
+    <p class="foot-brand"><img src="../assets/img/icon.webp" alt="" width="24" height="24" loading="lazy" decoding="async">Recortia</p>
     <ul class="foot-links">
           <li><a href="https://github.com/mneves75/recortia">Code on GitHub</a></li>
           <li><a href="https://github.com/mneves75/recortia/releases">Releases</a></li>

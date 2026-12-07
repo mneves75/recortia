@@ -8,7 +8,7 @@
   const video = document.querySelector('.player video');
   const sound = document.querySelector('.player .sound');
   if (video && sound) {
-    const label = sound.querySelector('span');
+    const label = sound.querySelector('.lbl-t') || sound.querySelector('span');
     const setSound = on => {
       video.muted = !on;
       sound.setAttribute('aria-pressed', String(on));
@@ -72,7 +72,7 @@
   // ---- copy the install command
   const copy = document.querySelector('button.copy');
   if (copy) {
-    const label = copy.querySelector('span');
+    const label = copy.querySelector('.lbl-t') || copy.querySelector('span');
     let timer = 0;
     copy.addEventListener('click', async () => {
       try {
