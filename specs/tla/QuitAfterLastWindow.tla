@@ -59,7 +59,7 @@ TypeOK ==
     /\ decisionToken \in 0..MaxToken
     /\ waitingToken \in 0..MaxToken
     /\ didRequestQuit \in BOOLEAN
-    /\ lastTrigger \in {"launch", "realClose", "minimize", "hide", "captureStart", "reevaluate"}
+    /\ lastTrigger \in {"launch", "realClose", "minimize", "hide", "captureStart", "reevaluate", "cancelQuit"}
     /\ illegalQuit \in BOOLEAN
 
 EvaluateQuit(tok, trigger) ==
@@ -177,6 +177,14 @@ ReevaluateWaiting ==
     /\ EvaluateQuit(waitingToken, "reevaluate")
     /\ UNCHANGED <<keepsRunningInMenuBar, isExporting, isOpeningFiles, windowState, isCapturing>>
 
+\* AppKit termination declined (e.g. "Keep Editing" in shouldTerminate): process stays alive
+\* and later genuine last-window closes can request quit again.
+CancelTermination ==
+    /\ didRequestQuit
+    /\ didRequestQuit' = FALSE
+    /\ lastTrigger' = "cancelQuit"
+    /\ UNCHANGED <<keepsRunningInMenuBar, isExporting, isOpeningFiles, windowState, isCapturing, decisionToken, waitingToken, illegalQuit>>
+
 TerminalQuiescence ==
     /\ (didRequestQuit \/ (waitingToken = 0 /\ decisionToken >= MaxToken - 1))
     /\ UNCHANGED vars
@@ -193,6 +201,7 @@ Next ==
     \/ StartCapture
     \/ FinishCapture
     \/ ReevaluateWaiting
+    \/ CancelTermination
     \/ TerminalQuiescence
 
 \* Safety Invariants

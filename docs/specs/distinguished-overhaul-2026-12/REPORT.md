@@ -8,7 +8,7 @@ Read-only audit of `sw33tlie/macshot` (GPL-3.0), `duongductrong/Snapzy` (BSD-3-C
 - **Blurred Capture Framing Backdrop (`Document.swift`, `Framing.swift`, `RenderEngine.swift`, `EditorInspectorView.swift`):** Document-scoped `Presentation.Background.blurredCapture` computed strictly from post-mask sanitized pixels (`<= 64 px` downscale + 3-pass blur + dark scrim), excluded from `UserDefaults` (`validSavedFraming`), verified by `RED-01` non-leak test.
 - **Frozen-Selection Boundary Snap & Color Copy (`BoundarySnap.swift`, `RegionOverlay.swift`):** `S` tightens a frozen selection onto high-contrast interior edges; `C` copies the pixel `#RRGGBB` hex under the pointer and dismisses.
 - **Locked Click-Through Pin Hover-Fade (`PinPanels.swift`):** Locked click-through pins fade to `alpha = 0.08` while hovered and restore cleanly on leave, unlock, close, or capture suspend/restore.
-- **Sanitized Multi-Page Library PDF Export (`LibraryPDFExporter.swift`, `LibraryModel.swift`, `FilePanelPresenter.swift`, `LibraryView.swift`):** Metadata-free multi-page PDF export from the opt-in sanitized Local Library (`openat` pinned dirfds, `ImageDecoder.decode`, `maxPages = 100`, `maxTotalPixels = 200_000_000`, `autoreleasepool`, `PDFDocument` `/Info` scrubbing, atomic `POSIXFileSystem.save`).
+- **Sanitized Multi-Page Library PDF Export (`LibraryPDFExporter.swift`, `LibraryModel.swift`, `FilePanelPresenter.swift`, `LibraryView.swift`):** Metadata-free multi-page PDF export from the opt-in sanitized Local Library (`openat` pinned dirfds, `ImageDecoder.decode`, `maxPages = 100`, `maxTotalPixels = 200_000_000`, `autoreleasepool`, `PDFDocument` `/Info` scrubbing, volume-aware `POSIXFileSystem.save` with `.leftover(name:)` reporting).
 
 ## 2. CI Speedup & Flake Elimination (PR #71)
 - `ScrollCalibrationTests.swift`: Parallelized 36 held-out seeds via `withTaskGroup` (**79.738s -> 6.748s locally, 11.82x faster, -91.5%**, identical metrics).
@@ -27,7 +27,7 @@ Interleaved A/B benchmark (`docs/specs/performance-2026-11/ab.py`) against froze
 
 ## 4. Explicit Domain State Machines, 10 TLA+ Specs & Trace Conformance (PR #74)
 - Extracted 4 pure-`Domain` state machines (`ClosedCaptureSlotStateMachine`, `QuickActionsStateMachine`, `CaptureFreezeStateMachine`, `QuitAfterLastWindowStateMachine`), fixing 2 spurious early-wakeup timer bugs in `ClosedCaptureSlot` and `QuickActionsModel`.
-- Expanded `specs/tla/` to **10 TLA+ specs**: **1,956,295 generated / 163,549 distinct states, 0 errors** on both `everystate 0.4.6` and `TLC`.
+- Expanded `specs/tla/` to **10 TLA+ specs**: **1,956,589 generated / 163,597 distinct states, 0 errors** on both `everystate 0.4.6` and `TLC`.
 - Added `--conform` to `scripts/verify-tla.py` and `StateMachineConformanceTests.swift`: **27/27 randomized Swift execution traces conform** via `everystate conform -trace`.
 - Added deterministic `SplitMix64` property tests strictly targeting functions with `cccc` cognitive complexity `> 5` or regular expressions; pruned 2 pure duplicate state-machine tests via `mneves-prune-tests`.
 

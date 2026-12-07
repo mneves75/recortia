@@ -794,6 +794,19 @@ struct StateMachineConformanceTests {
             }
             try Self.verifyTrace(spec: "QuitAfterLastWindow", variant: "t\(trial)", lines: lines)
         }
+        // Regression: after AppKit declines termination ("Keep Editing"), a later genuine
+        // last-window close must still return `.quit` (Scenarios+LastWindow).
+        var repeatable = QuitAfterLastWindowStateMachine()
+        let t1 = repeatable.onLastWindowClosed()
+        #expect(
+            repeatable.evaluate(
+                token: t1, keepsRunningInMenuBar: false, isExporting: false,
+                isOpeningFiles: false, hasUserWindow: false, isCapturing: false) == .quit)
+        let t2 = repeatable.onLastWindowClosed()
+        #expect(
+            repeatable.evaluate(
+                token: t2, keepsRunningInMenuBar: false, isExporting: false,
+                isOpeningFiles: false, hasUserWindow: false, isCapturing: false) == .quit)
     }
 
     // MARK: - 6. Existing Domain State Machines (Library, ImportSlot, SettingsPrivacy, CaptureMaskExport, ScrollSession)

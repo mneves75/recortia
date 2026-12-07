@@ -37,12 +37,14 @@ public struct QuitAfterLastWindowStateMachine: Hashable, Sendable {
     public mutating func onLastWindowClosed() -> UInt64 {
         decisionToken &+= 1
         waitingToken = nil
+        didRequestQuit = false
         return decisionToken
     }
 
     public mutating func onCaptureStarted() {
         decisionToken &+= 1
         waitingToken = nil
+        didRequestQuit = false
     }
 
     public mutating func evaluate(
@@ -53,7 +55,7 @@ public struct QuitAfterLastWindowStateMachine: Hashable, Sendable {
         hasUserWindow: Bool,
         isCapturing: Bool
     ) -> QuitAfterLastWindowDecision? {
-        guard token == decisionToken, !didRequestQuit else { return nil }
+        guard token == decisionToken else { return nil }
         let decision = QuitAfterLastWindowDecision.decide(
             keepsRunningInMenuBar: keepsRunningInMenuBar,
             isExporting: isExporting,
@@ -63,9 +65,11 @@ public struct QuitAfterLastWindowStateMachine: Hashable, Sendable {
         switch decision {
         case .wait:
             waitingToken = token
+            didRequestQuit = false
         case .stay:
             decisionToken &+= 1
             waitingToken = nil
+            didRequestQuit = false
         case .quit:
             decisionToken &+= 1
             waitingToken = nil

@@ -217,7 +217,7 @@ Reference parity & 2026-11-30 security audit invariants (`docs/specs/reference-g
   `Presentation.Background.blurredCapture` reads strictly post-mask sanitized pixels (`RED-01`) and
   is excluded from `validSavedFraming`. `SensitiveTextMatcher` keeps `defaultCaptureKinds = [.email, .phone]`
   while exposing opt-in `.paymentCard` (Luhn + issuer prefix) and `.credential`. Ten pure-`Domain`
-  state machines are formally verified by `specs/tla/*.tla` (`1,956,295` states, `0` errors) and
+  state machines are formally verified by `specs/tla/*.tla` (`1,956,589` states, `0` errors) and
   `scripts/verify-tla.py --conform` (`27/27` Swift traces).
 
 Full-source review invariants (2026-10, `docs/specs/full-source-review/plan.md`): every
