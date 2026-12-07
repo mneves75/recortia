@@ -50,6 +50,10 @@ final class PinPanel: NSPanel, SwitchableAtAnyLevel {
     private let targetScreen = ScreenChoice.screen()
     /// Follows the pin's Keep on Top and click-through state.
     private var layering: ObservationLoop?
+    /// Fades a locked click-through pin while the pointer hovers over it so underlying content
+    /// stays readable without unlocking (cancelled immediately when click-through ends or closed).
+    private var clickThroughHoverTask: Task<Void, Never>?
+    private var isClickThroughHoverFaded = false
     private var fittedImageSize: CGSize?
 
     init(
@@ -98,6 +102,36 @@ final class PinPanel: NSPanel, SwitchableAtAnyLevel {
         let target: NSWindow.Level = pin.keepsOnTop ? .floating : .normal
         if level != target { level = target }
         if ignoresMouseEvents != pin.isClickThrough { ignoresMouseEvents = pin.isClickThrough }
+        updateClickThroughHoverMonitor(active: pin.isClickThrough)
+    }
+
+    override func close() {
+        updateClickThroughHoverMonitor(active: false)
+        super.close()
+    }
+
+    private func updateClickThroughHoverMonitor(active: Bool) {
+        guard active else {
+            clickThroughHoverTask?.cancel()
+            clickThroughHoverTask = nil
+            if isClickThroughHoverFaded {
+                isClickThroughHoverFaded = false
+                animator().alphaValue = 1
+            }
+            return
+        }
+        guard clickThroughHoverTask == nil else { return }
+        clickThroughHoverTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                guard let self, self.isVisible, self.ignoresMouseEvents else { break }
+                let hovered = self.frame.contains(NSEvent.mouseLocation)
+                if hovered != self.isClickThroughHoverFaded {
+                    self.isClickThroughHoverFaded = hovered
+                    self.animator().alphaValue = hovered ? 0.08 : 1
+                }
+                try? await Task.sleep(for: .milliseconds(80))
+            }
+        }
     }
 
     override var canBecomeKey: Bool { true }

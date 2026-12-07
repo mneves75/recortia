@@ -72,6 +72,15 @@ enum FilePanelPresenter {
         panel.prompt = prompt
         return await present(panel)
     }
+
+    static func savePDFPanel(suggestedName: String = "Recortia-Library.pdf") async -> URL? {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.pdf]
+        panel.nameFieldStringValue = suggestedName
+        panel.canCreateDirectories = true
+        panel.isExtensionHidden = false
+        return await present(panel)
+    }
 }
 
 /// Bridges an AppKit completion-handler modal prompt to structured concurrency so cancelling the

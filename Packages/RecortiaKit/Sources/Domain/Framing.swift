@@ -140,6 +140,7 @@ extension Presentation {
             inset?.isValid != false, placement.isValid
         else { return nil }
         if case .image = background { return nil }
+        if case .blurredCapture = background { return nil }
         if let shadow {
             guard shadow.radius.isFinite, shadow.radius >= 0, shadow.offsetY.isFinite, shadow.opacity.isFinite else {
                 return nil

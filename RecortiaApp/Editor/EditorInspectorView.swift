@@ -1439,7 +1439,7 @@ private struct BackgroundSection: View {
     let model: EditorModel
     let coalescer: ChangeCoalescer
 
-    private enum BackgroundKind: Hashable { case plain, solid, gradient, radial, image }
+    private enum BackgroundKind: Hashable { case plain, solid, gradient, radial, blurredCapture, image }
 
     var body: some View {
         let presentation = model.document.presentation
@@ -1452,12 +1452,13 @@ private struct BackgroundSection: View {
                 Text(String(localized: "Color", table: "Editor")).tag(BackgroundKind.solid)
                 Text(String(localized: "Gradient", table: "Editor")).tag(BackgroundKind.gradient)
                 Text(String(localized: "Radial Gradient", table: "Editor")).tag(BackgroundKind.radial)
+                Text(String(localized: "Blurred Capture", table: "Editor")).tag(BackgroundKind.blurredCapture)
                 Text(String(localized: "Image", table: "Editor")).tag(BackgroundKind.image)
             }
             .accessibilityIdentifier("image.background")
             BackgroundSwatches(model: model, current: presentation.background)
             switch presentation.background {
-            case .none:
+            case .none, .blurredCapture:
                 EmptyView()
             case .solid(let color):
                 backgroundColorPicker(String(localized: "Background color", table: "Editor"), color) { .solid($0) }
@@ -1641,6 +1642,7 @@ private struct BackgroundSection: View {
         case .solid: .solid
         case .linearGradient: .gradient
         case .radialGradient: .radial
+        case .blurredCapture: .blurredCapture
         case .image: .image
         }
     }
@@ -1655,6 +1657,8 @@ private struct BackgroundSection: View {
                 .linearGradient(from: RGBA(r: 99, g: 99, b: 102), to: RGBA(r: 44, g: 44, b: 46), angleDegrees: 135))
         case .radial:
             model.setBackground(.radialGradient(center: RGBA(r: 99, g: 99, b: 102), edge: RGBA(r: 44, g: 44, b: 46)))
+        case .blurredCapture:
+            model.setBackground(.blurredCapture)
         case .image:
             chooseBackgroundImage()
         }
@@ -1864,6 +1868,11 @@ private struct BackgroundSwatches: View {
         case .radialGradient(let center, let edge):
             return AnyShapeStyle(
                 RadialGradient(colors: [color(center), color(edge)], center: .center, startRadius: 0, endRadius: 11))
+        case .blurredCapture:
+            return AnyShapeStyle(
+                LinearGradient(
+                    colors: [Color(nsColor: .controlAccentColor).opacity(0.45), Color.secondary.opacity(0.35)],
+                    startPoint: .topLeading, endPoint: .bottomTrailing))
         case .image:
             return AnyShapeStyle(Color(nsColor: .controlAccentColor).opacity(0.35))
         }

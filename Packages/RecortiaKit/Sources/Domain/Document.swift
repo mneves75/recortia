@@ -203,6 +203,9 @@ public struct Presentation: Hashable, Sendable, Codable {
         /// Document-scoped imported image drawn aspect-fill behind the framed card.
         /// Never persisted to `UserDefaults` (`validSavedFraming` rejects `.image`).
         case image(AssetID)
+        /// Soft ambient backdrop derived strictly from the post-mask sanitized capture pixels.
+        /// Document-scoped (`validSavedFraming` rejects `.blurredCapture` so older builds never fail).
+        case blurredCapture
     }
 
     public struct Shadow: Hashable, Sendable, Codable {
