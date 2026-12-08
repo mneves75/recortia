@@ -15,6 +15,36 @@ On 2026-10-16 the repository history was squashed into one commit and the releas
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-08
+
+Source release `0.22.0`, build 38. Requires macOS 26 or later. Clean-room annotation craft,
+numbered multi-capture stitching, and sanitized support upgrades inspired by `petekp/vignette`
+(reusing Recortia's existing `Annotation.Style`, `ArrowCurve`, `LibraryStore`, `ExportEncoder`, and
+`ExternalLinkPolicy` architecture; [docs/specs/vignette-craft-2026-12/SPEC.md](docs/specs/vignette-craft-2026-12/SPEC.md)).
+
+### Added
+- **WCAG 2.2 SC 1.4.11 Contrast Halo (`Annotation.Style.contrastOutline`):** Optional high-contrast
+  `.white`/`.black` outer keyline halo (`contrastHaloColor` guarantees >= 4.58:1 adjacent contrast
+  for every sRGB stroke) drawn in the annotation's single transparency layer across arrows, lines,
+  rectangles, ellipses, freehand strokes, and steps (`EditorInspectorView`, `AnnotationRenderer`),
+  omitting the field from JSON when off so legacy payloads stay byte-identical.
+- **Auto-Straightening Freehand-Fitted Arrows (`ArrowFit`):** Pointer drags with `.arrow` sample the
+  drag trail; small jitter below `8.0` document points auto-straightens (`control = nil`), while
+  swept arcs >= `8.0` pt fit symmetrically into `Annotation.Kind.arrow(start:end:control:head:)`.
+  Holding `Shift` constrains to 45° straight lines; explicit Curved mode retains `defaultControl` for
+  straight drags.
+- **Draw-then-Type (`NotePlacement`):** Pressing `Return`/`Enter` or clicking **Add Note** in the
+  Format inspector while a single arrow, line, rectangle, or ellipse is selected opens an in-canvas
+  text note placed beside the mark and clamped within canvas bounds.
+- **Numbered Multi-Capture Library Stitch (`StitchLayout`, `StitchRenderer`, `LibraryStitchExporter`):**
+  Grid/list multi-select in the opt-in Local Library (`LibraryView`) stitches 2–12 sanitized captures
+  via pinned `O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC` descriptors, `autoreleasepool` decoding, and
+  `ExportEncoder`/`POSIXFileSystem.save` into one metadata-free PNG sheet with numbered badges.
+- **Report a Problem… (`AppCommand.reportProblem`, `ProblemReportURL`):** Opens a prefilled GitHub
+  issue template validated via `ExternalLinkPolicy.canOpen` containing only coarse app/macOS
+  versions and diagnostics status, and reveals `diagnostics.log` in Finder when logging is enabled
+  and the target is a genuine regular file (`DiagnosticsLog.revealableFileURL`).
+
 ## [0.21.0] - 2026-12-07
 
 Published release `v0.21.0`, build 37 (signed with Developer ID, Apple-notarized and stapled; `Recortia-0.21.0.dmg` SHA-256 `f9c23e31e25573b464f6e2d1179e26f8837326d8e50fbbd769df2b93be94e174`). Requires macOS 26 or later. Native AppKit menu-bar & window-management upgrade informed by clean-room lessons from `macshot`, `Snapzy`, and `Capso`. Not verified on this build: unlocked native GUI E2E (`scripts/e2e.sh`), physical multi-display/Space/fullscreen checks, macOS 26.0 hosts, and VoiceOver.

@@ -153,6 +153,7 @@ final class StatusBarController: NSObject {
         addCommand(.about)
         checkForUpdatesItem = addCommand(.checkForUpdates)
         addCommand(.featureTour)
+        addCommand(.reportProblem)
         menu.addItem(.separator())
         addCommand(.quit, keyEquivalent: "q", modifiers: .command)
     }

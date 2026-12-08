@@ -185,6 +185,7 @@ struct MaskingAdmissionTests {
             Step(name: "setStepStyle", expectation: .refused) { model.setStepStyle(.outlined) },
             Step(name: "setStepStartNumber", expectation: .refused) { model.setStepStartNumber(5) },
             Step(name: "setSnapsHighlighterToText", expectation: .refused) { model.setSnapsHighlighterToText(true) },
+            Step(name: "setContrastOutline", expectation: .refused) { model.setContrastOutline(true) },
             Step(name: "deleteSelection", expectation: .refused) { model.deleteSelection() },
             Step(name: "duplicateSelection", expectation: .refused) { model.duplicateSelection() },
             Step(name: "nudgeSelection", expectation: .refused) { model.nudgeSelection(dx: 10, dy: 0) },
@@ -261,6 +262,11 @@ struct MaskingAdmissionTests {
             Step(name: "selectAll", expectation: .refused) { model.selectAll() },
             Step(name: "clearSelection", expectation: .refused) { model.clearSelection() },
             Step(name: "beginEditingText", expectation: .refused) { model.beginEditingText(text) },
+            Step(name: "beginNoteForSelection", expectation: .refused) {
+                model.selection = [.annotation(arrow)]
+                defer { model.selection = all }
+                #expect(!model.beginNoteForSelection())
+            },
             Step(name: "pointerDown", expectation: .refused) {
                 for tool in EditorTool.allCases {
                     model.selectTool(tool)

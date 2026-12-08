@@ -56,6 +56,24 @@ public final class LibraryModel {
 
     public var canUndoTrash: Bool { !undoStack.isEmpty }
 
+    public var selectedItems: [LibraryItem] {
+        filteredItems.filter { selection.contains($0.id) }
+    }
+
+    public var canStitchSelection: Bool {
+        (StitchLayout.minItems...StitchLayout.maxItems).contains(selectedItems.count)
+    }
+
+    public func toggleSelection(_ id: UUID, extending: Bool) {
+        if extending {
+            if selection.contains(id) { selection.remove(id) } else { selection.insert(id) }
+        } else if selection == [id] {
+            selection.removeAll()
+        } else {
+            selection = [id]
+        }
+    }
+
     public func reload(root: URL?) {
         rootURL = root
         guard let root else {
@@ -136,6 +154,41 @@ public final class LibraryModel {
     ) async -> LibraryPDFExportError? {
         do throws(LibraryPDFExportError) {
             try LibraryPDFExporter.export(items: targets, in: root, to: destination)
+            return nil
+        } catch {
+            return error
+        }
+    }
+
+    public func stitchSelected(_ targets: [LibraryItem], in root: URL, to destination: URL) async -> Bool {
+        guard (StitchLayout.minItems...StitchLayout.maxItems).contains(targets.count) else {
+            lastError = "Select 2 to 12 captures to stitch together."
+            return false
+        }
+        let error: LibraryStitchExportError? = await Self.stitchOffMain(targets, in: root, to: destination)
+        if let error {
+            switch error {
+            case .invalidCount:
+                lastError = "Select 2 to 12 captures to stitch together."
+            case .budgetExceeded:
+                lastError = "Selected captures are too large to stitch into one image."
+            case .leftover(let name):
+                lastError = "Could not finish saving the stitched image; an incomplete file (\(name)) may remain."
+            default:
+                lastError = "Could not stitch the selected captures."
+            }
+            return false
+        }
+        lastError = nil
+        return true
+    }
+
+    @concurrent
+    private static func stitchOffMain(
+        _ targets: [LibraryItem], in root: URL, to destination: URL
+    ) async -> LibraryStitchExportError? {
+        do throws(LibraryStitchExportError) {
+            try LibraryStitchExporter.export(items: targets, in: root, to: destination)
             return nil
         } catch {
             return error

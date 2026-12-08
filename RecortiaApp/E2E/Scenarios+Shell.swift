@@ -245,7 +245,7 @@
                 .closeAllPins: false,
                 .unlockAllPins: false,
                 .settings: true, .about: true, .checkForUpdates: true,
-                .featureTour: true, .quit: true,
+                .featureTour: true, .reportProblem: true, .quit: true,
             ]
             for command in AppCommand.allCases {
                 let enabled = app.isEnabled(command)

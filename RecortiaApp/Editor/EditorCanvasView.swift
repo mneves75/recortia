@@ -804,11 +804,14 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
                 model.selectTool(.select)
             }
             return
-        case 36, 76:  // Return, Enter: edit the selected text
+        case 36, 76:  // Return, Enter: edit selected text, or attach a note to a shape/arrow/line
             if model.selection.count == 1, let item = model.selection.first, case .annotation(let id) = item,
                 model.kind(of: item) == .text
             {
                 model.beginEditingText(id)
+                return
+            }
+            if model.beginNoteForSelection() {
                 return
             }
         default:

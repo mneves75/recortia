@@ -81,6 +81,15 @@ enum FilePanelPresenter {
         panel.isExtensionHidden = false
         return await present(panel)
     }
+
+    static func saveStitchPanel(suggestedName: String = "Recortia-Stitch.png") async -> URL? {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.png]
+        panel.nameFieldStringValue = suggestedName
+        panel.canCreateDirectories = true
+        panel.isExtensionHidden = false
+        return await present(panel)
+    }
 }
 
 /// Bridges an AppKit completion-handler modal prompt to structured concurrency so cancelling the

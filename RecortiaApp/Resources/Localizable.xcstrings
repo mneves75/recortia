@@ -6283,6 +6283,36 @@
           }
         }
       }
+    },
+    "Report a Problem…": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Relatar um problema…"
+          }
+        }
+      }
+    },
+    "Stitch…": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Combinar…"
+          }
+        }
+      }
+    },
+    "Stitch Selected…": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Combinar selecionadas…"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

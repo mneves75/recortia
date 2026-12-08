@@ -73,6 +73,13 @@ public actor DiagnosticsLog {
         [fileURL, previousFileURL].filter { itemType($0) != nil }
     }
 
+    /// Returns the primary diagnostics file URL only when the directory and file are genuine
+    /// non-symlink entries (for Reveal in Finder alongside a bug report).
+    public func revealableFileURL() -> URL? {
+        guard itemType(directory) == .typeDirectory, itemType(fileURL) == .typeRegular else { return nil }
+        return fileURL
+    }
+
     // MARK: Private
 
     private enum Refusal: Error {

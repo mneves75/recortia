@@ -194,12 +194,15 @@ public struct EditorStyle: Hashable, Sendable {
     public var stepStartNumber: Int
     /// When on, highlighter drags snap onto recognized sanitized text lines (G-07).
     public var snapsHighlighterToText: Bool
+    /// When on, draws a WCAG contrast halo behind non-text annotations.
+    public var contrastOutline: Bool
 
     public init(
         stroke: RGBA = .red, fill: RGBA? = nil, lineWidth: Double = 4, opacity: Double = 1, fontSize: Double = 24,
         textAppearance: TextAppearance = .standard, textBackgroundColor: RGBA? = nil, curvedArrows: Bool = false,
         arrowHead: Annotation.ArrowHead = .filled, smoothsStrokes: Bool = true,
-        stepStyle: Annotation.StepStyle = .filled, stepStartNumber: Int = 1, snapsHighlighterToText: Bool = false
+        stepStyle: Annotation.StepStyle = .filled, stepStartNumber: Int = 1, snapsHighlighterToText: Bool = false,
+        contrastOutline: Bool = false
     ) {
         self.stroke = stroke
         self.fill = fill
@@ -214,6 +217,7 @@ public struct EditorStyle: Hashable, Sendable {
         self.stepStyle = stepStyle
         self.stepStartNumber = min(max(stepStartNumber, 1), 999)
         self.snapsHighlighterToText = snapsHighlighterToText
+        self.contrastOutline = contrastOutline
     }
 
     public static let lineWidthRange: ClosedRange<Double> = 1...40
@@ -221,7 +225,9 @@ public struct EditorStyle: Hashable, Sendable {
     public static let fontSizeRange: ClosedRange<Double> = 8...200
 
     var annotationStyle: Annotation.Style {
-        Annotation.Style(stroke: stroke, fill: fill, lineWidth: lineWidth, opacity: opacity)
+        Annotation.Style(
+            stroke: stroke, fill: fill, lineWidth: lineWidth, opacity: opacity,
+            contrastOutline: contrastOutline ? true : nil)
     }
 
     var textAnnotationStyle: Annotation.Style {

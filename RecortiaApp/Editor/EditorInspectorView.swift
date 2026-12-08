@@ -114,6 +114,15 @@ private struct FormatTab: View {
         if tool == .crop {
             CropSection(model: model)
         }
+        if let single, [.arrow, .line, .rectangle, .ellipse].contains(single.kind) {
+            Section {
+                Button(String(localized: "Add Note", table: "Editor")) {
+                    _ = model.beginNoteForSelection()
+                }
+                .disabled(model.showsOutputPreview || model.textEditing != nil)
+                .accessibilityIdentifier("inspector.addNote")
+            }
+        }
         if let single {
             PositionSection(model: model, itemID: single.id, isImage: single.kind == .image)
         }
@@ -171,6 +180,7 @@ private struct StyleUse {
     var fill = false
     var lineWidth = false
     var textSize = false
+    var contrastOutline = false
 
     init(annotations: [Annotation], tool: EditorTool, textAppearance: TextAppearance) {
         if annotations.isEmpty {
@@ -201,7 +211,11 @@ private struct StyleUse {
         case .rectangle, .ellipse, .step:
             fill = true
             lineWidth = true
-        case .arrow, .line, .freehand, .highlighter:
+            contrastOutline = true
+        case .arrow, .line, .freehand:
+            lineWidth = true
+            contrastOutline = true
+        case .highlighter:
             lineWidth = true
         default:
             break
@@ -254,6 +268,23 @@ private struct AppearanceSection: View {
                     title: String(localized: "Line width", table: "Editor"), identifier: "style.lineWidth",
                     value: style.lineWidth, range: EditorStyle.lineWidthRange, model: model
                 ) { model.setLineWidth($0) }
+            }
+            if use.contrastOutline {
+                let targetAnnotations = annotations.filter {
+                    switch $0.kind {
+                    case .arrow, .line, .rectangle, .ellipse, .freehand, .step: true
+                    case .text, .highlighter: false
+                    }
+                }
+                let isOn =
+                    targetAnnotations.isEmpty
+                    ? style.contrastOutline
+                    : targetAnnotations.allSatisfy(\.style.hasContrastOutline)
+                Toggle(
+                    String(localized: "Contrast outline", table: "Editor"),
+                    isOn: Binding(get: { isOn }, set: { model.setContrastOutline($0) })
+                )
+                .accessibilityIdentifier("style.contrastOutline")
             }
             UndoableSlider(
                 title: String(localized: "Opacity", table: "Editor"), identifier: "style.opacity",
