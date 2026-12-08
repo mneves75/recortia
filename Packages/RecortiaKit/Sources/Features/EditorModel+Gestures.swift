@@ -71,7 +71,7 @@ extension EditorModel {
         case .idle:
             break
         case .create(let tool, let start, var points):
-            if tool == .freehand || tool == .highlighter {
+            if tool == .freehand || tool == .highlighter || tool == .arrow {
                 if let last = points.last, hypot(last.x - p.x, last.y - p.y) >= viewport.documentLength(0.5) {
                     points.append(p)
                 }
@@ -388,7 +388,9 @@ extension EditorModel {
         case .arrow:
             draft = .annotation(
                 Annotation(
-                    kind: arrowKind(from: start, to: Self.constrainedEnd(start, current, modifiers)),
+                    kind: arrowKind(
+                        from: start, to: Self.constrainedEnd(start, current, modifiers),
+                        points: points, modifiers: modifiers),
                     style: style.annotationStyle))
         case .line:
             draft = .annotation(
@@ -447,7 +449,9 @@ extension EditorModel {
             let tip = Self.constrainedEnd(start, end, modifiers)
             guard hypot(tip.x - start.x, tip.y - start.y) >= slop else { return }
             let segment = Annotation(
-                kind: tool == .arrow ? arrowKind(from: start, to: tip) : .line(start: start, end: tip),
+                kind: tool == .arrow
+                    ? arrowKind(from: start, to: tip, points: points, modifiers: modifiers)
+                    : .line(start: start, end: tip),
                 style: style.annotationStyle)
             do { try Self.validateArrow(segment) } catch {
                 post(.arrowGeometryRefused)
@@ -518,11 +522,33 @@ extension EditorModel {
         if let created { selection = [created] }
     }
 
-    private func arrowKind(from start: Point<DocumentSpace>, to end: Point<DocumentSpace>) -> Annotation.Kind {
-        .arrow(
-            start: start, end: end,
-            control: style.curvedArrows ? ArrowCurve.defaultControl(start: start, end: end) : nil,
-            head: style.arrowHead == .filled ? nil : style.arrowHead)
+    private func arrowKind(
+        from start: Point<DocumentSpace>, to end: Point<DocumentSpace>,
+        points: [Point<DocumentSpace>] = [], modifiers: EditorModifiers = []
+    ) -> Annotation.Kind {
+        let head = style.arrowHead == .filled ? nil : style.arrowHead
+        let control: Point<DocumentSpace>?
+        if modifiers.contains(.shift) {
+            control = style.curvedArrows ? ArrowCurve.defaultControl(start: start, end: end) : nil
+        } else {
+            var trail = points
+            if trail.isEmpty {
+                trail = [start, end]
+            } else if trail.last != end {
+                trail.append(end)
+            }
+            if let fitted = ArrowFit.control(for: trail),
+                (try? Self.validateArrow(
+                    Annotation(
+                        kind: .arrow(start: start, end: end, control: fitted, head: head), style: style.annotationStyle)
+                )) != nil
+            {
+                control = fitted
+            } else {
+                control = style.curvedArrows ? ArrowCurve.defaultControl(start: start, end: end) : nil
+            }
+        }
+        return .arrow(start: start, end: end, control: control, head: head)
     }
 
     static let defaultBlurRadius = 12.0
@@ -574,6 +600,31 @@ extension EditorModel {
         textEditing = EditorTextEditing(
             annotationID: id, origin: text.origin, initialString: text.string, fontSize: text.fontSize,
             annotationStyle: annotation.style, maxWidth: text.maxWidth, appearance: text.resolvedAppearance)
+    }
+
+    /// Starts typing an attached text note beside a single selected arrow, line, rectangle, or
+    /// ellipse (Draw-then-Type). Returns true when text input opens.
+    @discardableResult
+    public func beginNoteForSelection() -> Bool {
+        guard !isClosed, admitsAction(), !showsOutputPreview, textEditing == nil,
+            selection.count == 1, let item = selection.first, case .annotation(let id) = item,
+            let annotation = document.annotations.first(where: { $0.id == id }),
+            Self.supportsAttachedNote(annotation.kind),
+            let anchorFrame = frame(of: item)
+        else { return false }
+        cancelGesture()
+        let origin = NotePlacement.origin(beside: anchorFrame, in: document.canvasRect, fontSize: style.fontSize)
+        textEditing = EditorTextEditing(
+            annotationID: nil, origin: origin, initialString: "", fontSize: style.fontSize,
+            annotationStyle: style.textAnnotationStyle, maxWidth: nil, appearance: style.textAppearance)
+        return true
+    }
+
+    private static func supportsAttachedNote(_ kind: Annotation.Kind) -> Bool {
+        switch kind {
+        case .arrow, .line, .rectangle, .ellipse: true
+        case .text, .freehand, .highlighter, .step: false
+        }
     }
 
     /// Ends text editing with the text view's final string: one undo step. An empty new text adds

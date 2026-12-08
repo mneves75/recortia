@@ -137,10 +137,16 @@ public enum AnnotationRenderer {
         case .arrow:
             // One filled union, so a translucent color covers the shaft/head overlap once.
             if let arrowLayout {
+                if style.hasContrastOutline {
+                    drawArrowHalo(arrowLayout.inkPath, style: style, in: context)
+                }
                 context.addPath(arrowLayout.inkPath)
                 context.fillPath()
             }
         case .line(let start, let end):
+            if style.hasContrastOutline, style.lineWidth > 0 {
+                drawStrokeHalo([start, end], path: nil, style: style, in: context)
+            }
             context.addLines(between: [start.cg, end.cg])
             context.strokePath()
         case .rectangle(let rect):
@@ -151,8 +157,11 @@ public enum AnnotationRenderer {
             let path = CGMutablePath()
             path.addEllipse(in: rect.cg)
             drawShape(path, style: style, in: context)
-        case .freehand(let points, _), .highlighter(let points, _):
-            drawStroke(points, path: strokePath, lineWidth: style.lineWidth, in: context)
+        case .freehand(let points, _):
+            drawStroke(
+                points, path: strokePath, style: style, usesHalo: style.hasContrastOutline, in: context)
+        case .highlighter(let points, _):
+            drawStroke(points, path: strokePath, style: style, usesHalo: false, in: context)
         case .step(let center, let number, let stepStyle):
             drawStep(
                 center: center.cg, number: number, radius: annotation.stepRadius, style: style,
@@ -165,7 +174,8 @@ public enum AnnotationRenderer {
         for annotation: Annotation, textLayout: TextLayout.Operation?, arrowLayout: ArrowLayout?, strokePath: CGPath?
     ) -> CGRect? {
         let style = annotation.style
-        let strokePad = max(style.lineWidth, 1) / 2 + 2
+        let haloPad = style.hasContrastOutline ? Annotation.Style.contrastHaloPadding(for: style.lineWidth) : 0
+        let strokePad = max(style.lineWidth, 1) / 2 + 2 + haloPad
         let raw: CGRect
         switch annotation.kind {
         case .text(let text):
@@ -175,7 +185,8 @@ public enum AnnotationRenderer {
             raw = base.insetBy(dx: -pad, dy: -pad)
         case .arrow:
             guard let arrowLayout else { return nil }
-            raw = arrowLayout.inkPath.boundingBoxOfPath.insetBy(dx: -2, dy: -2)
+            let pad = 2 + haloPad
+            raw = arrowLayout.inkPath.boundingBoxOfPath.insetBy(dx: -pad, dy: -pad)
         case .line(let start, let end):
             let minX = min(start.x, end.x), minY = min(start.y, end.y)
             let maxX = max(start.x, end.x), maxY = max(start.y, end.y)
@@ -193,7 +204,7 @@ public enum AnnotationRenderer {
                 return nil
             }
         case .step(let center, _, _):
-            let pad = annotation.stepRadius + max(annotation.stepRadius * 0.6, 8)
+            let pad = annotation.stepRadius + max(annotation.stepRadius * 0.6, 8) + haloPad
             raw = CGRect(x: center.x - pad, y: center.y - pad, width: 2 * pad, height: 2 * pad)
         }
         guard !raw.isNull, !raw.isEmpty,
@@ -220,7 +231,56 @@ public enum AnnotationRenderer {
         }
     }
 
+    private static func haloStrokeColor(for style: Annotation.Style) -> CGColor {
+        Annotation.Style.contrastHaloColor(for: style.stroke).withAlpha(style.stroke.a).cgColor
+    }
+
+    private static func drawArrowHalo(_ inkPath: CGPath, style: Annotation.Style, in context: CGContext) {
+        let haloPad = Annotation.Style.contrastHaloPadding(for: style.lineWidth)
+        context.saveGState()
+        defer { context.restoreGState() }
+        context.setStrokeColor(haloStrokeColor(for: style))
+        context.setLineWidth(2 * haloPad)
+        context.setLineJoin(.round)
+        context.setLineCap(.round)
+        context.addPath(inkPath)
+        context.strokePath()
+    }
+
+    private static func drawStrokeHalo(
+        _ points: [Point<DocumentSpace>], path: CGPath?, style: Annotation.Style, in context: CGContext
+    ) {
+        let haloPad = Annotation.Style.contrastHaloPadding(for: style.lineWidth)
+        context.saveGState()
+        defer { context.restoreGState() }
+        let haloColor = haloStrokeColor(for: style)
+        if let path {
+            context.setStrokeColor(haloColor)
+            context.setLineWidth(style.lineWidth + 2 * haloPad)
+            context.addPath(path)
+            context.strokePath()
+        } else if points.count == 2 {
+            context.setStrokeColor(haloColor)
+            context.setLineWidth(style.lineWidth + 2 * haloPad)
+            context.addLines(between: [points[0].cg, points[1].cg])
+            context.strokePath()
+        }
+    }
+
     private static func drawShape(_ path: CGPath, style: Annotation.Style, in context: CGContext) {
+        if style.hasContrastOutline {
+            let haloPad = Annotation.Style.contrastHaloPadding(for: style.lineWidth)
+            let haloWidth =
+                style.lineWidth > 0 ? style.lineWidth + 2 * haloPad : (style.fill != nil ? 2 * haloPad : 0)
+            if haloWidth > 0 {
+                context.saveGState()
+                context.setStrokeColor(haloStrokeColor(for: style))
+                context.setLineWidth(haloWidth)
+                context.addPath(path)
+                context.strokePath()
+                context.restoreGState()
+            }
+        }
         if let fill = style.fill {
             context.setFillColor(fill.cgColor)
             context.addPath(path)
@@ -232,15 +292,27 @@ public enum AnnotationRenderer {
     }
 
     private static func drawStroke(
-        _ points: [Point<DocumentSpace>], path: CGPath?, lineWidth: Double, in context: CGContext
+        _ points: [Point<DocumentSpace>], path: CGPath?, style: Annotation.Style, usesHalo: Bool, in context: CGContext
     ) {
         guard let first = points.first else { return }
+        let haloPad = Annotation.Style.contrastHaloPadding(for: style.lineWidth)
         if points.count == 1 {
-            let r = max(lineWidth, 1) / 2
+            let r = max(style.lineWidth, 1) / 2
+            if usesHalo {
+                let outer = r + haloPad
+                context.saveGState()
+                context.setFillColor(haloStrokeColor(for: style))
+                context.fillEllipse(
+                    in: CGRect(x: first.x - outer, y: first.y - outer, width: 2 * outer, height: 2 * outer))
+                context.restoreGState()
+            }
             context.fillEllipse(in: CGRect(x: first.x - r, y: first.y - r, width: 2 * r, height: 2 * r))
             return
         }
         guard let path else { return }
+        if usesHalo, style.lineWidth > 0 {
+            drawStrokeHalo(points, path: path, style: style, in: context)
+        }
         context.addPath(path)
         context.strokePath()
     }
@@ -251,6 +323,16 @@ public enum AnnotationRenderer {
     ) {
         let accent = style.fill ?? style.stroke
         let disc = CGRect(x: center.x - radius, y: center.y - radius, width: 2 * radius, height: 2 * radius)
+        if style.hasContrastOutline {
+            let haloPad = Annotation.Style.contrastHaloPadding(for: style.lineWidth)
+            let haloAccent = stepStyle == .outlined ? RGBA.white : accent
+            let outerHalo = Annotation.Style.contrastHaloColor(for: haloAccent).withAlpha(style.stroke.a)
+            context.saveGState()
+            context.setStrokeColor(outerHalo.cgColor)
+            context.setLineWidth(haloPad)
+            context.strokeEllipse(in: disc.insetBy(dx: -haloPad / 2, dy: -haloPad / 2))
+            context.restoreGState()
+        }
         let textColor: RGBA
         let backingAlpha: UInt8
         switch stepStyle {

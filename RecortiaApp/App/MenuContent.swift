@@ -41,6 +41,7 @@ struct MenuContent: View {
                 item(.checkForUpdates)
             }
             item(.featureTour)
+            item(.reportProblem)
             Divider()
             item(.quit)
                 .keyboardShortcut("q")

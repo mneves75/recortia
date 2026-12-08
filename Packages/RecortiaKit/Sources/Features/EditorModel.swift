@@ -844,6 +844,14 @@ public final class EditorModel {
         style.snapsHighlighterToText = on
     }
 
+    /// Toggles the WCAG contrast halo on selected annotations and future strokes.
+    public func setContrastOutline(_ enabled: Bool) {
+        guard !isClosed, admitsAction() else { return }
+        style.contrastOutline = enabled
+        let stored: Bool? = enabled ? true : nil
+        restyleSelection("Contrast Outline") { $0.contrastOutline = stored }
+    }
+
     /// Renumbers numbered steps sequentially from `style.stepStartNumber` in z-order (FR-05, G-09).
     public func renumberSteps() {
         endContinuousChange()

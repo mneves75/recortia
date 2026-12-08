@@ -113,6 +113,16 @@ struct LibraryView: View {
             .labelsHidden()
             .frame(width: 72)
             Spacer()
+            Button(String(localized: "Stitch…")) {
+                let targets = model.selectedItems
+                guard (StitchLayout.minItems...StitchLayout.maxItems).contains(targets.count) else { return }
+                Task {
+                    guard let destination = await FilePanelPresenter.saveStitchPanel() else { return }
+                    _ = await model.stitchSelected(targets, in: root, to: destination)
+                }
+            }
+            .disabled(!model.canStitchSelection)
+            .accessibilityIdentifier("library.stitch")
             Button("Export PDF…") {
                 let targets = model.filteredItems
                 guard !targets.isEmpty else { return }
@@ -152,10 +162,23 @@ struct LibraryView: View {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 180, maximum: 240), spacing: 12)], spacing: 12) {
                 ForEach(items) { item in
                     let url = model.fileURL(for: item, in: root)
+                    let isSelected = model.selection.contains(item.id)
                     VStack(alignment: .leading, spacing: 6) {
-                        LibraryThumbnail(model: model, item: item, root: root)
-                            .frame(height: 120)
-                            .clipShape(RoundedRectangle(cornerRadius: 6))
+                        ZStack(alignment: .topLeading) {
+                            LibraryThumbnail(model: model, item: item, root: root)
+                                .frame(height: 120)
+                                .clipShape(RoundedRectangle(cornerRadius: 6))
+                            Button {
+                                model.toggleSelection(item.id, extending: true)
+                            } label: {
+                                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                                    .font(.system(size: 16, weight: .semibold))
+                                    .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
+                                    .background(Circle().fill(.background))
+                            }
+                            .buttonStyle(.plain)
+                            .padding(6)
+                        }
                         Text(item.filename)
                             .font(.caption.weight(.medium))
                             .lineLimit(1)
@@ -172,10 +195,28 @@ struct LibraryView: View {
                     }
                     .padding(8)
                     .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 8)
+                            .stroke(isSelected ? Color.accentColor : Color.clear, lineWidth: 2)
+                    }
                     .onTapGesture(count: 2) { onOpenInEditor(url) }
+                    .onTapGesture {
+                        let flags = NSEvent.modifierFlags
+                        model.toggleSelection(
+                            item.id, extending: flags.contains(.command) || flags.contains(.shift))
+                    }
                     .contextMenu {
                         Button("Open in Editor") { onOpenInEditor(url) }
                         Button("Reveal in Finder") { onRevealInFinder(url) }
+                        if model.canStitchSelection {
+                            Button(String(localized: "Stitch Selected…")) {
+                                let targets = model.selectedItems
+                                Task {
+                                    guard let destination = await FilePanelPresenter.saveStitchPanel() else { return }
+                                    _ = await model.stitchSelected(targets, in: root, to: destination)
+                                }
+                            }
+                        }
                         Divider()
                         Button("Move to Trash", role: .destructive) {
                             model.trashItems([item], in: root)
@@ -188,9 +229,17 @@ struct LibraryView: View {
     }
 
     private func listView(items: [Domain.LibraryItem], root: URL) -> some View {
-        List(items) { item in
+        List(items, selection: $model.selection) { item in
             let url = model.fileURL(for: item, in: root)
+            let isSelected = model.selection.contains(item.id)
             HStack(spacing: 10) {
+                Button {
+                    model.toggleSelection(item.id, extending: true)
+                } label: {
+                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                        .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
+                }
+                .buttonStyle(.borderless)
                 Image(systemName: "photo")
                     .foregroundStyle(.secondary)
                 VStack(alignment: .leading, spacing: 2) {

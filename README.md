@@ -4,15 +4,14 @@ A native, local-first macOS screenshot utility: capture, annotate, redact for re
 and share from the menu bar. Nothing leaves your Mac unless you turn on the optional GitHub
 upload, and Recortia keeps no screenshot archive.
 
-The latest published release is **0.21.0** (build 37), signed with Developer ID and notarized,
-available as a DMG from the [0.21.0 release](https://github.com/mneves75/recortia/releases/tag/v0.21.0).
-It upgrades menu-bar and window lifecycle management with an AppKit `NSStatusItem` status bar
-(screen-space pop-up anchor), universal `⌘W` window closing across Settings/Library/Onboarding/Editors,
-`Close All Windows (⌥⌘W)`, cooperative focus return on last-window close, sanitized Dock window
-lists, and `.userInitiatedAllowingIdleSystemSleep` hotkey responsiveness. The physical checks listed
-under [Known limitations](#known-limitations) have not run. What changed in each version is in
-[CHANGELOG.md](CHANGELOG.md). Qualification and local installation records are in
-[BACKLOG.json](BACKLOG.json).
+The latest source release is **0.22.0** (build 38), built on top of published notarized **0.21.0** (build 37;
+[0.21.0 release](https://github.com/mneves75/recortia/releases/tag/v0.21.0)). **0.22.0** adds
+WCAG-contrast outer keyline halos on annotations, auto-straightening freehand-fitted curved arrows,
+Draw-then-Type callout notes (`Return` on a selected shape/arrow), numbered multi-capture stitching
+from the Local Library (`2...12` captures), and a sanitized `Report a Problem…` menu command. The
+physical checks listed under [Known limitations](#known-limitations) have not run. What changed in
+each version is in [CHANGELOG.md](CHANGELOG.md). Qualification and local installation records are
+in [BACKLOG.json](BACKLOG.json).
 
 Recortia is an independent open-source project and is not affiliated with any other screenshot
 app.
@@ -38,8 +37,10 @@ The Homebrew cask (`brew install --cask mneves75/tap/recortia`) still installs t
   screenshot shortcuts in System Settings › Keyboard › Keyboard Shortcuts › Screenshots.
   Recortia never changes system settings itself and tells you which shortcuts macOS still holds
   ([ADR-005](docs/adr/0005-macos-default-shortcuts.md)).
-- **Annotate** with text, straight or curved arrows, lines, rectangles, ellipses, freehand,
-  highlighter and numbered steps. Select, move, resize, duplicate, reorder, crop, zoom and pan,
+- **Annotate** with text, straight or freehand-fitted curved arrows (with `< 8 pt` auto-straightening),
+  lines, rectangles, ellipses, freehand, highlighter and numbered steps, optionally accented with a
+  WCAG contrast keyline halo. Press `Return` on a selected shape, arrow or line (or **Add Note**) to
+  type an attached label beside it. Select, move, resize, duplicate, reorder, crop, zoom and pan,
   with grouped undo.
   - Curved arrows have a bend handle and keyboard-editable coordinates.
   - Seven text appearances: standard, rounded, monospaced, outlined, boxed, rounded box and
@@ -75,8 +76,9 @@ The Homebrew cask (`brew install --cask mneves75/tap/recortia`) still installs t
   and 2×–4× sanitized Carousel Split export. Auto-Trim removes uniform outer margins in one undoable crop.
 - **Optional sanitized Local Library (`⌘0`):** off by default and HMAC-sealed (`ADR-015`). Saves only
   flattened, sanitized PNGs to your chosen folder (never unredacted originals or window titles),
-  supports metadata-free multi-page PDF export (`LibraryPDFExporter`), validates every thumbnail via
-  `ImageDecoder`, and deletes strictly to macOS Trash with Undo restore.
+  supports metadata-free multi-page PDF export (`LibraryPDFExporter`) and numbered multi-capture
+  image stitching (`LibraryStitchExporter`), validates every thumbnail via `ImageDecoder`, and
+  deletes strictly to macOS Trash with Undo restore.
   organized by app name, with Grid/List browsing, `⌘K` search, and Trash-first cleanup (7/30 days)
   with Undo.
 - **Works on every desktop**: windows open on the Space you are using, including another app's

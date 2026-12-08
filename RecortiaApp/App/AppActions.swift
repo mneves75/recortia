@@ -25,6 +25,7 @@ enum AppCommand: String, CaseIterable, Identifiable, Sendable {
     case unlockAllPins
     case settings
     case featureTour
+    case reportProblem
     case about
     /// Shown only in a build that can verify updates (FP-024).
     case checkForUpdates
@@ -57,6 +58,7 @@ enum AppCommand: String, CaseIterable, Identifiable, Sendable {
         case .unlockAllPins: String(localized: "Unlock All Pins")
         case .settings: String(localized: "Settings…")
         case .featureTour: String(localized: "Feature Tour")
+        case .reportProblem: String(localized: "Report a Problem…")
         case .about: String(localized: "About Recortia")
         case .checkForUpdates: String(localized: "Check for Updates…")
         case .quit: String(localized: "Quit Recortia")

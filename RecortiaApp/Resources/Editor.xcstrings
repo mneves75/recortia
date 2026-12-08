@@ -6294,6 +6294,26 @@
           }
         }
       }
+    },
+    "Contrast outline": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Contorno de contraste"
+          }
+        }
+      }
+    },
+    "Add Note": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adicionar nota"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

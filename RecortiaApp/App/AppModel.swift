@@ -320,7 +320,7 @@ final class AppModel: AppActions {
             return features.pins.hasClickThroughPin
         case .checkForUpdates:
             return features.updater.canCheck
-        case .settings, .featureTour, .about, .quit:
+        case .settings, .featureTour, .reportProblem, .about, .quit:
             return true
         }
     }
@@ -359,11 +359,34 @@ final class AppModel: AppActions {
         case .featureTour:
             if !onboardingWindow.isVisible { onboarding.beginTour() }
             showOnboarding()
+        case .reportProblem:
+            Task { await openProblemReport() }
         case .about:
             AppPresence.shared.activate()
             NSApp.orderFrontStandardAboutPanel(nil)
         case .checkForUpdates: Task { await checkForUpdates() }
         case .quit: NSApp.terminate(nil)
+        }
+    }
+
+    /// Opens a sanitized GitHub issue template containing only coarse version numbers and reveals
+    /// `diagnostics.log` in Finder when logging is enabled and it is a real regular file.
+    private func openProblemReport() async {
+        let info = Bundle.main.infoDictionary
+        let version = info?["CFBundleShortVersionString"] as? String ?? ""
+        let build = Int(info?["CFBundleVersion"] as? String ?? "") ?? 0
+        let os = ProcessInfo.processInfo.operatingSystemVersion
+        let osString = "\(os.majorVersion).\(os.minorVersion).\(os.patchVersion)"
+        let logURL =
+            settings.preferences.writesDiagnosticsFile
+            ? await features.services.diagnosticsLog?.revealableFileURL() : nil
+        if let url = ProblemReportURL.make(
+            appVersion: version, build: build, macOSVersion: osString, hasDiagnosticsLog: logURL != nil)
+        {
+            NSWorkspace.shared.open(url)
+        }
+        if let logURL {
+            NSWorkspace.shared.activateFileViewerSelecting([logURL])
         }
     }
 

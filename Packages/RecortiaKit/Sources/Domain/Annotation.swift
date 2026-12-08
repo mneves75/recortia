@@ -72,12 +72,37 @@ public struct Annotation: Identifiable, Hashable, Sendable, Codable {
         public var fill: RGBA?
         public var lineWidth: Double
         public var opacity: Double
+        /// WCAG 2.2 SC 1.4.11 contrast keyline halo around non-text strokes; nil when off so
+        /// default-styled encoded annotations stay byte-identical to prior schemas.
+        public var contrastOutline: Bool?
 
-        public init(stroke: RGBA, fill: RGBA? = nil, lineWidth: Double = 4, opacity: Double = 1) {
+        public init(
+            stroke: RGBA, fill: RGBA? = nil, lineWidth: Double = 4, opacity: Double = 1,
+            contrastOutline: Bool? = nil
+        ) {
             self.stroke = stroke
             self.fill = fill
             self.lineWidth = lineWidth
             self.opacity = opacity
+            self.contrastOutline = contrastOutline == true ? true : nil
+        }
+
+        public var hasContrastOutline: Bool { contrastOutline == true }
+
+        /// Picks `.white` or `.black` maximizing WCAG 2.2 relative-luminance contrast against
+        /// `stroke`, guaranteeing >= 4.58:1 adjacent contrast for every sRGB stroke.
+        public static func contrastHaloColor(for stroke: RGBA) -> RGBA {
+            let luminance = stroke.relativeLuminance
+            let whiteContrast = 1.05 / (luminance + 0.05)
+            let blackContrast = (luminance + 0.05) / 0.05
+            return whiteContrast > blackContrast ? .white : .black
+        }
+
+        /// One-sided radial padding added around a stroke of width `lineWidth` when the contrast
+        /// halo is enabled.
+        public static func contrastHaloPadding(for lineWidth: Double) -> Double {
+            let sanitized = lineWidth.isFinite ? max(0, lineWidth) : 0
+            return min(max(sanitized * 0.4, 2.0), 4.0)
         }
 
         public static let `default` = Style(stroke: .red)

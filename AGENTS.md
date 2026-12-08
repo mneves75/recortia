@@ -231,6 +231,13 @@ Reference parity & 2026-11-30 security audit invariants (`docs/specs/reference-g
   closes all switchable windows and pins while keeping Recortia in the menu bar when
   `keepsRunningInMenuBar` is on; `AppPresence` cooperatively returns focus to `previousApp` on
   last-window close without calling `NSApp.hide(nil)`.
+- **2026-12-08 Vignette craft (`0.22.0`, `docs/specs/vignette-craft-2026-12/SPEC.md`):**
+  `Annotation.Style.contrastOutline` omits nil/false from encoded JSON, picks achromatic `.white`/`.black`
+  maximizing WCAG luminance contrast, and draws inside one transparency layer (`AnnotationRenderer`).
+  `ArrowFit` auto-straightens jitter `< 8.0` pt (`control = nil`) while preserving `defaultControl` fallback
+  in explicit Curved mode. `LibraryStitchExporter` shares `SEC-43` descriptor pinning + `ExportEncoder`
+  metadata-free PNG output + `POSIXFileSystem.save`. `ProblemReportURL` carries no paths/PII and
+  passes `ExternalLinkPolicy.canOpen`.
 
 Full-source review invariants (2026-10, `docs/specs/full-source-review/plan.md`): every
 independent document edit settles an active move/resize first (`settleTransformGesture`), so a
