@@ -422,9 +422,7 @@
             window.sendEvent(event)
         }
 
-        private static func control(_ identifier: String, in root: NSView, _ context: ScenarioContext) throws
-            -> NSObject
-        {
+        static func materializeRunnerAccessibility(_ context: ScenarioContext) throws {
             // SwiftUI creates its AX nodes lazily. Query only this synthetic runner's application;
             // this does not prompt, change permissions, or inspect another process's UI.
             let application = AXUIElementCreateApplication(ProcessInfo.processInfo.processIdentifier)
@@ -432,6 +430,12 @@
             let result = AXUIElementCopyAttributeValue(application, kAXWindowsAttribute as CFString, &windows)
             try context.require(
                 "synthetic runner AX query succeeds", result == .success, "AX status \(result.rawValue)")
+        }
+
+        private static func control(_ identifier: String, in root: NSView, _ context: ScenarioContext) throws
+            -> NSObject
+        {
+            try materializeRunnerAccessibility(context)
             var visited: Set<ObjectIdentifier> = []
             var remaining = 4096
             return try context.unwrap(

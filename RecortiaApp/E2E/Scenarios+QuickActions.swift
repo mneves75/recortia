@@ -216,6 +216,7 @@
             try await checkOptimizedSave(harness, context)
             try await checkOptimizedSaveDuringSelection(harness, context)
             try await checkPreviewReplacement(harness, context)
+            try await checkPreviewAspect(harness, store, context)
             try await checkMaskedPreview(harness, store, context)
             try await checkCopyText(harness, store, context)
             try await checkAutomaticPin(harness, store, context)
@@ -417,6 +418,42 @@
             return (image, raster)
         }
 
+        private static func checkPreviewAspect(
+            _ harness: E2EHarness, _ store: ImageStore, _ context: ScenarioContext
+        ) async throws {
+            let width = 1279, height = 839
+            let image = try E2EDrawing.image(size: CGSize(width: CGFloat(width), height: CGFloat(height)), scale: 1) {
+                NSColor.systemBlue.setFill()
+                $0.fill()
+            }
+            let input = try ImageDecoder.decode(E2EDrawing.png(image))
+            let asset = await store.insert(input, origin: .pasted)
+            let model = harness.features.quickActions
+            let ui = harness.quickActionsUI
+            defer { ui.dismiss() }
+            let plan = harness.features.export.automaticExportPlan()
+            _ = await model.present(DocumentSession(document: Document(asset: asset)), after: plan)
+            try context.require(
+                "the odd-sized capture shows its thumbnail", await E2EWait.until { ui.panel?.isVisible == true })
+            let root = try context.unwrap("odd-sized thumbnail content", ui.panel?.contentView)
+            await E2ESnapshot.settle(root)
+            try E2EAccessibilityControl.pressCheckingEffect("quickActions.preview", in: root, context)
+            try context.require(
+                "the odd-sized preview opens", await E2EWait.until { ui.previewPanel?.isVisible == true })
+            let content = try context.unwrap("odd-sized preview content", ui.previewPanel?.contentView)
+            await E2ESnapshot.settle(content)
+            let (view, raster) = try previewRaster(in: content, context)
+            try context.require(
+                "the odd-sized preview keeps its source raster", raster.width == width && raster.height == height)
+            // NSImage carries the logical display size before the view frame is aligned to display pixels.
+            let size = try context.unwrap("the preview image's logical size", view.image?.size)
+            let heightError = abs(size.height - size.width * CGFloat(height) / CGFloat(width))
+            context.check(
+                "the expanded preview preserves the image aspect at display scale",
+                size.width > 0 && size.height > 0 && heightError < 0.01,
+                "logical size \(size.width)×\(size.height) pt, height error \(heightError) pt")
+        }
+
         private static func checkMaskedPreview(
             _ harness: E2EHarness, _ store: ImageStore, _ context: ScenarioContext
         ) async throws {
@@ -594,9 +631,11 @@
         }
 
         private static func checkOptimizedSave(_ harness: E2EHarness, _ context: ScenarioContext) async throws {
-            let folder = harness.output.workDirectory.appending(
+            let workFolder = harness.output.workDirectory.appending(
                 path: "thumbnail-optimized", directoryHint: .isDirectory)
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: workFolder, withIntermediateDirectories: true)
+            // Foundation resolves /private/tmp differently for existing and missing files.
+            let folder = workFolder.standardizedFileURL
             let urls = ["png", "jpg"].map { folder.appending(path: "report.\($0)").standardizedFileURL }
             let original = Data("existing image".utf8)
             for url in urls { try original.write(to: url) }

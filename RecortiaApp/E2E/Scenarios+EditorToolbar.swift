@@ -23,21 +23,30 @@
                 harness, CGRect(x: 180, y: 120, width: 700, height: 460), context)
             let model = controller.model
             let window = try context.unwrap("editor window", controller.window)
-            window.orderFront(nil)
+            try await E2EAccessibilityControl.showAndActivate(window, context)
             let content = try context.unwrap("editor content view", window.contentView)
             let frameView = try context.unwrap("editor frame view", content.superview)
             await E2ESnapshot.settle(frameView)
 
             let toolbar = window.toolbar
+            try E2EAccessibilityControl.materializeRunnerAccessibility(context)
+            let toolbarReady = await E2EWait.until {
+                E2EAccessibilityControl.isPresent("tool.select", in: frameView)
+            }
+            context.check(
+                "the initial editor exposes its toolbar before any resize", toolbarReady,
+                "content: \(content.bounds.size), items: \(toolbar?.items.count ?? 0), "
+                    + "visible: \(toolbar?.visibleItems?.count ?? 0)")
             context.check("the editor window has a toolbar", toolbar != nil)
             context.check(
                 "the content view no longer draws the tool strip",
                 !containsLabel(EditorStrings.name(EditorTool.redact), in: content))
             for identifier in toolIdentifiers + actionIdentifiers {
+                let inFrame = E2EAccessibilityControl.isPresent(identifier, in: frameView)
+                let inContent = E2EAccessibilityControl.isPresent(identifier, in: content)
                 context.check(
-                    "\(identifier) is in the window's toolbar",
-                    E2EAccessibilityControl.isPresent(identifier, in: frameView)
-                        && !E2EAccessibilityControl.isPresent(identifier, in: content))
+                    "\(identifier) is in the window's toolbar", inFrame && !inContent,
+                    "present in frame: \(inFrame), present in content: \(inContent)")
             }
 
             for (width, shot) in [(980.0, "minimum-light"), (1100.0, "default-light")] {
@@ -57,9 +66,9 @@
 
             let effectsItems = try await choose(.blur, from: "toolMenu.effects", in: frameView, context)
             context.check(
-                "Effects lists blur, pixelate, spotlight and magnifier",
+                "Effects lists blur, pixelate, erase, spotlight and magnifier",
                 effectsItems.map(\.title)
-                    == [EditorTool.blur, .pixelate, .spotlight, .magnifier].map { EditorStrings.name($0) },
+                    == [EditorTool.blur, .pixelate, .erase, .spotlight, .magnifier].map { EditorStrings.name($0) },
                 "\(effectsItems.map(\.title))")
             try context.require("Effects chooses Blur", await E2EWait.until { model.tool == .blur })
             await E2ESnapshot.settle(frameView)
@@ -100,8 +109,8 @@
             // NSMenuItem tooltip for the entries' own help on macOS 27.3, so the entries are not checked.)
             let groups: [(String, [EditorTool], String)] = [
                 (
-                    "toolMenu.effects", [.blur, .pixelate, .spotlight, .magnifier],
-                    String(localized: "Effects: blur, pixelate, spotlight and magnifier", table: "Editor")
+                    "toolMenu.effects", [.blur, .pixelate, .erase, .spotlight, .magnifier],
+                    String(localized: "Effects: blur, pixelate, erase, spotlight and magnifier", table: "Editor")
                 ),
                 (
                     "toolMenu.measure", [.loupe, .ruler, .colorPicker],
