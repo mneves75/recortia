@@ -36,6 +36,7 @@
 		2133948662674C38E5A43683 /* Scenarios+LayerTransforms.swift in Sources */ = {isa = PBXBuildFile; fileRef = F92BB9D351D46D925D163B32 /* Scenarios+LayerTransforms.swift */; };
 		2185F4518EA6D1CC9153005D /* Scenarios+CurvedArrows.swift in Sources */ = {isa = PBXBuildFile; fileRef = F98A132D54EA8B060BEBA0EF /* Scenarios+CurvedArrows.swift */; };
 		264C7CB58873A517AFF4FF88 /* Fosco-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = 00D5C84AF5B28414C2FA8C5C /* Fosco-LICENSE.txt */; };
+		28D24B8DAB5FE61715CC60E9 /* LiquidGlassSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBF0F9E288AA4F0517C7CE24 /* LiquidGlassSurface.swift */; };
 		2B878BA9E5961403BD36DCAB /* Scenarios+Framing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 72E4FF3324557151CDC4E347 /* Scenarios+Framing.swift */; };
 		2D8C368CE36FD821F3E7C2DC /* EscapeHotKey.swift in Sources */ = {isa = PBXBuildFile; fileRef = E16838E8A8D9E2AB0BF745D1 /* EscapeHotKey.swift */; };
 		2DD16A3919445D7FAA908F82 /* E2ERunner.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6D97398A9A719AFB3F227B7 /* E2ERunner.swift */; };
@@ -84,6 +85,7 @@
 		61AAC7F70EA6E61FC071A9C0 /* EditorCommands.swift in Sources */ = {isa = PBXBuildFile; fileRef = F48537C0299ADF945358D808 /* EditorCommands.swift */; };
 		634BB4EC84974E27511E1B4D /* Scenarios+PrebuiltWindows.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3B32C7A4F3E1EE9466F2B262 /* Scenarios+PrebuiltWindows.swift */; };
 		6470C535C3CBC2B70DF471A2 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = E8D31CC0BCFF030833F67F96 /* Assets.xcassets */; };
+		65016BD9EB26B8740D2ED96D /* LiquidGlassSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBF0F9E288AA4F0517C7CE24 /* LiquidGlassSurface.swift */; };
 		652A4EC8ED77A477889B1328 /* ScrollUIController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D4675FB030ABEF23104F4F1 /* ScrollUIController.swift */; };
 		65345782C7EBA8CF8EE27F85 /* MenuContent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 32B60026CF0E1A7A617061C9 /* MenuContent.swift */; };
 		655F1843CB07BF76DB75B64D /* CaptureMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4BFDA744DCCBC815EFC2BAF9 /* CaptureMenu.swift */; };
@@ -327,6 +329,7 @@
 		F92BB9D351D46D925D163B32 /* Scenarios+LayerTransforms.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Scenarios+LayerTransforms.swift"; sourceTree = "<group>"; };
 		F98A132D54EA8B060BEBA0EF /* Scenarios+CurvedArrows.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Scenarios+CurvedArrows.swift"; sourceTree = "<group>"; };
 		FBEF619B471E0C3284F9AED2 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
+		FBF0F9E288AA4F0517C7CE24 /* LiquidGlassSurface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiquidGlassSurface.swift; sourceTree = "<group>"; };
 		FCAB7EF3FA5FDB0D49479754 /* Editor.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Editor.xcstrings; sourceTree = "<group>"; };
 		FCED926338AE7C861C76D20F /* StatusBarController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatusBarController.swift; sourceTree = "<group>"; };
 		FF9F946730694E96C940CE84 /* LibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryView.swift; sourceTree = "<group>"; };
@@ -388,6 +391,7 @@
 				30EB076FD881428317BF30BF /* FilePanelPresenter.swift */,
 				D97C30D7091C2051638564FB /* GlobalShortcuts.swift */,
 				78EFCCD7BD083D7C5CED9310 /* LaunchKind.swift */,
+				FBF0F9E288AA4F0517C7CE24 /* LiquidGlassSurface.swift */,
 				6610A99F1B386ECA2E10FF6C /* LiveGitHubUpload.swift */,
 				A3E510BEE5779CA9318B9F4D /* LiveInterfaceElements.swift */,
 				F672B4E60868ACD78AFC6A05 /* LiveRecognition.swift */,
@@ -808,6 +812,7 @@
 				AE228DFF7511E5EB3A9CB2A8 /* LaunchKind.swift in Sources */,
 				A842D03E95FDCD62AF3DFE19 /* LibraryView.swift in Sources */,
 				47776BBF24EADFECA2C38067 /* LibraryWindowController.swift in Sources */,
+				28D24B8DAB5FE61715CC60E9 /* LiquidGlassSurface.swift in Sources */,
 				3D6140BA1D228918E1B4AE7F /* LiveGitHubUpload.swift in Sources */,
 				BAD15C6C4B11D9D24A5EA519 /* LiveInterfaceElements.swift in Sources */,
 				41302BAADF8304A81FE45EC9 /* LiveRecognition.swift in Sources */,
@@ -910,6 +915,7 @@
 				CB41D288F549F14A5DD8BED4 /* LaunchKind.swift in Sources */,
 				36FAA710D94A9079DFFFD6E2 /* LibraryView.swift in Sources */,
 				393E29AD908BB69B3B2DB9E2 /* LibraryWindowController.swift in Sources */,
+				65016BD9EB26B8740D2ED96D /* LiquidGlassSurface.swift in Sources */,
 				F0163A96FE80D54253E0E1EF /* LiveGitHubUpload.swift in Sources */,
 				57130F368972E6B891A931A5 /* LiveInterfaceElements.swift in Sources */,
 				4EC666D8B2EF6F97E6C3EFED /* LiveRecognition.swift in Sources */,
@@ -1062,7 +1068,7 @@
 				CODE_SIGN_IDENTITY = "Developer ID Application";
 				CODE_SIGN_STYLE = Manual;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 38;
+				CURRENT_PROJECT_VERSION = 39;
 				DEAD_CODE_STRIPPING = YES;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = Q96FUTC5G8;
@@ -1081,7 +1087,7 @@
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 0.22.0;
+				MARKETING_VERSION = 0.23.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -1133,7 +1139,7 @@
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Manual;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 38;
+				CURRENT_PROJECT_VERSION = 39;
 				DEAD_CODE_STRIPPING = YES;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = Q96FUTC5G8;
@@ -1158,7 +1164,7 @@
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 0.22.0;
+				MARKETING_VERSION = 0.23.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;

@@ -59,6 +59,7 @@ struct EditorInspectorView: View {
             }
             .formStyle(.grouped)
             .scrollContentBackground(.hidden)
+            .scrollEdgeEffectStyle(.soft, for: .all)
             // No edit can start while automatic masking runs (FR-06 amendment).
             .disabled(model.isMaskingPending)
         }

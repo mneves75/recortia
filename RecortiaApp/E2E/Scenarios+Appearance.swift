@@ -441,13 +441,13 @@
         /// screenshots render exactly as before.
         func darkCompanion(
             _ view: NSView, in window: NSWindow, shot: String?, surface: String, excluding: [NSView] = [],
-            settle: Duration = .milliseconds(250)
+            areas: [CGRect] = [], settle: Duration = .milliseconds(250)
         ) async {
-            checkChrome(view, surface: surface, appearance: .aqua, excluding: excluding)
+            checkChrome(view, surface: surface, appearance: .aqua, excluding: excluding, areas: areas)
             window.appearance = NSAppearance(named: .darkAqua)
             await E2ESnapshot.settle(view, for: settle)
             snapshot(view, shot: shot.map { "\($0)-dark" } ?? "dark")
-            checkChrome(view, surface: surface, appearance: .darkAqua, excluding: excluding)
+            checkChrome(view, surface: surface, appearance: .darkAqua, excluding: excluding, areas: areas)
             window.appearance = NSAppearance(named: .aqua)
             await E2ESnapshot.settle(view, for: settle)
         }

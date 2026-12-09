@@ -216,6 +216,21 @@
       ".scratch/local-install-build12-20261002/installation.json"
     ]
   },
+  "source_candidate_0_23_0": {
+    "version": "0.23.0",
+    "build": 39,
+    "date": "2026-12-09",
+    "branch": "t3/liquid-glass-redesign",
+    "scope": "Liquid Glass floating chrome inspired by petekp/vignette (MIT): NSGlassEffectView panel backdrops, floatingHUDStyle pills, full-bleed editor with a floating status strip and fits above it, Focus Mode; docs/specs/liquid-glass-redesign-2026-12/SPEC.md.",
+    "status": "awaiting_manual_validation",
+    "verification": "Development toolchain Xcode 27.3 RC (27C47); the stable baseline is not installed. Full gate passed on the clean c80b23b tree (.scratch/liquid-glass-0230/logs/check-lg-11.log: 215/307/611/161 package tests, 940 pt-BR strings, both Debug builds). Full native E2E on c80b23b with the console locked: 59/73 per language, 3,644 assertions each, 0 failures outside the 14 void foreground-fixture scenarios (.scratch/liquid-glass-0230/e2e/20261209-054923-73719). Big-change reviewer PASS; its two fixes are in c80b23b. Security: distinct-model review PASS, gitleaks 0, trivy 0 HIGH/CRITICAL.",
+    "remaining": [
+      "Unlocked idle-console E2E for the 14 foreground scenarios, including the keyboard path of Focus Mode in editor-toolbar (the model and split-item path passed in editor-zoom, .scratch/liquid-glass-0230/e2e/20261209-052308-58224)",
+      "On-screen glass in light and dark with Reduce Transparency and Increase Contrast (cacheDisplay cannot composite glass)",
+      "Library window E2E (unified toolbar at 680-820 pt, Undo Trash, dark rendering)",
+      "Stable-toolchain release, notarization and installation (stable Xcode not installed)"
+    ]
+  },
   "source_candidate_0_16_1": {
     "version": "0.16.1",
     "build": 32,
@@ -2184,6 +2199,32 @@
       "evidence": ["PR #47 (train/t6)", "gate passed on 7bd7a2d", "docs/adr/0014-s3-upload.md"],
       "authorization": "owner request and decisions 2026-11-19 (docs/specs/program-2026-11/plan.md)",
       "status_note": "Partly built, the rest blocked on owner decisions. Merged on train/t6, PR #47: B-9a HEIC export and printing, B-9b horizontal scrolling capture, B-5 signed updater T1-T2 (FP-024; Sparkle 2.10.1, two cross-model rounds, three P1s fixed in b6be3be). B-8 is parked (ADR-013) and the S3 provider awaits the owner's signature on ADR-014; nothing is built for either. Gate passed on 7bd7a2d. Independent acceptance review: PASS, no P0/P1; one P2 (the HEIC allowlist admitted a thumbnail or a second picture) fixed test-first in 3c30c9d, and repeated meta boxes, a second dimg and a truncated iinf in 968b850. Cumulative native E2E on c5bd784 reported 68/73 per language. Scroll-horizontal, appearance-contrast and updater passed in both languages. HEIC-and-print reached the synthetic foreground control and failed that control in both languages. Physical Spaces, TCC, VoiceOver, print, horizontal scrolling and real Sparkle remain to qualify."
+    },
+    {
+      "id": "FP-054",
+      "milestone": "M7",
+      "title": "Liquid Glass floating chrome (0.23.0)",
+      "status": "awaiting_manual_validation",
+      "depends_on": [],
+      "requirement_ids": [
+        "FR-01",
+        "FR-05",
+        "FR-11"
+      ],
+      "acceptance_test_ids": [],
+      "scope": "Floating panel and HUD chrome on system glass, full-bleed editor canvas with a floating status strip, Focus Mode; opaque editor columns per decisions 2026-11-20.",
+      "deliverables": [
+        "RecortiaApp/App/LiquidGlassSurface.swift",
+        "RecortiaApp/App/DesignTokens.swift",
+        "docs/specs/liquid-glass-redesign-2026-12/SPEC.md"
+      ],
+      "completion_contract": "Gate green; bilingual E2E non-void including the editor-toolbar Focus Mode and fit checks; on-screen glass checked by the owner.",
+      "evidence": [
+        ".scratch/liquid-glass-0230/logs/check-lg-11.log",
+        ".scratch/liquid-glass-0230/e2e/20261209-054923-73719"
+      ],
+      "authorization": "owner request 2026-12-09",
+      "status_note": "See source_candidate_0_23_0. Rejected alternative: a borderless editor with a separate toolbar panel as in the reference (needs an ADR: FP-045, ADR-007, SpacePolicy)."
     }
   ],
   "deferred_scope": [

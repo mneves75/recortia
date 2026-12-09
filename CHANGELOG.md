@@ -15,6 +15,36 @@ On 2026-10-16 the repository history was squashed into one commit and the releas
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-09
+
+Source release `0.23.0`, build 39. Requires macOS 26 or later. Floating macOS 26 Liquid Glass chrome
+for panels and HUDs, inspired by the floating cards and toolbar of `petekp/vignette` (MIT), keeping
+the `RED-01`, `SpacePolicy`, `AppPresence`, `ChromeAppearance` and FP-045 invariants
+([docs/specs/liquid-glass-redesign-2026-12/SPEC.md](docs/specs/liquid-glass-redesign-2026-12/SPEC.md)).
+
+### Added
+- **Liquid Glass panel backdrops (`LiquidGlassSurface.swift`):** borderless `HostingPanel`s (Quick
+  Actions, chooser, countdown, scrolling HUD) and the drag chip sit on a system `NSGlassEffectView`
+  placed as a bottom sibling of their content. The system glass adapts itself to Reduce
+  Transparency and Increase Contrast.
+- **Floating HUD surface (`.floatingHUDStyle`):** material under a neutral tint, a specular top rim
+  and an outer keyline, with a solid window-background fill under Reduce Transparency and a plain
+  adaptive keyline under Increase Contrast. Shared radius and spring tokens in `DesignTokens`.
+- **Focus Mode (View › Focus Mode, `⌥⌘F`):** collapses both editor columns and restores exactly the
+  columns that were open before.
+
+### Changed
+- **Editor:** the canvas runs to the window's bottom edge under floating size, zoom and notice pills;
+  Zoom to Fit, Zoom to Selection, 100 % and anchorless zooms centre the document above them. The
+  canvas keeps an outer-only shadow (clipped even-odd outside the document, so transparency
+  pixels are untouched) and a keyline that becomes the system separator under Increase Contrast.
+  Sidebar and inspector stay opaque columns (decisions 2026-11-20); the toolbar keeps system glass.
+- **Capture and pin overlays:** media cards with continuous corners and keylines, compact bordered
+  HUD controls, a capsule pin control strip, semantic status symbols in the scrolling HUD, and a
+  captioned drag chip.
+- **Library, Settings and Onboarding:** unified Library toolbar with hover grid cards, borderless
+  Settings separator, material-badged onboarding pages.
+
 ## [0.22.0] - 2026-12-08
 
 Source release `0.22.0`, build 38. Requires macOS 26 or later. Clean-room annotation craft,

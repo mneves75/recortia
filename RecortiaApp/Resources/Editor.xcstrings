@@ -5597,6 +5597,38 @@
         }
       }
     },
+    "Exit Focus Mode": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Exit Focus Mode"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sair do Modo Foco"
+          }
+        }
+      }
+    },
+    "Focus Mode": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Focus Mode"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Modo Foco"
+          }
+        }
+      }
+    },
     "Hide Inspector": {
       "localizations": {
         "en": {

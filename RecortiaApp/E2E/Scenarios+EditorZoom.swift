@@ -2,6 +2,7 @@
     import AppKit
     import Domain
     import Features
+    import SwiftUI
 
     /// Settings › General's wheel zoom in a real editor (FR-04): what real scroll-wheel events do on
     /// the canvas with wheel zoom off, on, with Option, and reversed. Mouse-wheel events carry no
@@ -91,6 +92,66 @@
             model.zoomToFit()
             context.check(
                 "⌘0 still fits the image", model.zoomPercent <= 100 + 0.001, "\(model.zoomPercent) %")
+
+            // The floating status strip and Focus Mode, driven without a key window so they run
+            // without the foreground control; editor-toolbar repeats them through ⌥⌘F.
+            let strip = Double(EditorStatusBar.reservedHeight)
+            // The reservation must cover the real strip with a two-line notice: measure it with a
+            // one-line notice, then add one callout line.
+            context.check(
+                "copying text before any recognition posts a notice",
+                !model.copyRecognizedText(mode: .raw)
+                    && model.notice == .noTextFound, "\(String(describing: model.notice))")
+            let measured = NSHostingView(
+                rootView: EditorStatusBar(
+                    model: model, panes: editor.panes,
+                    presentation: EditorNoticePresentation(
+                        announce: { _ in }, waitToDismiss: { _ in try await Task.sleep(for: .seconds(3_600)) })))
+            measured.frame.size.width = 900
+            let oneLine = measured.fittingSize.height
+            let calloutLine = NSLayoutManager().defaultLineHeight(for: .preferredFont(forTextStyle: .callout))
+            context.check(
+                "the strip's reservation covers its tallest content, a two-line notice",
+                oneLine > calloutLine && Double(oneLine + calloutLine) <= strip,
+                "one-line strip \(oneLine) + line \(calloutLine) vs reserved \(strip)")
+            model.dismissNotice()
+            context.check(
+                "the canvas reports the floating status strip it sits under", model.fitBottomInset == strip,
+                "\(model.fitBottomInset)")
+            let sidebar = try context.unwrap("the sidebar split item", editor.splitItem(.sidebar))
+            let inspector = try context.unwrap("the inspector split item", editor.splitItem(.inspector))
+            editor.toggle(.sidebar)
+            await E2ESnapshot.settle(view, for: .milliseconds(600))
+            context.check("the sidebar is hidden before Focus Mode", sidebar.isCollapsed)
+            editor.toggleFocusMode()
+            await E2ESnapshot.settle(view, for: .milliseconds(600))
+            context.check(
+                "Focus Mode collapses both columns", sidebar.isCollapsed && inspector.isCollapsed,
+                "sidebar \(sidebar.isCollapsed), inspector \(inspector.isCollapsed)")
+            model.zoomToFit()
+            let fitted = model.viewport.viewRect(model.document.canvasRect)
+            let expectedTop = (model.viewportSize.height - strip - fitted.height) / 2
+            context.check(
+                "Zoom to Fit centres the document above the floating status strip",
+                abs(fitted.minY - expectedTop) < 1 && fitted.maxY <= model.viewportSize.height - strip + 0.5,
+                "document \(fitted.minY)...\(fitted.maxY), expected top \(expectedTop), viewport \(model.viewportSize.height)"
+            )
+            model.zoomToActualPixels()
+            let actual = model.viewport.viewRect(model.document.contentRect)
+            context.check(
+                "100 % centres the document above the floating status strip",
+                abs(actual.midY - (model.viewportSize.height - strip) / 2) < 1,
+                "document centre \(actual.midY), viewport \(model.viewportSize.height)")
+            // Exit at once, while the collapse may still be animating: the saved columns must survive.
+            editor.toggleFocusMode()
+            await E2ESnapshot.settle(view, for: .milliseconds(600))
+            context.check(
+                "leaving Focus Mode restores the prior columns (sidebar hidden, inspector shown)",
+                sidebar.isCollapsed && !inspector.isCollapsed,
+                "sidebar \(sidebar.isCollapsed), inspector \(inspector.isCollapsed)")
+            editor.toggle(.sidebar)
+            await E2ESnapshot.settle(view, for: .milliseconds(600))
+            context.check("the sidebar returns after Focus Mode", !sidebar.isCollapsed)
         }
     }
 #endif

@@ -27,6 +27,7 @@ struct EditorSidebarView: View {
         }
         .listStyle(.sidebar)
         .scrollContentBackground(.hidden)
+        .scrollEdgeEffectStyle(.soft, for: .all)
         .accessibilityLabel(String(localized: "Objects", table: "Editor"))
         .overlay {
             if items.isEmpty {
@@ -45,6 +46,7 @@ struct EditorSidebarView: View {
                 .padding(.vertical, DesignTokens.Space.s)
                 .accessibilityIdentifier("sidebar.count")
         }
+        // An opaque column over the window background (decisions 2026-11-20).
         .background(Color(nsColor: .windowBackgroundColor))
     }
 
@@ -102,8 +104,9 @@ private struct ObjectRow: View {
                 Text(badge)
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                    .padding(.horizontal, DesignTokens.Space.xs)
-                    .overlay(RoundedRectangle(cornerRadius: DesignTokens.Radius.control).stroke(.separator))
+                    .padding(.horizontal, DesignTokens.Space.s)
+                    .padding(.vertical, 1)
+                    .background(.quaternary, in: Capsule())
                     .fixedSize()
             }
         }

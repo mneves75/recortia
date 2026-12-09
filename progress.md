@@ -670,3 +670,32 @@ Branch `feat/editor-redesign`. Documentation and version only; no Swift changed.
 - Security audit & scanners: fresh-context adversarial review (`0` Critical/High/Medium findings; `2` Low defensive numeric/tiny-canvas fixes applied in `VignetteCraft.swift`; recorded in `.scratch/security-gate/vignette-craft-2026-12.md`); `gitleaks` (`0` leaks across branch/sources); `trivy fs` (`0` tracked HIGH/CRITICAL vulnerabilities, misconfigurations, or secrets across `Package.resolved` manifests).
 - Full unsigned verification gate (`scripts/check.sh --unsigned`): **PASS** (`check: all gates passed`; `MacPlatformTests` 215/215, `ImagingTests` 307/307, `FeaturesTests` 611/611, `DomainTests` 161/161 — 1,294 tests total; `937/937` `pt-BR` extracted strings; `Recortia` + `RecortiaE2E` Debug builds). Note: an earlier concurrent run hit the known host-load contention timeout on `SensitiveTextTests.swift:340` (`60.1s` vs `< 10s`); running `scripts/check.sh --unsigned` solo passed 100%.
 - Not run on this commit: unlocked native GUI E2E (`scripts/e2e.sh`), physical multi-display/Space/fullscreen checks, macOS 26.0 hosts, VoiceOver, and notarized DMG archive (`scripts/release.sh`).
+
+## 2026-12-09 — 0.23.0 Liquid Glass floating chrome
+
+Branch `t3/liquid-glass-redesign` from `origin/main` `5d5afb6`. Spec and evidence:
+`docs/specs/liquid-glass-redesign-2026-12/SPEC.md`.
+
+- Read the reference from source: `petekp/vignette` uses `.ultraThinMaterial` under a neutral tint
+  with a top-light rim and hairline, not `glassEffect`; its editor is borderless.
+- Found `/Applications/Xcode.app` updated to 27.3 (27C47). Apple's release list calls it RC, so it
+  is recorded as the development toolchain; stable qualification and `release.sh` are blocked.
+- Two gates failed only on 60 s time limits at load average ~450 while the stop hook ran a second
+  gate in the same worktree; `FeaturesTests` alone passed 611/611. Later gates were run alone.
+- A real failure from this change: `MaskingAdmissionTests` caught a new public setter
+  (`fitBottomInset`); the inset now arrives through `setViewportSize(_:backingScale:bottomInset:)`.
+- Fresh-context review: 4 important findings fixed (opaque columns per decisions 2026-11-20, status
+  pills judged by `ChromeAppearance`, drag chip style, canvas keyline under Increase Contrast).
+- Gate on the `38db600` tree: `check: all gates passed` (`.scratch/liquid-glass-0230/logs/check-lg-5.log`).
+- E2E on `429674f` and `38db600`, console locked both times: 59/73 per language, 14 void
+  foreground-fixture scenarios; the only real failure (Effects lacked Erase since 0.17.0) is fixed.
+- Security: distinct-model review PASS; gitleaks 0; trivy 0 HIGH/CRITICAL.
+- `editor-zoom` now drives Focus Mode and the fits without a key window: PASS in both languages
+  (`.scratch/liquid-glass-0230/e2e/20261209-052308-58224`).
+- Big-change `reviewer`: PASS; fixed in `c80b23b`: the strip reservation is measured (43 pt one
+  line, 58 pt two) and set to 64 pt, and the chooser/countdown checks use the shipped panel factories.
+- `c80b23b`: gate `check: all gates passed` on a clean tree (`.scratch/liquid-glass-0230/logs/check-lg-11.log`); full E2E
+  59/73 per language, 3,644 assertions each, 0 non-foreground failures
+  (`.scratch/liquid-glass-0230/e2e/20261209-054923-73719`).
+- Not run: unlocked-console E2E (the 14 foreground scenarios, ⌥⌘F path), on-screen glass, Library
+  E2E, stable toolchain release.

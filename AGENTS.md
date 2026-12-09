@@ -238,6 +238,17 @@ Reference parity & 2026-11-30 security audit invariants (`docs/specs/reference-g
   in explicit Curved mode. `LibraryStitchExporter` shares `SEC-43` descriptor pinning + `ExportEncoder`
   metadata-free PNG output + `POSIXFileSystem.save`. `ProblemReportURL` carries no paths/PII and
   passes `ExternalLinkPolicy.canOpen`.
+- **2026-12-09 Liquid Glass redesign (`0.23.0`, `docs/specs/liquid-glass-redesign-2026-12/SPEC.md`):**
+  Borderless `HostingPanel`s and `DragChipPanel` place `NSGlassEffectView` as a bottom sibling
+  (`LiquidGlassBackdropView`, `LiquidGlassBackdropContainerController`), never wrapping SwiftUI in
+  its `contentView`. SwiftUI HUD pills use `.floatingHUDStyle` (its tint is what `cacheDisplay` and
+  `ChromeAppearance` see). Editor sidebar and inspector stay opaque `windowBackgroundColor` columns
+  (decisions 2026-11-20). The status pills float over the canvas's bottom
+  `EditorStatusBar.reservedHeight`; the canvas reports it through `setViewportSize(_:backingScale:bottomInset:)`
+  and fits/zooms centre above it, and `darkEditor` judges that strip as chrome. Focus Mode (`⌥⌘F`)
+  reads the split items and restores the prior columns (`editor-toolbar`). No macOS 27 API such as
+  `NSGlassEffectView.effectIsInteractive` while the deployment target is 26.0; the canvas shadow
+  stays clipped outside the document (`.evenOdd`).
 
 Full-source review invariants (2026-10, `docs/specs/full-source-review/plan.md`): every
 independent document edit settles an active move/resize first (`settleTransformGesture`), so a
@@ -424,8 +435,9 @@ scripts/release.sh --dry-run  # untagged local build of the same pipeline withou
 swift test --package-path Packages/RecortiaKit --filter <Test>   # one test or suite
 ```
 
-No release candidate is recorded on 2026-11-01: the installed Xcode is the stable baseline. When a
-recorded RC exists, run its gate explicitly with
+On 2026-12-09 the recorded RC is Xcode 27.3 (27C47), installed in place of the stable baseline 27.2
+(27B52), so local stable qualification and `scripts/release.sh` are blocked until a stable Xcode is
+installed. When a recorded RC exists, run its gate explicitly with
 `DEVELOPER_DIR=<that Xcode>/Contents/Developer RECORTIA_TOOLCHAIN_MODE=development scripts/check.sh --unsigned`.
 Doctor labels that evidence as development, rejects beta/unknown builds, and never treats it as
 stable qualification. `scripts/release.sh` calls `doctor.sh --release` before creating artifacts,

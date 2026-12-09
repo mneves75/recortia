@@ -662,10 +662,12 @@ extension EditorModel {
 
     // MARK: Viewport
 
-    /// Called by the canvas on layout; the first call fits the document.
-    public func setViewportSize(_ size: Size<ViewSpace>, backingScale: Double) {
+    /// Called by the canvas on layout; the first call fits the document. `bottomInset` is the
+    /// height that floating chrome covers at the bottom of the canvas.
+    public func setViewportSize(_ size: Size<ViewSpace>, backingScale: Double, bottomInset: Double = 0) {
         guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0 else { return }
         viewportSize = size
+        fitBottomInset = bottomInset.isFinite ? min(max(0, bottomInset), size.height / 2) : 0
         if backingScale.isFinite, backingScale > 0 { self.backingScale = backingScale }
         if !hasFittedViewport {
             hasFittedViewport = true
@@ -695,14 +697,20 @@ extension EditorModel {
     /// Zoom where 100 % shows one document pixel per device pixel.
     public var zoomPercent: Double { viewport.zoom * backingScale * 100 }
 
+    /// The part of the canvas that floating chrome does not cover (its top-left is the canvas's).
+    var visibleViewportSize: Size<ViewSpace> {
+        Size(width: viewportSize.width, height: max(1, viewportSize.height - fitBottomInset))
+    }
+
     public func zoomToFit() {
         guard viewportSize.width > 0, !isPointerGestureActive else { return }
-        viewport = .fitting(document.canvasRect, in: viewportSize, maxZoom: 1 / backingScale)
+        viewport = .fitting(
+            document.canvasRect, in: viewportSize, bottomInset: fitBottomInset, maxZoom: 1 / backingScale)
     }
 
     public func zoomToActualPixels() {
         guard viewportSize.width > 0, !isPointerGestureActive else { return }
-        viewport = .centered(on: document.contentRect, in: viewportSize, zoom: 1 / backingScale)
+        viewport = .centered(on: document.contentRect, in: visibleViewportSize, zoom: 1 / backingScale)
     }
 
     public func zoomIn(anchor: Point<ViewSpace>? = nil) { setZoom(viewport.nextZoomIn(), anchor: anchor) }
@@ -711,7 +719,7 @@ extension EditorModel {
 
     public func setZoom(_ zoom: Double, anchor: Point<ViewSpace>? = nil) {
         guard !isPointerGestureActive else { return }
-        let center = anchor ?? Point(x: viewportSize.width / 2, y: viewportSize.height / 2)
+        let center = anchor ?? Point(x: viewportSize.width / 2, y: visibleViewportSize.height / 2)
         viewport.setZoom(zoom, anchor: center)
     }
 
@@ -719,7 +727,7 @@ extension EditorModel {
         let frames = selection.compactMap(frame(of:))
         guard viewportSize.width > 0, !isPointerGestureActive, let first = frames.first else { return }
         let union = frames.dropFirst().reduce(first) { $0.union($1) }
-        viewport = .fitting(union, in: viewportSize, margin: 48)
+        viewport = .fitting(union, in: viewportSize, margin: 48, bottomInset: fitBottomInset)
     }
 
     public func pan(dx: Double, dy: Double) {

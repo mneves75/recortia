@@ -14,9 +14,15 @@ struct WindowChooserView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: DesignTokens.Space.m) {
-            Text("Choose a window to capture")
-                .font(.headline)
-                .accessibilityAddTraits(.isHeader)
+            Label {
+                Text("Choose a window to capture")
+                    .font(.headline)
+            } icon: {
+                Image(systemName: "macwindow.on.rectangle")
+                    .foregroundStyle(.tint)
+                    .accessibilityHidden(true)
+            }
+            .accessibilityAddTraits(.isHeader)
             if let windows {
                 if windows.isEmpty {
                     Text("No windows are available to capture.")
@@ -35,6 +41,8 @@ struct WindowChooserView: View {
                         }
                         .accessibilityElement(children: .combine)
                     }
+                    .scrollContentBackground(.hidden)
+                    .scrollEdgeEffectStyle(.soft, for: .vertical)
                     .frame(height: Self.listHeight(windows))
                     .focused($listFocused)
                     .onAppear {
@@ -49,6 +57,7 @@ struct WindowChooserView: View {
             HStack {
                 Spacer()
                 Button("Cancel", action: onCancel)
+                    .buttonStyle(.bordered)
                     .keyboardShortcut(.cancelAction)
                 Button("Capture") {
                     if let window = windows?.first(where: { $0.id == selection }) { onChoose(window) }
@@ -91,9 +100,15 @@ struct DisplayChooserView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: DesignTokens.Space.m) {
-            Text("Choose a display to capture")
-                .font(.headline)
-                .accessibilityAddTraits(.isHeader)
+            Label {
+                Text("Choose a display to capture")
+                    .font(.headline)
+            } icon: {
+                Image(systemName: "display")
+                    .foregroundStyle(.tint)
+                    .accessibilityHidden(true)
+            }
+            .accessibilityAddTraits(.isHeader)
             List(displays, selection: $selection) { display in
                 VStack(alignment: .leading, spacing: 2) {
                     Text(display.localizedName)
@@ -103,6 +118,8 @@ struct DisplayChooserView: View {
                 }
                 .accessibilityElement(children: .combine)
             }
+            .scrollContentBackground(.hidden)
+            .scrollEdgeEffectStyle(.soft, for: .vertical)
             .focused($listFocused)
             .onAppear {
                 selection = displays.first?.id
@@ -111,6 +128,7 @@ struct DisplayChooserView: View {
             HStack {
                 Spacer()
                 Button("Cancel", action: onCancel)
+                    .buttonStyle(.bordered)
                     .keyboardShortcut(.cancelAction)
                 Button("Capture") {
                     if let display = displays.first(where: { $0.id == selection }) { onChoose(display) }
@@ -133,7 +151,11 @@ struct CountdownView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        HStack(spacing: DesignTokens.Space.l) {
+        HStack(spacing: DesignTokens.Space.m) {
+            Image(systemName: "timer")
+                .font(.title3)
+                .foregroundStyle(.tint)
+                .accessibilityHidden(true)
             // The panel is sized once to its fitting size: reserve the widest value (delays are
             // clamped to 0…10 s) and never truncate the text as the number changes.
             ZStack(alignment: .leading) {
@@ -145,10 +167,11 @@ struct CountdownView: View {
             .font(.title2.monospacedDigit())
             .fixedSize()
             Button("Cancel", action: onCancel)
+                .buttonStyle(.bordered)
                 .keyboardShortcut(.cancelAction)
         }
         .padding(.horizontal, DesignTokens.Space.l)
-        .padding(.vertical, DesignTokens.Space.m)
+        .padding(.vertical, DesignTokens.Space.s + 2)
     }
 }
 

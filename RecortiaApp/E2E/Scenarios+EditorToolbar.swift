@@ -57,9 +57,9 @@
 
             let effectsItems = try await choose(.blur, from: "toolMenu.effects", in: frameView, context)
             context.check(
-                "Effects lists blur, pixelate, spotlight and magnifier",
+                "Effects lists blur, pixelate, erase, spotlight and magnifier",
                 effectsItems.map(\.title)
-                    == [EditorTool.blur, .pixelate, .spotlight, .magnifier].map { EditorStrings.name($0) },
+                    == [EditorTool.blur, .pixelate, .erase, .spotlight, .magnifier].map { EditorStrings.name($0) },
                 "\(effectsItems.map(\.title))")
             try context.require("Effects chooses Blur", await E2EWait.until { model.tool == .blur })
             await E2ESnapshot.settle(frameView)
@@ -100,8 +100,8 @@
             // NSMenuItem tooltip for the entries' own help on macOS 27.3, so the entries are not checked.)
             let groups: [(String, [EditorTool], String)] = [
                 (
-                    "toolMenu.effects", [.blur, .pixelate, .spotlight, .magnifier],
-                    String(localized: "Effects: blur, pixelate, spotlight and magnifier", table: "Editor")
+                    "toolMenu.effects", [.blur, .pixelate, .erase, .spotlight, .magnifier],
+                    String(localized: "Effects: blur, pixelate, erase, spotlight and magnifier", table: "Editor")
                 ),
                 (
                     "toolMenu.measure", [.loupe, .ruler, .colorPicker],
@@ -219,6 +219,49 @@
                 context.check("⌃⌘\(key.uppercased()) restores the column", !item.isCollapsed)
             }
             context.check("the canvas keeps the keyboard after the toggles", window.firstResponder === canvas)
+
+            // View › Focus Mode (⌥⌘F) collapses both columns and then restores exactly the prior
+            // state, here a sidebar the person had already hidden. In between, Zoom to Fit centres
+            // the document above the floating status strip rather than under it.
+            let sidebarItem = try context.unwrap("the sidebar split item", controller.splitItem(.sidebar))
+            let inspectorItem = try context.unwrap("the inspector split item", controller.splitItem(.inspector))
+            let focus = try context.unwrap(
+                "the View menu has Focus Mode", viewCommand(String(localized: "Focus Mode", table: "Editor")))
+            context.check(
+                "Focus Mode uses ⌥⌘F",
+                focus.keyEquivalent == "f" && focus.keyEquivalentModifierMask == [.option, .command])
+            controller.toggle(.sidebar)
+            await E2ESnapshot.settle(frameView, for: .milliseconds(600))
+            context.check("the sidebar is hidden before Focus Mode", sidebarItem.isCollapsed)
+            try E2EActions.postKey(characters: "f", keyCode: 3, modifiers: [.option, .command], in: window)
+            await E2ESnapshot.settle(frameView, for: .milliseconds(600))
+            context.check(
+                "⌥⌘F collapses both columns", sidebarItem.isCollapsed && inspectorItem.isCollapsed,
+                "sidebar \(sidebarItem.isCollapsed), inspector \(inspectorItem.isCollapsed)")
+            context.check(
+                "the View menu then offers Exit Focus Mode",
+                viewCommand(String(localized: "Exit Focus Mode", table: "Editor")) != nil)
+            checkAllVisible(toolbar, width: window.contentLayoutRect.width, context)
+            model.zoomToFit()
+            await E2ESnapshot.settle(frameView)
+            let fitted = model.viewport.viewRect(model.document.canvasRect)
+            let strip = Double(EditorStatusBar.reservedHeight)
+            let expectedTop = (model.viewportSize.height - strip - fitted.height) / 2
+            context.check(
+                "Zoom to Fit centres the document above the floating status strip",
+                abs(fitted.minY - expectedTop) < 1 && fitted.maxY <= model.viewportSize.height - strip + 0.5,
+                "document \(fitted.minY)...\(fitted.maxY), expected top \(expectedTop), viewport \(model.viewportSize.height)"
+            )
+            try E2EActions.postKey(characters: "f", keyCode: 3, modifiers: [.option, .command], in: window)
+            await E2ESnapshot.settle(frameView, for: .milliseconds(600))
+            context.check(
+                "⌥⌘F again restores the prior columns (sidebar hidden, inspector shown)",
+                sidebarItem.isCollapsed && !inspectorItem.isCollapsed,
+                "sidebar \(sidebarItem.isCollapsed), inspector \(inspectorItem.isCollapsed)")
+            controller.toggle(.sidebar)
+            await E2ESnapshot.settle(frameView, for: .milliseconds(600))
+            context.check("the sidebar returns after Focus Mode", !sidebarItem.isCollapsed)
+            window.makeFirstResponder(canvas)
 
             // The commands act on a key editor only: with another window key they are disabled.
             let other = NSWindow(

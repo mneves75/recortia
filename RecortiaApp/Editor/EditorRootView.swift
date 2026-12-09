@@ -15,14 +15,17 @@ struct EditorRootView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            // A partial scroll result is a tall image fitted by height, so its banner takes its own
+            // row instead of floating over the document's top edge.
             PartialScrollBanner(model: model)
-            CanvasHost(canvas: canvas)
-                .frame(minWidth: 320, minHeight: 240)
-                .accessibilityElement(children: .contain)
-            Divider()
-            EditorStatusBar(model: model, panes: panes, presentation: noticePresentation)
+            ZStack(alignment: .bottom) {
+                CanvasHost(canvas: canvas)
+                    .frame(minWidth: 320, minHeight: 240)
+                    .accessibilityElement(children: .contain)
+                EditorStatusBar(model: model, panes: panes, presentation: noticePresentation)
+            }
         }
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(Color(nsColor: .underPageBackgroundColor))
         .toolbar { EditorToolbarContent(model: model, actions: actions) }
     }
 }
@@ -48,16 +51,21 @@ private struct PartialScrollBanner: View {
 struct EditorNoticeLabel: View {
     let text: String
     let systemImage: String
+    var styled = true
 
     var body: some View {
-        Label {
+        let label = Label {
             Text(text)
                 .fixedSize(horizontal: false, vertical: true)
         } icon: {
             Image(systemName: systemImage).accessibilityHidden(true)
         }
         .font(.callout)
-        .noticeStyle()
+        if styled {
+            label.noticeStyle()
+        } else {
+            label
+        }
     }
 }
 
@@ -375,41 +383,72 @@ struct EditorStatusBar: View {
     var presentation = EditorNoticePresentation()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    /// Height the floating status strip reserves over the canvas's bottom edge, two-line notice
+    /// and bottom gap included (`editor-zoom` measures it); fit, 100 % and zoom centre the
+    /// document above it (`EditorModel.fitBottomInset`).
+    static let reservedHeight: CGFloat = 64
+
     var body: some View {
         let noticeSerial = model.noticeSerial
-        HStack(spacing: DesignTokens.Space.s) {
-            CanvasSizeLabel(model: model)
-            Divider().frame(height: 14)
-            ZoomMenu(model: model)
-            PreviewPendingLabel(model: model)
-            CollapsedCosmeticWarning(model: model, panes: panes)
-            Spacer(minLength: DesignTokens.Space.s)
-            if let notice = model.notice {
-                EditorNoticeLabel(
-                    text: EditorStrings.message(notice),
-                    systemImage: EditorNoticePresentation.isProblem(notice) ? "exclamationmark.triangle" : "info.circle"
-                )
-                .transition(reduceMotion ? .identity : .opacity)
-                if EditorNoticePresentation.persists(notice) {
-                    Button(String(localized: "Dismiss", table: "Editor")) { model.dismissNotice() }
-                        .controlSize(.small)
-                        .accessibilityLabel(String(localized: "Dismiss notice", table: "Editor"))
+        HStack(alignment: .bottom, spacing: DesignTokens.Space.s) {
+            HStack(spacing: DesignTokens.Space.s) {
+                CanvasSizeLabel(model: model)
+                Divider().frame(height: 12)
+                ZoomMenu(model: model)
+                if model.baseImage == nil {
+                    Divider().frame(height: 12)
+                    PreviewPendingLabel(model: model)
                 }
             }
-            if model.isExporting {
-                ProgressView().controlSize(.small)
-                Button(String(localized: "Cancel Export", table: "Editor")) { model.cancelExport() }
-                    .controlSize(.small)
-            }
-            if case .exported(let outcome) = model.notice, let url = outcome.uploadedURL {
-                Link("View on GitHub", destination: url).controlSize(.small)
+            .padding(.horizontal, DesignTokens.Space.m)
+            .padding(.vertical, 6)
+            .floatingHUDStyle(cornerRadius: DesignTokens.Radius.pill, capsule: true)
+            .compositingGroup()
+            .shadow(color: .black.opacity(0.14), radius: 8, y: 3)
+
+            CollapsedCosmeticWarning(model: model, panes: panes)
+                .compositingGroup()
+                .shadow(color: .black.opacity(0.14), radius: 8, y: 3)
+
+            Spacer(minLength: DesignTokens.Space.s)
+
+            if model.notice != nil || model.isExporting {
+                HStack(spacing: DesignTokens.Space.s) {
+                    if let notice = model.notice {
+                        EditorNoticeLabel(
+                            text: EditorStrings.message(notice),
+                            systemImage: EditorNoticePresentation.isProblem(notice)
+                                ? "exclamationmark.triangle" : "info.circle",
+                            styled: false
+                        )
+                        .transition(reduceMotion ? .identity : .opacity)
+                        if EditorNoticePresentation.persists(notice) {
+                            Button(String(localized: "Dismiss", table: "Editor")) { model.dismissNotice() }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                                .accessibilityLabel(String(localized: "Dismiss notice", table: "Editor"))
+                        }
+                    }
+                    if model.isExporting {
+                        ProgressView().controlSize(.small)
+                        Button(String(localized: "Cancel Export", table: "Editor")) { model.cancelExport() }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                    }
+                    if case .exported(let outcome) = model.notice, let url = outcome.uploadedURL {
+                        Link("View on GitHub", destination: url).controlSize(.small)
+                    }
+                }
+                .padding(.horizontal, DesignTokens.Space.m)
+                .padding(.vertical, DesignTokens.Space.s)
+                .floatingHUDStyle(cornerRadius: DesignTokens.Radius.container, capsule: false)
+                .compositingGroup()
+                .shadow(color: .black.opacity(0.14), radius: 8, y: 3)
             }
         }
         .font(.callout)
         .padding(.horizontal, DesignTokens.Space.m)
-        .padding(.vertical, DesignTokens.Space.xs)
-        // Tall enough for a two-line notice, so a short notice never resizes the canvas.
-        .frame(minHeight: 44)
+        .padding(.bottom, DesignTokens.Space.m)
         .animation(reduceMotion ? nil : .default, value: noticeSerial)
         .task(id: noticeSerial) {
             guard model.noticeSerial == noticeSerial, let notice = model.notice else { return }

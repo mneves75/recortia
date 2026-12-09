@@ -294,12 +294,17 @@ struct PinView: View {
                 .interpolation(pin.zoom * fitScale >= 2 ? .none : .high)
                 .frame(width: imageSize.width, height: imageSize.height)
                 .opacity(pin.opacity)
+                .overlay {
+                    Rectangle()
+                        .strokeBorder(Color.primary.opacity(0.14 * pin.opacity), lineWidth: 0.5)
+                }
                 // A decorative image is not an accessibility element, so a label applied to one is
                 // never read. Declare the element first, then label it (as the scroll preview does).
                 .accessibilityElement()
                 .accessibilityLabel(Text("Pinned screenshot"))
             strip
                 .opacity(showsControls ? 1 : 0)
+                .scaleEffect(showsControls || reduceMotion ? 1 : 0.96, anchor: .bottom)
                 .allowsHitTesting(showsControls)
         }
         .overlay(alignment: .topTrailing) {
@@ -324,7 +329,7 @@ struct PinView: View {
             Toggle("Click Through", isOn: clickThrough)
                 .disabled(!pin.keepsOnTop)
         }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: showsControls)
+        .animation(DesignTokens.Motion.snappy(reduceMotion: reduceMotion), value: showsControls)
     }
 
     private var keepOnTop: Binding<Bool> { Binding(get: { pin.keepsOnTop }, set: onKeepOnTop) }
@@ -334,8 +339,8 @@ struct PinView: View {
     private var lockedBadge: some View {
         Image(systemName: "lock.fill")
             .font(.caption)
-            .padding(DesignTokens.Space.xs)
-            .background(Color(nsColor: .windowBackgroundColor).opacity(0.92), in: Circle())
+            .padding(DesignTokens.Space.xs + 2)
+            .floatingHUDStyle(cornerRadius: DesignTokens.Radius.pill, capsule: true)
             .padding(DesignTokens.Space.s)
             .accessibilityElement()
             .accessibilityLabel(Text("Click Through"))
@@ -343,7 +348,8 @@ struct PinView: View {
     }
 
     private var strip: some View {
-        VStack(alignment: .leading, spacing: DesignTokens.Space.xs) {
+        let isCapsule = status == nil
+        return VStack(alignment: .leading, spacing: DesignTokens.Space.xs) {
             if let status {
                 // Wraps within the strip instead of widening the pin.
                 Text(status)
@@ -355,12 +361,11 @@ struct PinView: View {
             }
             controls
         }
-        .padding(DesignTokens.Space.s)
-        // No material: offscreen snapshots drop vibrancy, so its controls could not be judged.
-        .background(
-            Color(nsColor: .windowBackgroundColor).opacity(0.92),
-            in: RoundedRectangle(cornerRadius: DesignTokens.Radius.container)
-        )
+        .padding(.horizontal, isCapsule ? DesignTokens.Space.m : DesignTokens.Space.s)
+        .padding(.vertical, DesignTokens.Space.s)
+        .floatingHUDStyle(cornerRadius: DesignTokens.Radius.container, capsule: isCapsule)
+        .compositingGroup()
+        .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
         .padding(DesignTokens.Space.s)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("pin.controls")

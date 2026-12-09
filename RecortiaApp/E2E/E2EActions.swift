@@ -86,7 +86,10 @@
             let model = controller.model
             let document = model.document
             let shown = model.showsOutputPreview ? document.framedRect(exportScale: 1) : document.canvasRect
-            model.setViewport(.fitting(shown, in: model.viewportSize, maxZoom: 1 / max(model.backingScale, 0.5)))
+            model.setViewport(
+                .fitting(
+                    shown, in: model.viewportSize, bottomInset: model.fitBottomInset,
+                    maxZoom: 1 / max(model.backingScale, 0.5)))
             controller.canvasView?.needsDisplay = true
             await E2ESnapshot.settle(root, for: .milliseconds(350))
             context.snapshot(root, shot: shot)
@@ -94,7 +97,8 @@
 
         /// After an editor screenshot: the same editor in dark as `<shot>-dark` (or `<scenario>-dark`),
         /// with the chrome control in both appearances. The canvas view is user content and is
-        /// masked out; the toolbar, sidebar, inspector and status bar are the chrome.
+        /// masked out above the floating status strip; the toolbar, sidebar, inspector and the
+        /// status pills over the canvas's bottom edge are the chrome.
         static func darkEditor(
             _ controller: EditorWindowController, _ context: ScenarioContext, shot: String?, surface: String
         ) async {
@@ -102,10 +106,16 @@
                 context.check("\(surface): editor has content to render dark", false)
                 return
             }
-            let canvas = controller.canvasView.map { [$0 as NSView] } ?? []
-            context.check("\(surface): the canvas view is found to mask it", !canvas.isEmpty)
+            guard let canvas = controller.canvasView else {
+                context.check("\(surface): the canvas view is found to mask it", false)
+                return
+            }
+            // The document is fitted above the strip, so only chrome is drawn in it.
+            var content = root.convert(canvas.bounds, from: canvas)
+            if !root.isFlipped { content.origin.y = root.bounds.height - content.maxY }
+            content.size.height = max(0, content.height - EditorStatusBar.reservedHeight)
             await context.darkCompanion(
-                root, in: window, shot: shot, surface: surface, excluding: canvas, settle: .milliseconds(350))
+                root, in: window, shot: shot, surface: surface, areas: [content], settle: .milliseconds(350))
         }
 
         /// Scrolls the inspector (the rightmost scroll view) so `fraction` of it is above the fold.

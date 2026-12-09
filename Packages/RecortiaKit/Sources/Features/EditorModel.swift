@@ -27,6 +27,8 @@ public final class EditorModel {
     public internal(set) var cropAspect: CropAspect = .free
     public internal(set) var viewport = EditorViewport()
     public internal(set) var viewportSize = Size<ViewSpace>(width: 0, height: 0)
+    /// View points at the bottom of the canvas that floating chrome covers; fits keep the document above them.
+    public internal(set) var fitBottomInset: Double = 0
     /// Device pixels per view point of the canvas's screen; 100 % zoom shows one document pixel per device pixel.
     public internal(set) var backingScale: Double = 1
     public internal(set) var draft: EditorDraft?
