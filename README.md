@@ -4,14 +4,15 @@ A native, local-first macOS screenshot utility: capture, annotate, redact for re
 and share from the menu bar. Nothing leaves your Mac unless you turn on the optional GitHub
 upload, and Recortia keeps no screenshot archive.
 
-The latest source release is **0.22.0** (build 38), built on top of published notarized **0.21.0** (build 37;
-[0.21.0 release](https://github.com/mneves75/recortia/releases/tag/v0.21.0)). **0.22.0** adds
-WCAG-contrast outer keyline halos on annotations, auto-straightening freehand-fitted curved arrows,
-Draw-then-Type callout notes (`Return` on a selected shape/arrow), numbered multi-capture stitching
-from the Local Library (`2...12` captures), and a sanitized `Report a Problem…` menu command. The
-physical checks listed under [Known limitations](#known-limitations) have not run. What changed in
-each version is in [CHANGELOG.md](CHANGELOG.md). Qualification and local installation records are
-in [BACKLOG.json](BACKLOG.json).
+The latest source release is **0.23.0** (build 39), built on top of published notarized **0.21.0** (build 37;
+[0.21.0 release](https://github.com/mneves75/recortia/releases/tag/v0.21.0)). **0.23.0** brings
+macOS 26 Liquid Glass floating panels and HUDs, a full-bleed editor canvas with floating status pills
+and **Focus Mode** (`⌥⌘F`), unified-toolbar Library cards inspired by `petekp/vignette` (MIT), and
+**0.22.0**'s WCAG-contrast keyline halos, auto-straightening curved arrows, Draw-then-Type notes,
+multi-capture stitching, and `Report a Problem…`. The physical checks listed under
+[Known limitations](#known-limitations) have not run. What changed in each version is in
+[CHANGELOG.md](CHANGELOG.md). Qualification and local installation records are in
+[BACKLOG.json](BACKLOG.json).
 
 Recortia is an independent open-source project and is not affiliated with any other screenshot
 app.
@@ -49,7 +50,8 @@ The Homebrew cask (`brew install --cask mneves75/tap/recortia`) still installs t
   - Tools and export actions sit in the window toolbar; blur, pixelate, erase, spotlight and magnifier
     are under Effects, and the pixel tools under Measure. The inspector's Format tab shows only
     the options for the selected objects or the active tool; its Image tab holds size, crop,
-    framing, added images, and text and QR recognition.
+    framing, added images, and text and QR recognition. Toggle **View › Focus Mode** (`⌥⌘F`) to
+    collapse or restore both columns around the full-bleed canvas.
 - **Redact securely.** Solid redaction replaces source pixels before any resampling or effect,
   so the exported image does not depend on what was underneath. Blur, pixelate and
   background-matched erase are available and labeled cosmetic, never secure, on both inspector tabs.

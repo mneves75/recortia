@@ -160,6 +160,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Editor
         window.contentViewController = Self.splitController(
             model: model, canvas: canvas, actions: self, panes: panes, noticePresentation: noticePresentation)
         window.toolbarStyle = .unified
+        window.titlebarSeparatorStyle = .none
         window.titleVisibility = .hidden
         window.initialFirstResponder = canvas
         let visible = targetScreen()?.visibleFrame.size ?? NSSize(width: 1440, height: 900)
@@ -193,8 +194,13 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Editor
         sidebar.view.frame.size.width = 210
         inspector.view.frame.size.width = 290
 
+        // Use plain `NSSplitViewItem(viewController:)` with SwiftUI material backgrounds rather than
+        // `sidebarWithViewController:` / `inspectorWithViewController:`: Tahoe's implicit split
+        // glass wrappers intercept `⌃⌘I` and freeze light grouped-form / label styling during
+        // `cacheDisplay` `.aqua` -> `.darkAqua` transitions.
         let sidebarItem = NSSplitViewItem(viewController: sidebar)
         sidebarItem.canCollapse = true
+        sidebarItem.canCollapseFromWindowResize = false
         sidebarItem.minimumThickness = 180
         sidebarItem.maximumThickness = 320
         sidebarItem.holdingPriority = .defaultLow + 10
@@ -202,6 +208,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Editor
         contentItem.minimumThickness = 360
         let inspectorItem = NSSplitViewItem(viewController: inspector)
         inspectorItem.canCollapse = true
+        inspectorItem.canCollapseFromWindowResize = false
         inspectorItem.minimumThickness = 260
         inspectorItem.maximumThickness = 380
         inspectorItem.holdingPriority = .defaultLow + 10
@@ -226,20 +233,44 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Editor
     /// Collapses or restores a column (View menu). Keyboard focus inside a column that collapses
     /// returns to the canvas.
     func toggle(_ pane: EditorPane) {
-        guard let window, let item = splitItem(pane) else { return }
-        let collapse = !item.isCollapsed
-        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            item.isCollapsed = collapse
+        guard let item = splitItem(pane) else { return }
+        setPaneCollapsed(pane, collapsed: !item.isCollapsed)
+        syncAndAnnouncePaneChange()
+    }
+
+    /// Collapses both sidebar and inspector together (`⌥⌘F`) or restores their prior state.
+    func toggleFocusMode() {
+        if panes.isFocusMode {
+            let prior = panes.preFocusCollapsed ?? (sidebar: false, inspector: false)
+            panes.preFocusCollapsed = nil
+            let restoreBothFalse = prior.sidebar && prior.inspector
+            setPaneCollapsed(.sidebar, collapsed: restoreBothFalse ? false : prior.sidebar)
+            setPaneCollapsed(.inspector, collapsed: restoreBothFalse ? false : prior.inspector)
         } else {
-            item.animator().isCollapsed = collapse
+            panes.preFocusCollapsed = (panes.sidebarCollapsed, panes.inspectorCollapsed)
+            setPaneCollapsed(.sidebar, collapsed: true)
+            setPaneCollapsed(.inspector, collapsed: true)
         }
-        (window.contentViewController as? EditorSplitViewController)?.syncPanes()
-        EditorCommands.shared.panesChanged(self)
-        if collapse, let responder = window.firstResponder as? NSView,
+        syncAndAnnouncePaneChange()
+    }
+
+    private func setPaneCollapsed(_ pane: EditorPane, collapsed: Bool) {
+        guard let window, let item = splitItem(pane), item.isCollapsed != collapsed else { return }
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            item.isCollapsed = collapsed
+        } else {
+            item.animator().isCollapsed = collapsed
+        }
+        if collapsed, let responder = window.firstResponder as? NSView,
             responder.isDescendant(of: item.viewController.view)
         {
             window.makeFirstResponder(canvas)
         }
+    }
+
+    private func syncAndAnnouncePaneChange() {
+        (window?.contentViewController as? EditorSplitViewController)?.syncPanes()
+        EditorCommands.shared.panesChanged(self)
     }
 
     /// View › Inspector › Format or Image: shows that tab, and the inspector if it is hidden.
@@ -479,6 +510,7 @@ final class EditorSplitViewController: NSSplitViewController {
         guard panes.sidebarCollapsed != sidebar || panes.inspectorCollapsed != inspector else { return }
         panes.sidebarCollapsed = sidebar
         panes.inspectorCollapsed = inspector
+        if !sidebar || !inspector { panes.preFocusCollapsed = nil }
         if let editor = view.window?.windowController as? EditorWindowController {
             EditorCommands.shared.panesChanged(editor)
         }

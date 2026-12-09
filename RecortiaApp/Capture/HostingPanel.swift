@@ -9,6 +9,12 @@ final class HostingPanel: NSPanel {
     /// height. A panel whose window buttons are absent (the scrolling HUD) sets this to false
     /// before `setContent`, so the content and the panel's size start at the top edge.
     var reservesTitleBarArea = true
+    /// Wraps hosted SwiftUI content over a sibling `NSGlassEffectView` backdrop so floating
+    /// utility panels adopt macOS 26 Liquid Glass materials while keeping `NSPanel` focus, Space
+    /// invariants, and accurate dark-mode ink/button contrast in offscreen E2E renders.
+    var usesLiquidGlass = true
+    var glassCornerRadius: CGFloat = DesignTokens.Radius.panel
+    var usesCapsuleGlass = false
 
     /// - Parameters:
     ///   - activating: false for HUDs that must not take focus from the app being captured.
@@ -47,15 +53,30 @@ final class HostingPanel: NSPanel {
     ///   of tracking it. Content without a fixed width (the countdown) makes size tracking loop
     ///   through constraint passes until AppKit throws, so such content must use this.
     func setContent<Content: View>(_ view: Content, fixedToFittingSize: Bool = false) {
+        if usesLiquidGlass {
+            isOpaque = false
+            backgroundColor = .clear
+            hasShadow = true
+        }
+        if !reservesTitleBarArea {
+            for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+                standardWindowButton(button)?.isHidden = true
+            }
+        }
         let controller = NSHostingController(rootView: view)
         if !reservesTitleBarArea { controller.safeAreaRegions = [] }
+        let hostedController: NSViewController =
+            usesLiquidGlass
+            ? LiquidGlassBackdropContainerController(
+                child: controller, cornerRadius: glassCornerRadius, capsule: usesCapsuleGlass)
+            : controller
         if fixedToFittingSize {
             controller.sizingOptions = []
-            contentViewController = controller
+            contentViewController = hostedController
             setContentSize(NSHostingView(rootView: view).fittingSize)
         } else {
             controller.sizingOptions = [.preferredContentSize]
-            contentViewController = controller
+            contentViewController = hostedController
         }
     }
 

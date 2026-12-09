@@ -26,6 +26,8 @@ final class SettingsWindowController {
     static func makeWindow(model: AppModel) -> NSWindow {
         let window = NSWindow(contentViewController: makeTabs(model: model))
         window.styleMask = [.titled, .closable, .miniaturizable]
+        window.toolbarStyle = .preference
+        window.titlebarSeparatorStyle = .none
         window.isReleasedWhenClosed = false
         window.tabbingMode = .disallowed
         SpacePolicy.follow(window)

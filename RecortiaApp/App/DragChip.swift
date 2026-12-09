@@ -76,27 +76,51 @@ final class DragChipPanel: NSPanel {
         onEnd: @escaping @MainActor @Sendable (DragChipResult) -> Void
     ) {
         self.onEnd = onEnd
+        let headerHeight: CGFloat = 22
+        let inset = DesignTokens.Space.m
         super.init(
             contentRect: NSRect(
-                x: 0, y: 0, width: DragChipView.size.width + 2 * DesignTokens.Space.m,
-                height: DragChipView.size.height + 2 * DesignTokens.Space.m),
-            styleMask: [.titled, .closable, .utilityWindow],
+                x: 0, y: 0,
+                width: DragChipView.size.width + 2 * inset,
+                height: DragChipView.size.height + headerHeight + 2 * inset),
+            styleMask: [.titled, .closable, .fullSizeContentView, .nonactivatingPanel],
             backing: .buffered, defer: false)
         title = String(localized: "Drag to Export")
+        titleVisibility = .hidden
+        titlebarAppearsTransparent = true
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = true
+        isMovableByWindowBackground = true
         isFloatingPanel = true
         level = .floating
         hidesOnDeactivate = false
         isReleasedWhenClosed = false
         collectionBehavior = SpacePolicy.joinsAllSpaces
+        standardWindowButton(.miniaturizeButton)?.isHidden = true
+        standardWindowButton(.zoomButton)?.isHidden = true
+
         // Pass `onEnd` directly so dismissing & deallocating the panel cannot drop a late
         // `.leftover(name:)` callback from an in-flight `DragOutProvider` file-promise write.
         let chip = DragChipView(snapshot: snapshot, lease: lease, image: image, onEnd: onEnd)
-        // The title says what to do; the chip needs no caption.
-        let stack = NSStackView(views: [chip])
+        let caption = NSTextField(labelWithString: String(localized: "Drag to Export"))
+        caption.font = .systemFont(ofSize: 11, weight: .medium)
+        caption.textColor = .secondaryLabelColor
+        caption.alignment = .center
+        let headerRow = NSStackView(views: [caption])
+        headerRow.orientation = .horizontal
+        headerRow.edgeInsets = NSEdgeInsets(top: 0, left: 18, bottom: 0, right: 18)
+
+        let stack = NSStackView(views: [headerRow, chip])
         stack.orientation = .vertical
-        let inset = DesignTokens.Space.m
+        stack.spacing = DesignTokens.Space.xs
         stack.edgeInsets = NSEdgeInsets(top: inset, left: inset, bottom: inset, right: inset)
-        contentView = stack
+        stack.autoresizingMask = [.width, .height]
+
+        let backdrop = LiquidGlassBackdropView(cornerRadius: DesignTokens.Radius.panel)
+        stack.frame = backdrop.contentContainer.bounds
+        backdrop.contentContainer.addSubview(stack)
+        contentView = backdrop
     }
 
     func presentNearPointer() {
@@ -149,6 +173,11 @@ final class DragChipView: NSImageView, NSDraggingSource {
         self.image = image
         allowsCutCopyPaste = false
         imageScaling = .scaleProportionallyDown
+        wantsLayer = true
+        layer?.cornerRadius = DesignTokens.Radius.card
+        layer?.masksToBounds = true
+        layer?.borderWidth = 0.5
+        layer?.borderColor = DesignTokens.hairlineNSColor(for: effectiveAppearance).cgColor
         translatesAutoresizingMaskIntoConstraints = false
         widthAnchor.constraint(equalToConstant: Self.size.width).isActive = true
         heightAnchor.constraint(equalToConstant: Self.size.height).isActive = true
@@ -158,6 +187,11 @@ final class DragChipView: NSImageView, NSDraggingSource {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        layer?.borderColor = DesignTokens.hairlineNSColor(for: effectiveAppearance).cgColor
+    }
 
     override func mouseDown(with event: NSEvent) {}
 

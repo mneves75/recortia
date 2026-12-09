@@ -18,6 +18,10 @@ final class EditorPanes {
     /// The person's own choice (the tab control or View › Inspector), cleared whenever the
     /// selection or the tool changes.
     var chosenInspectorTab: EditorInspectorTab?
+    /// Pane collapse state saved right before entering Focus Mode so Exit restores cleanly.
+    var preFocusCollapsed: (sidebar: Bool, inspector: Bool)?
+
+    var isFocusMode: Bool { sidebarCollapsed && inspectorCollapsed }
 }
 
 /// The inspector's two tabs. Without the person's choice the shown tab follows the selection and
@@ -277,6 +281,16 @@ struct EditorMenuCommands: Commands {
                     Toggle(tab.title, isOn: checked(shownTab == tab) { $0.showInspectorTab(tab) })
                 }
             }
+            .disabled(editor == nil)
+            Divider()
+            Button(
+                panes?.isFocusMode == true
+                    ? String(localized: "Exit Focus Mode", table: "Editor")
+                    : String(localized: "Focus Mode", table: "Editor")
+            ) {
+                onKeyEditor { $0.toggleFocusMode() }
+            }
+            .keyboardShortcut("f", modifiers: [.option, .command])
             .disabled(editor == nil)
         }
         CommandGroup(after: .sidebar) {

@@ -67,11 +67,11 @@ struct LibraryView: View {
                 }
             }
             .listStyle(.sidebar)
+            .scrollContentBackground(.hidden)
+            .scrollEdgeEffectStyle(.soft, for: .all)
             .frame(minWidth: 180)
         } detail: {
             VStack(spacing: 0) {
-                toolbar(root: root)
-                Divider()
                 if let error = model.lastError {
                     Text(error)
                         .font(.callout)
@@ -90,21 +90,29 @@ struct LibraryView: View {
                     listView(items: displayed, root: root)
                 }
             }
+            .background {
+                Button(action: { searchFocused = true }) {
+                    EmptyView()
+                }
+                .keyboardShortcut("k", modifiers: .command)
+                .frame(width: 0, height: 0)
+                .opacity(0)
+                .accessibilityHidden(true)
+            }
+            .toolbar { libraryToolbar(root: root) }
         }
     }
 
-    private func toolbar(root: URL) -> some View {
-        HStack(spacing: 10) {
+    @ToolbarContentBuilder
+    private func libraryToolbar(root: URL) -> some ToolbarContent {
+        ToolbarItem(placement: .navigation) {
             TextField("Search captures… (⌘K)", text: $model.searchQuery)
                 .textFieldStyle(.roundedBorder)
                 .focused($searchFocused)
-                .frame(maxWidth: 260)
+                .frame(width: 210)
                 .accessibilityIdentifier("library.search")
-            Button(action: { searchFocused = true }) {
-                Image(systemName: "magnifyingglass")
-            }
-            .keyboardShortcut("k", modifiers: .command)
-            .hidden()
+        }
+        ToolbarItem(placement: .principal) {
             Picker("View", selection: $model.viewMode) {
                 Image(systemName: "square.grid.2x2").tag(LibraryViewMode.grid)
                 Image(systemName: "list.bullet").tag(LibraryViewMode.list)
@@ -112,7 +120,8 @@ struct LibraryView: View {
             .pickerStyle(.segmented)
             .labelsHidden()
             .frame(width: 72)
-            Spacer()
+        }
+        ToolbarItemGroup(placement: .primaryAction) {
             Button(String(localized: "Stitch…")) {
                 let targets = model.selectedItems
                 guard (StitchLayout.minItems...StitchLayout.maxItems).contains(targets.count) else { return }
@@ -148,84 +157,33 @@ struct LibraryView: View {
             .disabled(!model.canUndoTrash)
             .keyboardShortcut("z", modifiers: .command)
             .accessibilityIdentifier("library.undoTrash")
-            Button("Refresh") {
+            Button {
                 model.reload(root: root)
+            } label: {
+                Label("Refresh", systemImage: "arrow.clockwise")
             }
             .accessibilityIdentifier("library.refresh")
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
     }
 
     private func gridView(items: [Domain.LibraryItem], root: URL) -> some View {
         ScrollView {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 180, maximum: 240), spacing: 12)], spacing: 12) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 184, maximum: 244), spacing: 14)], spacing: 14) {
                 ForEach(items) { item in
                     let url = model.fileURL(for: item, in: root)
-                    let isSelected = model.selection.contains(item.id)
-                    VStack(alignment: .leading, spacing: 6) {
-                        ZStack(alignment: .topLeading) {
-                            LibraryThumbnail(model: model, item: item, root: root)
-                                .frame(height: 120)
-                                .clipShape(RoundedRectangle(cornerRadius: 6))
-                            Button {
-                                model.toggleSelection(item.id, extending: true)
-                            } label: {
-                                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                                    .font(.system(size: 16, weight: .semibold))
-                                    .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
-                                    .background(Circle().fill(.background))
-                            }
-                            .buttonStyle(.plain)
-                            .padding(6)
-                        }
-                        Text(item.filename)
-                            .font(.caption.weight(.medium))
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                        HStack {
-                            Text(item.folderName ?? "Unfiled")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                            Spacer()
-                            Text(ByteCountFormatter.string(fromByteCount: item.byteCount, countStyle: .file))
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .padding(8)
-                    .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 8)
-                            .stroke(isSelected ? Color.accentColor : Color.clear, lineWidth: 2)
-                    }
-                    .onTapGesture(count: 2) { onOpenInEditor(url) }
-                    .onTapGesture {
-                        let flags = NSEvent.modifierFlags
-                        model.toggleSelection(
-                            item.id, extending: flags.contains(.command) || flags.contains(.shift))
-                    }
-                    .contextMenu {
-                        Button("Open in Editor") { onOpenInEditor(url) }
-                        Button("Reveal in Finder") { onRevealInFinder(url) }
-                        if model.canStitchSelection {
-                            Button(String(localized: "Stitch Selected…")) {
-                                let targets = model.selectedItems
-                                Task {
-                                    guard let destination = await FilePanelPresenter.saveStitchPanel() else { return }
-                                    _ = await model.stitchSelected(targets, in: root, to: destination)
-                                }
-                            }
-                        }
-                        Divider()
-                        Button("Move to Trash", role: .destructive) {
-                            model.trashItems([item], in: root)
-                        }
-                    }
+                    LibraryGridCard(
+                        model: model,
+                        item: item,
+                        root: root,
+                        isSelected: model.selection.contains(item.id),
+                        onOpen: { onOpenInEditor(url) },
+                        onReveal: { onRevealInFinder(url) }
+                    )
                 }
             }
-            .padding(12)
+            .padding(DesignTokens.Space.l)
         }
+        .scrollEdgeEffectStyle(.soft, for: .vertical)
     }
 
     private func listView(items: [Domain.LibraryItem], root: URL) -> some View {
@@ -261,6 +219,93 @@ struct LibraryView: View {
                     Image(systemName: "trash")
                 }
                 .buttonStyle(.borderless)
+            }
+        }
+        .scrollEdgeEffectStyle(.soft, for: .vertical)
+    }
+}
+
+private struct LibraryGridCard: View {
+    let model: LibraryModel
+    let item: Domain.LibraryItem
+    let root: URL
+    let isSelected: Bool
+    let onOpen: () -> Void
+    let onReveal: () -> Void
+
+    @State private var isHovered = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: DesignTokens.Space.xs + 2) {
+            ZStack(alignment: .topLeading) {
+                LibraryThumbnail(model: model, item: item, root: root)
+                    .frame(height: 120)
+                    .clipShape(.rect(cornerRadius: DesignTokens.Radius.control))
+                    .mediaCardBorder(cornerRadius: DesignTokens.Radius.control)
+                Button {
+                    model.toggleSelection(item.id, extending: true)
+                } label: {
+                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
+                        .background(Circle().fill(.background))
+                }
+                .buttonStyle(.plain)
+                .padding(6)
+            }
+            Text(item.filename)
+                .font(.caption.weight(.medium))
+                .lineLimit(1)
+                .truncationMode(.middle)
+            HStack {
+                Text(item.folderName ?? "Unfiled")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Text(ByteCountFormatter.string(fromByteCount: item.byteCount, countStyle: .file))
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(DesignTokens.Space.s)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: DesignTokens.Radius.card))
+        .mediaCardBorder(cornerRadius: DesignTokens.Radius.card)
+        .overlay {
+            if isSelected {
+                RoundedRectangle(cornerRadius: DesignTokens.Radius.card)
+                    .stroke(Color.accentColor, lineWidth: 2)
+            }
+        }
+        .shadow(
+            color: .black.opacity(isHovered ? 0.14 : 0.08),
+            radius: isHovered ? 10 : 5,
+            y: isHovered ? 4 : 2
+        )
+        .scaleEffect(isHovered && !reduceMotion ? 1.015 : 1)
+        .animation(DesignTokens.Motion.snappy(reduceMotion: reduceMotion), value: isHovered)
+        .onHover { isHovered = $0 }
+        .onTapGesture(count: 2, perform: onOpen)
+        .onTapGesture {
+            let flags = NSEvent.modifierFlags
+            model.toggleSelection(
+                item.id, extending: flags.contains(.command) || flags.contains(.shift))
+        }
+        .contextMenu {
+            Button("Open in Editor", action: onOpen)
+            Button("Reveal in Finder", action: onReveal)
+            if model.canStitchSelection {
+                Button(String(localized: "Stitch Selected…")) {
+                    let targets = model.selectedItems
+                    Task {
+                        guard let destination = await FilePanelPresenter.saveStitchPanel() else { return }
+                        _ = await model.stitchSelected(targets, in: root, to: destination)
+                    }
+                }
+            }
+            Divider()
+            Button("Move to Trash", role: .destructive) {
+                model.trashItems([item], in: root)
             }
         }
     }

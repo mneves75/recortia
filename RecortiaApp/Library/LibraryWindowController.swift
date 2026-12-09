@@ -17,17 +17,21 @@ final class LibraryWindowController: NSWindowController {
         self.model = model
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 820, height: 540),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false)
         window.title = String(localized: "Library")
+        window.toolbarStyle = .unified
+        window.titlebarSeparatorStyle = .none
         window.isReleasedWhenClosed = false
         window.center()
         SpacePolicy.follow(window)
-        window.contentViewController = NSHostingController(
+        let host = NSHostingController(
             rootView: LibraryView(
                 model: model, onChooseFolder: onChooseFolder,
                 onOpenInEditor: onOpenInEditor, onRevealInFinder: onRevealInFinder))
+        host.sceneBridgingOptions = [.toolbars]
+        window.contentViewController = host
         super.init(window: window)
     }
 

@@ -15,6 +15,41 @@ On 2026-10-16 the repository history was squashed into one commit and the releas
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-09
+
+Source release `0.23.0`, build 39. Requires macOS 26 or later. macOS 26 (Tahoe) Liquid Glass floating
+design overhaul and card-first media ergonomics inspired by `petekp/vignette` (MIT), preserving all
+`RED-01`, `SpacePolicy`, `AppPresence`, and `ChromeAppearance` invariants
+([docs/specs/liquid-glass-redesign-2026-12/SPEC.md](docs/specs/liquid-glass-redesign-2026-12/SPEC.md)).
+
+### Added
+- **`LiquidGlassSurface` (`LiquidGlassBackdropView`, `LiquidGlassBackdropContainerController`):**
+  Sibling `NSGlassEffectView` backdrop container for borderless translucent `NSPanel` chrome
+  (`HostingPanel`, `DragChipPanel`, chooser & countdown panels) with `Reduce Transparency` solid
+  fallback and dynamic Light/Dark `cacheDisplay` compatibility.
+- **Design Tokens & Shared Surface Modifiers (`DesignTokens`):** Tahoe corner radii (`control`, `card`,
+  `container`, `panel`, `pill`), `Motion.snappy`/`Motion.fluid` springs respecting Reduce Motion,
+  adaptive `hairlineColor`/`hairlineNSColor`, `.floatingHUDStyle(...)`, `.noticeStyle()`, and
+  `.mediaCardBorder(...)`.
+- **Editor Focus Mode (`⌥⌘F`, `EditorWindowController.toggleFocusMode`):** Collapses and restores
+  both sidebar and inspector panes in one action via **View › Focus Mode** while remembering prior
+  collapse state in `EditorPanes` and returning focus to the canvas.
+
+### Changed
+- **Floating Capture & Pin Overlays (`QuickActionsPanel`, `ChooserViews`, `ScrollViews`, `PinPanels`, `DragChip`):**
+  Elevated media cards with subtle drop shadows and adaptive borders, compact segmented/bordered HUD
+  controls, semantic SF Symbol status icons (`ScrollHUDView`), capsule floating pin control strips,
+  `.scrollEdgeEffectStyle(.soft)`, and full-size transparent `DragChipPanel`.
+- **Editor Workspace (`EditorRootView`, `EditorWindowManager`, `EditorSidebarView`, `EditorInspectorView`, `EditorCanvasView`):**
+  Full-bleed canvas under floating capsule status/zoom/notice pills, `.titlebarSeparatorStyle = .none`,
+  `.ultraThinMaterial` translucent sidebar & inspector split panes (`canCollapseFromWindowResize = false`
+  so all 20 toolbar items remain visible at `980 pt`), and an outer-only `.evenOdd`-clipped ambient
+  canvas shadow + crisp hairline border (`appearance-contrast` preserved).
+- **Library, Settings & Onboarding (`LibraryWindowController`, `LibraryView`, `SettingsWindowController`, `OnboardingView`):**
+  Unified borderless SwiftUI `.toolbar` in Library (`sceneBridgingOptions = [.toolbars]`) with
+  floating `LibraryGridCard` hover cards, `.preference` borderless-separator toolbar in Settings, and
+  material-badged zero-scroll Onboarding pages (`en` and `pt-BR`).
+
 ## [0.22.0] - 2026-12-08
 
 Source release `0.22.0`, build 38. Requires macOS 26 or later. Clean-room annotation craft,

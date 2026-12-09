@@ -265,6 +265,22 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
         let privacyEpoch = model.session.privacyEpoch
         let renderSerial = model.renderSerial
 
+        if canvas.width > 1, canvas.height > 1 {
+            // Even-odd clip guarantees the elevation shadow touches only `underPageBackgroundColor`
+            // outside `canvas`, never transparent checkerboard pixels inside the document.
+            context.saveGState()
+            let outerMask = CGMutablePath()
+            outerMask.addRect(bounds)
+            outerMask.addRect(canvas)
+            context.addPath(outerMask)
+            context.clip(using: .evenOdd)
+            context.setShadow(
+                offset: CGSize(width: 0, height: -3), blur: 14, color: NSColor.black.withAlphaComponent(0.16).cgColor)
+            NSColor.windowBackgroundColor.setFill()
+            canvas.fill()
+            context.restoreGState()
+        }
+
         let needsCheckerboard: Bool
         if model.showsOutputPreview {
             needsCheckerboard =
@@ -332,8 +348,10 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
             }
         }
 
-        NSColor.separatorColor.setStroke()
-        NSBezierPath(rect: canvas.insetBy(dx: -0.5, dy: -0.5)).stroke()
+        DesignTokens.hairlineNSColor(for: effectiveAppearance).setStroke()
+        let border = NSBezierPath(rect: canvas.insetBy(dx: -0.5, dy: -0.5))
+        border.lineWidth = 1
+        border.stroke()
 
         if !model.isPreviewReady {
             drawPreviewFailure(over: canvas)

@@ -61,9 +61,7 @@ final class QuickActionsUIController: NSObject, NSWindowDelegate {
     static func makePanel(title: String = String(localized: "Quick Actions")) -> HostingPanel {
         let panel = HostingPanel(title: title, activating: false, keyOnClick: true)
         panel.reservesTitleBarArea = false
-        for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
-            panel.standardWindowButton(button)?.isHidden = true
-        }
+        panel.glassCornerRadius = DesignTokens.Radius.panel
         panel.setAccessibilityLabel(title)
         return panel
     }
@@ -298,6 +296,8 @@ struct QuickActionsView: View {
     let actions: QuickActionsUIController
     /// The last action that did not complete, in the editor's words; cleared by the next action.
     @State private var status: String?
+    @State private var isHoveringThumbnail = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(capture: QuickCapture, model: QuickActionsModel, actions: QuickActionsUIController) {
         self.capture = capture
@@ -319,6 +319,12 @@ struct QuickActionsView: View {
         VStack(spacing: DesignTokens.Space.s) {
             QuickActionsThumbnail(preview: capture.preview) { perform(actions.drag) }
                 .frame(width: thumbnailSize.width, height: thumbnailSize.height)
+                .clipShape(.rect(cornerRadius: DesignTokens.Radius.card))
+                .mediaCardBorder(cornerRadius: DesignTokens.Radius.card)
+                .shadow(color: .black.opacity(0.16), radius: 8, y: 3)
+                .scaleEffect(isHoveringThumbnail && !reduceMotion ? 1.015 : 1)
+                .animation(DesignTokens.Motion.snappy(reduceMotion: reduceMotion), value: isHoveringThumbnail)
+                .onHover { isHoveringThumbnail = $0 }
                 .frame(width: Self.maxThumbnail.width)
                 .overlay(alignment: .bottom) {
                     if let status {
@@ -331,7 +337,7 @@ struct QuickActionsView: View {
                             .accessibilityIdentifier("quickActions.status")
                     }
                 }
-            HStack(spacing: DesignTokens.Space.s) {
+            HStack(spacing: DesignTokens.Space.xs) {
                 button(String(localized: "Copy", table: "Editor"), "doc.on.doc", id: "copy") { perform(actions.copy) }
                     .keyboardShortcut("c")
                 button(String(localized: "Copy Text", table: "Editor"), "text.viewfinder", id: "copyText") {
@@ -345,6 +351,7 @@ struct QuickActionsView: View {
                 button(String(localized: "Save Optimized Copy…"), "arrow.down.to.line", id: "saveOptimized") {
                     perform(actions.saveOptimized)
                 }
+                Divider().frame(height: 14)
                 button(String(localized: "Open in Editor"), "square.and.pencil", id: "edit", whileActing: true) {
                     actions.openInEditor()
                 }
@@ -359,16 +366,16 @@ struct QuickActionsView: View {
                         perform(actions.copyLink)
                     }
                 }
-                Divider().frame(height: 16)
+                Divider().frame(height: 14)
                 button(String(localized: "Dismiss", table: "Editor"), "xmark", id: "dismiss", whileActing: true) {
                     actions.dismiss()
                 }
                 .keyboardShortcut(.cancelAction)
             }
+            .buttonStyle(.bordered)
             .controlSize(.small)
         }
         .padding(DesignTokens.Space.m)
-        .background(Color(nsColor: .windowBackgroundColor))
         .background(QuickActionsHoverTracker { actions.hoverThumbnail($0, for: capture.id) })
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("quickActions")
@@ -421,13 +428,15 @@ private struct QuickActionsPreviewView: View {
     var body: some View {
         VStack(spacing: DesignTokens.Space.s) {
             QuickActionsExpandedImage(image: image, displaySize: imageSize)
+                .clipShape(.rect(cornerRadius: DesignTokens.Radius.card))
+                .mediaCardBorder(cornerRadius: DesignTokens.Radius.card)
             Button(String(localized: "Close", table: "Editor"), action: actions.closePreview)
+                .buttonStyle(.bordered)
                 .controlSize(.small)
                 .frame(height: controlsHeight)
                 .accessibilityIdentifier("quickActions.closePreview")
         }
         .padding(DesignTokens.Space.m)
-        .background(Color(nsColor: .windowBackgroundColor))
         .background(QuickActionsHoverTracker(onChange: actions.hoverPreview))
     }
 }

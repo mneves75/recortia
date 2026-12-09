@@ -238,6 +238,15 @@ Reference parity & 2026-11-30 security audit invariants (`docs/specs/reference-g
   in explicit Curved mode. `LibraryStitchExporter` shares `SEC-43` descriptor pinning + `ExportEncoder`
   metadata-free PNG output + `POSIXFileSystem.save`. `ProblemReportURL` carries no paths/PII and
   passes `ExternalLinkPolicy.canOpen`.
+- **2026-12-09 Liquid Glass redesign (`0.23.0`, `docs/specs/liquid-glass-redesign-2026-12/SPEC.md`):**
+  Floating `NSPanel` backdrops (`HostingPanel`, `DragChipPanel`) place `NSGlassEffectView` as a
+  bottom sibling in `LiquidGlassBackdropContainerController` / `LiquidGlassBackdropView` rather
+  than wrapping SwiftUI views in `contentView`; floating HUD pills use `.floatingHUDStyle` and
+  editor split panes keep `NSSplitViewItem(viewController:)` with `.ultraThinMaterial` and
+  `canCollapseFromWindowResize = false` so `cacheDisplay` dark-mode transitions, `⌃⌘I`, and
+  20/20 toolbar visibility at `980 pt` hold. Never reference `@available(macos 27.0)` APIs
+  (e.g., `effectIsInteractive`) while deployment target is `26.0`, and keep `EditorCanvasView`
+  outer shadow strictly clipped outside `canvas` via `.evenOdd`.
 
 Full-source review invariants (2026-10, `docs/specs/full-source-review/plan.md`): every
 independent document edit settles an active move/resize first (`settleTransformGesture`), so a

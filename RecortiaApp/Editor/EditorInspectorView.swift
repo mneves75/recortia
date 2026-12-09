@@ -59,12 +59,12 @@ struct EditorInspectorView: View {
             }
             .formStyle(.grouped)
             .scrollContentBackground(.hidden)
+            .scrollEdgeEffectStyle(.soft, for: .all)
             // No edit can start while automatic masking runs (FR-06 amendment).
             .disabled(model.isMaskingPending)
         }
         .controlSize(.small)
-        // An opaque column over the window background (decisions 2026-11-20).
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(.ultraThinMaterial)
         .onChange(of: model.selection) { panes.chosenInspectorTab = nil }
         .onChange(of: model.tool) { panes.chosenInspectorTab = nil }
     }

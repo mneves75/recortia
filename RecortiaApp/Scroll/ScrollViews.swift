@@ -29,9 +29,15 @@ struct ScrollHUDView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: DesignTokens.Space.s) {
-            Text("Scrolling Capture")
-                .font(.headline)
-                .accessibilityAddTraits(.isHeader)
+            HStack(spacing: DesignTokens.Space.s) {
+                Image(systemName: statusSymbol)
+                    .foregroundStyle(statusColor)
+                    .imageScale(.medium)
+                    .accessibilityHidden(true)
+                Text("Scrolling Capture")
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+            }
             Text(hud.source)
                 .font(.callout)
                 .foregroundStyle(.secondary)
@@ -61,9 +67,13 @@ struct ScrollHUDView: View {
             Text(progressText)
                 .font(.callout.monospacedDigit())
                 .foregroundStyle(.secondary)
+                .padding(.horizontal, DesignTokens.Space.s)
+                .padding(.vertical, 3)
+                .background(.quaternary, in: Capsule())
                 .accessibilityIdentifier("scroll.hud.progress")
             HStack {
                 Button("Cancel", action: onCancel)
+                    .buttonStyle(.bordered)
                     .keyboardShortcut(.cancelAction)
                 Spacer()
                 switch hud.state {
@@ -73,11 +83,13 @@ struct ScrollHUDView: View {
                         .keyboardShortcut(.defaultAction)
                 case .collecting:
                     Button("Pause", action: onPause)
+                        .buttonStyle(.bordered)
                     Button("Stop", action: onStop)
                         .buttonStyle(.borderedProminent)
                         .keyboardShortcut(.defaultAction)
                 case .paused:
                     Button("Resume", action: onResume)
+                        .buttonStyle(.bordered)
                     Button("Stop", action: onStop)
                         .buttonStyle(.borderedProminent)
                         .keyboardShortcut(.defaultAction)
@@ -88,6 +100,22 @@ struct ScrollHUDView: View {
         }
         .padding(DesignTokens.Space.m)
         .frame(width: 340)
+    }
+
+    private var statusSymbol: String {
+        switch hud.state {
+        case .collecting: "record.circle.fill"
+        case .paused: "pause.circle.fill"
+        default: hud.direction == .horizontal ? "arrow.left.and.right.circle" : "arrow.up.and.down.circle"
+        }
+    }
+
+    private var statusColor: Color {
+        switch hud.state {
+        case .collecting: .green
+        case .paused: .orange
+        default: .accentColor
+        }
     }
 
     private var progressText: String {
@@ -200,6 +228,9 @@ struct ScrollReviewView: View {
                 }
             }
             .frame(width: previewWidth, height: previewViewportHeight)
+            .clipShape(.rect(cornerRadius: DesignTokens.Radius.control))
+            .mediaCardBorder(cornerRadius: DesignTokens.Radius.control)
+            .scrollEdgeEffectStyle(.soft, for: .all)
             if assemblyFailed {
                 EditorNoticeLabel(
                     text: direction == .horizontal

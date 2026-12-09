@@ -21,6 +21,7 @@ struct OnboardingView: View {
                     }
             }
             .id(onboarding.step)
+            .scrollEdgeEffectStyle(.soft, for: .vertical)
             Divider()
             OnboardingNavigation(onboarding: onboarding, onClose: onClose)
                 .padding(DesignTokens.Space.l)
@@ -126,9 +127,11 @@ private struct TourFeature: View {
     var body: some View {
         HStack(alignment: .top, spacing: DesignTokens.Space.m) {
             Image(systemName: symbol)
-                .font(.title2)
+                .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(.tint)
-                .frame(width: 28)
+                .frame(width: 32, height: 32)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: DesignTokens.Radius.control))
+                .mediaCardBorder(cornerRadius: DesignTokens.Radius.control)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: DesignTokens.Space.xs) {
                 Text(title).font(.headline)
@@ -303,6 +306,7 @@ final class OnboardingWindowController {
         window.title = String(localized: "Welcome to Recortia")
         window.identifier = NSUserInterfaceItemIdentifier("recortia.onboarding")
         window.styleMask = [.titled, .closable, .resizable]
+        window.titlebarSeparatorStyle = .none
         window.setContentSize(defaultContentSize)
         window.contentMinSize = NSSize(width: 540, height: 480)
         window.isReleasedWhenClosed = false
