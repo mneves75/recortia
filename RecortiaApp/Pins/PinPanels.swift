@@ -364,6 +364,7 @@ struct PinView: View {
         .padding(.horizontal, isCapsule ? DesignTokens.Space.m : DesignTokens.Space.s)
         .padding(.vertical, DesignTokens.Space.s)
         .floatingHUDStyle(cornerRadius: DesignTokens.Radius.container, capsule: isCapsule)
+        .compositingGroup()
         .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
         .padding(DesignTokens.Space.s)
         .accessibilityElement(children: .contain)

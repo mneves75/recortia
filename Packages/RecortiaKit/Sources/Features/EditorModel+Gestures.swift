@@ -697,6 +697,11 @@ extension EditorModel {
     /// Zoom where 100 % shows one document pixel per device pixel.
     public var zoomPercent: Double { viewport.zoom * backingScale * 100 }
 
+    /// The part of the canvas that floating chrome does not cover (its top-left is the canvas's).
+    var visibleViewportSize: Size<ViewSpace> {
+        Size(width: viewportSize.width, height: max(1, viewportSize.height - fitBottomInset))
+    }
+
     public func zoomToFit() {
         guard viewportSize.width > 0, !isPointerGestureActive else { return }
         viewport = .fitting(
@@ -705,7 +710,7 @@ extension EditorModel {
 
     public func zoomToActualPixels() {
         guard viewportSize.width > 0, !isPointerGestureActive else { return }
-        viewport = .centered(on: document.contentRect, in: viewportSize, zoom: 1 / backingScale)
+        viewport = .centered(on: document.contentRect, in: visibleViewportSize, zoom: 1 / backingScale)
     }
 
     public func zoomIn(anchor: Point<ViewSpace>? = nil) { setZoom(viewport.nextZoomIn(), anchor: anchor) }
@@ -714,7 +719,7 @@ extension EditorModel {
 
     public func setZoom(_ zoom: Double, anchor: Point<ViewSpace>? = nil) {
         guard !isPointerGestureActive else { return }
-        let center = anchor ?? Point(x: viewportSize.width / 2, y: viewportSize.height / 2)
+        let center = anchor ?? Point(x: viewportSize.width / 2, y: visibleViewportSize.height / 2)
         viewport.setZoom(zoom, anchor: center)
     }
 

@@ -83,7 +83,7 @@ final class DragChipPanel: NSPanel {
                 x: 0, y: 0,
                 width: DragChipView.size.width + 2 * inset,
                 height: DragChipView.size.height + headerHeight + 2 * inset),
-            styleMask: [.titled, .closable, .fullSizeContentView, .nonactivatingPanel],
+            styleMask: [.titled, .closable, .fullSizeContentView, .utilityWindow],
             backing: .buffered, defer: false)
         title = String(localized: "Drag to Export")
         titleVisibility = .hidden
@@ -91,7 +91,6 @@ final class DragChipPanel: NSPanel {
         isOpaque = false
         backgroundColor = .clear
         hasShadow = true
-        isMovableByWindowBackground = true
         isFloatingPanel = true
         level = .floating
         hidesOnDeactivate = false

@@ -433,8 +433,9 @@ scripts/release.sh --dry-run  # untagged local build of the same pipeline withou
 swift test --package-path Packages/RecortiaKit --filter <Test>   # one test or suite
 ```
 
-No release candidate is recorded on 2026-11-01: the installed Xcode is the stable baseline. When a
-recorded RC exists, run its gate explicitly with
+On 2026-12-09 the recorded RC is Xcode 27.3 (27C47), installed in place of the stable baseline 27.2
+(27B52), so local stable qualification and `scripts/release.sh` are blocked until a stable Xcode is
+installed. When a recorded RC exists, run its gate explicitly with
 `DEVELOPER_DIR=<that Xcode>/Contents/Developer RECORTIA_TOOLCHAIN_MODE=development scripts/check.sh --unsigned`.
 Doctor labels that evidence as development, rejects beta/unknown builds, and never treats it as
 stable qualification. `scripts/release.sh` calls `doctor.sh --release` before creating artifacts,

@@ -111,7 +111,7 @@ private struct FloatingHUDBackground<GlassShape: InsettableShape>: ViewModifier 
                 }
             }
             .overlay {
-                if !reduceTransparency {
+                if !reduceTransparency && contrast != .increased {
                     shape.strokeBorder(
                         LinearGradient(
                             stops: [
@@ -120,8 +120,9 @@ private struct FloatingHUDBackground<GlassShape: InsettableShape>: ViewModifier 
                                 .init(color: .white.opacity(isDark ? 0.08 : 0.28), location: 1),
                             ],
                             startPoint: .top, endPoint: .bottom),
-                        lineWidth: contrast == .increased ? 1.0 : 0.75)
+                        lineWidth: 0.75)
                 } else {
+                    // Reduce Transparency or Increase Contrast: a plain adaptive keyline.
                     shape.strokeBorder(
                         DesignTokens.hairlineColor(colorScheme: colorScheme, contrast: contrast), lineWidth: 1)
                 }

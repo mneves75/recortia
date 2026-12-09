@@ -402,9 +402,11 @@ struct EditorStatusBar: View {
             .padding(.horizontal, DesignTokens.Space.m)
             .padding(.vertical, 6)
             .floatingHUDStyle(cornerRadius: DesignTokens.Radius.pill, capsule: true)
+            .compositingGroup()
             .shadow(color: .black.opacity(0.14), radius: 8, y: 3)
 
             CollapsedCosmeticWarning(model: model, panes: panes)
+                .compositingGroup()
                 .shadow(color: .black.opacity(0.14), radius: 8, y: 3)
 
             Spacer(minLength: DesignTokens.Space.s)
@@ -439,6 +441,7 @@ struct EditorStatusBar: View {
                 .padding(.horizontal, DesignTokens.Space.m)
                 .padding(.vertical, DesignTokens.Space.s)
                 .floatingHUDStyle(cornerRadius: DesignTokens.Radius.container, capsule: false)
+                .compositingGroup()
                 .shadow(color: .black.opacity(0.14), radius: 8, y: 3)
             }
         }

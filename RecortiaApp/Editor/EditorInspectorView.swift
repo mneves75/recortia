@@ -64,7 +64,8 @@ struct EditorInspectorView: View {
             .disabled(model.isMaskingPending)
         }
         .controlSize(.small)
-        .background(.ultraThinMaterial)
+        // An opaque column over the window background (decisions 2026-11-20).
+        .background(Color(nsColor: .windowBackgroundColor))
         .onChange(of: model.selection) { panes.chosenInspectorTab = nil }
         .onChange(of: model.tool) { panes.chosenInspectorTab = nil }
     }

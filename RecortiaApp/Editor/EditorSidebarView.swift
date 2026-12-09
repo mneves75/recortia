@@ -46,7 +46,8 @@ struct EditorSidebarView: View {
                 .padding(.vertical, DesignTokens.Space.s)
                 .accessibilityIdentifier("sidebar.count")
         }
-        .background(.ultraThinMaterial)
+        // An opaque column over the window background (decisions 2026-11-20).
+        .background(Color(nsColor: .windowBackgroundColor))
     }
 
     @ViewBuilder

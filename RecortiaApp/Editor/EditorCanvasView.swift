@@ -349,7 +349,9 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
             }
         }
 
-        DesignTokens.hairlineNSColor(for: effectiveAppearance).setStroke()
+        // Increase Contrast keeps the system separator, which adapts, instead of the faint hairline.
+        (increaseContrast ? NSColor.separatorColor : DesignTokens.hairlineNSColor(for: effectiveAppearance))
+            .setStroke()
         let border = NSBezierPath(rect: canvas.insetBy(dx: -0.5, dy: -0.5))
         border.lineWidth = 1
         border.stroke()

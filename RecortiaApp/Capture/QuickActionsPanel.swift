@@ -296,8 +296,6 @@ struct QuickActionsView: View {
     let actions: QuickActionsUIController
     /// The last action that did not complete, in the editor's words; cleared by the next action.
     @State private var status: String?
-    @State private var isHoveringThumbnail = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(capture: QuickCapture, model: QuickActionsModel, actions: QuickActionsUIController) {
         self.capture = capture
@@ -322,9 +320,6 @@ struct QuickActionsView: View {
                 .clipShape(.rect(cornerRadius: DesignTokens.Radius.card))
                 .mediaCardBorder(cornerRadius: DesignTokens.Radius.card)
                 .shadow(color: .black.opacity(0.16), radius: 8, y: 3)
-                .scaleEffect(isHoveringThumbnail && !reduceMotion ? 1.015 : 1)
-                .animation(DesignTokens.Motion.snappy(reduceMotion: reduceMotion), value: isHoveringThumbnail)
-                .onHover { isHoveringThumbnail = $0 }
                 .frame(width: Self.maxThumbnail.width)
                 .overlay(alignment: .bottom) {
                     if let status {

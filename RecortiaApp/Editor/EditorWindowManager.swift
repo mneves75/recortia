@@ -234,20 +234,24 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Editor
     /// returns to the canvas.
     func toggle(_ pane: EditorPane) {
         guard let item = splitItem(pane) else { return }
+        // A column changed by hand ends whatever Focus Mode had saved.
+        panes.preFocusCollapsed = nil
         setPaneCollapsed(pane, collapsed: !item.isCollapsed)
         syncAndAnnouncePaneChange()
     }
 
     /// Collapses both sidebar and inspector together (`⌥⌘F`) or restores their prior state.
     func toggleFocusMode() {
-        if panes.isFocusMode {
+        // The split items, not the panes mirror, which updates only once an animation reports.
+        guard let sidebar = splitItem(.sidebar), let inspector = splitItem(.inspector) else { return }
+        if sidebar.isCollapsed && inspector.isCollapsed {
             // Both columns collapsed by hand (nothing saved) exit to both open.
             let prior = panes.preFocusCollapsed ?? (sidebar: false, inspector: false)
             panes.preFocusCollapsed = nil
             setPaneCollapsed(.sidebar, collapsed: prior.sidebar)
             setPaneCollapsed(.inspector, collapsed: prior.inspector)
         } else {
-            panes.preFocusCollapsed = (panes.sidebarCollapsed, panes.inspectorCollapsed)
+            panes.preFocusCollapsed = (sidebar.isCollapsed, inspector.isCollapsed)
             setPaneCollapsed(.sidebar, collapsed: true)
             setPaneCollapsed(.inspector, collapsed: true)
         }
@@ -510,9 +514,6 @@ final class EditorSplitViewController: NSSplitViewController {
         guard panes.sidebarCollapsed != sidebar || panes.inspectorCollapsed != inspector else { return }
         panes.sidebarCollapsed = sidebar
         panes.inspectorCollapsed = inspector
-        // Only once both columns are open again is the state saved for Focus Mode stale: an
-        // animated collapse reports intermediate states that must not discard it.
-        if !sidebar && !inspector { panes.preFocusCollapsed = nil }
         if let editor = view.window?.windowController as? EditorWindowController {
             EditorCommands.shared.panesChanged(editor)
         }
