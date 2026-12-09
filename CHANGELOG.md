@@ -17,39 +17,33 @@ On 2026-10-16 the repository history was squashed into one commit and the releas
 
 ## [0.23.0] - 2026-12-09
 
-Source release `0.23.0`, build 39. Requires macOS 26 or later. macOS 26 (Tahoe) Liquid Glass floating
-design overhaul and card-first media ergonomics inspired by `petekp/vignette` (MIT), preserving all
-`RED-01`, `SpacePolicy`, `AppPresence`, and `ChromeAppearance` invariants
+Source release `0.23.0`, build 39. Requires macOS 26 or later. Floating macOS 26 Liquid Glass chrome
+for panels and HUDs, inspired by the floating cards and toolbar of `petekp/vignette` (MIT), keeping
+the `RED-01`, `SpacePolicy`, `AppPresence`, `ChromeAppearance` and FP-045 invariants
 ([docs/specs/liquid-glass-redesign-2026-12/SPEC.md](docs/specs/liquid-glass-redesign-2026-12/SPEC.md)).
 
 ### Added
-- **`LiquidGlassSurface` (`LiquidGlassBackdropView`, `LiquidGlassBackdropContainerController`):**
-  Sibling `NSGlassEffectView` backdrop container for borderless translucent `NSPanel` chrome
-  (`HostingPanel`, `DragChipPanel`, chooser & countdown panels). The system glass adapts itself to
-  Reduce Transparency and Increase Contrast; SwiftUI HUD surfaces (`.floatingHUDStyle`) switch to a
-  solid window-background fill under Reduce Transparency.
-- **Design Tokens & Shared Surface Modifiers (`DesignTokens`):** Tahoe corner radii (`control`, `card`,
-  `container`, `panel`, `pill`), `Motion.snappy`/`Motion.fluid` springs respecting Reduce Motion,
-  adaptive `hairlineColor`/`hairlineNSColor`, `.floatingHUDStyle(...)`, `.noticeStyle()`, and
-  `.mediaCardBorder(...)`.
-- **Editor Focus Mode (`⌥⌘F`, `EditorWindowController.toggleFocusMode`):** Collapses and restores
-  both sidebar and inspector panes in one action via **View › Focus Mode** while remembering prior
-  collapse state in `EditorPanes` and returning focus to the canvas.
+- **Liquid Glass panel backdrops (`LiquidGlassSurface.swift`):** borderless `HostingPanel`s (Quick
+  Actions, chooser, countdown, scrolling HUD) and the drag chip sit on a system `NSGlassEffectView`
+  placed as a bottom sibling of their content. The system glass adapts itself to Reduce
+  Transparency and Increase Contrast.
+- **Floating HUD surface (`.floatingHUDStyle`):** material under a neutral tint, a specular top rim
+  and an outer keyline, with a solid window-background fill under Reduce Transparency and a plain
+  adaptive keyline under Increase Contrast. Shared radius and spring tokens in `DesignTokens`.
+- **Focus Mode (View › Focus Mode, `⌥⌘F`):** collapses both editor columns and restores exactly the
+  columns that were open before.
 
 ### Changed
-- **Floating Capture & Pin Overlays (`QuickActionsPanel`, `ChooserViews`, `ScrollViews`, `PinPanels`, `DragChip`):**
-  Elevated media cards with subtle drop shadows and adaptive borders, compact segmented/bordered HUD
-  controls, semantic SF Symbol status icons (`ScrollHUDView`), capsule floating pin control strips,
-  `.scrollEdgeEffectStyle(.soft)`, and full-size transparent `DragChipPanel`.
-- **Editor Workspace (`EditorRootView`, `EditorWindowManager`, `EditorSidebarView`, `EditorInspectorView`, `EditorCanvasView`):**
-  Full-bleed canvas under floating capsule status/zoom/notice pills, `.titlebarSeparatorStyle = .none`,
-  `.ultraThinMaterial` translucent sidebar & inspector split panes (`canCollapseFromWindowResize = false`
-  so all 20 toolbar items remain visible at `980 pt`), and an outer-only `.evenOdd`-clipped ambient
-  canvas shadow + crisp hairline border (`appearance-contrast` preserved).
-- **Library, Settings & Onboarding (`LibraryWindowController`, `LibraryView`, `SettingsWindowController`, `OnboardingView`):**
-  Unified borderless SwiftUI `.toolbar` in Library (`sceneBridgingOptions = [.toolbars]`) with
-  floating `LibraryGridCard` hover cards, `.preference` borderless-separator toolbar in Settings, and
-  material-badged zero-scroll Onboarding pages (`en` and `pt-BR`).
+- **Editor:** the canvas runs to the window's bottom edge under floating size, zoom and notice pills;
+  Zoom to Fit, Zoom to Selection, 100 % and anchorless zooms centre the document above them. The
+  canvas keeps an outer-only shadow (clipped even-odd outside the document, so transparency
+  pixels are untouched) and a keyline that becomes the system separator under Increase Contrast.
+  Sidebar and inspector stay opaque columns (decisions 2026-11-20); the toolbar keeps system glass.
+- **Capture and pin overlays:** media cards with continuous corners and keylines, compact bordered
+  HUD controls, a capsule pin control strip, semantic status symbols in the scrolling HUD, and a
+  captioned drag chip.
+- **Library, Settings and Onboarding:** unified Library toolbar with hover grid cards, borderless
+  Settings separator, material-badged onboarding pages.
 
 ## [0.22.0] - 2026-12-08
 

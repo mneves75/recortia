@@ -671,8 +671,24 @@ Branch `feat/editor-redesign`. Documentation and version only; no Swift changed.
 - Full unsigned verification gate (`scripts/check.sh --unsigned`): **PASS** (`check: all gates passed`; `MacPlatformTests` 215/215, `ImagingTests` 307/307, `FeaturesTests` 611/611, `DomainTests` 161/161 — 1,294 tests total; `937/937` `pt-BR` extracted strings; `Recortia` + `RecortiaE2E` Debug builds). Note: an earlier concurrent run hit the known host-load contention timeout on `SensitiveTextTests.swift:340` (`60.1s` vs `< 10s`); running `scripts/check.sh --unsigned` solo passed 100%.
 - Not run on this commit: unlocked native GUI E2E (`scripts/e2e.sh`), physical multi-display/Space/fullscreen checks, macOS 26.0 hosts, VoiceOver, and notarized DMG archive (`scripts/release.sh`).
 
-## 2026-12-09 — 0.23.0 (macOS 26 Liquid Glass Redesign & Vignette Cards)
+## 2026-12-09 — 0.23.0 Liquid Glass floating chrome
 
-- Branched `t3/liquid-glass-redesign` from `origin/main` (`5d5afb6`, `v0.22.0`), bumped `project.yml` to `0.23.0` (build `39`), and regenerated `Recortia.xcodeproj`.
-- Designed and verified floating Liquid Glass panel surfaces (`LiquidGlassSurface.swift`, `HostingPanel`, `DragChipPanel`, `CaptureUIController`), Tahoe HUD/card tokens (`DesignTokens.swift`), Quick Actions/Chooser/Scroll HUD/Pin chrome (`QuickActionsPanel`, `ChooserViews`, `ScrollViews`, `PinPanels`), full-bleed Editor workspace with Focus Mode (`⌥⌘F`), outer-only canvas shadow (`EditorCanvasView`), floating capsule status pills (`EditorRootView`), unified-toolbar Library grid cards (`LibraryWindowController`, `LibraryView`), borderless-separator Settings (`SettingsWindowController`), and material-badged Onboarding (`OnboardingView`).
-- Empirically resolved macOS 26 `NSGlassEffectView` / `NSSplitViewItem(sidebarWithViewController:)` dark-mode `cacheDisplay` freezing by pairing sibling `NSGlassEffectView` backdrops on `NSPanel`s with `.floatingHUDStyle` pills and `NSSplitViewItem(viewController:)` + `.ultraThinMaterial` columns (`docs/specs/liquid-glass-redesign-2026-12/SPEC.md`).
+Branch `t3/liquid-glass-redesign` from `origin/main` `5d5afb6`. Spec and evidence:
+`docs/specs/liquid-glass-redesign-2026-12/SPEC.md`.
+
+- Read the reference from source: `petekp/vignette` uses `.ultraThinMaterial` under a neutral tint
+  with a top-light rim and hairline, not `glassEffect`; its editor is borderless.
+- Found `/Applications/Xcode.app` updated to 27.3 (27C47). Apple's release list calls it RC, so it
+  is recorded as the development toolchain; stable qualification and `release.sh` are blocked.
+- Two gates failed only on 60 s time limits at load average ~450 while the stop hook ran a second
+  gate in the same worktree; `FeaturesTests` alone passed 611/611. Later gates were run alone.
+- A real failure from this change: `MaskingAdmissionTests` caught a new public setter
+  (`fitBottomInset`); the inset now arrives through `setViewportSize(_:backingScale:bottomInset:)`.
+- Fresh-context review: 4 important findings fixed (opaque columns per decisions 2026-11-20, status
+  pills judged by `ChromeAppearance`, drag chip style, canvas keyline under Increase Contrast).
+- Gate on the `38db600` tree: `check: all gates passed` (`.scratch/logs/check-lg-5.log`).
+- E2E on `429674f` and `38db600`, console locked both times: 59/73 per language, 14 void
+  foreground-fixture scenarios; the only real failure (Effects lacked Erase since 0.17.0) is fixed.
+- Security: distinct-model review PASS; gitleaks 0; trivy 0 HIGH/CRITICAL.
+- Not run: unlocked-console E2E (Focus Mode and fit checks), on-screen glass, Library E2E, stable
+  toolchain release.

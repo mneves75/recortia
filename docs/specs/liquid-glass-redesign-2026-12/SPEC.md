@@ -1,29 +1,92 @@
-# Liquid Glass Redesign (`0.23.0`, Build 39) — Design Specification
+# Liquid Glass floating chrome (`0.23.0`, build 39)
 
-## 1. Engineering Framing (First Principles)
+Owner request (2026-12-09): a design closer to `petekp/vignette`, modern floating windows, macOS
+Liquid Glass per the Apple HIG. This file records what was built, what was decided, and what the
+evidence does and does not show.
 
-1. **What top macOS craft demands beyond the request:** Unify every floating overlay, split column, toolbar, and media card into a coherent spatial hierarchy built on `macOS 26` native APIs (`NSGlassEffectView`, `.toolbarStyle(.unified)` / `.preference`, `.titlebarSeparatorStyle(.none)`, `.scrollEdgeEffectStyle(.soft)`), while preserving zero regressions on dark-mode contrast checks, keyboard ownership, Space policy, and pixel-level redaction isolation.
-2. **Primary raw sources consulted:**
-   - Apple macOS 26/27 SDK headers (`AppKit/NSGlassEffectView.h`, `AppKit/NSSplitViewItem.h`, Xcode Additional Documentation for AppKit & SwiftUI Liquid Glass design).
-   - Recortia's own windowing & security contracts (`SpacePolicy.swift`, `AppPresence.swift`, `E2ESnapshot.swift`, `EditorCanvasView.swift`, `EditorRootView.swift`).
-   - Open-source design inspiration from [`petekp/vignette`](https://github.com/petekp/vignette) (MIT): elevated rounded media cards, soft hairline keylines, compact floating pill chrome, and Focus Mode canvas workspace.
-3. **Specific methods & invariants applied:**
-   - `LiquidGlassSurface.swift` (`LiquidGlassBackdropView`, `LiquidGlassBackdropContainerController`): places `NSGlassEffectView` as a bottom sibling view (index `0`) inside an AppKit container rather than wrapping SwiftUI `NSHostingController.view` inside `NSGlassEffectView.contentView`.
-   - `DesignTokens.swift`: standardized radii (`control = 8`, `card = 12`, `container = 14`, `panel = 20`, `pill = 999`), reduce-motion-safe springs (`DesignTokens.Motion.snappy`, `fluid`), adaptive `hairlineColor` / `hairlineNSColor`, `.floatingHUDStyle(...)`, and `.mediaCardBorder(...)`.
-   - `EditorCanvasView.draw(_:)`: renders the ambient outer drop shadow strictly outside `canvas` using an `.evenOdd` clip mask (`bounds \ canvas`) so transparent checkerboard pixels inside `canvas` remain bit-identical (`appearance-contrast`).
-4. **Independent verification & falsifiers:**
-   - Verified by `ChromeAppearance` luminance/near-white-fill checks in Light and Dark mode (`<= 3%` fill), `editor-toolbar` (20/20 non-space toolbar items visible at `980 pt` without overflow), `editor-window-size` (`window.frame.height - content.frame.height > 40`), `onboarding` (5/5 zero-scroll pages in `en` and `pt-BR`), and `swift-format` + TLA+ + package suites.
-   - Visually audited via rendered E2E Light & Dark PNGs.
+## 1. What the reference actually does (read from source, 2026-12-09)
 
-## 2. Empirical `NSGlassEffectView` & `cacheDisplay` Findings
+Read from `github.com/petekp/vignette` (MIT, `Sources/AnnotatorToolbarView.swift`,
+`BackdropPanel.swift`, `CardView.swift`) and its site:
 
-During verification under `E2ESnapshot.cacheDisplay` dynamic `.aqua -> .darkAqua` switching:
+- It does **not** use `glassEffect` or `NSGlassEffectView`. Its toolbar "glass" is
+  `.ultraThinMaterial` under a neutral grey tint (0.14 dark / 0.95 light at 72 %), a white top-light
+  gradient stroke and a 0.5 pt dark outer hairline, shadow 0.35 / 14 / y 6, radius 12, continuous.
+- The editor is borderless: the screenshot floats as a card over a blurred backdrop with a compact
+  toolbar panel centred under it; recent screenshots are cards stacked at a screen edge.
+- Motion: spring entrances (rise 8 pt, scale 0.94 to 1) scaled by a motion setting.
 
-1. **NSGlassEffectView subview containment:** Hosting SwiftUI views inside `NSGlassEffectView.contentView` or applying `.glassEffect()` inside offscreen-snapshot-tested floating panels freezes light-mode foreground/button colors during `.darkAqua` swaps (`near-white fill > 3%`). Putting `NSGlassEffectView` behind a transparent sibling `contentContainer` (`LiquidGlassBackdropContainerController` / `LiquidGlassBackdropView`) renders real Tahoe glass on screen while preserving 100% accurate dynamic appearance propagation.
-2. **NSSplitViewItem system glass wrappers:** Using `NSSplitViewItem(sidebarWithViewController:)` and `NSSplitViewItem(inspectorWithViewController:)` freezes light grouped-`Form` boxes (`18.4%`–`34.9%` near-white fill) and black sidebar text during dynamic dark mode snapshots. Using `NSSplitViewItem(viewController:)` paired with `.background(.ultraThinMaterial)` in SwiftUI (`EditorSidebarView`, `EditorInspectorView`) preserves frosted vibrancy and passes all `ChromeAppearance` light/dark gates (`0%` near-white fill).
-3. **macOS 26 API floor:** `NSGlassEffectView.effectIsInteractive` is `@available(macos 27.0)` and must not be referenced while `MACOSX_DEPLOYMENT_TARGET` is `26.0`.
+Apple's own guidance (HIG Materials; WWDC25 "Meet Liquid Glass"): Liquid Glass belongs to the
+control layer floating above content, and the system glass becomes frostier under Reduce
+Transparency and black/white with a border under Increase Contrast, automatically.
 
-## 3. Five-Year Hindsight & Residual Boundaries
+## 2. What Recortia ships
 
-- Replacing `.ultraThinMaterial` in floating SwiftUI HUD pills and split columns with `NSGlassEffectView` directly in SwiftUI should only be considered if Apple resolves dark-appearance invalidation inside offscreen `cacheDisplay` snapshots or when `ChromeAppearance` exercises a live compositor capture pipeline.
-- Interactive foreground focus scenarios (`editor-presentation`, `editor-menu`, interactive style pickers) require an unlocked console session (`IOConsoleLocked = No`) with no external IDE window holding foreground activation.
+- `LiquidGlassSurface.swift`: a system `NSGlassEffectView` as the bottom sibling of a panel's
+  content (borderless `HostingPanel`s, `DragChipPanel`). Never SwiftUI inside its `contentView`.
+- `.floatingHUDStyle` (`DesignTokens.swift`): the reference's recipe (material, neutral tint, top
+  rim, keyline) for SwiftUI pills; solid fill under Reduce Transparency, plain adaptive keyline
+  under Increase Contrast. Shadows sit behind a `compositingGroup`.
+- Editor: status, zoom and notice pills float over the canvas's bottom
+  `EditorStatusBar.reservedHeight` (44 pt). The canvas reports it with
+  `setViewportSize(_:backingScale:bottomInset:)`; Zoom to Fit, Zoom to Selection, 100 % and
+  anchorless zooms centre above it. The partial-scroll banner keeps its own row (a tall image fits by
+  height, so a floating banner would cover its top). Outer-only canvas shadow (even-odd clip).
+- Focus Mode (`⌥⌘F`): reads the split items, saves the open columns, restores them; a manual column
+  toggle discards the saved state.
+- Sidebar and inspector stay opaque `windowBackgroundColor` (decisions 2026-11-20); the toolbar keeps
+  system glass.
+
+## 3. Decisions
+
+| Decision | Chosen | Strongest rejected alternative | Why |
+| --- | --- | --- | --- |
+| Editor shell | Keep the titled `EditorWindowController` window with floating pills | Borderless floating editor plus a separate toolbar panel, as in the reference | Collides with FP-045 (bridged toolbar, 980 pt visibility), ADR-007 presence, `SpacePolicy` and remembered sizing; needs an ADR and owner sign-off. |
+| Column material | Opaque (owner decision 2026-11-20) | `.ultraThinMaterial` columns (an earlier draft of this branch) | `cacheDisplay` drops vibrancy, so the appearance judge cannot see glass columns; reopening needs an owner TCC grant for a real capture. Inside one window a within-window material over the window background also adds almost nothing. |
+| Press feedback | Native bordered controls | The reference's custom `TactileButtonStyle` | AGENTS.md prefers standard controls; they keep accessibility and system press states. |
+| Panel entrance | No content animation; panels appear as AppKit orders them | SwiftUI spring entrance on content, as in the reference | A content fade would leave screenshots and appearance checks racing an animation. |
+
+## 4. Evidence
+
+Toolchain: Xcode 27.3 RC (27C47) in development mode (`TOOLCHAIN.json`); the stable baseline is not
+installed, so this is development evidence; hosted CI selects the stable baseline.
+
+- Full gate `./init.sh check --unsigned` on the tree committed as `38db600`: `check: all gates
+  passed` (MacPlatform 215, Imaging 307, Features 611, Domain 161; 940 pt-BR strings; both Debug
+  builds) — `.scratch/logs/check-lg-5.log`. Two earlier runs failed only on 60 s time limits while
+  the host load average was about 450 with another gate running beside them; `FeaturesTests` alone
+  passed 611/611 under the same load.
+- Native E2E on `429674f`, console locked for the whole run: 59/73 per language. The 13
+  owned-foreground-fixture failures are void by contract; the one real failure was the stale
+  Effects assertion, fixed. `.scratch/e2e/20261209-043227-35035/`.
+- Native E2E on `38db600`, console locked for the whole run: 59/73 per language, 0 real failures,
+  14 void foreground-fixture scenarios. The fixed Effects assertion passed in both languages; the
+  status strip is now judged as chrome and passed light and dark in `capture-editor` and
+  `editor-notices` (dark: median luminance 0.013, 0.3 % near-white).
+  `.scratch/e2e/20261209-045818-95689/`. The new Focus Mode and fit assertions in `editor-toolbar`
+  sit after its foreground control and have **not run yet**.
+- Independent read-only review in a fresh context found 4 important and 9 minor issues; all
+  important ones and the minor ones listed in §2 are fixed in `38db600`.
+- Security: distinct-model read-only review PASS (0 Critical/High/Medium; 2 Low: Library Undo
+  Trash has no E2E in the unified toolbar, and the bottom-inset clamp is written two ways, which a
+  240 pt minimum canvas makes unreachable); gitleaks 0 on the branch commits and sources; trivy 0
+  HIGH/CRITICAL on the three `Package.resolved` manifests (no dependency changed).
+
+## 5. Not shown by this evidence
+
+- **On-screen glass:** `cacheDisplay` does not composite `NSGlassEffectView` or vibrancy, and no
+  in-contract capture of the real compositor exists. Morning check on the installed build: Quick
+  Actions, chooser, countdown, scrolling HUD, drag chip, pin strip and editor pills in light and
+  dark, with Reduce Transparency and Increase Contrast on.
+- Foreground-dependent scenarios (`editor-toolbar`, `editor-menu`, `inspector-context`,
+  `quick-actions`, `settings`, `capture-focus`, `editor-presentation`, `last-window`, …) need an
+  unlocked idle console.
+- The Library window has no E2E scenario: toolbar overflow at 820 pt and its dark rendering are
+  unverified.
+- Physical drag of the drag chip, VoiceOver, physical Spaces and displays.
+
+## 6. Five years out
+
+The column decision should be revisited with a real compositor capture (owner TCC grant for the E2E
+app), which would also let `ChromeAppearance` judge true glass instead of its tint. A borderless
+editor in the reference's style is a product decision for an ADR, not a restyle.

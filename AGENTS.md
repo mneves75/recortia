@@ -239,14 +239,16 @@ Reference parity & 2026-11-30 security audit invariants (`docs/specs/reference-g
   metadata-free PNG output + `POSIXFileSystem.save`. `ProblemReportURL` carries no paths/PII and
   passes `ExternalLinkPolicy.canOpen`.
 - **2026-12-09 Liquid Glass redesign (`0.23.0`, `docs/specs/liquid-glass-redesign-2026-12/SPEC.md`):**
-  Floating `NSPanel` backdrops (`HostingPanel`, `DragChipPanel`) place `NSGlassEffectView` as a
-  bottom sibling in `LiquidGlassBackdropContainerController` / `LiquidGlassBackdropView` rather
-  than wrapping SwiftUI views in `contentView`; floating HUD pills use `.floatingHUDStyle` and
-  editor split panes keep `NSSplitViewItem(viewController:)` with `.ultraThinMaterial` and
-  `canCollapseFromWindowResize = false` so `cacheDisplay` dark-mode transitions, `⌃⌘I`, and
-  20/20 toolbar visibility at `980 pt` hold. Never reference `@available(macos 27.0)` APIs
-  (e.g., `effectIsInteractive`) while deployment target is `26.0`, and keep `EditorCanvasView`
-  outer shadow strictly clipped outside `canvas` via `.evenOdd`.
+  Borderless `HostingPanel`s and `DragChipPanel` place `NSGlassEffectView` as a bottom sibling
+  (`LiquidGlassBackdropView`, `LiquidGlassBackdropContainerController`), never wrapping SwiftUI in
+  its `contentView`. SwiftUI HUD pills use `.floatingHUDStyle` (its tint is what `cacheDisplay` and
+  `ChromeAppearance` see). Editor sidebar and inspector stay opaque `windowBackgroundColor` columns
+  (decisions 2026-11-20). The status pills float over the canvas's bottom
+  `EditorStatusBar.reservedHeight`; the canvas reports it through `setViewportSize(_:backingScale:bottomInset:)`
+  and fits/zooms centre above it, and `darkEditor` judges that strip as chrome. Focus Mode (`⌥⌘F`)
+  reads the split items and restores the prior columns (`editor-toolbar`). No macOS 27 API such as
+  `NSGlassEffectView.effectIsInteractive` while the deployment target is 26.0; the canvas shadow
+  stays clipped outside the document (`.evenOdd`).
 
 Full-source review invariants (2026-10, `docs/specs/full-source-review/plan.md`): every
 independent document edit settles an active move/resize first (`settleTransformGesture`), so a
