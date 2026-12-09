@@ -25,8 +25,9 @@ design overhaul and card-first media ergonomics inspired by `petekp/vignette` (M
 ### Added
 - **`LiquidGlassSurface` (`LiquidGlassBackdropView`, `LiquidGlassBackdropContainerController`):**
   Sibling `NSGlassEffectView` backdrop container for borderless translucent `NSPanel` chrome
-  (`HostingPanel`, `DragChipPanel`, chooser & countdown panels) with `Reduce Transparency` solid
-  fallback and dynamic Light/Dark `cacheDisplay` compatibility.
+  (`HostingPanel`, `DragChipPanel`, chooser & countdown panels). The system glass adapts itself to
+  Reduce Transparency and Increase Contrast; SwiftUI HUD surfaces (`.floatingHUDStyle`) switch to a
+  solid window-background fill under Reduce Transparency.
 - **Design Tokens & Shared Surface Modifiers (`DesignTokens`):** Tahoe corner radii (`control`, `card`,
   `container`, `panel`, `pill`), `Motion.snappy`/`Motion.fluid` springs respecting Reduce Motion,
   adaptive `hairlineColor`/`hairlineNSColor`, `.floatingHUDStyle(...)`, `.noticeStyle()`, and

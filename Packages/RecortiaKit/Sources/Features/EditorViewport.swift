@@ -62,16 +62,20 @@ public struct EditorViewport: Hashable, Sendable {
         Self.steps.last { $0 < zoom / 1.0001 } ?? Self.zoomRange.lowerBound
     }
 
-    /// The viewport that shows `rect` centered in a view of `size`, with `margin` points around it.
+    /// The viewport that shows `rect` centered in a view of `size`, with `margin` points around it,
+    /// above the bottom `bottomInset` points that floating chrome covers.
     public static func fitting(
-        _ rect: Rect<DocumentSpace>, in size: Size<ViewSpace>, margin: Double = 24, maxZoom: Double = 32
+        _ rect: Rect<DocumentSpace>, in size: Size<ViewSpace>, margin: Double = 24, bottomInset: Double = 0,
+        maxZoom: Double = 32
     ) -> EditorViewport {
-        let availableWidth = max(1, size.width - 2 * margin), availableHeight = max(1, size.height - 2 * margin)
+        let inset = bottomInset.isFinite ? min(max(0, bottomInset), size.height / 2) : 0
+        let visible = Size<ViewSpace>(width: size.width, height: size.height - inset)
+        let availableWidth = max(1, visible.width - 2 * margin), availableHeight = max(1, visible.height - 2 * margin)
         guard rect.width > 0, rect.height > 0, availableWidth.isFinite, availableHeight.isFinite else {
             return EditorViewport()
         }
         let zoom = clamp(min(availableWidth / rect.width, availableHeight / rect.height, maxZoom))
-        return centered(on: rect, in: size, zoom: zoom)
+        return centered(on: rect, in: visible, zoom: zoom)
     }
 
     /// The viewport at `zoom` whose center shows the center of `rect`.

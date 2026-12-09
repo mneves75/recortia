@@ -662,10 +662,12 @@ extension EditorModel {
 
     // MARK: Viewport
 
-    /// Called by the canvas on layout; the first call fits the document.
-    public func setViewportSize(_ size: Size<ViewSpace>, backingScale: Double) {
+    /// Called by the canvas on layout; the first call fits the document. `bottomInset` is the
+    /// height that floating chrome covers at the bottom of the canvas.
+    public func setViewportSize(_ size: Size<ViewSpace>, backingScale: Double, bottomInset: Double = 0) {
         guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0 else { return }
         viewportSize = size
+        fitBottomInset = bottomInset.isFinite ? max(0, bottomInset) : 0
         if backingScale.isFinite, backingScale > 0 { self.backingScale = backingScale }
         if !hasFittedViewport {
             hasFittedViewport = true
@@ -697,7 +699,8 @@ extension EditorModel {
 
     public func zoomToFit() {
         guard viewportSize.width > 0, !isPointerGestureActive else { return }
-        viewport = .fitting(document.canvasRect, in: viewportSize, maxZoom: 1 / backingScale)
+        viewport = .fitting(
+            document.canvasRect, in: viewportSize, bottomInset: fitBottomInset, maxZoom: 1 / backingScale)
     }
 
     public func zoomToActualPixels() {
@@ -719,7 +722,7 @@ extension EditorModel {
         let frames = selection.compactMap(frame(of:))
         guard viewportSize.width > 0, !isPointerGestureActive, let first = frames.first else { return }
         let union = frames.dropFirst().reduce(first) { $0.union($1) }
-        viewport = .fitting(union, in: viewportSize, margin: 48)
+        viewport = .fitting(union, in: viewportSize, margin: 48, bottomInset: fitBottomInset)
     }
 
     public func pan(dx: Double, dy: Double) {

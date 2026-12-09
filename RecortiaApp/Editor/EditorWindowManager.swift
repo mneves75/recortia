@@ -241,11 +241,11 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Editor
     /// Collapses both sidebar and inspector together (`⌥⌘F`) or restores their prior state.
     func toggleFocusMode() {
         if panes.isFocusMode {
+            // Both columns collapsed by hand (nothing saved) exit to both open.
             let prior = panes.preFocusCollapsed ?? (sidebar: false, inspector: false)
             panes.preFocusCollapsed = nil
-            let restoreBothFalse = prior.sidebar && prior.inspector
-            setPaneCollapsed(.sidebar, collapsed: restoreBothFalse ? false : prior.sidebar)
-            setPaneCollapsed(.inspector, collapsed: restoreBothFalse ? false : prior.inspector)
+            setPaneCollapsed(.sidebar, collapsed: prior.sidebar)
+            setPaneCollapsed(.inspector, collapsed: prior.inspector)
         } else {
             panes.preFocusCollapsed = (panes.sidebarCollapsed, panes.inspectorCollapsed)
             setPaneCollapsed(.sidebar, collapsed: true)
@@ -510,7 +510,9 @@ final class EditorSplitViewController: NSSplitViewController {
         guard panes.sidebarCollapsed != sidebar || panes.inspectorCollapsed != inspector else { return }
         panes.sidebarCollapsed = sidebar
         panes.inspectorCollapsed = inspector
-        if !sidebar || !inspector { panes.preFocusCollapsed = nil }
+        // Only once both columns are open again is the state saved for Focus Mode stale: an
+        // animated collapse reports intermediate states that must not discard it.
+        if !sidebar && !inspector { panes.preFocusCollapsed = nil }
         if let editor = view.window?.windowController as? EditorWindowController {
             EditorCommands.shared.panesChanged(editor)
         }

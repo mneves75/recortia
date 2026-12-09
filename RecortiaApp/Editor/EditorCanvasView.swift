@@ -225,7 +225,8 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
     private func reportViewport() {
         guard bounds.width > 0, bounds.height > 0 else { return }
         model.setViewportSize(
-            Size(width: bounds.width, height: bounds.height), backingScale: Double(window?.backingScaleFactor ?? 2))
+            Size(width: bounds.width, height: bounds.height), backingScale: Double(window?.backingScaleFactor ?? 2),
+            bottomInset: Double(EditorStatusBar.reservedHeight))
         positionTextView()
     }
 

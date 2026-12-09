@@ -14,13 +14,14 @@ struct EditorRootView: View {
     var noticePresentation = EditorNoticePresentation()
 
     var body: some View {
-        ZStack {
-            CanvasHost(canvas: canvas)
-                .frame(minWidth: 320, minHeight: 240)
-                .accessibilityElement(children: .contain)
-            VStack(spacing: 0) {
-                PartialScrollBanner(model: model)
-                Spacer(minLength: 0)
+        VStack(spacing: 0) {
+            // A partial scroll result is a tall image fitted by height, so its banner takes its own
+            // row instead of floating over the document's top edge.
+            PartialScrollBanner(model: model)
+            ZStack(alignment: .bottom) {
+                CanvasHost(canvas: canvas)
+                    .frame(minWidth: 320, minHeight: 240)
+                    .accessibilityElement(children: .contain)
                 EditorStatusBar(model: model, panes: panes, presentation: noticePresentation)
             }
         }
@@ -38,10 +39,9 @@ private struct PartialScrollBanner: View {
                 text: String(localized: "Partial result. \(ScrollReviewView.describe(reason))"),
                 systemImage: "exclamationmark.triangle"
             )
-            .shadow(color: .black.opacity(0.14), radius: 8, y: 3)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, DesignTokens.Space.m)
-            .padding(.top, DesignTokens.Space.s)
+            .padding(.vertical, DesignTokens.Space.s)
         }
     }
 }
@@ -383,6 +383,10 @@ struct EditorStatusBar: View {
     var presentation = EditorNoticePresentation()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    /// Height the floating status strip reserves over the canvas's bottom edge, two-line notice
+    /// included; Zoom to Fit keeps the document above it (`EditorModel.fitBottomInset`).
+    static let reservedHeight: CGFloat = 44
+
     var body: some View {
         let noticeSerial = model.noticeSerial
         HStack(alignment: .bottom, spacing: DesignTokens.Space.s) {
@@ -442,7 +446,7 @@ struct EditorStatusBar: View {
         .padding(.horizontal, DesignTokens.Space.m)
         .padding(.bottom, DesignTokens.Space.m)
         // Tall enough for a two-line notice, so a short notice never resizes the canvas.
-        .frame(minHeight: 44, alignment: .bottom)
+        .frame(minHeight: Self.reservedHeight, alignment: .bottom)
         .animation(reduceMotion ? nil : .default, value: noticeSerial)
         .task(id: noticeSerial) {
             guard model.noticeSerial == noticeSerial, let notice = model.notice else { return }
