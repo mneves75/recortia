@@ -686,11 +686,16 @@ Branch `t3/liquid-glass-redesign` from `origin/main` `5d5afb6`. Spec and evidenc
   (`fitBottomInset`); the inset now arrives through `setViewportSize(_:backingScale:bottomInset:)`.
 - Fresh-context review: 4 important findings fixed (opaque columns per decisions 2026-11-20, status
   pills judged by `ChromeAppearance`, drag chip style, canvas keyline under Increase Contrast).
-- Gate on the `38db600` tree: `check: all gates passed` (`.scratch/logs/check-lg-5.log`).
+- Gate on the `38db600` tree: `check: all gates passed` (`.scratch/liquid-glass-0230/logs/check-lg-5.log`).
 - E2E on `429674f` and `38db600`, console locked both times: 59/73 per language, 14 void
   foreground-fixture scenarios; the only real failure (Effects lacked Erase since 0.17.0) is fixed.
 - Security: distinct-model review PASS; gitleaks 0; trivy 0 HIGH/CRITICAL.
 - `editor-zoom` now drives Focus Mode and the fits without a key window: PASS in both languages
-  (`.scratch/e2e/20261209-052308-58224`).
+  (`.scratch/liquid-glass-0230/e2e/20261209-052308-58224`).
+- Big-change `reviewer`: PASS; fixed in `c80b23b`: the strip reservation is measured (43 pt one
+  line, 58 pt two) and set to 64 pt, and the chooser/countdown checks use the shipped panel factories.
+- `c80b23b`: gate `check: all gates passed` on a clean tree (`.scratch/liquid-glass-0230/logs/check-lg-11.log`); full E2E
+  59/73 per language, 3,644 assertions each, 0 non-foreground failures
+  (`.scratch/liquid-glass-0230/e2e/20261209-054923-73719`).
 - Not run: unlocked-console E2E (the 14 foreground scenarios, ⌥⌘F path), on-screen glass, Library
   E2E, stable toolchain release.

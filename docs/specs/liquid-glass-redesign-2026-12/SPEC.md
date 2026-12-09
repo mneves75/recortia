@@ -28,7 +28,8 @@ Transparency and black/white with a border under Increase Contrast, automaticall
   rim, keyline) for SwiftUI pills; solid fill under Reduce Transparency, plain adaptive keyline
   under Increase Contrast. Shadows sit behind a `compositingGroup`.
 - Editor: status, zoom and notice pills float over the canvas's bottom
-  `EditorStatusBar.reservedHeight` (44 pt). The canvas reports it with
+  `EditorStatusBar.reservedHeight` (64 pt; `editor-zoom` measures the real strip at 43 pt with one
+  notice line and 58 pt with two). The canvas reports it with
   `setViewportSize(_:backingScale:bottomInset:)`; Zoom to Fit, Zoom to Selection, 100 % and
   anchorless zooms centre above it. The partial-scroll banner keeps its own row (a tall image fits by
   height, so a floating banner would cover its top). Outer-only canvas shadow (even-odd clip).
@@ -53,21 +54,30 @@ installed, so this is development evidence; hosted CI selects the stable baselin
 
 - Full gate `./init.sh check --unsigned` on the tree committed as `38db600`: `check: all gates
   passed` (MacPlatform 215, Imaging 307, Features 611, Domain 161; 940 pt-BR strings; both Debug
-  builds) — `.scratch/logs/check-lg-5.log`. Two earlier runs failed only on 60 s time limits while
+  builds) — `.scratch/liquid-glass-0230/logs/check-lg-5.log`. Two earlier runs failed only on 60 s time limits while
   the host load average was about 450 with another gate running beside them; `FeaturesTests` alone
   passed 611/611 under the same load.
 - Native E2E on `429674f`, console locked for the whole run: 59/73 per language. The 13
   owned-foreground-fixture failures are void by contract; the one real failure was the stale
-  Effects assertion, fixed. `.scratch/e2e/20261209-043227-35035/`.
+  Effects assertion, fixed. `.scratch/liquid-glass-0230/e2e/20261209-043227-35035/`.
 - Native E2E on `38db600`, console locked for the whole run: 59/73 per language, 0 real failures,
   14 void foreground-fixture scenarios. The fixed Effects assertion passed in both languages; the
   status strip is now judged as chrome and passed light and dark in `capture-editor` and
   `editor-notices` (dark: median luminance 0.013, 0.3 % near-white).
-  `.scratch/e2e/20261209-045818-95689/`. The keyboard-driven Focus Mode and fit assertions in
+  `.scratch/liquid-glass-0230/e2e/20261209-045818-95689/`. The keyboard-driven Focus Mode and fit assertions in
   `editor-toolbar` sit after its foreground control and have not run yet; the same behaviour,
   driven without a key window, passed in `editor-zoom` in both languages
-  (`.scratch/e2e/20261209-052308-58224/`): fit top 198 pt against 198 expected (220 without the
+  (`.scratch/liquid-glass-0230/e2e/20261209-052308-58224/`): fit top 198 pt against 198 expected (220 without the
   inset), 100 % centred above the strip, and leaving Focus Mode at once restored the prior columns.
+- Final tree `c80b23b` (after the big-change review below): full gate `check: all gates passed` on
+  a clean tree (215/307/611/161; 940 pt-BR strings; both Debug builds) — `.scratch/liquid-glass-0230/logs/check-lg-11.log`.
+  Full native E2E, console locked: 59/73 per language, 3,644 assertions each, 0 failures outside
+  the 14 void foreground-fixture scenarios — `.scratch/liquid-glass-0230/e2e/20261209-054923-73719/`.
+- Big-change `reviewer` pass (fresh context): PASS with two fixes, both in `c80b23b`. The 44 pt
+  strip reservation was below the real strip (now measured and reserved at 64 pt; the obsolete
+  `minHeight` is gone because the strip floats). The window-chooser and countdown checks built
+  panels with a title-bar strip the shipped ones hide; they now use `CaptureUIController`'s
+  factories. The inset clamp is now the same in both places.
 - Independent read-only review in a fresh context found 4 important and 9 minor issues; all
   important ones and the minor ones listed in §2 are fixed in `38db600`.
 - Security: distinct-model read-only review PASS (0 Critical/High/Medium; 2 Low: Library Undo

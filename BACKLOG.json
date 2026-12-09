@@ -223,9 +223,9 @@
     "branch": "t3/liquid-glass-redesign",
     "scope": "Liquid Glass floating chrome inspired by petekp/vignette (MIT): NSGlassEffectView panel backdrops, floatingHUDStyle pills, full-bleed editor with a floating status strip and fits above it, Focus Mode; docs/specs/liquid-glass-redesign-2026-12/SPEC.md.",
     "status": "awaiting_manual_validation",
-    "verification": "Development toolchain Xcode 27.3 RC (27C47); the stable baseline is not installed. Full gate passed on the 38db600 tree (.scratch/logs/check-lg-5.log: 215/307/611/161 package tests, 940 pt-BR strings, both Debug builds). Native E2E on 38db600 with the console locked: 59/73 per language, 0 real failures, 14 foreground-fixture scenarios void (.scratch/e2e/20261209-045818-95689). Security: distinct-model review PASS, gitleaks 0, trivy 0 HIGH/CRITICAL.",
+    "verification": "Development toolchain Xcode 27.3 RC (27C47); the stable baseline is not installed. Full gate passed on the clean c80b23b tree (.scratch/liquid-glass-0230/logs/check-lg-11.log: 215/307/611/161 package tests, 940 pt-BR strings, both Debug builds). Full native E2E on c80b23b with the console locked: 59/73 per language, 3,644 assertions each, 0 failures outside the 14 void foreground-fixture scenarios (.scratch/liquid-glass-0230/e2e/20261209-054923-73719). Big-change reviewer PASS; its two fixes are in c80b23b. Security: distinct-model review PASS, gitleaks 0, trivy 0 HIGH/CRITICAL.",
     "remaining": [
-      "Unlocked idle-console E2E for the 14 foreground scenarios, including the keyboard path of Focus Mode in editor-toolbar (the model and split-item path passed in editor-zoom, .scratch/e2e/20261209-052308-58224)",
+      "Unlocked idle-console E2E for the 14 foreground scenarios, including the keyboard path of Focus Mode in editor-toolbar (the model and split-item path passed in editor-zoom, .scratch/liquid-glass-0230/e2e/20261209-052308-58224)",
       "On-screen glass in light and dark with Reduce Transparency and Increase Contrast (cacheDisplay cannot composite glass)",
       "Library window E2E (unified toolbar at 680-820 pt, Undo Trash, dark rendering)",
       "Stable-toolchain release, notarization and installation (stable Xcode not installed)"
@@ -2220,8 +2220,8 @@
       ],
       "completion_contract": "Gate green; bilingual E2E non-void including the editor-toolbar Focus Mode and fit checks; on-screen glass checked by the owner.",
       "evidence": [
-        ".scratch/logs/check-lg-5.log",
-        ".scratch/e2e/20261209-045818-95689"
+        ".scratch/liquid-glass-0230/logs/check-lg-11.log",
+        ".scratch/liquid-glass-0230/e2e/20261209-054923-73719"
       ],
       "authorization": "owner request 2026-12-09",
       "status_note": "See source_candidate_0_23_0. Rejected alternative: a borderless editor with a separate toolbar panel as in the reference (needs an ADR: FP-045, ADR-007, SpacePolicy)."
