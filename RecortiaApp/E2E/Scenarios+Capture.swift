@@ -70,7 +70,7 @@
             context.check(
                 "windows load asynchronously", coordinator.selectionContext == .loadingWindows,
                 "\(String(describing: coordinator.selectionContext))")
-            let loading = HostingPanel(title: "", activating: true)
+            let loading = CaptureUIController.makeChooserPanel()
             loading.setContent(WindowChooserView(windows: nil, onChoose: { _ in }, onCancel: {}))
             E2ESnapshot.park(loading)
             defer { loading.close() }
@@ -90,7 +90,7 @@
             // `present` places a fresh panel through `placeNearTop`, which must size it to its
             // content first: otherwise the size arrives later and the panel grows off centre. The
             // panel is never ordered on screen; the screen is read in the same turn as the placement.
-            let placed = HostingPanel(title: "", activating: true)
+            let placed = CaptureUIController.makeChooserPanel()
             defer { placed.close() }
             placed.setContent(WindowChooserView(windows: nil, onChoose: { _ in }, onCancel: {}))
             let visible = try context.unwrap("a screen to centre on", ScreenChoice.screen()?.visibleFrame)
@@ -128,7 +128,7 @@
                 windows.map(\.ownerName).joined(separator: ", "))
 
             var chosenWindows: [WindowInfo] = []
-            let panel = HostingPanel(title: "", activating: true)
+            let panel = CaptureUIController.makeChooserPanel()
             panel.setContent(
                 WindowChooserView(
                     windows: windows,
@@ -153,7 +153,7 @@
                     title: $0.isMultiple(of: 3) ? nil : "Document \($0)",
                     frame: Rect(x: 0, y: 0, width: 400, height: 300), displayID: harness.capture.display.id)
             }
-            let long = HostingPanel(title: "", activating: true)
+            let long = CaptureUIController.makeChooserPanel()
             long.setContent(WindowChooserView(windows: many, onChoose: { _ in }, onCancel: {}))
             E2ESnapshot.park(long)
             if let longRoot = long.contentView {

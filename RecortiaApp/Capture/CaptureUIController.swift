@@ -109,13 +109,7 @@ final class CaptureUIController {
     private func showChooser(_ kind: SelectionKind) {
         guard kind != chooserKind else { return }
         chooserKind = kind
-        let panel =
-            chooser
-            ?? {
-                let created = HostingPanel(title: String(localized: "Capture"), activating: true)
-                created.reservesTitleBarArea = false
-                return created
-            }()
+        let panel = chooser ?? Self.makeChooserPanel()
         chooser = panel
         let cancel: () -> Void = { [weak coordinator] in coordinator?.cancel() }
         switch kind {
@@ -154,6 +148,13 @@ final class CaptureUIController {
         // Without the hot key (another app owns Escape), give the countdown the keyboard so a
         // keyboard-only user can still cancel; a nonactivating panel takes it without activation.
         if escape == nil { panel.makeKey() }
+    }
+
+    /// The window and display chooser: a floating glass card with no title-bar strip.
+    static func makeChooserPanel() -> HostingPanel {
+        let panel = HostingPanel(title: String(localized: "Capture"), activating: true)
+        panel.reservesTitleBarArea = false
+        return panel
     }
 
     /// Shown without taking focus from the app being captured. It becomes key on a click, or at

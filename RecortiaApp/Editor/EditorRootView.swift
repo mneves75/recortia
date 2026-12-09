@@ -384,8 +384,9 @@ struct EditorStatusBar: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// Height the floating status strip reserves over the canvas's bottom edge, two-line notice
-    /// included; Zoom to Fit keeps the document above it (`EditorModel.fitBottomInset`).
-    static let reservedHeight: CGFloat = 44
+    /// and bottom gap included (`editor-zoom` measures it); fit, 100 % and zoom centre the
+    /// document above it (`EditorModel.fitBottomInset`).
+    static let reservedHeight: CGFloat = 64
 
     var body: some View {
         let noticeSerial = model.noticeSerial
@@ -448,8 +449,6 @@ struct EditorStatusBar: View {
         .font(.callout)
         .padding(.horizontal, DesignTokens.Space.m)
         .padding(.bottom, DesignTokens.Space.m)
-        // Tall enough for a two-line notice, so a short notice never resizes the canvas.
-        .frame(minHeight: Self.reservedHeight, alignment: .bottom)
         .animation(reduceMotion ? nil : .default, value: noticeSerial)
         .task(id: noticeSerial) {
             guard model.noticeSerial == noticeSerial, let notice = model.notice else { return }

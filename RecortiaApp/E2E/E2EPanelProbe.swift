@@ -92,7 +92,7 @@
             var retained: PinsModel?
             switch kind {
             case .countdown:
-                let hosting = HostingPanel(title: String(localized: "Delayed Capture"), activating: false)
+                let hosting = CaptureUIController.makeCountdownPanel()
                 hosting.setContent(CountdownView(remaining: 3, onCancel: {}), fixedToFittingSize: true)
                 panel = hosting
             case .pin:

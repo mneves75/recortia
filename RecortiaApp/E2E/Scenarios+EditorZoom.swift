@@ -2,6 +2,7 @@
     import AppKit
     import Domain
     import Features
+    import SwiftUI
 
     /// Settings › General's wheel zoom in a real editor (FR-04): what real scroll-wheel events do on
     /// the canvas with wheel zoom off, on, with Option, and reversed. Mouse-wheel events carry no
@@ -95,6 +96,25 @@
             // The floating status strip and Focus Mode, driven without a key window so they run
             // without the foreground control; editor-toolbar repeats them through ⌥⌘F.
             let strip = Double(EditorStatusBar.reservedHeight)
+            // The reservation must cover the real strip with a two-line notice: measure it with a
+            // one-line notice, then add one callout line.
+            context.check(
+                "copying text before any recognition posts a notice",
+                !model.copyRecognizedText(mode: .raw)
+                    && model.notice == .noTextFound, "\(String(describing: model.notice))")
+            let measured = NSHostingView(
+                rootView: EditorStatusBar(
+                    model: model, panes: editor.panes,
+                    presentation: EditorNoticePresentation(
+                        announce: { _ in }, waitToDismiss: { _ in try await Task.sleep(for: .seconds(3_600)) })))
+            measured.frame.size.width = 900
+            let oneLine = measured.fittingSize.height
+            let calloutLine = NSLayoutManager().defaultLineHeight(for: .preferredFont(forTextStyle: .callout))
+            context.check(
+                "the strip's reservation covers its tallest content, a two-line notice",
+                oneLine > calloutLine && Double(oneLine + calloutLine) <= strip,
+                "one-line strip \(oneLine) + line \(calloutLine) vs reserved \(strip)")
+            model.dismissNotice()
             context.check(
                 "the canvas reports the floating status strip it sits under", model.fitBottomInset == strip,
                 "\(model.fitBottomInset)")
