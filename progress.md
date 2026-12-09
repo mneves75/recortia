@@ -690,5 +690,7 @@ Branch `t3/liquid-glass-redesign` from `origin/main` `5d5afb6`. Spec and evidenc
 - E2E on `429674f` and `38db600`, console locked both times: 59/73 per language, 14 void
   foreground-fixture scenarios; the only real failure (Effects lacked Erase since 0.17.0) is fixed.
 - Security: distinct-model review PASS; gitleaks 0; trivy 0 HIGH/CRITICAL.
-- Not run: unlocked-console E2E (Focus Mode and fit checks), on-screen glass, Library E2E, stable
-  toolchain release.
+- `editor-zoom` now drives Focus Mode and the fits without a key window: PASS in both languages
+  (`.scratch/e2e/20261209-052308-58224`).
+- Not run: unlocked-console E2E (the 14 foreground scenarios, ⌥⌘F path), on-screen glass, Library
+  E2E, stable toolchain release.

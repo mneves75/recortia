@@ -63,8 +63,11 @@ installed, so this is development evidence; hosted CI selects the stable baselin
   14 void foreground-fixture scenarios. The fixed Effects assertion passed in both languages; the
   status strip is now judged as chrome and passed light and dark in `capture-editor` and
   `editor-notices` (dark: median luminance 0.013, 0.3 % near-white).
-  `.scratch/e2e/20261209-045818-95689/`. The new Focus Mode and fit assertions in `editor-toolbar`
-  sit after its foreground control and have **not run yet**.
+  `.scratch/e2e/20261209-045818-95689/`. The keyboard-driven Focus Mode and fit assertions in
+  `editor-toolbar` sit after its foreground control and have not run yet; the same behaviour,
+  driven without a key window, passed in `editor-zoom` in both languages
+  (`.scratch/e2e/20261209-052308-58224/`): fit top 198 pt against 198 expected (220 without the
+  inset), 100 % centred above the strip, and leaving Focus Mode at once restored the prior columns.
 - Independent read-only review in a fresh context found 4 important and 9 minor issues; all
   important ones and the minor ones listed in §2 are fixed in `38db600`.
 - Security: distinct-model read-only review PASS (0 Critical/High/Medium; 2 Low: Library Undo
@@ -78,7 +81,7 @@ installed, so this is development evidence; hosted CI selects the stable baselin
   in-contract capture of the real compositor exists. Morning check on the installed build: Quick
   Actions, chooser, countdown, scrolling HUD, drag chip, pin strip and editor pills in light and
   dark, with Reduce Transparency and Increase Contrast on.
-- Foreground-dependent scenarios (`editor-toolbar`, `editor-menu`, `inspector-context`,
+- Foreground-dependent scenarios (`editor-toolbar` with its ⌥⌘F path, `editor-menu`, `inspector-context`,
   `quick-actions`, `settings`, `capture-focus`, `editor-presentation`, `last-window`, …) need an
   unlocked idle console.
 - The Library window has no E2E scenario: toolbar overflow at 820 pt and its dark rendering are

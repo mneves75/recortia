@@ -225,7 +225,7 @@
     "status": "awaiting_manual_validation",
     "verification": "Development toolchain Xcode 27.3 RC (27C47); the stable baseline is not installed. Full gate passed on the 38db600 tree (.scratch/logs/check-lg-5.log: 215/307/611/161 package tests, 940 pt-BR strings, both Debug builds). Native E2E on 38db600 with the console locked: 59/73 per language, 0 real failures, 14 foreground-fixture scenarios void (.scratch/e2e/20261209-045818-95689). Security: distinct-model review PASS, gitleaks 0, trivy 0 HIGH/CRITICAL.",
     "remaining": [
-      "Unlocked idle-console E2E for the 14 foreground scenarios, including the new Focus Mode and fit assertions in editor-toolbar",
+      "Unlocked idle-console E2E for the 14 foreground scenarios, including the keyboard path of Focus Mode in editor-toolbar (the model and split-item path passed in editor-zoom, .scratch/e2e/20261209-052308-58224)",
       "On-screen glass in light and dark with Reduce Transparency and Increase Contrast (cacheDisplay cannot composite glass)",
       "Library window E2E (unified toolbar at 680-820 pt, Undo Trash, dark rendering)",
       "Stable-toolchain release, notarization and installation (stable Xcode not installed)"
