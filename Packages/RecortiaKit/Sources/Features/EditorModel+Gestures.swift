@@ -667,7 +667,7 @@ extension EditorModel {
     public func setViewportSize(_ size: Size<ViewSpace>, backingScale: Double, bottomInset: Double = 0) {
         guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0 else { return }
         viewportSize = size
-        fitBottomInset = bottomInset.isFinite ? min(max(0, bottomInset), size.height / 2) : 0
+        fitBottomInset = EditorViewport.clampedBottomInset(bottomInset, forHeight: size.height)
         if backingScale.isFinite, backingScale > 0 { self.backingScale = backingScale }
         if !hasFittedViewport {
             hasFittedViewport = true

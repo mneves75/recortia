@@ -6304,6 +6304,46 @@
         }
       }
     },
+    "Deselect item": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Desmarcar item"
+          }
+        }
+      }
+    },
+    "Grid view": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Visualização em grade"
+          }
+        }
+      }
+    },
+    "List view": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Visualização em lista"
+          }
+        }
+      }
+    },
+    "Select item": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Selecionar item"
+          }
+        }
+      }
+    },
     "Stitch Selected…": {
       "localizations": {
         "pt-BR": {

@@ -184,6 +184,9 @@
             E2EScenario(
                 id: "canvas-drop", title: "A canvas drop survives the drag pasteboard clearing",
                 run: EditorFixScenarios.dropOutlivesPasteboard),
+            E2EScenario(
+                id: "library", title: "Local library toolbar, Light/Dark chrome, search and Undo Trash",
+                run: LibraryScenarios.library),
         ]
     }
 #endif

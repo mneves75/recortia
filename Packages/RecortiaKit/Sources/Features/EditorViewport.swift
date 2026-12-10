@@ -64,11 +64,17 @@ public struct EditorViewport: Hashable, Sendable {
 
     /// The viewport that shows `rect` centered in a view of `size`, with `margin` points around it,
     /// above the bottom `bottomInset` points that floating chrome covers.
+    /// Clamps floating bottom-chrome inset to a safe finite `[0, height / 2]` range.
+    public static func clampedBottomInset(_ bottomInset: Double, forHeight height: Double) -> Double {
+        guard bottomInset.isFinite, height.isFinite, height > 0 else { return 0 }
+        return min(max(0, bottomInset), height / 2)
+    }
+
     public static func fitting(
         _ rect: Rect<DocumentSpace>, in size: Size<ViewSpace>, margin: Double = 24, bottomInset: Double = 0,
         maxZoom: Double = 32
     ) -> EditorViewport {
-        let inset = bottomInset.isFinite ? min(max(0, bottomInset), size.height / 2) : 0
+        let inset = clampedBottomInset(bottomInset, forHeight: size.height)
         let visible = Size<ViewSpace>(width: size.width, height: size.height - inset)
         let availableWidth = max(1, visible.width - 2 * margin), availableHeight = max(1, visible.height - 2 * margin)
         guard rect.width > 0, rect.height > 0, availableWidth.isFinite, availableHeight.isFinite else {
