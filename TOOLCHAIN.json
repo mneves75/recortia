@@ -22,6 +22,17 @@
     "release_channel": "stable",
     "source": "https://developer.apple.com/news/releases/ (Xcode 27.2, 27B52, published 2026-10-29; macOS 27.2, 26B123, published 2026-10-26; verified 2026-11-01)"
   },
+  "owner_approved_release_toolchains": [
+    {
+      "version": "27.3",
+      "build": "27C47",
+      "release_channel": "release_candidate",
+      "approved_by": "owner",
+      "approved_date": "2026-12-10",
+      "developer_dir": "/Applications/Xcode.app/Contents/Developer",
+      "note": "Owner explicitly approved releasing with installed /Applications/Xcode.app (Xcode 27.3 RC, 27C47, Apple TeamIdentifier 59GAB85EFG, Swift 6.4.4) on 2026-12-10 while hosted CI remains on Xcode 27.2 (27B52)."
+    }
+  ],
   "actual_xcode_version": "27.3",
   "actual_xcode_build": "27C47",
   "actual_swift_version_output": "swift-driver version: 1.168.6 Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)",
@@ -30,9 +41,9 @@
   "actual_build_host_os": "macOS 27.3 (26C60)",
   "package_resolution_verified": true,
   "actual_developer_dir": "/Applications/Xcode.app/Contents/Developer",
-  "observation_date": "2026-12-09",
+  "observation_date": "2026-12-10",
   "actual_xcode_release_channel": "release_candidate",
-  "stable_release_qualification": "blocked_stable_baseline_not_installed",
+  "stable_release_qualification": "owner_approved_release_candidate_27C47",
   "installed_stable_observation": {
     "date": "2026-10-15",
     "version": "27.0",
@@ -49,6 +60,7 @@
     "uninstalled_note": "2026-10-28: /Applications/Xcode_27.app is absent. /Applications/Xcode.app was updated in place to 27.2 (27B48), Apple's Xcode 27.2 release candidate, so no stable-baseline toolchain remains on this host and stable-toolchain qualification is blocked until one is installed and selected with DEVELOPER_DIR. Development mode runs against the recorded release candidate only."
   },
   "observation_notes": [
+    "2026-12-10: Owner explicitly approved using installed /Applications/Xcode.app (Xcode 27.3 RC, 27C47, Apple Root CA / Software Signing, Swift 6.4.4) for Recortia 0.24.1 release archiving and notarization via owner_approved_release_toolchains in TOOLCHAIN.json; hosted CI keeps selecting stable_xcode_baseline 27.2 (27B52).",
     "2026-12-09: /Applications/Xcode.app was updated in place to Xcode 27.3 (27C47; Swift 6.4.4 swiftlang-6.4.4.3.6; macOS SDK 27.3 26C57) on host macOS 27.3 (26C60). It verifies as com.apple.dt.Xcode, TeamIdentifier 59GAB85EFG, spctl accepted. Apple's release list (https://developer.apple.com/news/releases/, read 2026-12-09) publishes 27C47 as 'Xcode 27.3 RC' and macOS 26C60 as 'macOS 27.3 RC', so they are recorded as the development toolchain only. The stable baseline 27.2 (27B52) is no longer installed here: local stable qualification and scripts/release.sh are blocked until a stable Xcode is installed and selected with DEVELOPER_DIR; hosted CI keeps selecting the stable baseline.",
     "2026-11-01: host is macOS 27.2 (26B123) with Xcode 27.2 (27B52), Swift 6.4.2 (swiftlang-6.4.2.1.9) and macOS SDK 27.2 (26B118, from xcrun --show-sdk-build-version); /Applications/Xcode.app is the only Xcode installed and xcode-select points to it. Apple's release list (https://developer.apple.com/news/releases/) publishes Xcode 27.2 (27B52) on 2026-10-29 and macOS 27.2 (26B123) on 2026-10-26 as releases, so 27B52 is now the reviewed stable baseline and the observed toolchain. No release candidate is recorded, so development mode has nothing to select until one is observed. Before this update scripts/doctor.sh failed in both modes (stable 27A266a and RC 27B48 differ from 27B52): .scratch/autosave-menu-bar/baseline-doctor.log. Deployment target 15.0, Swift 6 mode and allow_beta_toolchains_for_release=false are unchanged.",
     "2026-10-28: host is macOS 27.2 (26B123) with Xcode 27.2 (27B48); /Applications/Xcode.app verifies as com.apple.dt.Xcode signed by Apple (TeamIdentifier 59GAB85EFG) and is accepted by spctl. Apple's release list (https://developer.apple.com/news/releases/?id=10192026g) publishes 27B48 as 'Xcode 27.2 RC' on 2026-10-19, so the record keeps release_channel release_candidate and cannot qualify a release. Before this update every gate aborted inside doctor.sh with a toolchain mismatch, which is a stale-record block rather than a project defect. The stable baseline 27.0 (27A266a) is unchanged and not installed here.",

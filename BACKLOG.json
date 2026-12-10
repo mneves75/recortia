@@ -216,18 +216,25 @@
       ".scratch/local-install-build12-20261002/installation.json"
     ]
   },
+  "source_candidate_0_24_1": {
+    "version": "0.24.1",
+    "build": 41,
+    "date": "2026-12-10",
+    "branch": "chore/release-0-24-1-xcode-27-3",
+    "scope": "Enable owner-approved /Applications/Xcode.app (Xcode 27.3 RC 27C47, Swift 6.4.4) for release qualification in TOOLCHAIN.json + scripts/doctor.sh while retaining 27.2 (27B52) for hosted CI; bump 0.24.1 (build 41) for notarized Developer ID DMG release.",
+    "status": "pending_release_gate"
+  },
   "source_candidate_0_24_0": {
     "version": "0.24.0",
     "build": 40,
     "date": "2026-12-10",
     "branch": "feat/distinguished-overhaul-0-24-0",
     "scope": "Distinguished overhaul: Imaging Release -O PNG/auto optimizations, 4 new Domain state machines (14 TLA+ specs / 51 conformance traces via everystate), 28-vector security hardening (SEC-45..47, docs/specs/security-audit-2026-12-10/REPORT.md), Library opaque sidebar HIG polish + bilingual library E2E, CI caching/sharding (xcodegen 2.49.0), cccc decomposition (max 76->49), and seeded property tests.",
-    "status": "awaiting_manual_validation",
-    "verification": "Development toolchain Xcode 27.3 RC (27C47); stable Xcode 27.2 not installed. Distinct-model adversarial review (claude-opus-5-5) caught M-1 (AppPresenceStateMachine multi-setter refresh) + L-1..L-4; all fixed, and follow-ups OPUS-F1 and OPUS-F3 closed (ReleaseHold/SyncRefresh in AppPresenceLifecycle.tla, deceptive URL fuzzer + defense-in-depth docs). Post-edit ./init.sh check --unsigned PASS (5m43s, 215/310/612/166 = 1,303 SwiftPM tests across 211 suites, 149 script gate assertions with 1 expected env skip, 951 pt-BR strings, strict swift format, tests-report.py --check). verify-tla.py 14/14 PASS (AppPresenceLifecycle 2,481 generated / 104 distinct states) and --conform 51/51 CONFORM. Unlocked-console foreground E2E under e2e.lock: 3/16 en (window-presence, launch-presentation, heic-and-print) and 5/16 pt-BR (window-presence, launch-presentation, capture-focus, editor-presentation, inspector-height); last-window (0/1 solo) and remaining foreground scenarios preempted by active desktop apps (foregroundPID 88341 WhatsApp / 779 Chrome) plus settings login-item warning. Pre-fix (ad90ea0) 19-scenario Release -O A/B against origin/main (20db7d1): 19/19 MATCH; locked E2E: 60/74 en and 60/74 pt-BR (library PASS in both). Hosted CI run 48514280468 on 3535376 PASS 7/7; gitleaks dir/branch 0 leaks; trivy fs 0 HIGH/CRITICAL.",
+    "status": "merged_tagged_source",
+    "verification": "Merged to main as 7eb9b5b (PR #81, tree 6f14ed9), tagged v0.24.0. Distinct-model adversarial review (claude-opus-5-5) PASS across dev (3535376) and merge delta (4fc4061). ./init.sh check --unsigned PASS (5m43s, 215/310/612/166 = 1,303 SwiftPM tests across 211 suites, 149 script gate assertions, 951 pt-BR strings, tests-report.py --check); verify-tla.py 14/14 PASS (AppPresenceLifecycle 2,481 states) + --conform 51/51 CONFORM; hosted CI 48564061037 7/7 PASS; pre-fix (ad90ea0) 19/19 A/B MATCH & locked E2E 60/74 per lang (library PASS). Unlocked desktop E2E passed window-presence & launch-presentation in en+pt-BR while foreground-focus scenarios including last-window were preempted (void) by active desktop apps (WhatsApp/Chrome).",
     "remaining": [
       "Undisturbed desktop E2E (no foreground app preemption) for last-window and remaining foreground scenarios, plus settings registration state",
-      "Physical displays, Spaces, TCC, IME, VoiceOver, and Sparkle active-key checks",
-      "Stable Xcode 27.2 qualification, notarized DMG build, and owner release approval"
+      "Physical displays, Spaces, TCC, IME, VoiceOver, and Sparkle active-key checks"
     ]
   },
   "source_candidate_0_23_0": {

@@ -10,11 +10,11 @@ and `BACKLOG.json`, and the matching requirements and cases in `SPEC.md` and `AC
 ## Commands
 
 `./init.sh` resolves the installed toolchain against `TOOLCHAIN.json` and then runs an existing
-suite, so no gate can run under an unreviewed Xcode by accident. It prefers the reviewed stable
-baseline and falls back to the recorded release candidate, announcing that it is development
-evidence only. The stable baseline is Xcode 27.2 (27B52); on 2026-12-09 the installed Xcode is the
-recorded 27.3 RC (27C47), so local gates are development evidence and `scripts/release.sh` is
-blocked until a stable Xcode is installed (hosted CI still selects the stable baseline).
+suite, so no gate can run under an unreviewed Xcode by accident. It validates the installed Xcode
+against `stable_xcode_baseline` (`27.2 (27B52)`, used by hosted CI) or any entry explicitly listed
+under `owner_approved_release_toolchains` (updated on `2026-12-10` to authorize installed
+`/Applications/Xcode.app` `27.3 (27C47)` for local releases), falling back to `development` mode
+when appropriate.
 
 - Full gate: `./init.sh check --unsigned` (doctor, E2E-isolation and parsed Release-entitlement regression controls, deployment-target agreement (ADR-008) among the script regressions, gate inventory, strict `swift format lint`, generated-project freshness,
   all package tests, Debug build, pt-BR coverage of every extracted string, E2E target build); drop `--unsigned` when the signing identity is available.

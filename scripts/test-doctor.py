@@ -435,6 +435,7 @@ class DoctorTests(unittest.TestCase):
         observed_channel: str = "release_candidate", stable_channel: str = "stable",
         required_major: int = 27, allow_beta_release: bool = False,
         swift_banner: str = SWIFT_BANNER,
+        owner_approved: list[dict] | None = None,
     ) -> subprocess.CompletedProcess[str]:
         scratch = ROOT / ".scratch"
         scratch.mkdir(exist_ok=True)
@@ -442,7 +443,7 @@ class DoctorTests(unittest.TestCase):
             root = pathlib.Path(directory)
             (root / "scripts").mkdir()
             (root / "scripts/doctor.sh").write_bytes((ROOT / "scripts/doctor.sh").read_bytes())
-            (root / "TOOLCHAIN.json").write_text(json.dumps({
+            payload = {
                 "required_stable_xcode_major": required_major,
                 "expected_bundled_swift_compiler_major_minor": SWIFT_MAJOR_MINOR,
                 "allow_beta_toolchains_for_release": allow_beta_release,
@@ -452,7 +453,10 @@ class DoctorTests(unittest.TestCase):
                 "actual_xcode_version": DEVELOPMENT_VERSION,
                 "actual_xcode_build": DEVELOPMENT_BUILD,
                 "actual_xcode_release_channel": observed_channel,
-            }))
+            }
+            if owner_approved is not None:
+                payload["owner_approved_release_toolchains"] = owner_approved
+            (root / "TOOLCHAIN.json").write_text(json.dumps(payload))
             binaries = root / "bin"
             binaries.mkdir()
             scripts = {
@@ -536,6 +540,34 @@ class DoctorTests(unittest.TestCase):
                 result = self.run_doctor(swift_banner=banner)
                 self.assertEqual(1, result.returncode, result.stdout + result.stderr)
                 self.assertIn(f"!= expected {SWIFT_MAJOR_MINOR}", result.stderr)
+
+    def test_owner_approved_release_toolchain_passes_stable_and_release(self) -> None:
+        approved = [{"version": "27.3", "build": "27C47", "release_channel": "release_candidate", "approved_by": "owner"}]
+        for args in ((), ("--release",)):
+            with self.subTest(args=args):
+                result = self.run_doctor(
+                    version="27.3", build="27C47", mode=None, arguments=args, owner_approved=approved
+                )
+                self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+                self.assertIn("owner-approved release toolchain", result.stdout)
+
+    def test_owner_approved_release_toolchain_rejects_beta_and_unapproved(self) -> None:
+        for entry in (
+            [{"version": "27.3", "build": "27C5000", "release_channel": "beta", "approved_by": "owner"}],
+            [{"version": "27.3", "build": "27C47", "release_channel": "release_candidate", "approved_by": "ci"}],
+        ):
+            with self.subTest(entry=entry):
+                result = self.run_doctor(
+                    version="27.3", build=entry[0]["build"], arguments=("--release",), owner_approved=entry
+                )
+                self.assertNotEqual(0, result.returncode, result.stdout)
+
+    def test_owner_approved_release_toolchain_still_rejects_unlisted_builds(self) -> None:
+        approved = [{"version": "27.3", "build": "27C47", "release_channel": "release_candidate", "approved_by": "owner"}]
+        result = self.run_doctor(
+            version="27.3", build="27C999", arguments=("--release",), owner_approved=approved
+        )
+        self.assertNotEqual(0, result.returncode, result.stdout)
 
 
 if __name__ == "__main__":

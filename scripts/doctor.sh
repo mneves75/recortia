@@ -22,56 +22,86 @@ esac
 
 expected_output=$(python3 - "$toolchain_mode" <<'PY'
 import json, sys
+
+def validate_entry(entry, allowed_channels, major):
+    if not isinstance(entry, dict):
+        raise ValueError("toolchain entry must be an object")
+    if entry.get("release_channel") not in allowed_channels:
+        raise ValueError(f"channel {entry.get('release_channel')!r} is not allowed in {allowed_channels}")
+    version = entry.get("version")
+    build = entry.get("build")
+    channel = entry.get("release_channel")
+    for name, value in (("version", version), ("build", build), ("release_channel", channel)):
+        if not isinstance(value, str) or not value or any(c.isspace() for c in value):
+            raise ValueError(f"invalid toolchain {name}")
+    if int(version.split(".")[0]) != major:
+        raise ValueError("selected Xcode major differs from the reviewed baseline")
+    return version, build, channel
+
 try:
     record = json.load(open("TOOLCHAIN.json"))
     if record["allow_beta_toolchains_for_release"] is not False:
         raise ValueError("prerelease toolchains cannot qualify releases")
+    major = record["required_stable_xcode_major"]
+    swift = record["expected_bundled_swift_compiler_major_minor"]
+    if not isinstance(swift, str) or not swift.replace(".", "", 1).isdigit() or swift.count(".") != 1:
+        raise ValueError("invalid expected_bundled_swift_compiler_major_minor")
+    print(swift)
     if sys.argv[1] == "stable":
-        selected = record["stable_xcode_baseline"]
-        required_channel = "stable"
+        v, b, c = validate_entry(record["stable_xcode_baseline"], ("stable",), major)
+        print(f"{v}|{b}|{c}|baseline")
+        approved = record.get("owner_approved_release_toolchains", [])
+        if not isinstance(approved, list):
+            raise ValueError("owner_approved_release_toolchains must be a list")
+        for extra in approved:
+            if extra.get("approved_by") != "owner":
+                raise ValueError("owner_approved_release_toolchains requires approved_by='owner'")
+            ev, eb, ec = validate_entry(extra, ("stable", "release_candidate"), major)
+            print(f"{ev}|{eb}|{ec}|owner_approved")
     else:
         selected = {
             "version": record["actual_xcode_version"],
             "build": record["actual_xcode_build"],
             "release_channel": record["actual_xcode_release_channel"],
         }
-        required_channel = "release_candidate"
-    if selected["release_channel"] != required_channel:
-        raise ValueError(f"{sys.argv[1]} mode requires release_channel={required_channel}")
-    if int(selected["version"].split(".")[0]) != record["required_stable_xcode_major"]:
-        raise ValueError("selected Xcode major differs from the reviewed baseline")
-    for field in ("version", "build", "release_channel"):
-        value = selected[field]
-        if not isinstance(value, str) or not value or any(character.isspace() for character in value):
-            raise ValueError(f"invalid toolchain {field}")
-        print(value)
-    swift = record["expected_bundled_swift_compiler_major_minor"]
-    if not isinstance(swift, str) or not swift.replace(".", "", 1).isdigit() or swift.count(".") != 1:
-        raise ValueError("invalid expected_bundled_swift_compiler_major_minor")
-    print(swift)
+        v, b, c = validate_entry(selected, ("release_candidate",), major)
+        print(f"{v}|{b}|{c}|baseline")
 except (OSError, KeyError, TypeError, ValueError) as error:
     sys.exit(f"doctor: toolchain policy error: {error}")
 PY
 )
-expected_fields=("${(@f)expected_output}")
-expected_version="${expected_fields[1]}"
-expected_build="${expected_fields[2]}"
-expected_channel="${expected_fields[3]}"
-expected_swift="${expected_fields[4]}"
+expected_lines=("${(@f)expected_output}")
+expected_swift="${expected_lines[1]}"
 baseline_label="stable baseline"
 [[ "$toolchain_mode" == "development" ]] && baseline_label="recorded development toolchain"
 xcode_output=$(xcodebuild -version)
 actual_build=$(awk '/Build version/ {print $3}' <<< "$xcode_output")
 actual_version=$(awk '/^Xcode/ {print $2}' <<< "$xcode_output")
 
+first_parts=("${(@s:|:)expected_lines[2]}")
+first_version="${first_parts[1]}"
+first_build="${first_parts[2]}"
+matched_channel=""
+matched_origin=""
+for line in "${expected_lines[@]:1}"; do
+  parts=("${(@s:|:)line}")
+  if [[ "$actual_version" == "${parts[1]}" && "$actual_build" == "${parts[2]}" ]]; then
+    matched_channel="${parts[3]}"
+    matched_origin="${parts[4]}"
+    break
+  fi
+done
+
 rc=0
-if [[ "$actual_build" != "$expected_build" || "$actual_version" != "$expected_version" ]]; then
-  echo "doctor: Xcode $actual_version ($actual_build; $DEVELOPER_DIR) != $baseline_label $expected_version ($expected_build)" >&2
+if [[ -z "$matched_origin" ]]; then
+  echo "doctor: Xcode $actual_version ($actual_build; $DEVELOPER_DIR) != $baseline_label $first_version ($first_build)" >&2
   echo "doctor: select the reviewed toolchain with DEVELOPER_DIR; RECORTIA_TOOLCHAIN_MODE=development permits only the recorded RC for development" >&2
   rc=1
+elif [[ "$matched_origin" == "owner_approved" ]]; then
+  echo "doctor: Xcode $actual_version ($actual_build) matches an owner-approved release toolchain ($matched_channel) in TOOLCHAIN.json"
 else
   if [[ "$toolchain_mode" == "development" ]]; then
-    echo "doctor: DEVELOPMENT Xcode $actual_version ($actual_build), $expected_channel; not release qualification"
+    echo "doctor: DEVELOPMENT Xcode $actual_version ($actual_build), $matched_channel; not release qualification"
   else
     echo "doctor: Xcode $actual_version ($actual_build) matches the stable baseline in TOOLCHAIN.json"
   fi

@@ -15,6 +15,21 @@ On 2026-10-16 the repository history was squashed into one commit and the releas
 
 ## [Unreleased]
 
+## [0.24.1] - 2026-12-10
+
+Release `0.24.1`, build `41`. Authorizes the owner-installed `Xcode 27.3 (27C47)` toolchain in
+`TOOLCHAIN.json` (`owner_approved_release_toolchains`) and `scripts/doctor.sh` while retaining
+`27.2 (27B52)` as `stable_xcode_baseline` for hosted CI, and ships the `0.24.0` distinguished
+overhaul cleanly as a notarized Developer ID `.dmg`.
+
+### Changed
+- **Toolchain policy (`TOOLCHAIN.json`, `scripts/doctor.sh`, `scripts/test-doctor.py`):** Added
+  fail-closed `owner_approved_release_toolchains` support allowing `Xcode 27.3 (27C47)`
+  (`release_candidate`, `approved_by: "owner"`) in `stable`/`--release` checks while still rejecting
+  betas, unapproved entries, and mismatched Swift compiler versions.
+- **Release bump (`project.yml`, `Recortia.xcodeproj`):** Bumped `MARKETING_VERSION` to `0.24.1`
+  and `CURRENT_PROJECT_VERSION` to `41`.
+
 ## [0.24.0] - 2026-12-10
 
 Source release `0.24.0`, build 40. Requires macOS 26 or later. Distinguished overhaul spanning
