@@ -1,12 +1,12 @@
 # Security Audit Report — 28-Vector Adversarial Assessment (`v0.24.0`, 2026-12-10)
 
-Scope: `/Users/mneves/dev/PROJETOS/recortia` (`RecortiaKit` + `RecortiaApp` native macOS 26+ utility). Recortia is a local single-user macOS application with zero backend servers, multi-tenant APIs, payment processing, or SQL/NoSQL stores (`AGENTS.md`); items scoped exclusively to multi-tenant cloud services are marked **N/A (out-of-scope architecture)**, while every applicable desktop, URL/SSRF, filesystem/path, token/keychain, log, parser/container/decoder, and update-channel surface was audited and hardened.
+Scope: `recortia` (`RecortiaKit` + `RecortiaApp` native macOS 26+ utility). Recortia is a local single-user macOS application with zero backend servers, multi-tenant APIs, payment processing, or SQL/NoSQL stores (`AGENTS.md`); items scoped exclusively to multi-tenant cloud services are marked **N/A (out-of-scope architecture)**, while every applicable desktop, URL/SSRF, filesystem/path, token/keychain, log, parser/container/decoder, and update-channel surface was audited and hardened.
 
 ## Summary of New Hardening Changes (2026-12-10)
 1. **URL backslash authority confusion (`SEC-45` / Item #21):** `ExternalLinkPolicy.canOpen(_:)` (`Packages/RecortiaKit/Sources/Domain/Policies.swift`) now rejects any URL whose `absoluteString` contains `\`, closing WHATWG authority/path backslash ambiguity before browser handoff or Sparkle feed validation.
 2. **Sparkle update feed policy unification (`SEC-46` / Item #27):** `SparkleUpdateService.feed(_:)` (`Packages/RecortiaKit/Sources/MacPlatform/SparkleUpdateService.swift`) now delegates host/userinfo/whitespace/control/backslash validation to `ExternalLinkPolicy.canOpen(_:)` alongside `scheme?.lowercased() == "https"` and `SUPublicEDKey`.
 3. **HEIC ISO-BMFF structural & graph hardening (`SEC-47` / Item #23):** `ExportContainerFilter` (`Packages/RecortiaKit/Sources/Imaging/ExportEncoder.swift`) enforces `maxISOBoxes = 4_096` inside `isoBoxes(_:in:)`, uses overflow-safe `multipliedReportingOverflow`/`addingReportingOverflow` for `dimg` bounds, and rejects `tile == primary` self-references and duplicate tile IDs inside `checkPicture(_:)`.
-4. **Adversarial parser & library regression coverage:** `DecodeHardeningTests`, `HEICItemGraphTests`, `LibraryStoreTests`, and `ReferenceParityDomainTests` test spoofed HEIF, AVIF, SVG/XXE, AVI, MP4, backslash URLs, `dimg` self/duplicate tiles, and >4,096 ISO box payloads fail-closed.
+4. **Adversarial parser & library regression coverage:** `DecodeHardeningTests`, `HEICItemGraphTests`, `LibraryStoreTests`, and `HistoricalBugPropertyTests` test spoofed HEIF, AVIF, SVG/XXE, AVI, MP4, backslash URLs, `dimg` self/duplicate tiles, and >4,096 ISO box payloads fail-closed.
 
 ## Full 28-Vector Matrix
 

@@ -203,7 +203,6 @@ public final class ExportCoordinator {
     ) async -> ExportOutcome {
         let opID = UUID()
         guard lifecycle.beginOperation(id: opID, documentID: session.document.id) else { return .rejectedBusy }
-        state = lifecycle.state
         defer { lifecycle.finishOperation(id: opID) }
         var options = exportOptions(for: .saveToFolder(folder))
         options.scale = Self.resolvedExportScale(

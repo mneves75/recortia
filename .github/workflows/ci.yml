@@ -71,7 +71,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: Packages/RecortiaKit/.build
-          key: spm-build-${{ runner.os }}-${{ hashFiles('TOOLCHAIN.json', 'Packages/RecortiaKit/Package.swift', 'Packages/RecortiaKit/Package.resolved', 'Packages/RecortiaKit/Sources/**') }}
+          key: spm-build-${{ runner.os }}-${{ hashFiles('TOOLCHAIN.json', 'Packages/RecortiaKit/Package.resolved') }}-${{ hashFiles('Packages/RecortiaKit/Package.swift', 'Packages/RecortiaKit/Sources/**') }}
           restore-keys: |
             spm-build-${{ runner.os }}-${{ hashFiles('TOOLCHAIN.json', 'Packages/RecortiaKit/Package.resolved') }}-
       - name: Imaging scroll and sensitive-text tests
@@ -96,7 +96,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: Packages/RecortiaKit/.build
-          key: spm-build-${{ runner.os }}-${{ hashFiles('TOOLCHAIN.json', 'Packages/RecortiaKit/Package.swift', 'Packages/RecortiaKit/Package.resolved', 'Packages/RecortiaKit/Sources/**') }}
+          key: spm-build-${{ runner.os }}-${{ hashFiles('TOOLCHAIN.json', 'Packages/RecortiaKit/Package.resolved') }}-${{ hashFiles('Packages/RecortiaKit/Package.swift', 'Packages/RecortiaKit/Sources/**') }}
           restore-keys: |
             spm-build-${{ runner.os }}-${{ hashFiles('TOOLCHAIN.json', 'Packages/RecortiaKit/Package.resolved') }}-
       - name: Imaging core tests
@@ -121,7 +121,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: Packages/RecortiaKit/.build
-          key: spm-build-${{ runner.os }}-${{ hashFiles('TOOLCHAIN.json', 'Packages/RecortiaKit/Package.swift', 'Packages/RecortiaKit/Package.resolved', 'Packages/RecortiaKit/Sources/**') }}
+          key: spm-build-${{ runner.os }}-${{ hashFiles('TOOLCHAIN.json', 'Packages/RecortiaKit/Package.resolved') }}-${{ hashFiles('Packages/RecortiaKit/Package.swift', 'Packages/RecortiaKit/Sources/**') }}
           restore-keys: |
             spm-build-${{ runner.os }}-${{ hashFiles('TOOLCHAIN.json', 'Packages/RecortiaKit/Package.resolved') }}-
       - name: Core package tests

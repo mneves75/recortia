@@ -735,13 +735,24 @@ Branch `t3/liquid-glass-redesign` from `origin/main` `5d5afb6`. Spec and evidenc
   to `RecortiaE2EForegroundHost`. Added bilingual `library` E2E scenario (`Scenarios+Library.swift`),
   passing at `820 pt` in both `en` and `pt-BR`. Audited `origin/gh-pages` (`2a4f1eb`) in Chromium 1255
   under Slow 3G (`46–47 KB` initial shell, `CLS = 0.0000`, `overflow: false`).
-- **Gates, A/B & E2E:** `./init.sh check --unsigned` (`Xcode 27.3 RC 27C47`): **PASS** (`3m57s`,
-  `1,302` SwiftPM tests [215+310+612+165], `149` script gate tests [1 expected env skip], `951`
-  `pt-BR` strings, `swift format lint --strict` clean, `tests-report.py --check` exit 0). Full
-  19-scenario Release `-O` `ab.py` (`20db7d1` vs `v024-final`): **19/19 exact digest MATCH**
-  (`docs/specs/performance-2026-12/results.md`, `.scratch/perf/ab-v024-final.json`). Bilingual
-  native E2E (`.scratch/e2e/20261210-053619-76140/`): **60/74** `en` and **60/74** `pt-BR` (`library`
-  PASS in both; all 14 failures per language are locked-console `owned foreground fixture state timed out`
-  with `key: false, active: false, foreground: false, visible: true, unoccluded: false`).
-- **Not run / blocked:** Unlocked-console E2E for the 14 foreground-fixture scenarios, physical
-  displays/Spaces/TCC/IME/VoiceOver, and stable `Xcode 27.2` release notarization (`scripts/release.sh`).
+- **Gates, A/B & E2E:** Pre-fix commit `ad90ea0` ran full 19-scenario Release `-O` `ab.py` (`20db7d1`
+  vs `v024-final`: **19/19 exact digest MATCH**, `docs/specs/performance-2026-12/results.md`,
+  `.scratch/perf/ab-v024-final.json`) and bilingual native E2E (`.scratch/e2e/20261210-053619-76140/`:
+  **60/74** `en` and **60/74** `pt-BR`, `library` PASS in both; all 14 failures per language are
+  locked-console `owned foreground fixture state timed out` with `key: false, active: false,
+  foreground: false, visible: true, unoccluded: false`).
+- **Adversarial Review & Final Gate:** Fresh-context distinct-model adversarial review
+  (`claude-opus-5-5`, `--effort high`) on `95ed1d7` identified 1 Medium (`M-1`: `AppPresence.refresh()`
+  individual state-machine setters consumed `closedSwitchableWindow` prematurely) and 4 Low findings
+  (`L-1`–`L-4`), all fixed: added atomic `AppPresenceStateMachine.refresh(hasSwitchableWindows:appHidden:alwaysShowsInDock:previousAppPresent:)`
+  and `releaseHold()` with dedicated regression coverage (`StateMachineConformanceTests`), made
+  `externalLinkPolicyBackslashFuzzer` non-vacuous and cleaned `REPORT.md`, removed stale
+  `exportCarouselSlices` `.requested` state assignment, preserved `continue` guard on post-pause
+  `evaluateEndOfPage` in `ScrollSessionModel`, and fixed `.github/workflows/ci.yml` `restore-keys`
+  prefix hyphenation. Post-fix gate (`./init.sh check --unsigned`, `Xcode 27.3 RC 27C47`): **PASS**
+  (`3m12s`, `1,303` SwiftPM tests [215+310+612+166] across `211` suites, `149` script gate tests
+  [1 expected env skip], `951` `pt-BR` strings, `swift format lint --strict` clean, `verify-tla.py`
+  `14/14` PASS, `--conform` `51/51` CONFORM, `tests-report.py --check` exit 0).
+- **Not run / blocked:** Unlocked-console E2E for the 14 foreground-fixture scenarios (including
+  `last-window` live termination), physical displays/Spaces/TCC/IME/VoiceOver, and stable `Xcode 27.2`
+  release notarization (`scripts/release.sh`).

@@ -43,6 +43,13 @@ public struct AppPresenceStateMachine: Sendable, Equatable {
         return refresh()
     }
 
+    /// Decrements holds without consuming `closedSwitchableWindow`, for callers that invoke
+    /// `refresh(hasSwitchableWindows:appHidden:alwaysShowsInDock:previousAppPresent:)` afterward.
+    public mutating func releaseHold() {
+        if holds > 0 { holds -= 1 }
+        policy = targetPolicy
+    }
+
     @discardableResult
     public mutating func setAlwaysShowsInDock(_ value: Bool) -> RefreshEffects {
         alwaysShowsInDock = value
@@ -83,6 +90,21 @@ public struct AppPresenceStateMachine: Sendable, Equatable {
     public mutating func noteSwitchableWindowClosed(hasRemainingSwitchableWindows: Bool) {
         self.hasSwitchableWindows = hasRemainingSwitchableWindows
         closedSwitchableWindow = true
+    }
+
+    /// Synchronizes all external AppKit flags before running a single `refresh()` evaluation so
+    /// intermediate flag updates never prematurely consume `closedSwitchableWindow`.
+    public mutating func refresh(
+        hasSwitchableWindows: Bool,
+        appHidden: Bool,
+        alwaysShowsInDock: Bool,
+        previousAppPresent: Bool
+    ) -> RefreshEffects {
+        self.hasSwitchableWindows = hasSwitchableWindows
+        self.isAppHidden = appHidden
+        self.alwaysShowsInDock = alwaysShowsInDock
+        self.hasPreviousApp = previousAppPresent
+        return refresh()
     }
 
     public mutating func refresh() -> RefreshEffects {

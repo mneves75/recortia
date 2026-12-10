@@ -1670,6 +1670,53 @@ struct StateMachineConformanceTests {
         }
     }
 
+    @Test("AppPresenceStateMachine multi-flag refresh preserves closedSwitchableWindow (M-1)")
+    func appPresenceMultiFlagRefreshPreservesCloseSignal() {
+        var machine = AppPresenceStateMachine()
+        _ = machine.recordPreviousApp(present: true)
+        _ = machine.noteSwitchableWindowPresented(hasSwitchableWindows: true)
+        machine.noteSwitchableWindowClosed(hasRemainingSwitchableWindows: false)
+
+        // Synchronizing all external AppKit flags at once must deliver the close & focus signal once.
+        let first = machine.refresh(
+            hasSwitchableWindows: false, appHidden: false, alwaysShowsInDock: false, previousAppPresent: true)
+        #expect(first.targetPolicy == .accessory)
+        #expect(first.shouldNotifyLastWindowClosed)
+        #expect(first.shouldReturnFocus)
+
+        // A subsequent refresh without another close must not re-fire.
+        let second = machine.refresh(
+            hasSwitchableWindows: false, appHidden: false, alwaysShowsInDock: false, previousAppPresent: true)
+        #expect(!second.shouldNotifyLastWindowClosed)
+        #expect(!second.shouldReturnFocus)
+
+        // Closing while held clears the pending close signal so releaseHold + refresh stays quiet.
+        _ = machine.beginHold()
+        _ = machine.noteSwitchableWindowPresented(hasSwitchableWindows: true)
+        machine.noteSwitchableWindowClosed(hasRemainingSwitchableWindows: false)
+        let held = machine.refresh(
+            hasSwitchableWindows: false, appHidden: false, alwaysShowsInDock: false, previousAppPresent: true)
+        #expect(held.targetPolicy == .regular)
+        #expect(!held.shouldNotifyLastWindowClosed)
+        #expect(!held.shouldReturnFocus)
+
+        machine.releaseHold()
+        let afterRelease = machine.refresh(
+            hasSwitchableWindows: false, appHidden: false, alwaysShowsInDock: false, previousAppPresent: true)
+        #expect(afterRelease.targetPolicy == .accessory)
+        #expect(!afterRelease.shouldNotifyLastWindowClosed)
+        #expect(!afterRelease.shouldReturnFocus)
+
+        // With alwaysShowsInDock enabled, policy remains .regular while last-window close still fires.
+        _ = machine.noteSwitchableWindowPresented(hasSwitchableWindows: true)
+        machine.noteSwitchableWindowClosed(hasRemainingSwitchableWindows: false)
+        let docked = machine.refresh(
+            hasSwitchableWindows: false, appHidden: false, alwaysShowsInDock: true, previousAppPresent: true)
+        #expect(docked.targetPolicy == .regular)
+        #expect(docked.shouldNotifyLastWindowClosed)
+        #expect(docked.shouldReturnFocus)
+    }
+
     // MARK: - 13. PinHoverFade
 
     @Test("PinHoverFadeStateMachine traces conform to PinHoverFade.tla")

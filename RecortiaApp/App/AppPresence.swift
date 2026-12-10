@@ -36,7 +36,6 @@ final class AppPresence {
     var alwaysShowsInDock = false {
         didSet {
             guard alwaysShowsInDock != oldValue else { return }
-            _ = machine.setAlwaysShowsInDock(alwaysShowsInDock)
             if alwaysShowsInDock {
                 windowWillAppear()
             } else {
@@ -184,7 +183,7 @@ final class AppPresence {
     }
 
     func endHold() {
-        _ = machine.endHold()
+        machine.releaseHold()
         syncObservedPresence()
         setNeedsRefresh()
     }
@@ -232,11 +231,11 @@ final class AppPresence {
 
     private func refresh() {
         let hasSwitchable = NSApp.windows.contains(where: Self.isSwitchable)
-        _ = machine.setHasSwitchableWindows(hasSwitchable)
-        _ = machine.setAppHidden(NSApp.isHidden)
-        _ = machine.setAlwaysShowsInDock(alwaysShowsInDock)
-        _ = machine.recordPreviousApp(present: previousApp != nil)
-        let effects = machine.refresh()
+        let effects = machine.refresh(
+            hasSwitchableWindows: hasSwitchable,
+            appHidden: NSApp.isHidden,
+            alwaysShowsInDock: alwaysShowsInDock,
+            previousAppPresent: previousApp != nil)
         syncObservedPresence()
         if hasSwitchable {
             windowWillAppear()

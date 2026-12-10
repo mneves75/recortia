@@ -374,9 +374,19 @@ public final class ScrollSessionModel {
             return false
         }
         guard applyStitchResult(result), state == .collecting else { return state == .collecting || machine.isPaused }
-        if await evaluateEndOfPage(target, id: id) { return false }
+        switch await evaluateEndOfPage(target, id: id) {
+        case .finished: return false
+        case .skipAutoStep: return true
+        case .proceed: break
+        }
         if mode == .automatic { await autoStep(target, id: id) }
         return true
+    }
+
+    private enum EndOfPageOutcome {
+        case proceed
+        case skipAutoStep
+        case finished
     }
 
     private func handlePendingFinish(_ finish: ScrollPendingFinish, result: ScrollAppendResult) {
@@ -409,15 +419,14 @@ public final class ScrollSessionModel {
         }
     }
 
-    /// Returns `true` when automatic mode reached the confirmed end of the page and finished.
-    private func evaluateEndOfPage(_ target: CaptureTarget, id: UUID) async -> Bool {
+    private func evaluateEndOfPage(_ target: CaptureTarget, id: UUID) async -> EndOfPageOutcome {
         guard stitcher.endOfPageDetected else {
             pageEndLikely = false
-            return false
+            return .proceed
         }
         guard mode == .automatic else {
             pageEndLikely = true
-            return false
+            return .proceed
         }
         // Stationary frames are also what a stalled, lazy-loading page produces:
         // complete only when the target confirms its scroll area is at its end.
@@ -428,10 +437,10 @@ public final class ScrollSessionModel {
             } else {
                 nil
             }
-        guard isCurrent(id), machine.pendingFinish == nil else { return true }
-        guard state == .collecting, mode == .automatic, machine.pauseEpoch == epoch else { return false }
+        guard isCurrent(id), machine.pendingFinish == nil else { return .finished }
+        guard state == .collecting, mode == .automatic, machine.pauseEpoch == epoch else { return .skipAutoStep }
         finishCollecting(partial: atEnd == true ? nil : .stoppedMoving)
-        return true
+        return .finished
     }
 
     /// Sends one scroll step and, once it was sent, waits `automaticSettleInterval` for a frame.

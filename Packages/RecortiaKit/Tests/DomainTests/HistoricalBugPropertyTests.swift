@@ -578,17 +578,33 @@ struct HistoricalBugPropertyTests {
 
     @Test("ExternalLinkPolicy (SEC-45): seeded backslash authority/path URL fuzzer always fails closed")
     func externalLinkPolicyBackslashFuzzer() {
+        #expect(URL(string: "https://github.com\\@evil.example", encodingInvalidCharacters: false) == nil)
         var rng = DomainSplitMix64(seed: 0x05EC_0045)
         let schemes = ["http", "https", "HTTPS", "javascript", "file"]
-        let paths = [#"a\b"#, #"\@evil.example"#, #"..\"#, #"ok/path?q=\payload"#]
+        let rawAuthorityHosts = [
+            "github.com%5C@evil.example",
+            "user@github.com",
+            "github.com%2F",
+            "evil\u{0009}.example",
+            #"github.com\"#,
+        ]
         for _ in 0..<150 {
             let scheme = schemes[rng.int(in: 0...(schemes.count - 1))]
-            let tail = paths[rng.int(in: 0...(paths.count - 1))]
-            let raw = "\(scheme)://github.com/\(tail)"
-            if let direct = URL(string: raw, encodingInvalidCharacters: false) ?? URL(string: raw) {
-                if direct.absoluteString.contains("\\") || scheme == "javascript" || scheme == "file" {
+            let hostOrPayload = rawAuthorityHosts[rng.int(in: 0...(rawAuthorityHosts.count - 1))]
+            let raw = "\(scheme)://\(hostOrPayload)/ok"
+            if let url = URL(string: raw) {
+                #expect(!ExternalLinkPolicy.canOpen(url), "accepted unsafe URL: \(url.absoluteString)")
+            }
+            var components = URLComponents()
+            components.scheme = scheme
+            components.host = "github.com"
+            components.path = #"/a\b"#
+            if let constructed = components.url {
+                let isUnsafeScheme = scheme == "javascript" || scheme == "file"
+                if isUnsafeScheme || constructed.absoluteString.contains("\\") {
                     #expect(
-                        !ExternalLinkPolicy.canOpen(direct), "accepted backslash/unsafe URL: \(direct.absoluteString)")
+                        !ExternalLinkPolicy.canOpen(constructed),
+                        "accepted unsafe constructed URL: \(constructed.absoluteString)")
                 }
             }
         }
