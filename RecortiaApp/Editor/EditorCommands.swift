@@ -1,5 +1,6 @@
 import AppKit
 import Features
+import Domain
 import SwiftUI
 
 /// The two collapsible columns of an editor window.
@@ -11,17 +12,16 @@ enum EditorPane {
 /// status bar reads it to carry the cosmetic-effect warning (FR-06) while the inspector is hidden.
 @Observable
 final class EditorPanes {
-    var sidebarCollapsed = false
-    var inspectorCollapsed = false
+    var focusMachine = EditorFocusModeStateMachine()
+    var sidebarCollapsed: Bool { focusMachine.sidebarCollapsed }
+    var inspectorCollapsed: Bool { focusMachine.inspectorCollapsed }
     /// Per-editor opt-in Keep Window on Top (off by default, G-10).
     var keepsOnTop = false
     /// The person's own choice (the tab control or View › Inspector), cleared whenever the
     /// selection or the tool changes.
     var chosenInspectorTab: EditorInspectorTab?
-    /// Pane collapse state saved right before entering Focus Mode so Exit restores cleanly.
-    var preFocusCollapsed: (sidebar: Bool, inspector: Bool)?
 
-    var isFocusMode: Bool { sidebarCollapsed && inspectorCollapsed }
+    var isFocusMode: Bool { focusMachine.isFocusModeActive }
 }
 
 /// The inspector's two tabs. Without the person's choice the shown tab follows the selection and

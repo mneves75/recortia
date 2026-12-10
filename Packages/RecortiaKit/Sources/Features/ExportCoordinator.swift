@@ -117,8 +117,7 @@ enum AutomaticStepCheck: Hashable, Sendable {
 @Observable
 public final class ExportCoordinator {
     public private(set) var state: ExportState?
-    private var operation: Operation?
-    private var automaticBatch: Operation?
+    @ObservationIgnored private var lifecycle = ExportLifecycleStateMachine<DocumentID>()
 
     @ObservationIgnored private let exporter: any ExportService
     @ObservationIgnored private let clipboard: any ClipboardSinkService
@@ -132,22 +131,9 @@ public final class ExportCoordinator {
     @ObservationIgnored private let diagnostics: (any DiagnosticsSink)?
     @ObservationIgnored private var snapshotTask: Task<ShareSnapshot, any Error>?
     @ObservationIgnored private var carouselTask: Task<[ShareSnapshot], any Error>?
-    @ObservationIgnored private var pendingDrag: PendingDrag?
+    @ObservationIgnored private var pendingDragLease: ExportLease?
+    @ObservationIgnored private var dismissDialog: (() -> Void)?
     @ObservationIgnored private var uploadTask: Task<URL, any Error>?
-
-    private struct PendingDrag {
-        let documentID: DocumentID
-        let lease: ExportLease
-    }
-
-    private struct Operation {
-        let id: UUID
-        let documentID: DocumentID
-        var cancelRequested = false
-        var dismissDialog: (() -> Void)?
-        /// A drag is offered and waiting for a receiver; cancel is decided when it ends.
-        var awaitingDragReceiver = false
-    }
 
     private enum Request {
         case action(ExportAction)
@@ -172,10 +158,10 @@ public final class ExportCoordinator {
         self.diagnostics = diagnostics
     }
 
-    public var isBusy: Bool { operation != nil }
+    public var isBusy: Bool { lifecycle.isOperationActive }
 
     /// Whether the running export belongs to `documentID`; each editor shows and cancels only its own.
-    public func isBusy(documentID: DocumentID) -> Bool { operation?.documentID == documentID }
+    public func isBusy(documentID: DocumentID) -> Bool { lifecycle.operationDocumentID == documentID }
 
     /// Exports `session` through one sink. `currentSession` returns the live session (nil once
     /// its editor closed) and is consulted after the snapshot, before anything is committed.
@@ -215,10 +201,10 @@ public final class ExportCoordinator {
         of session: DocumentSession, sliceCount: Int, to folder: URL,
         currentSession: @escaping @MainActor @Sendable () -> DocumentSession?
     ) async -> ExportOutcome {
-        guard operation == nil else { return .rejectedBusy }
         let opID = UUID()
-        operation = Operation(id: opID, documentID: session.document.id)
-        defer { if operation?.id == opID { operation = nil } }
+        guard lifecycle.beginOperation(id: opID, documentID: session.document.id) else { return .rejectedBusy }
+        state = lifecycle.state
+        defer { lifecycle.finishOperation(id: opID) }
         var options = exportOptions(for: .saveToFolder(folder))
         options.scale = Self.resolvedExportScale(
             baseScale: options.scale, document: session.document,
@@ -234,18 +220,18 @@ public final class ExportCoordinator {
         do {
             snapshots = try await renderTask.value
         } catch let error as ExportServiceError {
-            if operation?.cancelRequested == true || Task.isCancelled { return .canceled }
+            if lifecycle.cancelRequested || Task.isCancelled { return .canceled }
             return .failed(error.failure)
         } catch {
             return .canceled
         }
-        guard !Task.isCancelled, operation?.cancelRequested != true else { return .canceled }
+        guard !Task.isCancelled, !lifecycle.cancelRequested else { return .canceled }
         guard let live = currentSession(), snapshots.allSatisfy({ live.accepts($0) }) else {
             return .failed(.staleDocument)
         }
         var lastSaved: URL?
         for slice in snapshots {
-            guard !Task.isCancelled, operation?.cancelRequested != true else {
+            guard !Task.isCancelled, !lifecycle.cancelRequested else {
                 return lastSaved.map { .alreadyCompleted(.saved($0)) } ?? .canceled
             }
             guard let live = currentSession(), live.accepts(slice) else {
@@ -394,17 +380,19 @@ public final class ExportCoordinator {
         makeSnapshot: @escaping @MainActor (ExportOptions, Date) async throws -> ShareSnapshot,
         isCurrent: @escaping @MainActor @Sendable (ShareSnapshot) -> Bool
     ) async -> ExportOutcome {
-        guard operation == nil else { return .rejectedBusy }
         let id = UUID()
+        guard lifecycle.beginOperation(id: id, documentID: documentID) else { return .rejectedBusy }
+        state = lifecycle.state
         let consentID = uploadConsentID ?? settings.githubUploadConsentID
-        operation = Operation(id: id, documentID: documentID)
         defer {
-            if operation?.id == id { operation = nil }
+            if lifecycle.operationID == id {
+                lifecycle.finishOperation(id: id)
+                dismissDialog = nil
+            }
             snapshotTask = nil
             uploadTask = nil
         }
 
-        state = .requested
         apply(.snapshot)
         apply(.sanitize)
         apply(.render)
@@ -413,32 +401,11 @@ public final class ExportCoordinator {
         var options = options(for: request)
         if let fixedScale { options.scale = fixedScale }
         let snapshot: ShareSnapshot
-        if let reused = cachedSnapshot(options) {
-            if operation?.cancelRequested == true || Task.isCancelled {
-                if state != .canceled { apply(.cancel) }
-                return .canceled
-            }
-            snapshot = reused
-        } else {
-            let date = clock.now()
-            let task = Task<ShareSnapshot, any Error> { try await makeSnapshot(options, date) }
-            snapshotTask = task
-            let result = await withTaskCancellationHandler {
-                await task.result
-            } onCancel: {
-                task.cancel()
-            }
-            if operation?.cancelRequested == true || Task.isCancelled {
-                if state != .canceled { apply(.cancel) }
-                return .canceled
-            }
-
-            switch result {
-            case .success(let value):
-                snapshot = value
-            case .failure(let error):
-                return fail((error as? ExportServiceError)?.failure ?? .renderFailed)
-            }
+        switch await acquireSnapshot(
+            options: options, cachedSnapshot: cachedSnapshot, makeSnapshot: makeSnapshot)
+        {
+        case .success(let value): snapshot = value
+        case .failure(let earlyOutcome): return earlyOutcome
         }
         apply(.encode)
 
@@ -452,129 +419,177 @@ public final class ExportCoordinator {
         case .failed(let failure): return fail(failure)
         }
 
+        return await deliverAction(
+            request, snapshot: snapshot, operationID: id, consentID: consentID, isCurrent: isCurrent)
+    }
+
+    private enum SnapshotAcquisition {
+        case success(ShareSnapshot)
+        case failure(ExportOutcome)
+    }
+
+    private func acquireSnapshot(
+        options: ExportOptions,
+        cachedSnapshot: @MainActor (ExportOptions) -> ShareSnapshot?,
+        makeSnapshot: @escaping @MainActor (ExportOptions, Date) async throws -> ShareSnapshot
+    ) async -> SnapshotAcquisition {
+        if let reused = cachedSnapshot(options) {
+            if lifecycle.cancelRequested || Task.isCancelled {
+                if state != .canceled { apply(.cancel) }
+                return .failure(.canceled)
+            }
+            return .success(reused)
+        }
+        let date = clock.now()
+        let task = Task<ShareSnapshot, any Error> { try await makeSnapshot(options, date) }
+        snapshotTask = task
+        let result = await withTaskCancellationHandler {
+            await task.result
+        } onCancel: {
+            task.cancel()
+        }
+        if lifecycle.cancelRequested || Task.isCancelled {
+            if state != .canceled { apply(.cancel) }
+            return .failure(.canceled)
+        }
+        switch result {
+        case .success(let value): return .success(value)
+        case .failure(let error): return .failure(fail((error as? ExportServiceError)?.failure ?? .renderFailed))
+        }
+    }
+
+    private func deliverAction(
+        _ request: Request, snapshot: ShareSnapshot, operationID: UUID, consentID: UUID,
+        isCurrent: @escaping @MainActor @Sendable (ShareSnapshot) -> Bool
+    ) async -> ExportOutcome {
         do throws(SinkError) {
-            let completed: ExportOutcome
             switch request {
             case .action(.copy):
                 apply(.commit)
                 try clipboard.write(snapshot)
-                completed = .copied
+                return complete(.copied)
             case .action(.print):
                 apply(.commit)
                 try printer.present(snapshot)
-                completed = .printed
+                return complete(.printed)
             case .action(.save(let url, let format, let replacing)):
-                apply(.commit)
-                let destination = format == .automatic ? Self.named(url, for: snapshot.format) : url
-                // Consent travels with this save and names one file. A retry that renders again
-                // may resolve to another (Automatic), which is then created exclusively and, if
-                // it exists, reported so the person is asked about it by name (FR-07).
-                let replaces = replacing?.standardizedFileURL == destination.standardizedFileURL
-                do throws(SinkError) {
-                    completed = .saved(try await files.save(snapshot, to: destination, overwrite: replaces))
-                } catch .destinationExists {
-                    return fail(.destinationExists(destination))
-                }
+                return try await deliverSave(snapshot, to: url, format: format, replacing: replacing)
             case .action(.saveToFolder(let folder)):
                 apply(.commit)
-                completed = .saved(try await files.saveUnique(snapshot, in: folder))
+                return complete(.saved(try await files.saveUnique(snapshot, in: folder)))
             case .action(.upload(let destination, let intent)):
-                guard let upload else { return fail(.upload(.missingCredential)) }
-                // No request of any kind (lookups included) for consent that is no longer live.
-                guard settings.githubUploadConsentID == consentID else {
-                    apply(.cancel)
-                    return .canceled
-                }
-                if operation?.cancelRequested == true || Task.isCancelled {
-                    if state != .canceled { apply(.cancel) }
-                    return .canceled
-                }
-                // Rechecked by the uploader before each request: main-actor work queued before
-                // this task (a Settings change) runs before it starts.
-                let settings = self.settings
-                let consentHolds = { @MainActor @Sendable () -> Bool in
-                    settings.githubUploadConsentID == consentID
-                        && settings.preferences.githubUpload?.automatic == true
-                        && settings.preferences.githubUpload?.destination == destination
-                }
-                let isLive = { @MainActor @Sendable [weak self] () -> Bool in
-                    guard let self else { return false }
-                    return !Task.isCancelled && self.operation?.id == id && self.operation?.cancelRequested == false
-                        && self.uploadTask?.isCancelled != true && consentHolds() && isCurrent(snapshot)
-                }
-                let task = Task<URL, any Error> { [weak self] in
-                    guard !Task.isCancelled else { throw GitHubUploadFailure.canceled }
-                    return try await upload.upload(
-                        snapshot, to: destination, intent: intent, isLive: isLive,
-                        isCurrent: { [weak self] in
-                            guard !Task.isCancelled, let self, isLive() else { return false }
-                            self.apply(.commit)
-                            return true
-                        })
-                }
-                uploadTask = task
-                let result = await withTaskCancellationHandler {
-                    await task.result
-                } onCancel: {
-                    task.cancel()
-                    Task { @MainActor [weak self] in
-                        guard let self, self.operation?.id == id else { return }
-                        self.cancelOperation()
-                    }
-                }
-                switch result {
-                case .success(let url): completed = .uploaded(url)
-                case .failure(let error):
-                    let failure = (error as? GitHubUploadFailure) ?? .completionUnknown
-                    // Consent revoked or caller canceled before the image request started ends
-                    // the upload silently, as a revocation before the step does. Once the image
-                    // request has started (`.committing`), its failed or unknown result is reported.
-                    let canceledBeforeCommit =
-                        (!consentHolds() || Task.isCancelled || operation?.cancelRequested == true)
-                        && state != .committing
-                    if failure == .canceled || canceledBeforeCommit {
-                        if state != .canceled { apply(.cancel) }
-                        return .canceled
-                    }
-                    return fail(.upload(failure))
-                }
+                return await deliverUpload(
+                    snapshot, to: destination, intent: intent, operationID: operationID,
+                    consentID: consentID, isCurrent: isCurrent)
             case .action(.drag):
-                // The receiver writes the file later, after an unbounded wait; the lease lets a
-                // document change, cancel, or close revoke the offer before that write (RED-03).
-                let lease = ExportLease()
-                operation?.awaitingDragReceiver = true
-                pendingDrag = PendingDrag(documentID: snapshot.documentID, lease: lease)
-                // Whatever ends the offer (a write, the chip closing, cancel, failure), promises
-                // already handed to receivers must not write later: revoking is a no-op once the
-                // write has committed.
-                defer {
-                    lease.revoke()
-                    pendingDrag = nil
-                }
-                let delivery = try await drag.deliver(snapshot, lease: lease)
-                operation?.awaitingDragReceiver = false
-                // The lease, not the chip's report, says whether the receiver has the file: a
-                // cancel or edit that lands after the write must not call a finished export
-                // canceled or stale (it is reported as already completed below).
-                if lease.isCommitted {
-                    apply(.commit)
-                    completed = .dragged
-                } else if operation?.cancelRequested == true {
-                    apply(.cancel)
-                    return .canceled
-                } else if lease.isRevoked || delivery == .delivered {
-                    // Revoked before the write, or a sink that reported delivery without it.
-                    return fail(.staleDocument)
-                } else {
-                    apply(.cancel)
-                    return .canceled
-                }
+                return try await deliverDrag(snapshot)
             case .optimizedSave(let dialogs):
                 return await deliverOptimizedSave(snapshot, using: dialogs, isCurrent: isCurrent)
             }
-            return complete(completed)
         } catch {
             return fail(Self.failure(for: error))
+        }
+    }
+
+    private func deliverSave(
+        _ snapshot: ShareSnapshot, to url: URL, format: ExportFormatChoice, replacing: URL?
+    ) async throws(SinkError) -> ExportOutcome {
+        apply(.commit)
+        let destination = format == .automatic ? Self.named(url, for: snapshot.format) : url
+        // Consent travels with this save and names one file. A retry that renders again
+        // may resolve to another (Automatic), which is then created exclusively and, if
+        // it exists, reported so the person is asked about it by name (FR-07).
+        let replaces = replacing?.standardizedFileURL == destination.standardizedFileURL
+        do throws(SinkError) {
+            return complete(.saved(try await files.save(snapshot, to: destination, overwrite: replaces)))
+        } catch .destinationExists {
+            return fail(.destinationExists(destination))
+        }
+    }
+
+    private func deliverUpload(
+        _ snapshot: ShareSnapshot, to destination: GitHubDestination, intent: UUID,
+        operationID: UUID, consentID: UUID,
+        isCurrent: @escaping @MainActor @Sendable (ShareSnapshot) -> Bool
+    ) async -> ExportOutcome {
+        guard let upload else { return fail(.upload(.missingCredential)) }
+        // No request of any kind (lookups included) for consent that is no longer live.
+        guard settings.githubUploadConsentID == consentID else {
+            apply(.cancel)
+            return .canceled
+        }
+        if lifecycle.cancelRequested || Task.isCancelled {
+            if state != .canceled { apply(.cancel) }
+            return .canceled
+        }
+        let settings = self.settings
+        let consentHolds = { @MainActor @Sendable () -> Bool in
+            settings.githubUploadConsentID == consentID
+                && settings.preferences.githubUpload?.automatic == true
+                && settings.preferences.githubUpload?.destination == destination
+        }
+        let isLive = { @MainActor @Sendable [weak self] () -> Bool in
+            guard let self else { return false }
+            return !Task.isCancelled && self.lifecycle.operationID == operationID
+                && !self.lifecycle.cancelRequested
+                && self.uploadTask?.isCancelled != true && consentHolds() && isCurrent(snapshot)
+        }
+        let task = Task<URL, any Error> { [weak self] in
+            guard !Task.isCancelled else { throw GitHubUploadFailure.canceled }
+            return try await upload.upload(
+                snapshot, to: destination, intent: intent, isLive: isLive,
+                isCurrent: { [weak self] in
+                    guard !Task.isCancelled, let self, isLive() else { return false }
+                    self.apply(.commit)
+                    return true
+                })
+        }
+        uploadTask = task
+        let result = await withTaskCancellationHandler {
+            await task.result
+        } onCancel: {
+            task.cancel()
+            Task { @MainActor [weak self] in
+                guard let self, self.lifecycle.operationID == operationID else { return }
+                self.cancelOperation()
+            }
+        }
+        switch result {
+        case .success(let url): return complete(.uploaded(url))
+        case .failure(let error):
+            let failure = (error as? GitHubUploadFailure) ?? .completionUnknown
+            let canceledBeforeCommit =
+                (!consentHolds() || Task.isCancelled || lifecycle.cancelRequested)
+                && state != .committing
+            if failure == .canceled || canceledBeforeCommit {
+                if state != .canceled { apply(.cancel) }
+                return .canceled
+            }
+            return fail(.upload(failure))
+        }
+    }
+
+    private func deliverDrag(_ snapshot: ShareSnapshot) async throws(SinkError) -> ExportOutcome {
+        let lease = ExportLease()
+        lifecycle.beginDragOffer(documentID: snapshot.documentID)
+        pendingDragLease = lease
+        defer {
+            lease.revoke()
+            pendingDragLease = nil
+            lifecycle.finishDragOffer()
+        }
+        let delivery = try await drag.deliver(snapshot, lease: lease)
+        if lease.isCommitted {
+            apply(.commit)
+            return complete(.dragged)
+        } else if lifecycle.cancelRequested {
+            apply(.cancel)
+            return .canceled
+        } else if lease.isRevoked || delivery == .delivered {
+            return fail(.staleDocument)
+        } else {
+            apply(.cancel)
+            return .canceled
         }
     }
 
@@ -583,7 +598,7 @@ public final class ExportCoordinator {
         isCurrent: @MainActor (ShareSnapshot) -> Bool
     ) async -> ExportOutcome {
         func canDeliver() -> Bool {
-            !Task.isCancelled && operation?.cancelRequested == false && isCurrent(snapshot)
+            !Task.isCancelled && !lifecycle.cancelRequested && isCurrent(snapshot)
         }
 
         let details = OptimizedSaveDetails(
@@ -616,12 +631,16 @@ public final class ExportCoordinator {
     }
 
     private func waitForDialog<Value: Sendable>(_ show: @escaping @MainActor () async -> Value?) async -> Value? {
+        lifecycle.setDialogOpen(true)
         let task = Task<Value?, Never> {
             guard !Task.isCancelled else { return nil }
             return await show()
         }
-        operation?.dismissDialog = { task.cancel() }
-        defer { operation?.dismissDialog = nil }
+        dismissDialog = { task.cancel() }
+        defer {
+            dismissDialog = nil
+            lifecycle.setDialogOpen(false)
+        }
         return await withTaskCancellationHandler {
             await task.value
         } onCancel: {
@@ -635,7 +654,7 @@ public final class ExportCoordinator {
     }
 
     private func complete(_ completed: ExportOutcome, callerCanceled: Bool = false) -> ExportOutcome {
-        if operation?.cancelRequested == true || callerCanceled {
+        if lifecycle.cancelRequested || callerCanceled {
             apply(.cancel)
             return .alreadyCompleted(completed)
         }
@@ -646,25 +665,29 @@ public final class ExportCoordinator {
     /// Cancels the running export. Before the commit nothing is written; during the commit the
     /// write completes and the outcome says so.
     public func cancel() {
-        automaticBatch?.cancelRequested = true
-        cancelOperation()
+        if lifecycle.requestCancelAll() {
+            cancelEffects()
+        }
     }
 
     /// Closing one editor cancels only the snapshot, upload and batch owned by its document.
     public func cancel(documentID: DocumentID) {
-        if automaticBatch?.documentID == documentID { automaticBatch?.cancelRequested = true }
-        guard operation?.documentID == documentID else { return }
-        cancelOperation()
+        if lifecycle.requestCancel(documentID: documentID) {
+            cancelEffects()
+        }
     }
 
     private func cancelOperation() {
-        guard var current = operation else { return }
-        current.cancelRequested = true
-        operation = current
-        current.dismissDialog?()
+        if lifecycle.requestCancelOperation() {
+            cancelEffects()
+        }
+    }
+
+    private func cancelEffects() {
+        dismissDialog?()
         uploadTask?.cancel()
         carouselTask?.cancel()
-        if current.awaitingDragReceiver {
+        if lifecycle.awaitingDragReceiver {
             revokePendingDrag()
             return
         }
@@ -680,13 +703,15 @@ public final class ExportCoordinator {
     /// The document changed or its editor closed: revokes its pending drag, which blocks a write
     /// not yet claimed. A receiver that already claimed the lease can finish.
     func invalidatePendingDrag(documentID: DocumentID) {
-        guard pendingDrag?.documentID == documentID else { return }
-        revokePendingDrag()
+        guard lifecycle.invalidatePendingDrag(documentID: documentID) else { return }
+        pendingDragLease?.revoke()
+        drag.dismiss()
     }
 
     private func revokePendingDrag() {
-        guard let pending = pendingDrag else { return }
-        pending.lease.revoke()
+        guard lifecycle.hasPendingDrag else { return }
+        pendingDragLease?.revoke()
+        lifecycle.clearPendingDrag()
         drag.dismiss()
     }
 
@@ -711,9 +736,8 @@ public final class ExportCoordinator {
         currentSession: @escaping @MainActor @Sendable () -> DocumentSession?
     ) async -> [ExportOutcome] {
         guard !Task.isCancelled else { return [.canceled] }
-        guard automaticBatch == nil, operation == nil else { return [.failed(.busy)] }
-        automaticBatch = Operation(id: UUID(), documentID: session.document.id)
-        defer { automaticBatch = nil }
+        guard lifecycle.beginBatch(documentID: session.document.id) else { return [.failed(.busy)] }
+        defer { lifecycle.endBatch() }
         let settings = self.settings
         // `plan` holds the steps and the save folder chosen when the capture was taken. A step runs
         // only if it is still allowed when it starts, and the same live check runs again after its
@@ -727,7 +751,7 @@ public final class ExportCoordinator {
                     .action(.copy), session: session, currentSession: currentSession, uploadConsentID: nil,
                     isAllowed: copyCheck, batchCache: batchCache))
         }
-        guard automaticBatch?.cancelRequested == false, !Task.isCancelled else { return outcomes }
+        guard !lifecycle.batchCancelRequested, !Task.isCancelled else { return outcomes }
         if let save = plan.save {
             let saveCheck = { @MainActor [folders] () -> AutomaticStepCheck in
                 // Off, or another folder chosen since the capture: skipped without a message.
@@ -752,7 +776,7 @@ public final class ExportCoordinator {
             case .failed(let failure): outcomes.append(.failed(failure))
             }
         }
-        guard automaticBatch?.cancelRequested == false, !Task.isCancelled else { return outcomes }
+        guard !lifecycle.batchCancelRequested, !Task.isCancelled else { return outcomes }
         if let destination = plan.upload, let live = settings.preferences.githubUpload, live.automatic,
             live.destination == destination, settings.githubUploadConsentID == plan.uploadConsentID
         {
@@ -811,9 +835,9 @@ public final class ExportCoordinator {
     }
 
     private func apply(_ event: ExportEvent) {
-        guard let current = state else { return }
         do {
-            state = try current.next(event)
+            try lifecycle.apply(event)
+            state = lifecycle.state
         } catch {
             assertionFailure("\(error)")
         }
