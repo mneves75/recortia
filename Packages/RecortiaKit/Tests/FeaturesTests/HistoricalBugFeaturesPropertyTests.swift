@@ -545,4 +545,31 @@ struct HistoricalBugFeaturesPropertyTests {
             }
         }
     }
+
+    @Test("EditorViewport.clampedBottomInset: matches fitting/setViewportSize across finite and non-finite inputs")
+    func editorViewportBottomInsetClampProperty() {
+        var rng = SeededGenerator(seed: 0x0524_0008)
+        let edgeInsets: [Double] = [-100, -0.5, 0, 12, 52, 400, 10_000, .nan, .infinity, -.infinity]
+        for inset in edgeInsets {
+            for h in [0.0, 100.0, 720.0] {
+                let clamped = EditorViewport.clampedBottomInset(inset, forHeight: h)
+                #expect(clamped.isFinite)
+                #expect(clamped >= 0)
+                if h > 0 { #expect(clamped <= h / 2 + 1e-12) } else { #expect(clamped == 0) }
+
+                let harness = EditorHarness()
+                defer { harness.model.close() }
+                if h > 0 {
+                    harness.model.setViewportSize(Size(width: 980, height: h), backingScale: 2, bottomInset: inset)
+                    #expect(harness.model.fitBottomInset == clamped)
+                }
+            }
+        }
+        for _ in 0..<150 {
+            let h = Double(Int.random(in: 100...1600, using: &rng))
+            let inset = Double(Int.random(in: -200...2000, using: &rng))
+            let clamped = EditorViewport.clampedBottomInset(inset, forHeight: h)
+            #expect(clamped >= 0 && clamped <= h / 2 + 1e-12)
+        }
+    }
 }

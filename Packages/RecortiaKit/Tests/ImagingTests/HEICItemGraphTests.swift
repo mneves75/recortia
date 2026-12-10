@@ -297,7 +297,8 @@ struct HEICItemGraphTests {
             let dimg = Self.box("dimg", [0, 1, countHi, countLo] + dimgTargets)
             let iref = Self.box("iref", [0, 0, 0, 0] + dimg)
             let meta = Self.box(
-                "meta", [0, 0, 0, 0] + iinf + Self.box("pitm", [0, 0, 0, 0, 0, 1]) + iref
+                "meta",
+                [0, 0, 0, 0] + iinf + Self.box("pitm", [0, 0, 0, 0, 0, 1]) + iref
                     + Self.box("iprp", Self.box("ipco", [])))
             return Data(
                 Self.box("ftyp", Array("heic".utf8) + [0, 0, 0, 0] + Array("mif1heic".utf8)) + meta

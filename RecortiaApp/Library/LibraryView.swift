@@ -72,8 +72,9 @@ struct LibraryView: View {
                     ContentUnavailableView(
                         "No Captures",
                         systemImage: "photo",
-                        description: Text("Captures saved to your library appear here."))
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        description: Text("Captures saved to your library appear here.")
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if model.viewMode == .grid {
                     gridView(items: displayed, root: root)
                 } else {

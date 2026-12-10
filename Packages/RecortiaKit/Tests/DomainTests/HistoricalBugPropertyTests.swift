@@ -575,4 +575,22 @@ struct HistoricalBugPropertyTests {
             #expect(StrokeSmoothing.simplify(points, tolerance: .nan) == points)
         }
     }
+
+    @Test("ExternalLinkPolicy (SEC-45): seeded backslash authority/path URL fuzzer always fails closed")
+    func externalLinkPolicyBackslashFuzzer() {
+        var rng = DomainSplitMix64(seed: 0x05EC_0045)
+        let schemes = ["http", "https", "HTTPS", "javascript", "file"]
+        let paths = [#"a\b"#, #"\@evil.example"#, #"..\"#, #"ok/path?q=\payload"#]
+        for _ in 0..<150 {
+            let scheme = schemes[rng.int(in: 0...(schemes.count - 1))]
+            let tail = paths[rng.int(in: 0...(paths.count - 1))]
+            let raw = "\(scheme)://github.com/\(tail)"
+            if let direct = URL(string: raw, encodingInvalidCharacters: false) ?? URL(string: raw) {
+                if direct.absoluteString.contains("\\") || scheme == "javascript" || scheme == "file" {
+                    #expect(
+                        !ExternalLinkPolicy.canOpen(direct), "accepted backslash/unsafe URL: \(direct.absoluteString)")
+                }
+            }
+        }
+    }
 }

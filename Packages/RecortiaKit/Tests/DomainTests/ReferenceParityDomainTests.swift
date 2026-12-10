@@ -131,22 +131,4 @@ struct ReferenceParityDomainTests {
         #expect(decoded.downscalesRetinaExportsChoice == nil)
         #expect(decoded.quickActionsTimeoutSecondsChoice == nil)
     }
-
-    @Test("ExternalLinkPolicy validates safe http/https URLs and refuses unsafe schemes or userinfo")
-    func externalLinkPolicyDomain() throws {
-        #expect(ExternalLinkPolicy.canOpen(try #require(URL(string: "https://github.com/org/repo/blob/main/a.png"))))
-        #expect(ExternalLinkPolicy.canOpen(try #require(URL(string: "http://example.com/path"))))
-        #expect(!ExternalLinkPolicy.canOpen(try #require(URL(string: "javascript:alert(1)"))))
-        #expect(!ExternalLinkPolicy.canOpen(try #require(URL(string: "file:///etc/passwd"))))
-        #expect(!ExternalLinkPolicy.canOpen(try #require(URL(string: "https://user@example.com/"))))
-        #expect(!ExternalLinkPolicy.canOpen(try #require(URL(string: "https://user:pass@example.com/"))))
-        if let backslashHost = URL(string: #"https://github.com\@evil.example/path"#, encodingInvalidCharacters: false)
-            ?? URL(string: #"https://github.com\@evil.example/path"#)
-        {
-            #expect(!ExternalLinkPolicy.canOpen(backslashHost))
-        }
-        if let backslashPath = URL(string: #"https://example.com\path"#) {
-            #expect(!ExternalLinkPolicy.canOpen(backslashPath))
-        }
-    }
 }

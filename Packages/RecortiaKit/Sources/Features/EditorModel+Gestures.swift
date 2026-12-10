@@ -70,121 +70,149 @@ extension EditorModel {
         switch gesture {
         case .idle:
             break
-        case .create(let tool, let start, var points):
-            if tool == .freehand || tool == .highlighter || tool == .arrow {
-                if let last = points.last, hypot(last.x - p.x, last.y - p.y) >= viewport.documentLength(0.5) {
-                    points.append(p)
-                }
-                gesture = .create(tool: tool, start: start, points: points)
-            }
-            updateDraft(tool: tool, start: start, points: points, current: p, modifiers: modifiers)
+        case .create(let tool, let start, let points):
+            dragCreate(tool: tool, start: start, points: points, to: p, modifiers: modifiers)
         case .move(let items, let start, let original):
-            guard !isWithinClick(p, of: start) else {
-                snapGuides = []
-                return replaceDocumentInGesture("Move", with: original)
-            }
-            var dx = p.x - start.x, dy = p.y - start.y
-            let lockX: Bool
-            let lockY: Bool
-            if modifiers.contains(.shift) {
-                if abs(dx) > abs(dy) {
-                    dy = 0
-                    lockX = false
-                    lockY = true
-                } else {
-                    dx = 0
-                    lockX = true
-                    lockY = false
-                }
-            } else {
-                lockX = false
-                lockY = false
-            }
-            if !modifiers.contains(.command), let movingFrame = combinedFrame(of: items, in: original) {
-                let siblings = siblingFrames(excluding: Set(items), in: original)
-                let snap = CanvasSnapping.snapMove(
-                    moving: movingFrame.offsetBy(dx: dx, dy: dy), canvasSize: original.canvasSize, siblings: siblings)
-                if !lockX { dx += snap.dx }
-                if !lockY { dy += snap.dy }
-                snapGuides = snap.guides.filter { guide in
-                    (guide.axis == .vertical && !lockX) || (guide.axis == .horizontal && !lockY)
-                }
-            } else {
-                snapGuides = []
-            }
-            let moved: Document
-            do {
-                // The same path as every edit (R2).
-                moved = try Self.applying(
-                    { try Self.translate(&$0, items: items, dx: dx, dy: dy) }, to: original
-                ).updated
-            } catch {
-                if error is ArrowGeometryFailure { post(.arrowGeometryRefused) }
-                return
-            }
-            replaceDocumentInGesture("Move", with: moved)
+            dragMove(items: items, start: start, original: original, to: p, modifiers: modifiers)
         case .resize(let item, let handle, let frame, let original, let start, let anchor):
-            // Back at the press point the resize minimum or snapping could still alter the object,
-            // so the original snapshot is restored exactly (no re-bind, no history).
-            guard !isWithinClick(p, of: start) else {
-                snapGuides = []
-                return replaceDocumentInGesture("Resize", with: original)
-            }
-            var target = Point<DocumentSpace>(x: anchor.x + p.x - start.x, y: anchor.y + p.y - start.y)
-            var candidateGuides: [CanvasSnapGuide] = []
-            if !modifiers.contains(.command), handle != .bend {
-                let siblings = siblingFrames(excluding: [item], in: original)
-                if handle != .top && handle != .bottom {
-                    let hit = CanvasSnapping.snapCoordinate(
-                        target.x, axis: .vertical, crossMin: frame.minY, crossMax: frame.maxY,
-                        canvasSize: original.canvasSize, siblings: siblings)
-                    target.x = hit.value
-                    if let g = hit.guide { candidateGuides.append(g) }
-                }
-                if handle != .left && handle != .right {
-                    let hit = CanvasSnapping.snapCoordinate(
-                        target.y, axis: .horizontal, crossMin: frame.minX, crossMax: frame.maxX,
-                        canvasSize: original.canvasSize, siblings: siblings)
-                    target.y = hit.value
-                    if let g = hit.guide { candidateGuides.append(g) }
-                }
-            }
-            let resized: Document
-            do {
-                resized = try Self.applying(
-                    { try resize(&$0, item: item, handle: handle, frame: frame, to: target, modifiers: modifiers) },
-                    to: original
-                ).updated
-            } catch {
-                if error is ArrowGeometryFailure { post(.arrowGeometryRefused) }
-                return
-            }
-            // Only display resize guides that the constrained resulting frame actually reaches (P2-7).
-            if let finalFrame = combinedFrame(of: [item], in: resized) {
-                snapGuides = candidateGuides.filter { guide in
-                    switch guide.axis {
-                    case .vertical:
-                        abs(finalFrame.minX - guide.position) < 1e-3 || abs(finalFrame.maxX - guide.position) < 1e-3
-                    case .horizontal:
-                        abs(finalFrame.minY - guide.position) < 1e-3 || abs(finalFrame.maxY - guide.position) < 1e-3
-                    }
-                }
-            } else {
-                snapGuides = []
-            }
-            replaceDocumentInGesture("Resize", with: resized)
+            dragResize(
+                item: item, handle: handle, frame: frame, original: original, start: start, anchor: anchor,
+                to: p, modifiers: modifiers)
         case .marquee(let start, let initial):
-            let rect = Rect<DocumentSpace>(spanning: start, p)
-            draft = .marquee(rect)
-            let hits = listItems.filter { $0.frame.intersects(rect) }.map(\.id)
-            selection = initial.union(hits)
-            loadSelectedTextAppearance()
+            dragMarquee(from: start, initial: initial, to: p)
         case .ruler(let rawStart, let anchor):
             if !isWithinClick(p, of: rawStart) { edgeRuler = nil }
             ruler = measurement(from: anchor, to: Self.snapped(p))
         case .sample:
             if tool == .loupe { inspect(at: p) } else if tool == .colorPicker { pickColor(at: p) }
         }
+    }
+
+    private func dragCreate(
+        tool: EditorTool, start: Point<DocumentSpace>, points: [Point<DocumentSpace>],
+        to p: Point<DocumentSpace>, modifiers: EditorModifiers
+    ) {
+        var nextPoints = points
+        if tool == .freehand || tool == .highlighter || tool == .arrow {
+            if let last = nextPoints.last, hypot(last.x - p.x, last.y - p.y) >= viewport.documentLength(0.5) {
+                nextPoints.append(p)
+            }
+            gesture = .create(tool: tool, start: start, points: nextPoints)
+        }
+        updateDraft(tool: tool, start: start, points: nextPoints, current: p, modifiers: modifiers)
+    }
+
+    private func dragMove(
+        items: [EditorItemID], start: Point<DocumentSpace>, original: Document,
+        to p: Point<DocumentSpace>, modifiers: EditorModifiers
+    ) {
+        guard !isWithinClick(p, of: start) else {
+            snapGuides = []
+            return replaceDocumentInGesture("Move", with: original)
+        }
+        var dx = p.x - start.x, dy = p.y - start.y
+        let (lockX, lockY) = axisLocks(dx: &dx, dy: &dy, shift: modifiers.contains(.shift))
+        if !modifiers.contains(.command), let movingFrame = combinedFrame(of: items, in: original) {
+            let siblings = siblingFrames(excluding: Set(items), in: original)
+            let snap = CanvasSnapping.snapMove(
+                moving: movingFrame.offsetBy(dx: dx, dy: dy), canvasSize: original.canvasSize, siblings: siblings)
+            if !lockX { dx += snap.dx }
+            if !lockY { dy += snap.dy }
+            snapGuides = snap.guides.filter { ($0.axis == .vertical && !lockX) || ($0.axis == .horizontal && !lockY) }
+        } else {
+            snapGuides = []
+        }
+        do {
+            // The same path as every edit (R2).
+            let moved = try Self.applying(
+                { try Self.translate(&$0, items: items, dx: dx, dy: dy) }, to: original
+            ).updated
+            replaceDocumentInGesture("Move", with: moved)
+        } catch {
+            if error is ArrowGeometryFailure { post(.arrowGeometryRefused) }
+        }
+    }
+
+    private func axisLocks(dx: inout Double, dy: inout Double, shift: Bool) -> (lockX: Bool, lockY: Bool) {
+        guard shift else { return (false, false) }
+        if abs(dx) > abs(dy) {
+            dy = 0
+            return (false, true)
+        }
+        dx = 0
+        return (true, false)
+    }
+
+    private func dragResize(
+        item: EditorItemID, handle: EditorHandle, frame: Rect<DocumentSpace>, original: Document,
+        start: Point<DocumentSpace>, anchor: Point<DocumentSpace>, to p: Point<DocumentSpace>,
+        modifiers: EditorModifiers
+    ) {
+        // Back at the press point the resize minimum or snapping could still alter the object,
+        // so the original snapshot is restored exactly (no re-bind, no history).
+        guard !isWithinClick(p, of: start) else {
+            snapGuides = []
+            return replaceDocumentInGesture("Resize", with: original)
+        }
+        var target = Point<DocumentSpace>(x: anchor.x + p.x - start.x, y: anchor.y + p.y - start.y)
+        let candidateGuides = resizeSnapTarget(
+            &target, item: item, handle: handle, frame: frame, original: original, modifiers: modifiers)
+        let resized: Document
+        do {
+            resized = try Self.applying(
+                { try resize(&$0, item: item, handle: handle, frame: frame, to: target, modifiers: modifiers) },
+                to: original
+            ).updated
+        } catch {
+            if error is ArrowGeometryFailure { post(.arrowGeometryRefused) }
+            return
+        }
+        // Only display resize guides that the constrained resulting frame actually reaches (P2-7).
+        if let finalFrame = combinedFrame(of: [item], in: resized) {
+            snapGuides = candidateGuides.filter { Self.guideMatchesFrame($0, frame: finalFrame) }
+        } else {
+            snapGuides = []
+        }
+        replaceDocumentInGesture("Resize", with: resized)
+    }
+
+    private func resizeSnapTarget(
+        _ target: inout Point<DocumentSpace>, item: EditorItemID, handle: EditorHandle,
+        frame: Rect<DocumentSpace>, original: Document, modifiers: EditorModifiers
+    ) -> [CanvasSnapGuide] {
+        guard !modifiers.contains(.command), handle != .bend else { return [] }
+        let siblings = siblingFrames(excluding: [item], in: original)
+        var guides: [CanvasSnapGuide] = []
+        if handle != .top && handle != .bottom {
+            let hit = CanvasSnapping.snapCoordinate(
+                target.x, axis: .vertical, crossMin: frame.minY, crossMax: frame.maxY,
+                canvasSize: original.canvasSize, siblings: siblings)
+            target.x = hit.value
+            if let g = hit.guide { guides.append(g) }
+        }
+        if handle != .left && handle != .right {
+            let hit = CanvasSnapping.snapCoordinate(
+                target.y, axis: .horizontal, crossMin: frame.minX, crossMax: frame.maxX,
+                canvasSize: original.canvasSize, siblings: siblings)
+            target.y = hit.value
+            if let g = hit.guide { guides.append(g) }
+        }
+        return guides
+    }
+
+    private static func guideMatchesFrame(_ guide: CanvasSnapGuide, frame: Rect<DocumentSpace>) -> Bool {
+        switch guide.axis {
+        case .vertical: abs(frame.minX - guide.position) < 1e-3 || abs(frame.maxX - guide.position) < 1e-3
+        case .horizontal: abs(frame.minY - guide.position) < 1e-3 || abs(frame.maxY - guide.position) < 1e-3
+        }
+    }
+
+    private func dragMarquee(from start: Point<DocumentSpace>, initial: Set<EditorItemID>, to p: Point<DocumentSpace>) {
+        let rect = Rect<DocumentSpace>(spanning: start, p)
+        draft = .marquee(rect)
+        let hits = listItems.filter { $0.frame.intersects(rect) }.map(\.id)
+        selection = initial.union(hits)
+        loadSelectedTextAppearance()
     }
 
     public func pointerUp(at p: Point<DocumentSpace>, modifiers: EditorModifiers = []) {
@@ -443,61 +471,84 @@ extension EditorModel {
         let square = modifiers.contains(.shift)
         let rect = EditorGeometry.constrainedRect(from: start, to: end, square: square)
         let isClick = rect.width < slop && rect.height < slop
-        var created: EditorItemID?
+        let created: EditorItemID?
         switch tool {
         case .arrow, .line:
-            let tip = Self.constrainedEnd(start, end, modifiers)
-            guard hypot(tip.x - start.x, tip.y - start.y) >= slop else { return }
-            let segment = Annotation(
-                kind: tool == .arrow
-                    ? arrowKind(from: start, to: tip, points: points, modifiers: modifiers)
-                    : .line(start: start, end: tip),
-                style: style.annotationStyle)
-            do { try Self.validateArrow(segment) } catch {
-                post(.arrowGeometryRefused)
-                return
-            }
-            endContinuousChange()
-            if edit(tool == .arrow ? "Arrow" : "Line", { $0.annotations.append(segment) }) {
-                created = .annotation(segment.id)
-            }
+            created = commitLineOrArrow(
+                tool: tool, start: start, end: end, points: points, modifiers: modifiers, slop: slop)
         case .rectangle, .ellipse:
-            guard !isClick else { return }
-            let shape = Annotation(
-                kind: tool == .rectangle ? .rectangle(rect) : .ellipse(rect), style: style.annotationStyle)
-            if edit(tool == .rectangle ? "Rectangle" : "Ellipse", { $0.annotations.append(shape) }) {
-                created = .annotation(shape.id)
-            }
+            created = commitShape(tool: tool, rect: rect, isClick: isClick)
         case .freehand, .highlighter:
-            guard points.count >= 2 else { return }
-            // Smoothing happens once, here; the stored points are what the canvas and export draw.
-            let smoothed: Bool? = style.smoothsStrokes ? true : nil
-            let kept =
-                style.smoothsStrokes ? StrokeSmoothing.simplify(points, tolerance: StrokeSmoothing.tolerance) : points
-            let stroke =
-                tool == .freehand
-                ? Annotation(kind: .freehand(kept, smoothed: smoothed), style: style.annotationStyle)
-                : Annotation(kind: .highlighter(kept, smoothed: smoothed), style: style.highlighterStyle)
-            if tool == .highlighter, style.snapsHighlighterToText, let strokeBounds = Rect.bounding(points),
-                let padded = strokeBounds.insetBy(
-                    dx: -style.highlighterStyle.lineWidth / 2, dy: -style.highlighterStyle.lineWidth / 2
-                )
-                .intersection(document.canvasRect),
-                !padded.isEmpty
-            {
-                created = addTextSnappedHighlight(covering: padded, fallback: stroke)
-            } else if edit(tool == .freehand ? "Draw" : "Highlight", { $0.annotations.append(stroke) }) {
-                created = .annotation(stroke.id)
-            }
+            created = commitStroke(tool: tool, points: points)
         case .crop:
             let crop = cropRect(from: start, to: end, modifiers: modifiers)
-            guard !isClick, !crop.isEmpty else { return }
-            setCrop(crop)
+            if !isClick, !crop.isEmpty { setCrop(crop) }
+            return
+        case .redact, .blur, .pixelate, .erase, .spotlight, .magnifier:
+            created = commitAreaEffect(tool: tool, rect: rect, isClick: isClick)
+        default:
+            return
+        }
+        if let created { selection = [created] }
+    }
+
+    private func commitLineOrArrow(
+        tool: EditorTool, start: Point<DocumentSpace>, end: Point<DocumentSpace>,
+        points: [Point<DocumentSpace>], modifiers: EditorModifiers, slop: Double
+    ) -> EditorItemID? {
+        let tip = Self.constrainedEnd(start, end, modifiers)
+        guard hypot(tip.x - start.x, tip.y - start.y) >= slop else { return nil }
+        let segment = Annotation(
+            kind: tool == .arrow
+                ? arrowKind(from: start, to: tip, points: points, modifiers: modifiers)
+                : .line(start: start, end: tip),
+            style: style.annotationStyle)
+        do { try Self.validateArrow(segment) } catch {
+            post(.arrowGeometryRefused)
+            return nil
+        }
+        endContinuousChange()
+        guard edit(tool == .arrow ? "Arrow" : "Line", { $0.annotations.append(segment) }) else { return nil }
+        return .annotation(segment.id)
+    }
+
+    private func commitShape(tool: EditorTool, rect: Rect<DocumentSpace>, isClick: Bool) -> EditorItemID? {
+        guard !isClick else { return nil }
+        let shape = Annotation(
+            kind: tool == .rectangle ? .rectangle(rect) : .ellipse(rect), style: style.annotationStyle)
+        guard edit(tool == .rectangle ? "Rectangle" : "Ellipse", { $0.annotations.append(shape) }) else { return nil }
+        return .annotation(shape.id)
+    }
+
+    private func commitStroke(tool: EditorTool, points: [Point<DocumentSpace>]) -> EditorItemID? {
+        guard points.count >= 2 else { return nil }
+        // Smoothing happens once, here; the stored points are what the canvas and export draw.
+        let smoothed: Bool? = style.smoothsStrokes ? true : nil
+        let kept =
+            style.smoothsStrokes ? StrokeSmoothing.simplify(points, tolerance: StrokeSmoothing.tolerance) : points
+        let stroke =
+            tool == .freehand
+            ? Annotation(kind: .freehand(kept, smoothed: smoothed), style: style.annotationStyle)
+            : Annotation(kind: .highlighter(kept, smoothed: smoothed), style: style.highlighterStyle)
+        if tool == .highlighter, style.snapsHighlighterToText, let strokeBounds = Rect.bounding(points),
+            let padded = strokeBounds.insetBy(
+                dx: -style.highlighterStyle.lineWidth / 2, dy: -style.highlighterStyle.lineWidth / 2
+            )
+            .intersection(document.canvasRect),
+            !padded.isEmpty
+        {
+            return addTextSnappedHighlight(covering: padded, fallback: stroke)
+        }
+        guard edit(tool == .freehand ? "Draw" : "Highlight", { $0.annotations.append(stroke) }) else { return nil }
+        return .annotation(stroke.id)
+    }
+
+    private func commitAreaEffect(tool: EditorTool, rect: Rect<DocumentSpace>, isClick: Bool) -> EditorItemID? {
+        guard !isClick, let area = rect.intersection(document.canvasRect) else { return nil }
+        switch tool {
         case .redact:
-            guard !isClick, let area = rect.intersection(document.canvasRect) else { return }
-            created = redactsTextOnly ? addTextRedaction(covering: area) : addRedaction(covering: area)
+            return redactsTextOnly ? addTextRedaction(covering: area) : addRedaction(covering: area)
         case .blur, .pixelate, .erase:
-            guard !isClick, let area = rect.intersection(document.canvasRect) else { return }
             let (effectStyle, label): (CosmeticObfuscation.Style, String) =
                 switch tool {
                 case .blur: (.blur(radius: Self.defaultBlurRadius), "Blur")
@@ -505,21 +556,16 @@ extension EditorModel {
                 default: (.erase, "Erase")
                 }
             let effect = CosmeticObfuscation(rect: area, style: effectStyle)
-            if edit(label, { $0.obfuscations.append(effect) }) {
-                created = .obfuscation(effect.id)
-            }
+            return edit(label, { $0.obfuscations.append(effect) }) ? .obfuscation(effect.id) : nil
         case .spotlight:
-            guard !isClick, let area = rect.intersection(document.canvasRect) else { return }
             let callout = Callout(kind: .spotlight(area, dimOpacity: Self.defaultSpotlightDim))
-            if edit("Spotlight", { $0.callouts.append(callout) }) { created = .callout(callout.id) }
+            return edit("Spotlight", { $0.callouts.append(callout) }) ? .callout(callout.id) : nil
         case .magnifier:
-            guard !isClick, let area = rect.intersection(document.canvasRect) else { return }
             let callout = Callout(kind: .magnifier(source: area, destination: magnifierDestination(for: area)))
-            if edit("Magnifier", { $0.callouts.append(callout) }) { created = .callout(callout.id) }
+            return edit("Magnifier", { $0.callouts.append(callout) }) ? .callout(callout.id) : nil
         default:
-            return
+            return nil
         }
-        if let created { selection = [created] }
     }
 
     private func arrowKind(

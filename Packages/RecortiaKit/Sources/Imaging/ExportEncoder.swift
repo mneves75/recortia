@@ -560,8 +560,10 @@ enum PNGRowFilter {
                         sameLeft += 1
                     } else {
                         let d0 = step(UInt8(truncatingIfNeeded: curPixel), UInt8(truncatingIfNeeded: prevPixel))
-                        let d1 = step(UInt8(truncatingIfNeeded: curPixel >> 8), UInt8(truncatingIfNeeded: prevPixel >> 8))
-                        let d2 = step(UInt8(truncatingIfNeeded: curPixel >> 16), UInt8(truncatingIfNeeded: prevPixel >> 16))
+                        let d1 = step(
+                            UInt8(truncatingIfNeeded: curPixel >> 8), UInt8(truncatingIfNeeded: prevPixel >> 8))
+                        let d2 = step(
+                            UInt8(truncatingIfNeeded: curPixel >> 16), UInt8(truncatingIfNeeded: prevPixel >> 16))
                         if max(d0, max(d1, d2)) <= 2 { smooth += 1 }
                     }
                     prevPixel = curPixel

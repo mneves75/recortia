@@ -1,6 +1,6 @@
 import AppKit
-import Features
 import Domain
+import Features
 import SwiftUI
 
 /// The two collapsible columns of an editor window.

@@ -1504,7 +1504,7 @@ struct StateMachineConformanceTests {
                     try machine.apply(.encode)
                     lines.append(TraceLine(action: "AdvanceEncode", params: [], state: snapshot()))
                 case 7
-                    where machine.isOperationActive && machine.state == .encoding && !machine.hasDialog
+                where machine.isOperationActive && machine.state == .encoding && !machine.hasDialog
                     && !machine.awaitingDragReceiver && !machine.cancelRequested:
                     machine.setDialogOpen(true)
                     lines.append(TraceLine(action: "OpenDialog", params: [], state: snapshot()))
@@ -1512,7 +1512,7 @@ struct StateMachineConformanceTests {
                     machine.setDialogOpen(false)
                     lines.append(TraceLine(action: "CloseDialog", params: [], state: snapshot()))
                 case 9
-                    where machine.isOperationActive && machine.state == .encoding && !machine.awaitingDragReceiver
+                where machine.isOperationActive && machine.state == .encoding && !machine.awaitingDragReceiver
                     && !machine.hasDialog && !machine.cancelRequested:
                     machine.beginDragOffer(documentID: 1)
                     lines.append(TraceLine(action: "BeginDragOffer", params: [], state: snapshot()))
@@ -1535,11 +1535,12 @@ struct StateMachineConformanceTests {
                     machine.clearPendingDrag()
                     lines.append(TraceLine(action: "RevokeIdlePendingDrag", params: [], state: snapshot()))
                 case 12
-                    where machine.isOperationActive && machine.state == .encoding && !machine.hasDialog
+                where machine.isOperationActive && machine.state == .encoding && !machine.hasDialog
                     && !machine.awaitingDragReceiver && !machine.cancelRequested:
                     try machine.apply(.commit)
                     lines.append(TraceLine(action: "BeginCommit", params: [], state: snapshot()))
-                case 13 where machine.isOperationActive && machine.state == .committing && !machine.awaitingDragReceiver:
+                case 13
+                where machine.isOperationActive && machine.state == .committing && !machine.awaitingDragReceiver:
                     if rng.int(in: 0...3) == 0 {
                         try machine.apply(.destinationCollision)
                         lines.append(TraceLine(action: "DestinationCollision", params: [], state: snapshot()))

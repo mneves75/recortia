@@ -500,4 +500,66 @@ struct HistoricalBugImagingPropertyTests {
             }
         }
     }
+
+    @Test("ExportContainerFilter.heic (SEC-47): seeded dimg tile-graph & ISO box-count fuzzer fails closed")
+    func heicDimgGraphAndBoxFuzzer() throws {
+        var rng = SeededGenerator(seed: 0x05EC_0047)
+        func box(_ type: String, _ payload: [UInt8]) -> [UInt8] {
+            let size = UInt32(8 + payload.count)
+            return [
+                UInt8((size >> 24) & 0xFF), UInt8((size >> 16) & 0xFF), UInt8((size >> 8) & 0xFF), UInt8(size & 0xFF),
+            ] + Array(type.utf8) + payload
+        }
+        for _ in 0..<60 {
+            let tileCount = Self.randomInt(&rng, in: 1...6)
+            var entries: [UInt8] = []
+            entries.append(contentsOf: box("infe", [2, 0, 0, 0, 0, 1, 0, 0] + Array("grid".utf8) + [0]))
+            for t in 2...(tileCount + 1) {
+                entries.append(
+                    contentsOf: box(
+                        "infe", [2, 0, 0, 0, UInt8(t >> 8), UInt8(t & 0xFF), 0, 0] + Array("hvc1".utf8) + [0]))
+            }
+            var targets: [UInt8] = []
+            for t in 2...(tileCount + 1) { targets.append(contentsOf: [UInt8(t >> 8), UInt8(t & 0xFF)]) }
+
+            let corruptKind = Self.randomInt(&rng, in: 0...3)
+            var mutatedTargets = targets
+            switch corruptKind {
+            case 0:
+                // Self-reference to primary grid item ID 1.
+                mutatedTargets[0] = 0
+                mutatedTargets[1] = 1
+            case 1 where tileCount >= 2:
+                // Duplicate first tile ID cleanly replacing second tile ID.
+                mutatedTargets[2] = mutatedTargets[0]
+                mutatedTargets[3] = mutatedTargets[1]
+            case 2:
+                // Unknown target item ID.
+                mutatedTargets[0] = 0x7F
+                mutatedTargets[1] = 0xFF
+            default:
+                // Extra trailing garbage target byte.
+                mutatedTargets.append(0x00)
+            }
+
+            func buildHEIC(dimgBytes: [UInt8], count: Int) -> Data {
+                let iinf = box(
+                    "iinf", [0, 0, 0, 0, UInt8((tileCount + 1) >> 8), UInt8((tileCount + 1) & 0xFF)] + entries)
+                let dimg = box("dimg", [0, 1, UInt8(count >> 8), UInt8(count & 0xFF)] + dimgBytes)
+                let iref = box("iref", [0, 0, 0, 0] + dimg)
+                let meta = box(
+                    "meta",
+                    [0, 0, 0, 0] + iinf + box("pitm", [0, 0, 0, 0, 0, 1]) + iref + box("iprp", box("ipco", [])))
+                return Data(
+                    box("ftyp", Array("heic".utf8) + [0, 0, 0, 0] + Array("mif1heic".utf8)) + meta + box("mdat", []))
+            }
+
+            // Valid control passes.
+            _ = try ExportContainerFilter.heic(buildHEIC(dimgBytes: targets, count: tileCount))
+            // Mutated graph always fails closed.
+            #expect(throws: ExportError.encodingFailed) {
+                try ExportContainerFilter.heic(buildHEIC(dimgBytes: mutatedTargets, count: tileCount))
+            }
+        }
+    }
 }
