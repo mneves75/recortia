@@ -140,5 +140,13 @@ struct ReferenceParityDomainTests {
         #expect(!ExternalLinkPolicy.canOpen(try #require(URL(string: "file:///etc/passwd"))))
         #expect(!ExternalLinkPolicy.canOpen(try #require(URL(string: "https://user@example.com/"))))
         #expect(!ExternalLinkPolicy.canOpen(try #require(URL(string: "https://user:pass@example.com/"))))
+        if let backslashHost = URL(string: #"https://github.com\@evil.example/path"#, encodingInvalidCharacters: false)
+            ?? URL(string: #"https://github.com\@evil.example/path"#)
+        {
+            #expect(!ExternalLinkPolicy.canOpen(backslashHost))
+        }
+        if let backslashPath = URL(string: #"https://example.com\path"#) {
+            #expect(!ExternalLinkPolicy.canOpen(backslashPath))
+        }
     }
 }

@@ -285,4 +285,44 @@ struct HEICItemGraphTests {
             try ExportContainerFilter.heic(heicFile(iinfBody: [0, 0, 0, 0, 0, 1] + namedInfe))
         }
     }
+
+    @Test("The HEIC allowlist rejects dimg self-references, duplicate tile IDs, and excessive ISO box counts")
+    func rejectsDimgCyclesDuplicatesAndExcessiveBoxes() throws {
+        func gridHEIC(dimgTargets: [UInt8]) -> Data {
+            let entry1 = Self.box("infe", [2, 0, 0, 0, 0, 1, 0, 0] + Array("grid".utf8) + [0])
+            let entry2 = Self.box("infe", [2, 0, 0, 0, 0, 2, 0, 0] + Array("hvc1".utf8) + [0])
+            let iinf = Self.box("iinf", [0, 0, 0, 0, 0, 2] + entry1 + entry2)
+            let countHi = UInt8((dimgTargets.count / 2) >> 8)
+            let countLo = UInt8((dimgTargets.count / 2) & 0xFF)
+            let dimg = Self.box("dimg", [0, 1, countHi, countLo] + dimgTargets)
+            let iref = Self.box("iref", [0, 0, 0, 0] + dimg)
+            let meta = Self.box(
+                "meta", [0, 0, 0, 0] + iinf + Self.box("pitm", [0, 0, 0, 0, 0, 1]) + iref
+                    + Self.box("iprp", Self.box("ipco", [])))
+            return Data(
+                Self.box("ftyp", Array("heic".utf8) + [0, 0, 0, 0] + Array("mif1heic".utf8)) + meta
+                    + Self.box("mdat", []))
+        }
+
+        // Control: primary grid (1) referencing single hvc1 tile (2) passes.
+        _ = try ExportContainerFilter.heic(gridHEIC(dimgTargets: [0, 2]))
+
+        // Self-reference (`tile == primary`) must be rejected.
+        #expect(throws: ExportError.encodingFailed) {
+            try ExportContainerFilter.heic(gridHEIC(dimgTargets: [0, 1]))
+        }
+
+        // Duplicate tile ID (`[2, 2]`) must be rejected.
+        #expect(throws: ExportError.encodingFailed) {
+            try ExportContainerFilter.heic(gridHEIC(dimgTargets: [0, 2, 0, 2]))
+        }
+
+        // More than `maxISOBoxes` (4_096) empty `free` boxes at top level must be rejected.
+        let oneFree = Self.box("free", [])
+        var bloated = Data(Self.box("ftyp", Array("heic".utf8) + [0, 0, 0, 0] + Array("mif1heic".utf8)))
+        for _ in 0..<4_100 { bloated.append(contentsOf: oneFree) }
+        #expect(throws: ExportError.encodingFailed) {
+            try ExportContainerFilter.heic(bloated)
+        }
+    }
 }

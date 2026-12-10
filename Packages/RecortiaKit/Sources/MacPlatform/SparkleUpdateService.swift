@@ -82,7 +82,7 @@ public final class SparkleUpdateService {
     private static func feed(_ info: [String: Any]?) -> URL? {
         let key = (info?[publicKeyKey] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !key.isEmpty, let feed = (info?[feedURLKey] as? String).flatMap({ URL(string: $0) }),
-            feed.scheme == "https", feed.host() != nil
+            ExternalLinkPolicy.canOpen(feed), feed.scheme?.lowercased() == "https"
         else { return nil }
         return feed
     }

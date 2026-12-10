@@ -606,6 +606,7 @@ extension Preferences {
 public enum ExternalLinkPolicy {
     public static func canOpen(_ url: URL) -> Bool {
         guard
+            !url.absoluteString.contains("\\"),
             !url.absoluteString.unicodeScalars.contains(where: {
                 $0.properties.isWhitespace || $0.properties.generalCategory == .control
             })

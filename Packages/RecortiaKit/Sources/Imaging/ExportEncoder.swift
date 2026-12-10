@@ -350,11 +350,16 @@ enum ExportContainerFilter {
                 else { throw ExportError.encodingFailed }
                 let count = reader.uint16(reference.body.lowerBound + idSize)
                 let first = reference.body.lowerBound + idSize + 2
-                guard first + count * idSize == reference.body.upperBound else { throw ExportError.encodingFailed }
+                let (tileBytes, countOverflow) = count.multipliedReportingOverflow(by: idSize)
+                let (expectedEnd, endOverflow) = first.addingReportingOverflow(tileBytes)
+                guard !countOverflow, !endOverflow, expectedEnd == reference.body.upperBound else {
+                    throw ExportError.encodingFailed
+                }
                 for index in 0..<count {
                     let tile = itemID(reader, at: first + index * idSize, size: idSize)
-                    guard items[tile] == "hvc1" else { throw ExportError.encodingFailed }
-                    picture.insert(tile)
+                    guard tile != primary, items[tile] == "hvc1", picture.insert(tile).inserted else {
+                        throw ExportError.encodingFailed
+                    }
                 }
             }
         }
@@ -406,6 +411,8 @@ enum ExportContainerFilter {
         return items
     }
 
+    private static let maxISOBoxes = 4_096
+
     /// The boxes that exactly tile `range`: each one's type and body (after its header).
     private static func isoBoxes(_ reader: DecodeByteReader, in range: Range<Int>) throws(ExportError)
         -> [(type: String, body: Range<Int>)]
@@ -413,7 +420,9 @@ enum ExportContainerFilter {
         var boxes: [(type: String, body: Range<Int>)] = []
         var offset = range.lowerBound
         while offset < range.upperBound {
-            guard offset + 8 <= range.upperBound else { throw ExportError.encodingFailed }
+            guard boxes.count < maxISOBoxes, offset + 8 <= range.upperBound else {
+                throw ExportError.encodingFailed
+            }
             let size32 = Int(reader.uint32(offset))
             let type = String(decoding: reader.slice((offset + 4)..<(offset + 8)), as: UTF8.self)
             var header = 8
