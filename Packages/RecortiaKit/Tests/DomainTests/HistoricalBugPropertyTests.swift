@@ -575,4 +575,40 @@ struct HistoricalBugPropertyTests {
             #expect(StrokeSmoothing.simplify(points, tolerance: .nan) == points)
         }
     }
+
+    @Test(
+        "ExternalLinkPolicy (SEC-45): seeded deceptive authority, userinfo, percent-host, and unsafe-scheme URL fuzzer always fails closed"
+    )
+    func externalLinkPolicyBackslashFuzzer() throws {
+        #expect(URL(string: "https://github.com\\@evil.example", encodingInvalidCharacters: false) == nil)
+        let trickyAuthority = try #require(URL(string: #"https://evil.example\@github.com/"#))
+        #expect(!ExternalLinkPolicy.canOpen(trickyAuthority))
+
+        var rng = DomainSplitMix64(seed: 0x05EC_0045)
+        let schemes = ["http", "https", "HTTPS", "javascript", "file"]
+        let hostileAuthorities = [
+            #"evil.example\@github.com"#,
+            "github.com%5C@evil.example",
+            "user@github.com",
+            "github.com%2F",
+            "evil\u{0009}.example",
+            #"github.com\"#,
+        ]
+        for _ in 0..<150 {
+            let scheme = schemes[rng.int(in: 0...(schemes.count - 1))]
+            let authority = hostileAuthorities[rng.int(in: 0...(hostileAuthorities.count - 1))]
+            let raw = "\(scheme)://\(authority)/ok"
+            if let url = URL(string: raw) {
+                #expect(!ExternalLinkPolicy.canOpen(url), "accepted unsafe URL: \(url.absoluteString)")
+            }
+            let unsafeSchemeRaw =
+                switch scheme {
+                case "javascript": "javascript:alert(1)"
+                case "file": "file:///etc/passwd"
+                default: "\(scheme)://user:pass@github.com/path"
+                }
+            let constructed = try #require(URL(string: unsafeSchemeRaw))
+            #expect(!ExternalLinkPolicy.canOpen(constructed), "accepted unsafe scheme/userinfo: \(constructed)")
+        }
+    }
 }

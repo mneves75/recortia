@@ -35,8 +35,8 @@ public enum BoundarySnap {
             return nil
         }
 
-        return canonicalBytes.withUnsafeBytes { raw -> PixelRect? in
-            guard let base = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return nil }
+        return unsafe canonicalBytes.withUnsafeBytes { raw -> PixelRect? in
+            guard let base = unsafe raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return nil }
             let searchX = min(120, max(24, clipped.width * 3 / 10))
             let searchY = min(120, max(24, clipped.height * 3 / 10))
 

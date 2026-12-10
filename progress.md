@@ -699,3 +699,74 @@ Branch `t3/liquid-glass-redesign` from `origin/main` `5d5afb6`. Spec and evidenc
   (`.scratch/liquid-glass-0230/e2e/20261209-054923-73719`).
 - Not run: unlocked-console E2E (the 14 foreground scenarios, ⌥⌘F path), on-screen glass, Library
   E2E, stable toolchain release.
+
+## 2026-12-10 — 0.24.0 Distinguished Overhaul
+
+- Branch `feat/distinguished-overhaul-0-24-0` from `origin/main` `20db7d1` (`v0.23.0`, build `39`),
+  bumped `project.yml` to `0.24.0` (build `40`) and regenerated `Recortia.xcodeproj`.
+- **CI & Dependencies:** Upgraded `xcodegen` to `2.49.0` (`TOOLCHAIN.json`), upgraded
+  `.github/workflows/ci.yml` to `actions/cache` `v6.1.0`, added `.build` cache +
+  `--disable-index-store`, sharded `ImagingTests`, and cached 5K HEIC fixtures in
+  `HEICItemGraphTests` (`ChartFixture` `[Int]` removal). Verified Sparkle `2.10.1` and
+  KeyboardShortcuts `3.1.0` are latest stable.
+- **Imaging & Complexity:** Vectorized `PNGRowFilter.classify` and `tryPaletteEncode` in
+  `ExportEncoder.swift`; decomposed top `cccc` hotspots (`DecodePNGDirect.decodeIfEligible`
+  `76 -> 14`, `DecodePNGStructure.layout` `59`, `ExportCoordinator.perform` `57 -> 6`,
+  `EditorModel+Gestures.pointerDragged` `65` / `commitCreation` `54`, `ScrollSessionModel.collect`
+  `64`). Global `cccc` max cognitive dropped `76 -> 49` and total `9,147 -> 9,054` (255 files,
+  6,484 functions). Fixed `#StrictMemorySafety` warnings in `BoundarySnap` and `LibraryPDFExporter`.
+- **Formal Verification (`Specs 11–14`):** Added `ExportLifecycleStateMachine`,
+  `AppPresenceStateMachine`, `PinHoverFadeStateMachine`, and `EditorFocusModeStateMachine` in `Domain`
+  with TLA+ specs (`specs/tla/*.tla`). Caught and fixed `@ObservationIgnored` on
+  `ExportCoordinator.lifecycle` and `AppPresence.machine` so `withObservationTracking` wakes
+  `QuickActionsModel.waitForExportSlot` cleanly (`QuickActionsOptimizedSaveTests` 4/4 in 0.538s).
+  `verify-tla.py` + `everystate`: **14/14 specs PASS** (`1,957,859` generated / `163,778` distinct
+  states, `0` errors) and **51/51 traces CONFORM** (`--conform`).
+- **28-Vector Security Hardening (`docs/specs/security-audit-2026-12-10/REPORT.md`):** Hardened
+  `ExternalLinkPolicy.canOpen` against `\` (`SEC-45`), `SparkleUpdateService.feed` via
+  `ExternalLinkPolicy` + HTTPS (`SEC-46`), and `ExportContainerFilter.heic` (`maxISOBoxes = 4_096`,
+  overflow-checked `dimg`, self/duplicate tile rejection, `SEC-47`), with seeded property tests in
+  `HistoricalBugPropertyTests`, `HistoricalBugImagingPropertyTests`, and
+  `HistoricalBugFeaturesPropertyTests`. Scanners: `gitleaks dir` (`913.16 MB`, `0` leaks),
+  `gitleaks git origin/main..HEAD` (`6` commits, `0` leaks), `trivy fs` (`0` HIGH/CRITICAL).
+- **HIG, Library E2E & Static Site:** Replaced `NavigationSplitView` in `LibraryView.swift` with an
+  opaque `windowBackgroundColor` sidebar + `Divider()` + detail split, `window.titleVisibility = .hidden`,
+  icon-only toolbar labels, `.monospacedDigit()`, adaptive error banner, and linked `RecortiaKit/Domain`
+  to `RecortiaE2EForegroundHost`. Added bilingual `library` E2E scenario (`Scenarios+Library.swift`),
+  passing at `820 pt` in both `en` and `pt-BR`. Audited `origin/gh-pages` (`2a4f1eb`) in Chromium 1255
+  under Slow 3G (`46–47 KB` initial shell, `CLS = 0.0000`, `overflow: false`).
+- **Gates, A/B & E2E:** Pre-fix commit `ad90ea0` ran full 19-scenario Release `-O` `ab.py` (`20db7d1`
+  vs `v024-final`: **19/19 exact digest MATCH**, `docs/specs/performance-2026-12/results.md`,
+  `.scratch/perf/ab-v024-final.json`) and bilingual native E2E (`.scratch/e2e/20261210-053619-76140/`:
+  **60/74** `en` and **60/74** `pt-BR`, `library` PASS in both; all 14 failures per language are
+  locked-console `owned foreground fixture state timed out` with `key: false, active: false,
+  foreground: false, visible: true, unoccluded: false`).
+- **Adversarial Review & Final Gate:** Fresh-context distinct-model adversarial review
+  (`claude-opus-5-5`, `--effort high`) on `95ed1d7` identified 1 Medium (`M-1`: `AppPresence.refresh()`
+  individual state-machine setters consumed `closedSwitchableWindow` prematurely) and 4 Low findings
+  (`L-1`–`L-4`), all fixed: added atomic `AppPresenceStateMachine.refresh(hasSwitchableWindows:appHidden:alwaysShowsInDock:previousAppPresent:)`
+  and `releaseHold()` with dedicated regression coverage (`StateMachineConformanceTests`), made
+  `externalLinkPolicyBackslashFuzzer` non-vacuous and cleaned `REPORT.md`, removed stale
+  `exportCarouselSlices` `.requested` state assignment, preserved `continue` guard on post-pause
+  `evaluateEndOfPage` in `ScrollSessionModel`, and fixed `.github/workflows/ci.yml` `restore-keys`
+  prefix hyphenation. Post-fix gate (`./init.sh check --unsigned`, `Xcode 27.3 RC 27C47`): **PASS**
+  (`3m12s`, `1,303` SwiftPM tests [215+310+612+166] across `211` suites, `149` script gate tests
+  [1 expected env skip], `951` `pt-BR` strings, `swift format lint --strict` clean, `verify-tla.py`
+  `tests-report.py --check` exit 0).
+- **Post-PR Review Follow-Ups (`OPUS-F1..F3`) & Unlocked E2E:** Closed `OPUS-F3` (`ReleaseHold` and
+  `SyncRefresh` added to `specs/tla/AppPresenceLifecycle.tla` + `StateMachineConformanceTests`,
+  expanding `AppPresenceLifecycle` to `2,481` generated / `104` distinct states) and `OPUS-F1`
+  (`ExternalLinkPolicy` fuzzer updated for deceptive `evil.example\@github.com` / `%`-host /
+  scheme checks plus defense-in-depth notes in `REPORT.md` and `AGENTS.md`). On an unlocked
+  console (`kCGSSessionOnConsoleKey = Yes`) with active user desktop apps (`WhatsApp.app` PID `88341`,
+  `Google Chrome.app` PID `779`), focused foreground E2E passed `window-presence` (`en`+`pt-BR`),
+  `launch-presentation` (`en`+`pt-BR`), `capture-focus` (`pt-BR`), `editor-presentation` (`pt-BR`),
+  `inspector-height` (`pt-BR`), and `heic-and-print` (`en`) (`3/16` `en`, `5/16` `pt-BR`), while
+  `last-window` (`0/1` solo) and the remaining foreground scenarios were preempted by
+  `foregroundPID=88341`/`779`/`onActiveSpace: false` (and `settings` failed `a registration
+  awaiting approval shows the warning`). Re-ran `./init.sh check --unsigned`: **PASS** (`5m43s`,
+  `1,303` SwiftPM tests, `149` script gate tests, `951` `pt-BR` strings, `verify-tla.py` `14/14`
+  PASS, `--conform` `51/51` CONFORM, `tests-report.py --check` exit 0).
+- **Not run / blocked:** Undisturbed desktop foreground E2E for `last-window` and the remaining
+  desktop-focus scenarios (`OPUS-F2`), physical displays/Spaces/TCC/IME/VoiceOver, and stable
+  `Xcode 27.2` release notarization (`scripts/release.sh`).

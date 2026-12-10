@@ -249,6 +249,17 @@ Reference parity & 2026-11-30 security audit invariants (`docs/specs/reference-g
   reads the split items and restores the prior columns (`editor-toolbar`). No macOS 27 API such as
   `NSGlassEffectView.effectIsInteractive` while the deployment target is 26.0; the canvas shadow
   stays clipped outside the document (`.evenOdd`).
+- **2026-12-10 Distinguished overhaul (`0.24.0`):**
+  Fourteen `Domain` state machines + TLA+ specs (`specs/tla/*.tla`, adding `ExportLifecycle`,
+  `AppPresenceLifecycle`, `PinHoverFade`, and `EditorFocusMode`) verify `ExportCoordinator`,
+  `AppPresence`, `PinPanels`, and `EditorCommands`/`EditorWindowManager`. `ExternalLinkPolicy.canOpen`
+  and `SparkleUpdateService.feed` enforce userinfo/ASCII-host/scheme checks with literal `\`
+  rejection as defense-in-depth alongside Foundation `%5C` encoding (`SEC-45`, `SEC-46`);
+  `ExportContainerFilter.heic` enforces `maxISOBoxes = 4_096`, overflow-checked `dimg`, and rejects
+  self/duplicate tiles (`SEC-47`). `EditorViewport.clampedBottomInset(_:forHeight:)` is the single
+  canvas bottom-inset clamp; `LibraryView` renders an opaque `windowBackgroundColor` sidebar without
+  `NavigationSplitView` so `.darkAqua` text and unified-toolbar layout stay consistent across Light/Dark
+  and `820 pt` minimum width (keep `library` in bilingual E2E).
 
 Full-source review invariants (2026-10, `docs/specs/full-source-review/plan.md`): every
 independent document edit settles an active move/resize first (`settleTransformGesture`), so a

@@ -75,7 +75,7 @@ public enum LibraryPDFExporter {
             autoreleasepool {
                 let image = decoded.image
                 var mediaBox = CGRect(x: 0, y: 0, width: image.width, height: image.height)
-                let mediaBoxData = withUnsafeBytes(of: &mediaBox) { Data($0) } as CFData
+                let mediaBoxData = withUnsafeBytes(of: &mediaBox) { unsafe Data($0) } as CFData
                 let pageInfo: [CFString: Any] = [
                     kCGPDFContextMediaBox: mediaBoxData
                 ]

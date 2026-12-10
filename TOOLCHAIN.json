@@ -12,9 +12,9 @@
   "documented_build_host_minimum": "macOS 26.6",
   "allow_beta_toolchains_for_release": false,
   "xcodegen": {
-    "version": "2.46.0",
-    "sha256": "4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806",
-    "url": "https://github.com/yonaskolb/XcodeGen/releases/download/2.46.0/xcodegen.zip"
+    "version": "2.49.0",
+    "sha256": "ae5598b33a19ad1e23e775d6648f97375c3529c970905f489358a21055b65e53",
+    "url": "https://github.com/yonaskolb/XcodeGen/releases/download/2.49.0/xcodegen.zip"
   },
   "stable_xcode_baseline": {
     "version": "27.2",

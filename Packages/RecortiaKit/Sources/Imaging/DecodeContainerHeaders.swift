@@ -145,9 +145,52 @@ enum DecodePNGStructure {
         "tRNS", "sRGB", "gAMA", "cHRM", "cICP", "mDCV", "cLLI", "sBIT", "eXIf", "iCCP",
     ]
 
+    private struct PNGParseState {
+        var sawPalette = false
+        var sawICCP = false
+        var sawSRGB = false
+        var sawEnd = false
+        var idatClosed = false
+        var nonImageDataChunks = 0
+    }
+
     /// Parses IHDR and enforces the dimension limits before walking the remaining chunks.
     static func layout(_ data: Data) throws(ImportError) -> Layout {
         let reader = DecodeByteReader(data: data)
+        var layout = try parseIHDR(reader)
+        var offset = 8 + 25
+        var state = PNGParseState()
+        while offset < reader.count {
+            guard offset + 12 <= reader.count else { throw ImportError.corrupt }
+            let length = Int(reader.uint32(offset))
+            let (end, overflow) = (offset + 12).addingReportingOverflow(length)
+            guard length <= 0x7FFF_FFFF, !overflow, end <= reader.count else { throw ImportError.corrupt }
+            try verifyCRC(reader, chunkAt: offset, length: length)
+            let type = String(decoding: reader.slice((offset + 4)..<(offset + 8)), as: UTF8.self)
+            if type == "IEND" {
+                guard length == 0 else { throw ImportError.corrupt }
+                state.sawEnd = true
+                layout.endOffset = end
+                break  // bytes after IEND are truncated before ImageIO sees them
+            }
+            if type == "IDAT" {
+                guard !state.idatClosed, layout.imageData.count < maxImageDataChunks else { throw ImportError.corrupt }
+                layout.imageData.append((offset + 8)..<(offset + 8 + length))
+            } else {
+                try consumeNonIDATChunk(
+                    type: type, reader: reader, offset: offset, length: length, end: end,
+                    layout: &layout, state: &state)
+            }
+            if !layout.imageData.isEmpty, type != "IDAT" { state.idatClosed = true }
+            offset = end
+        }
+        guard state.sawEnd, !layout.imageData.isEmpty, layout.colorType != 3 || state.sawPalette else {
+            throw ImportError.corrupt
+        }
+        return layout
+    }
+
+    private static func parseIHDR(_ reader: DecodeByteReader) throws(ImportError) -> Layout {
         guard reader.count >= 8 + 25, String(decoding: reader.slice(12..<16), as: UTF8.self) == "IHDR",
             reader.uint32(8) == 13
         else { throw ImportError.corrupt }
@@ -164,71 +207,51 @@ enum DecodePNGStructure {
             reader.byte(28) <= 1
         else { throw ImportError.corrupt }
 
-        var layout = Layout(
+        return Layout(
             header: DecodeHeader(pixelSize: size), bitDepth: bitDepth, colorType: colorType,
             interlaced: reader.byte(28) == 1, imageData: [])
-        var offset = 8 + 25
-        var sawPalette = false, sawICCP = false, sawSRGB = false, sawEnd = false, idatClosed = false
-        var nonImageDataChunks = 0
-        while offset < reader.count {
-            guard offset + 12 <= reader.count else { throw ImportError.corrupt }
-            let length = Int(reader.uint32(offset))
-            let (end, overflow) = (offset + 12).addingReportingOverflow(length)
-            guard length <= 0x7FFF_FFFF, !overflow, end <= reader.count else { throw ImportError.corrupt }
-            try verifyCRC(reader, chunkAt: offset, length: length)
-            let type = String(decoding: reader.slice((offset + 4)..<(offset + 8)), as: UTF8.self)
-            if type == "IEND" {
-                guard length == 0 else { throw ImportError.corrupt }
-                sawEnd = true
-                layout.endOffset = end
-                break  // bytes after IEND are truncated before ImageIO sees them
-            }
-            if type == "IDAT" {
-                guard !idatClosed, layout.imageData.count < maxImageDataChunks else { throw ImportError.corrupt }
-                layout.imageData.append((offset + 8)..<(offset + 8 + length))
-            } else {
-                nonImageDataChunks += 1
-                guard nonImageDataChunks <= maxNonImageDataChunks else { throw ImportError.corrupt }
-                switch type {
-                case "acTL", "fcTL", "fdAT":
-                    layout.header.isAnimated = true
-                    layout.withheldChunks.append(offset..<end)
-                case "PLTE":
-                    let maxEntries = colorType == 3 ? (1 << bitDepth) : 256
-                    guard !sawPalette, layout.imageData.isEmpty, length > 0, length % 3 == 0,
-                        length / 3 <= maxEntries,
-                        colorType == 2 || colorType == 3 || colorType == 6
-                    else { throw ImportError.corrupt }
-                    layout.palettePayload = (offset + 8)..<(offset + 8 + length)
-                    sawPalette = true
-                case "IHDR":
-                    throw ImportError.corrupt
-                case "iCCP":
-                    guard !sawICCP else { throw ImportError.corrupt }
-                    sawICCP = true
+    }
+
+    private static func consumeNonIDATChunk(
+        type: String, reader: DecodeByteReader, offset: Int, length: Int, end: Int,
+        layout: inout Layout, state: inout PNGParseState
+    ) throws(ImportError) {
+        state.nonImageDataChunks += 1
+        guard state.nonImageDataChunks <= maxNonImageDataChunks else { throw ImportError.corrupt }
+        switch type {
+        case "acTL", "fcTL", "fdAT":
+            layout.header.isAnimated = true
+            layout.withheldChunks.append(offset..<end)
+        case "PLTE":
+            let maxEntries = layout.colorType == 3 ? (1 << layout.bitDepth) : 256
+            guard !state.sawPalette, layout.imageData.isEmpty, length > 0, length % 3 == 0,
+                length / 3 <= maxEntries,
+                layout.colorType == 2 || layout.colorType == 3 || layout.colorType == 6
+            else { throw ImportError.corrupt }
+            layout.palettePayload = (offset + 8)..<(offset + 8 + length)
+            state.sawPalette = true
+        case "IHDR":
+            throw ImportError.corrupt
+        case "iCCP":
+            guard !state.sawICCP else { throw ImportError.corrupt }
+            state.sawICCP = true
+            layout.hasColorOrTransparencyOverride = true
+            try verifyICCProfile(reader, payload: (offset + 8)..<(offset + 8 + length))
+        default:
+            if allowedAncillaryChunks.contains(type) {
+                if type == "sRGB", !state.sawSRGB, layout.imageData.isEmpty, length == 1,
+                    reader.byte(offset + 8) <= 3
+                {
+                    state.sawSRGB = true
+                } else {
                     layout.hasColorOrTransparencyOverride = true
-                    try verifyICCProfile(reader, payload: (offset + 8)..<(offset + 8 + length))
-                default:
-                    if allowedAncillaryChunks.contains(type) {
-                        if type == "sRGB", !sawSRGB, layout.imageData.isEmpty, length == 1,
-                            reader.byte(offset + 8) <= 3
-                        {
-                            sawSRGB = true
-                        } else {
-                            layout.hasColorOrTransparencyOverride = true
-                        }
-                    } else {
-                        // Unknown critical chunks (uppercase first byte, bit 5 == 0) must fail closed.
-                        guard reader.byte(offset + 4) & 0x20 != 0 else { throw ImportError.corrupt }
-                        layout.withheldChunks.append(offset..<end)
-                    }
                 }
+            } else {
+                // Unknown critical chunks (uppercase first byte, bit 5 == 0) must fail closed.
+                guard reader.byte(offset + 4) & 0x20 != 0 else { throw ImportError.corrupt }
+                layout.withheldChunks.append(offset..<end)
             }
-            if !layout.imageData.isEmpty, type != "IDAT" { idatClosed = true }
-            offset = end
         }
-        guard sawEnd, !layout.imageData.isEmpty, colorType != 3 || sawPalette else { throw ImportError.corrupt }
-        return layout
     }
 
     private static func verifyICCProfile(_ reader: DecodeByteReader, payload: Range<Int>) throws(ImportError) {

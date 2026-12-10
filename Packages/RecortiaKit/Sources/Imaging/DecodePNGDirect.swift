@@ -78,7 +78,7 @@ enum DecodePNGDirect {
         let srcRowBytes = width * bpp
         let stride = 1 + srcRowBytes
         let stripCap = max(stride, min(expected, 256 * 1024))
-        let sBase = unsafe UnsafeMutablePointer<UInt8>.allocate(capacity: stripCap)
+        let sBase = UnsafeMutablePointer<UInt8>.allocate(capacity: stripCap)
         defer { unsafe sBase.deallocate() }
         var prevRow = [UInt8](repeating: 0, count: srcRowBytes)
 
@@ -86,119 +86,14 @@ enum DecodePNGDirect {
         var ownershipTransferred = false
         defer { if !ownershipTransferred { unsafe free(outRawMem) } }
         let outBase = unsafe outRawMem.assumingMemoryBound(to: UInt8.self)
-        let ok: Bool = try { () throws(ImportError) -> Bool in
-            var stream = unsafe z_stream()
-            return try withUnsafeMutablePointer(to: &stream) { strm throws(ImportError) in
-                let initStatus = unsafe inflateInit2_(
-                    strm, 15, zlibVersion(), Int32(MemoryLayout<z_stream>.size))
-                guard initStatus == Z_OK else { throw ImportError.corrupt }
-                defer { _ = unsafe inflateEnd(strm) }
 
-                var totalInflated = 0
-                var buffered = 0
-                var rowIndex = 0
-                var streamEnded = false
-                var dummyByte: UInt8 = 0
-
-                return try unsafe data.withUnsafeBytes { dataRaw throws(ImportError) in
-                    guard let dataBase = unsafe dataRaw.baseAddress?.assumingMemoryBound(to: UInt8.self) else {
-                        throw ImportError.corrupt
-                    }
-                    return try prevRow.withUnsafeMutableBufferPointer { prevPtr throws(ImportError) in
-                        guard let pBase = prevPtr.baseAddress else { throw ImportError.corrupt }
-                        return try paletteLUT.withUnsafeBufferPointer { lutBuf throws(ImportError) in
-                            guard let lutPtr = lutBuf.baseAddress else { throw ImportError.corrupt }
-
-                            for range in layout.imageData {
-                                if range.isEmpty { continue }
-                                if streamEnded { throw ImportError.corrupt }
-                                var offset = range.lowerBound
-                                while offset < range.upperBound {
-                                    let chunkIn = min(range.upperBound - offset, 1 << 30)
-                                    unsafe strm.pointee.next_in = UnsafeMutablePointer(mutating: dataBase + offset)
-                                    unsafe strm.pointee.avail_in = UInt32(chunkIn)
-                                    offset += chunkIn
-
-                                    while unsafe strm.pointee.avail_in > 0 {
-                                        if streamEnded { throw ImportError.corrupt }
-                                        let maxWrite = min(stripCap - buffered, expected - totalInflated)
-                                        if maxWrite == 0 {
-                                            let status = withUnsafeMutablePointer(to: &dummyByte) { dPtr in
-                                                unsafe strm.pointee.next_out = dPtr
-                                                unsafe strm.pointee.avail_out = 1
-                                                return unsafe inflate(strm, Z_NO_FLUSH)
-                                            }
-                                            if unsafe strm.pointee.avail_out == 0 {
-                                                // Inflation bomb: stream attempts to expand past `expected`.
-                                                throw ImportError.corrupt
-                                            }
-                                            if status == Z_STREAM_END {
-                                                streamEnded = true
-                                            } else if status != Z_OK && status != Z_BUF_ERROR {
-                                                throw ImportError.corrupt
-                                            }
-                                        } else {
-                                            unsafe strm.pointee.next_out = sBase + buffered
-                                            unsafe strm.pointee.avail_out = UInt32(maxWrite)
-                                            let status = unsafe inflate(strm, Z_NO_FLUSH)
-                                            let produced = maxWrite - Int(unsafe strm.pointee.avail_out)
-                                            buffered += produced
-                                            totalInflated += produced
-                                            if status == Z_STREAM_END {
-                                                streamEnded = true
-                                            } else if status != Z_OK && status != Z_BUF_ERROR {
-                                                throw ImportError.corrupt
-                                            }
-                                        }
-
-                                        var consumed = 0
-                                        var currentPrev = unsafe pBase
-                                        while buffered - consumed >= stride {
-                                            guard rowIndex < height else { throw ImportError.corrupt }
-                                            let rowStart = unsafe sBase + consumed
-                                            let filter = unsafe rowStart[0]
-                                            let payload = unsafe rowStart + 1
-                                            guard
-                                                unsafe unfilterRow(
-                                                    filter: filter, row: payload, prev: currentPrev,
-                                                    byteCount: srcRowBytes, bpp: bpp)
-                                            else { throw ImportError.corrupt }
-                                            let dstRow = unsafe outBase + rowIndex * width * 4
-                                            switch layout.colorType {
-                                            case 3:
-                                                guard
-                                                    unsafe expandPaletteRow(
-                                                        payload, count: width, paletteCount: paletteCount,
-                                                        lut: lutPtr, into: dstRow)
-                                                else { throw ImportError.corrupt }
-                                            case 2:
-                                                unsafe expandRGB24Row(payload, width: width, into: dstRow)
-                                            case 6:
-                                                unsafe expandRGBARow(payload, width: width, into: dstRow)
-                                            default:
-                                                throw ImportError.corrupt
-                                            }
-                                            unsafe currentPrev = payload
-                                            consumed += stride
-                                            rowIndex += 1
-                                        }
-                                        if consumed > 0 {
-                                            _ = unsafe memcpy(pBase, currentPrev, srcRowBytes)
-                                            let remaining = buffered - consumed
-                                            if remaining > 0 {
-                                                _ = unsafe memmove(sBase, sBase + consumed, remaining)
-                                            }
-                                            buffered = remaining
-                                        }
-                                    }
-                                }
-                            }
-                            return streamEnded && totalInflated == expected && rowIndex == height && buffered == 0
-                        }
-                    }
-                }
-            }
-        }()
+        let context = DecodeStreamContext(
+            colorType: layout.colorType, width: width, height: height, bpp: bpp,
+            srcRowBytes: srcRowBytes, stride: stride, stripCap: stripCap, expected: expected,
+            paletteCount: paletteCount)
+        let ok = try unsafe runInflatePipeline(
+            data: data, imageData: layout.imageData, context: context,
+            sBase: sBase, outBase: outBase, prevRow: &prevRow, paletteLUT: paletteLUT)
 
         guard ok else { throw ImportError.corrupt }
         ownershipTransferred = true
@@ -214,6 +109,160 @@ enum DecodePNGDirect {
         return DecodedImage(image: image)
     }
 
+    private struct DecodeStreamContext {
+        let colorType: Int
+        let width: Int
+        let height: Int
+        let bpp: Int
+        let srcRowBytes: Int
+        let stride: Int
+        let stripCap: Int
+        let expected: Int
+        let paletteCount: Int
+    }
+
+    private struct DecodeStreamProgress {
+        var totalInflated = 0
+        var buffered = 0
+        var rowIndex = 0
+        var streamEnded = false
+    }
+
+    private static func runInflatePipeline(
+        data: Data, imageData: [Range<Int>], context: DecodeStreamContext,
+        sBase: UnsafeMutablePointer<UInt8>, outBase: UnsafeMutablePointer<UInt8>,
+        prevRow: inout [UInt8], paletteLUT: [UInt32]
+    ) throws(ImportError) -> Bool {
+        var stream = unsafe z_stream()
+        return try withUnsafeMutablePointer(to: &stream) { strm throws(ImportError) in
+            let initStatus = unsafe inflateInit2_(
+                strm, 15, zlibVersion(), Int32(MemoryLayout<z_stream>.size))
+            guard initStatus == Z_OK else { throw ImportError.corrupt }
+            defer { _ = unsafe inflateEnd(strm) }
+
+            return try unsafe data.withUnsafeBytes { dataRaw throws(ImportError) in
+                guard let dataBase = unsafe dataRaw.baseAddress?.assumingMemoryBound(to: UInt8.self) else {
+                    throw ImportError.corrupt
+                }
+                return try prevRow.withUnsafeMutableBufferPointer { prevPtr throws(ImportError) in
+                    guard let pBase = prevPtr.baseAddress else { throw ImportError.corrupt }
+                    return try paletteLUT.withUnsafeBufferPointer { lutBuf throws(ImportError) in
+                        guard let lutPtr = lutBuf.baseAddress else { throw ImportError.corrupt }
+                        var progress = DecodeStreamProgress()
+                        for range in imageData where !range.isEmpty {
+                            if progress.streamEnded { throw ImportError.corrupt }
+                            try unsafe feedIDATRange(
+                                range, dataBase: dataBase, strm: strm, context: context,
+                                sBase: sBase, outBase: outBase, pBase: pBase, lutPtr: lutPtr,
+                                progress: &progress)
+                        }
+                        return progress.streamEnded && progress.totalInflated == context.expected
+                            && progress.rowIndex == context.height && progress.buffered == 0
+                    }
+                }
+            }
+        }
+    }
+
+    private static func feedIDATRange(
+        _ range: Range<Int>, dataBase: UnsafePointer<UInt8>, strm: UnsafeMutablePointer<z_stream>,
+        context: DecodeStreamContext, sBase: UnsafeMutablePointer<UInt8>,
+        outBase: UnsafeMutablePointer<UInt8>, pBase: UnsafeMutablePointer<UInt8>,
+        lutPtr: UnsafePointer<UInt32>, progress: inout DecodeStreamProgress
+    ) throws(ImportError) {
+        var offset = range.lowerBound
+        var dummyByte: UInt8 = 0
+        while offset < range.upperBound {
+            let chunkIn = min(range.upperBound - offset, 1 << 30)
+            unsafe strm.pointee.next_in = UnsafeMutablePointer(mutating: dataBase + offset)
+            unsafe strm.pointee.avail_in = UInt32(chunkIn)
+            offset += chunkIn
+
+            while unsafe strm.pointee.avail_in > 0 {
+                if progress.streamEnded { throw ImportError.corrupt }
+                let maxWrite = min(context.stripCap - progress.buffered, context.expected - progress.totalInflated)
+                if maxWrite == 0 {
+                    let status = withUnsafeMutablePointer(to: &dummyByte) { dPtr in
+                        unsafe strm.pointee.next_out = dPtr
+                        unsafe strm.pointee.avail_out = 1
+                        return unsafe inflate(strm, Z_NO_FLUSH)
+                    }
+                    if unsafe strm.pointee.avail_out == 0 {
+                        // Inflation bomb: stream attempts to expand past `expected`.
+                        throw ImportError.corrupt
+                    }
+                    try applyInflateStatus(status, streamEnded: &progress.streamEnded)
+                } else {
+                    unsafe strm.pointee.next_out = sBase + progress.buffered
+                    unsafe strm.pointee.avail_out = UInt32(maxWrite)
+                    let status = unsafe inflate(strm, Z_NO_FLUSH)
+                    let produced = maxWrite - Int(unsafe strm.pointee.avail_out)
+                    progress.buffered += produced
+                    progress.totalInflated += produced
+                    try applyInflateStatus(status, streamEnded: &progress.streamEnded)
+                }
+                try unsafe drainBufferedRows(
+                    context: context, sBase: sBase, outBase: outBase, pBase: pBase,
+                    lutPtr: lutPtr, progress: &progress)
+            }
+        }
+    }
+
+    @inline(__always)
+    private static func applyInflateStatus(_ status: Int32, streamEnded: inout Bool) throws(ImportError) {
+        if status == Z_STREAM_END {
+            streamEnded = true
+        } else if status != Z_OK && status != Z_BUF_ERROR {
+            throw ImportError.corrupt
+        }
+    }
+
+    private static func drainBufferedRows(
+        context: DecodeStreamContext, sBase: UnsafeMutablePointer<UInt8>,
+        outBase: UnsafeMutablePointer<UInt8>, pBase: UnsafeMutablePointer<UInt8>,
+        lutPtr: UnsafePointer<UInt32>, progress: inout DecodeStreamProgress
+    ) throws(ImportError) {
+        var consumed = 0
+        var currentPrev = unsafe pBase
+        while progress.buffered - consumed >= context.stride {
+            guard progress.rowIndex < context.height else { throw ImportError.corrupt }
+            let rowStart = unsafe sBase + consumed
+            let filter = unsafe rowStart[0]
+            let payload = unsafe rowStart + 1
+            guard
+                unsafe unfilterRow(
+                    filter: filter, row: payload, prev: currentPrev,
+                    byteCount: context.srcRowBytes, bpp: context.bpp)
+            else { throw ImportError.corrupt }
+            let dstRow = unsafe outBase + progress.rowIndex * context.width * 4
+            switch context.colorType {
+            case 3:
+                guard
+                    unsafe expandPaletteRow(
+                        payload, count: context.width, paletteCount: context.paletteCount,
+                        lut: lutPtr, into: dstRow)
+                else { throw ImportError.corrupt }
+            case 2:
+                unsafe expandRGB24Row(payload, width: context.width, into: dstRow)
+            case 6:
+                unsafe expandRGBARow(payload, width: context.width, into: dstRow)
+            default:
+                throw ImportError.corrupt
+            }
+            unsafe currentPrev = payload
+            consumed += context.stride
+            progress.rowIndex += 1
+        }
+        if consumed > 0 {
+            _ = unsafe memcpy(pBase, currentPrev, context.srcRowBytes)
+            let remaining = progress.buffered - consumed
+            if remaining > 0 {
+                _ = unsafe memmove(sBase, sBase + consumed, remaining)
+            }
+            progress.buffered = remaining
+        }
+    }
+
     private static func unfilterRow(
         filter: UInt8, row: UnsafeMutablePointer<UInt8>, prev: UnsafePointer<UInt8>, byteCount: Int, bpp: Int
     ) -> Bool {
@@ -221,69 +270,165 @@ enum DecodePNGDirect {
         case 0:
             return true
         case 1:
-            for i in bpp..<byteCount {
-                unsafe row[i] = unsafe row[i] &+ row[i - bpp]
-            }
+            unsafe unfilterSub(row, byteCount: byteCount, bpp: bpp)
             return true
         case 2:
-            var i = 0
-            while i + 32 <= byteCount {
-                let cur = unsafe UnsafeRawPointer(row + i).loadUnaligned(as: SIMD32<UInt8>.self)
-                let up = unsafe UnsafeRawPointer(prev + i).loadUnaligned(as: SIMD32<UInt8>.self)
-                let sum = cur &+ up
-                withUnsafeBytes(of: sum) { raw in
-                    if let base = raw.baseAddress { _ = unsafe memcpy(row + i, base, 32) }
-                }
-                i += 32
-            }
-            while i + 16 <= byteCount {
-                let cur = unsafe UnsafeRawPointer(row + i).loadUnaligned(as: SIMD16<UInt8>.self)
-                let up = unsafe UnsafeRawPointer(prev + i).loadUnaligned(as: SIMD16<UInt8>.self)
-                let sum = cur &+ up
-                withUnsafeBytes(of: sum) { raw in
-                    if let base = raw.baseAddress { _ = unsafe memcpy(row + i, base, 16) }
-                }
-                i += 16
-            }
-            while i < byteCount {
-                unsafe row[i] = unsafe row[i] &+ prev[i]
-                i += 1
-            }
+            unsafe unfilterUp(row, prev: prev, byteCount: byteCount)
             return true
         case 3:
-            for i in 0..<bpp {
-                unsafe row[i] = unsafe row[i] &+ (prev[i] >> 1)
-            }
-            for i in bpp..<byteCount {
-                let avg = (Int(unsafe row[i - bpp]) + Int(unsafe prev[i])) >> 1
-                unsafe row[i] = unsafe row[i] &+ UInt8(truncatingIfNeeded: avg)
-            }
+            unsafe unfilterAverage(row, prev: prev, byteCount: byteCount, bpp: bpp)
             return true
         case 4:
-            for i in 0..<bpp {
-                unsafe row[i] = unsafe row[i] &+ prev[i]
-            }
-            for i in bpp..<byteCount {
-                let a = Int(unsafe row[i - bpp])
-                let b = Int(unsafe prev[i])
-                let c = Int(unsafe prev[i - bpp])
-                let p = a + b - c
-                let pa = abs(p - a)
-                let pb = abs(p - b)
-                let pc = abs(p - c)
-                let predictor: UInt8
-                if pa <= pb && pa <= pc {
-                    predictor = UInt8(truncatingIfNeeded: a)
-                } else if pb <= pc {
-                    predictor = UInt8(truncatingIfNeeded: b)
-                } else {
-                    predictor = UInt8(truncatingIfNeeded: c)
-                }
-                unsafe row[i] = unsafe row[i] &+ predictor
-            }
+            unsafe unfilterPaeth(row, prev: prev, byteCount: byteCount, bpp: bpp)
             return true
         default:
             return false
+        }
+    }
+
+    @inline(__always)
+    private static func unfilterSub(_ row: UnsafeMutablePointer<UInt8>, byteCount: Int, bpp: Int) {
+        if bpp == 4 {
+            var a0 = unsafe row[0]
+            var a1 = unsafe row[1]
+            var a2 = unsafe row[2]
+            var a3 = unsafe row[3]
+            var i = 4
+            while i < byteCount {
+                a0 = unsafe row[i] &+ a0
+                a1 = unsafe row[i + 1] &+ a1
+                a2 = unsafe row[i + 2] &+ a2
+                a3 = unsafe row[i + 3] &+ a3
+                unsafe row[i] = a0
+                unsafe row[i + 1] = a1
+                unsafe row[i + 2] = a2
+                unsafe row[i + 3] = a3
+                i &+= 4
+            }
+            return
+        }
+        if bpp == 3 {
+            var a0 = unsafe row[0]
+            var a1 = unsafe row[1]
+            var a2 = unsafe row[2]
+            var i = 3
+            while i < byteCount {
+                a0 = unsafe row[i] &+ a0
+                a1 = unsafe row[i + 1] &+ a1
+                a2 = unsafe row[i + 2] &+ a2
+                unsafe row[i] = a0
+                unsafe row[i + 1] = a1
+                unsafe row[i + 2] = a2
+                i &+= 3
+            }
+            return
+        }
+        var a = unsafe row[0]
+        for i in 1..<byteCount {
+            a = unsafe row[i] &+ a
+            unsafe row[i] = a
+        }
+    }
+
+    @inline(__always)
+    private static func unfilterUp(
+        _ row: UnsafeMutablePointer<UInt8>, prev: UnsafePointer<UInt8>, byteCount: Int
+    ) {
+        var i = 0
+        while i + 32 <= byteCount {
+            let cur = unsafe UnsafeRawPointer(row + i).loadUnaligned(as: SIMD32<UInt8>.self)
+            let up = unsafe UnsafeRawPointer(prev + i).loadUnaligned(as: SIMD32<UInt8>.self)
+            let sum = cur &+ up
+            withUnsafeBytes(of: sum) { raw in
+                if let base = raw.baseAddress { _ = unsafe memcpy(row + i, base, 32) }
+            }
+            i += 32
+        }
+        while i + 16 <= byteCount {
+            let cur = unsafe UnsafeRawPointer(row + i).loadUnaligned(as: SIMD16<UInt8>.self)
+            let up = unsafe UnsafeRawPointer(prev + i).loadUnaligned(as: SIMD16<UInt8>.self)
+            let sum = cur &+ up
+            withUnsafeBytes(of: sum) { raw in
+                if let base = raw.baseAddress { _ = unsafe memcpy(row + i, base, 16) }
+            }
+            i += 16
+        }
+        while i < byteCount {
+            unsafe row[i] = unsafe row[i] &+ prev[i]
+            i += 1
+        }
+    }
+
+    @inline(__always)
+    private static func unfilterAverage(
+        _ row: UnsafeMutablePointer<UInt8>, prev: UnsafePointer<UInt8>, byteCount: Int, bpp: Int
+    ) {
+        for i in 0..<bpp {
+            unsafe row[i] = unsafe row[i] &+ (prev[i] >> 1)
+        }
+        if bpp == 4 {
+            var a0 = Int(unsafe row[0]), a1 = Int(unsafe row[1]), a2 = Int(unsafe row[2]), a3 = Int(unsafe row[3])
+            var i = 4
+            while i < byteCount {
+                a0 = Int(unsafe row[i] &+ UInt8(truncatingIfNeeded: (a0 &+ Int(unsafe prev[i])) >> 1))
+                a1 = Int(unsafe row[i + 1] &+ UInt8(truncatingIfNeeded: (a1 &+ Int(unsafe prev[i + 1])) >> 1))
+                a2 = Int(unsafe row[i + 2] &+ UInt8(truncatingIfNeeded: (a2 &+ Int(unsafe prev[i + 2])) >> 1))
+                a3 = Int(unsafe row[i + 3] &+ UInt8(truncatingIfNeeded: (a3 &+ Int(unsafe prev[i + 3])) >> 1))
+                unsafe row[i] = UInt8(truncatingIfNeeded: a0)
+                unsafe row[i + 1] = UInt8(truncatingIfNeeded: a1)
+                unsafe row[i + 2] = UInt8(truncatingIfNeeded: a2)
+                unsafe row[i + 3] = UInt8(truncatingIfNeeded: a3)
+                i &+= 4
+            }
+            return
+        }
+        for i in bpp..<byteCount {
+            let avg = (Int(unsafe row[i - bpp]) &+ Int(unsafe prev[i])) >> 1
+            unsafe row[i] = unsafe row[i] &+ UInt8(truncatingIfNeeded: avg)
+        }
+    }
+
+    @inline(__always)
+    private static func paethPredictor(_ a: Int, _ b: Int, _ c: Int) -> UInt8 {
+        let p = a &+ b &- c
+        let pa = abs(p &- a)
+        let pb = abs(p &- b)
+        let pc = abs(p &- c)
+        if pa <= pb && pa <= pc { return UInt8(truncatingIfNeeded: a) }
+        return UInt8(truncatingIfNeeded: pb <= pc ? b : c)
+    }
+
+    @inline(__always)
+    private static func unfilterPaeth(
+        _ row: UnsafeMutablePointer<UInt8>, prev: UnsafePointer<UInt8>, byteCount: Int, bpp: Int
+    ) {
+        for i in 0..<bpp {
+            unsafe row[i] = unsafe row[i] &+ prev[i]
+        }
+        if bpp == 4 {
+            var a0 = Int(unsafe row[0]), a1 = Int(unsafe row[1]), a2 = Int(unsafe row[2]), a3 = Int(unsafe row[3])
+            var c0 = Int(unsafe prev[0]), c1 = Int(unsafe prev[1]), c2 = Int(unsafe prev[2]), c3 = Int(unsafe prev[3])
+            var i = 4
+            while i < byteCount {
+                let b0 = Int(unsafe prev[i]), b1 = Int(unsafe prev[i + 1]),
+                    b2 = Int(unsafe prev[i + 2]), b3 = Int(unsafe prev[i + 3])
+                let r0 = unsafe row[i] &+ paethPredictor(a0, b0, c0)
+                let r1 = unsafe row[i + 1] &+ paethPredictor(a1, b1, c1)
+                let r2 = unsafe row[i + 2] &+ paethPredictor(a2, b2, c2)
+                let r3 = unsafe row[i + 3] &+ paethPredictor(a3, b3, c3)
+                unsafe row[i] = r0
+                unsafe row[i + 1] = r1
+                unsafe row[i + 2] = r2
+                unsafe row[i + 3] = r3
+                a0 = Int(r0); a1 = Int(r1); a2 = Int(r2); a3 = Int(r3)
+                c0 = b0; c1 = b1; c2 = b2; c3 = b3
+                i &+= 4
+            }
+            return
+        }
+        for i in bpp..<byteCount {
+            let pred = paethPredictor(Int(unsafe row[i - bpp]), Int(unsafe prev[i]), Int(unsafe prev[i - bpp]))
+            unsafe row[i] = unsafe row[i] &+ pred
         }
     }
 

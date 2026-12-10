@@ -48,48 +48,40 @@ struct LibraryView: View {
     }
 
     private func libraryContent(root: URL) -> some View {
-        NavigationSplitView {
-            List(selection: Binding(get: { model.selectedFolder }, set: { model.selectedFolder = $0 })) {
-                Section("Library") {
-                    Label("All Captures (\(model.items.count))", systemImage: "photo.stack")
-                        .tag(String?.none)
-                    let unfiled = model.items.filter { $0.folderName == nil }.count
-                    Label("Unfiled (\(unfiled))", systemImage: "tray")
-                        .tag(String?.some(""))
-                }
-                if !model.folders.isEmpty {
-                    Section("Apps") {
-                        ForEach(model.folders) { folder in
-                            Label("\(folder.name) (\(folder.count))", systemImage: "folder")
-                                .tag(String?.some(folder.name))
-                        }
-                    }
-                }
-            }
-            .listStyle(.sidebar)
-            .scrollContentBackground(.hidden)
-            .scrollEdgeEffectStyle(.soft, for: .all)
-            .frame(minWidth: 180)
-        } detail: {
+        HStack(spacing: 0) {
+            librarySidebar
+            Divider()
             VStack(spacing: 0) {
                 if let error = model.lastError {
-                    Text(error)
+                    Label(error, systemImage: "exclamationmark.triangle.fill")
                         .font(.callout)
-                        .foregroundStyle(.red)
-                        .padding(8)
+                        .foregroundStyle(.primary)
+                        .padding(.horizontal, DesignTokens.Space.m)
+                        .padding(.vertical, DesignTokens.Space.xs)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: DesignTokens.Radius.control))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: DesignTokens.Radius.control)
+                                .strokeBorder(Color(nsColor: .systemRed).opacity(0.6), lineWidth: 1)
+                        }
+                        .padding([.horizontal, .top], DesignTokens.Space.s)
+                        .accessibilityIdentifier("library.errorBanner")
                 }
                 let displayed = model.filteredItems
                 if displayed.isEmpty {
                     ContentUnavailableView(
                         "No Captures",
                         systemImage: "photo",
-                        description: Text("Captures saved to your library appear here."))
+                        description: Text("Captures saved to your library appear here.")
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if model.viewMode == .grid {
                     gridView(items: displayed, root: root)
                 } else {
                     listView(items: displayed, root: root)
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background {
                 Button(action: { searchFocused = true }) {
                     EmptyView()
@@ -99,61 +91,139 @@ struct LibraryView: View {
                 .opacity(0)
                 .accessibilityHidden(true)
             }
-            .toolbar { libraryToolbar(root: root) }
         }
+        .toolbar { libraryToolbar(root: root) }
+    }
+
+    private var librarySidebar: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: DesignTokens.Space.xs) {
+                Text("Library")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, DesignTokens.Space.s)
+                    .padding(.top, DesignTokens.Space.xs)
+                sidebarRow(
+                    title: String(localized: "All Captures (\(model.items.count))"),
+                    systemImage: "photo.stack",
+                    folder: nil
+                )
+                let unfiled = model.items.filter { $0.folderName == nil }.count
+                sidebarRow(
+                    title: String(localized: "Unfiled (\(unfiled))"),
+                    systemImage: "tray",
+                    folder: ""
+                )
+                if !model.folders.isEmpty {
+                    Text("Apps")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, DesignTokens.Space.s)
+                        .padding(.top, DesignTokens.Space.s)
+                    ForEach(model.folders) { folder in
+                        sidebarRow(
+                            title: "\(folder.name) (\(folder.count))",
+                            systemImage: "folder",
+                            folder: folder.name
+                        )
+                    }
+                }
+            }
+            .padding(DesignTokens.Space.s)
+        }
+        .frame(width: 196)
+        .frame(maxHeight: .infinity)
+        .background(Color(nsColor: .windowBackgroundColor))
+    }
+
+    private func sidebarRow(title: String, systemImage: String, folder: String?) -> some View {
+        let isSelected = model.selectedFolder == folder
+        return Button {
+            model.selectedFolder = folder
+        } label: {
+            Label(title, systemImage: systemImage)
+                .monospacedDigit()
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, DesignTokens.Space.s)
+                .padding(.vertical, 6)
+                .contentShape(RoundedRectangle(cornerRadius: DesignTokens.Radius.control))
+                .background(
+                    RoundedRectangle(cornerRadius: DesignTokens.Radius.control)
+                        .fill(isSelected ? Color.accentColor.opacity(0.16) : .clear)
+                )
+                .foregroundStyle(isSelected ? Color.accentColor : Color.primary)
+        }
+        .buttonStyle(.plain)
     }
 
     @ToolbarContentBuilder
     private func libraryToolbar(root: URL) -> some ToolbarContent {
-        ToolbarItem(placement: .navigation) {
+        ToolbarItemGroup(placement: .navigation) {
             TextField("Search captures… (⌘K)", text: $model.searchQuery)
                 .textFieldStyle(.roundedBorder)
                 .focused($searchFocused)
-                .frame(width: 210)
+                .frame(width: 160)
                 .accessibilityIdentifier("library.search")
         }
-        ToolbarItem(placement: .principal) {
-            Picker("View", selection: $model.viewMode) {
-                Image(systemName: "square.grid.2x2").tag(LibraryViewMode.grid)
-                Image(systemName: "list.bullet").tag(LibraryViewMode.list)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .frame(width: 72)
+        ToolbarSpacer(.fixed, placement: .navigation)
+        ToolbarItemGroup(placement: .navigation) {
+            viewModeToggle(
+                title: String(localized: "Grid view"), systemImage: "square.grid.2x2", mode: .grid,
+                identifier: "library.viewMode.grid")
+            viewModeToggle(
+                title: String(localized: "List view"), systemImage: "list.bullet", mode: .list,
+                identifier: "library.viewMode.list")
         }
+        ToolbarSpacer(.flexible)
         ToolbarItemGroup(placement: .primaryAction) {
-            Button(String(localized: "Stitch…")) {
+            Button {
                 let targets = model.selectedItems
                 guard (StitchLayout.minItems...StitchLayout.maxItems).contains(targets.count) else { return }
                 Task {
                     guard let destination = await FilePanelPresenter.saveStitchPanel() else { return }
                     _ = await model.stitchSelected(targets, in: root, to: destination)
                 }
+            } label: {
+                Label(String(localized: "Stitch…"), systemImage: "square.grid.3x1.below.line.grid.1x2")
             }
+            .labelStyle(.iconOnly)
+            .help(Text("Stitch…"))
             .disabled(!model.canStitchSelection)
             .accessibilityIdentifier("library.stitch")
-            Button("Export PDF…") {
+            Button {
                 let targets = model.filteredItems
                 guard !targets.isEmpty else { return }
                 Task {
                     guard let destination = await FilePanelPresenter.savePDFPanel() else { return }
                     _ = await model.exportPDF(targets, in: root, to: destination)
                 }
+            } label: {
+                Label(String(localized: "Export PDF…"), systemImage: "doc.richtext")
             }
+            .labelStyle(.iconOnly)
+            .help(Text("Export PDF…"))
             .disabled(model.filteredItems.isEmpty)
             .accessibilityIdentifier("library.exportPDF")
-            Menu("Clean Up") {
+            Menu {
                 Button("Move Older Than 7 Days to Trash") {
                     model.trashOlderThan(.sevenDays, in: root)
                 }
                 Button("Move Older Than 30 Days to Trash") {
                     model.trashOlderThan(.thirtyDays, in: root)
                 }
+            } label: {
+                Label(String(localized: "Clean Up"), systemImage: "trash.slash")
             }
+            .labelStyle(.iconOnly)
+            .help(Text("Clean Up"))
             .accessibilityIdentifier("library.cleanup")
-            Button("Undo Trash") {
+            Button {
                 model.undoLastTrash(in: root)
+            } label: {
+                Label(String(localized: "Undo Trash"), systemImage: "arrow.uturn.backward")
             }
+            .labelStyle(.iconOnly)
+            .help(Text("Undo Trash"))
             .disabled(!model.canUndoTrash)
             .keyboardShortcut("z", modifiers: .command)
             .accessibilityIdentifier("library.undoTrash")
@@ -162,8 +232,33 @@ struct LibraryView: View {
             } label: {
                 Label("Refresh", systemImage: "arrow.clockwise")
             }
+            .labelStyle(.iconOnly)
+            .help(Text("Refresh"))
             .accessibilityIdentifier("library.refresh")
         }
+    }
+
+    private func viewModeToggle(
+        title: String, systemImage: String, mode: LibraryViewMode, identifier: String
+    ) -> some View {
+        let isSelected = model.viewMode == mode
+        return Toggle(
+            isOn: Binding(
+                get: { isSelected },
+                set: { on in
+                    if on { model.viewMode = mode }
+                })
+        ) {
+            Label(title, systemImage: systemImage)
+        }
+        .toggleStyle(.button)
+        .labelStyle(.iconOnly)
+        .help(title)
+        .accessibilityRepresentation {
+            Button(title) { model.viewMode = mode }
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+        }
+        .accessibilityIdentifier(identifier)
     }
 
     private func gridView(items: [Domain.LibraryItem], root: URL) -> some View {
@@ -198,8 +293,10 @@ struct LibraryView: View {
                         .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
                 }
                 .buttonStyle(.borderless)
+                .accessibilityLabel(Text(isSelected ? "Deselect item" : "Select item"))
                 Image(systemName: "photo")
                     .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(item.filename)
                         .lineLimit(1)
@@ -209,7 +306,7 @@ struct LibraryView: View {
                 }
                 Spacer()
                 Text(ByteCountFormatter.string(fromByteCount: item.byteCount, countStyle: .file))
-                    .font(.caption)
+                    .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
                 Button("Open") { onOpenInEditor(url) }
                     .buttonStyle(.borderless)
@@ -219,6 +316,8 @@ struct LibraryView: View {
                     Image(systemName: "trash")
                 }
                 .buttonStyle(.borderless)
+                .accessibilityLabel(Text("Move to Trash"))
+                .help("Move to Trash")
             }
         }
         .scrollEdgeEffectStyle(.soft, for: .vertical)
@@ -253,6 +352,7 @@ private struct LibraryGridCard: View {
                 }
                 .buttonStyle(.plain)
                 .padding(6)
+                .accessibilityLabel(Text(isSelected ? "Deselect item" : "Select item"))
             }
             Text(item.filename)
                 .font(.caption.weight(.medium))
@@ -264,7 +364,7 @@ private struct LibraryGridCard: View {
                     .foregroundStyle(.secondary)
                 Spacer()
                 Text(ByteCountFormatter.string(fromByteCount: item.byteCount, countStyle: .file))
-                    .font(.caption2)
+                    .font(.caption2.monospacedDigit())
                     .foregroundStyle(.secondary)
             }
         }

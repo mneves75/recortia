@@ -15,6 +15,50 @@ On 2026-10-16 the repository history was squashed into one commit and the releas
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-12-10
+
+Source release `0.24.0`, build 40. Requires macOS 26 or later. Distinguished overhaul spanning
+Imaging Release `-O` vectorization, four new pure-`Domain` state machines with TLA+ verification,
+28-vector security hardening (`SEC-45`–`SEC-47`), macOS 26 Library HIG polish and bilingual
+`library` E2E coverage, CI speedup (`xcodegen` `2.49.0`, `actions/cache` `v6.1.0`, `.build` cache,
+sharded `ImagingTests`), global cognitive-complexity reduction, and deterministic seeded property
+tests.
+
+### Added
+- **Formal state machines & TLA+ models (`Specs 11–14`):** Added `ExportLifecycleStateMachine`,
+  `AppPresenceStateMachine`, `PinHoverFadeStateMachine`, and `EditorFocusModeStateMachine` in
+  `Domain` with matching `specs/tla/{ExportLifecycle,AppPresenceLifecycle,PinHoverFade,EditorFocusMode}.{tla,cfg}`
+  models wired into `ExportCoordinator` (`perform` cognitive complexity `57` -> `6`),
+  `AppPresence`, `PinPanels`, `EditorCommands`, and `EditorWindowManager`, backed by randomized
+  conformance traces in `StateMachineConformanceTests`.
+- **28-vector security audit & report ([docs/specs/security-audit-2026-12-10/REPORT.md](docs/specs/security-audit-2026-12-10/REPORT.md)):**
+  Added spoofed HEIF/AVIF/SVG/AVI/MP4, `dimg` cycle/duplicate/box-flood, and backslash URL tests
+  across `DecodeHardeningTests`, `HEICItemGraphTests`, `LibraryStoreTests`, and
+  `ReferenceParityDomainTests`, plus deterministic seeded property tests (`SEC-45`, `SEC-47`, and
+  `EditorViewport.clampedBottomInset`).
+- **Bilingual Library E2E (`Scenarios+Library.swift`):** Added `library` E2E scenario verifying
+  minimum `820 pt` toolbar layout without overflow, Light/Dark adaptive chrome, Grid/List toggle,
+  search filtering, and Trash + Undo Trash in `en` and `pt-BR`.
+
+### Changed
+- **Imaging performance & `#StrictMemorySafety`:** Vectorized `PNGRowFilter.classify` and
+  `tryPaletteEncode` in `ExportEncoder`, decomposed `DecodePNGDirect.decodeIfEligible` (`cccc` `76`
+  -> `14`) and `DecodePNGStructure.layout`, and fixed pre-existing `#StrictMemorySafety` warnings
+  in `BoundarySnap` and `LibraryPDFExporter`.
+- **Security hardening (`SEC-45`–`SEC-47`):** `ExternalLinkPolicy.canOpen` rejects backslashes
+  before URL parsing, `SparkleUpdateService.feed` validates feeds via `ExternalLinkPolicy` + HTTPS,
+  and `ExportContainerFilter.heic` enforces `maxISOBoxes = 4_096`, overflow-checked `dimg` counts,
+  and self-reference/duplicate tile rejection.
+- **Library & Editor polish:** Replaced `NavigationSplitView` in `LibraryView` with an opaque
+  `windowBackgroundColor` sidebar + `Divider()` + detail split, `window.titleVisibility = .hidden`,
+  icon-only toolbar labels, `.monospacedDigit()` metadata counts, and adaptive high-contrast error
+  banners; unified `EditorViewport.clampedBottomInset(_:forHeight:)` and linked `RecortiaKit/Domain`
+  into `RecortiaE2EForegroundHost`.
+- **Complexity & test hygiene:** Decomposed top `cccc` hotspots (`EditorModel+Gestures`,
+  `ScrollSessionModel`, `DecodeContainerHeaders`), pruned redundant wrapper test
+  `externalLinkPolicyDomain` in `ReferenceParityDomainTests`, formatted with `swift format`, and
+  upgraded CI/toolchain (`xcodegen` `2.49.0`, `actions/cache` `v6.1.0`, sharded `ImagingTests`).
+
 ## [0.23.0] - 2026-12-09
 
 Source release `0.23.0`, build 39. Requires macOS 26 or later. Floating macOS 26 Liquid Glass chrome

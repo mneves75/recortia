@@ -320,102 +320,127 @@ public final class ScrollSessionModel {
     private func collect(_ target: CaptureTarget, id: UUID) async {
         // A cancel, stop, or interrupt can land before this task first runs; never start a stream
         // for a session that already ended, and stop one whose session ended while it started.
-        guard isCurrent(id) else { return }
+        guard await startCollectionStream(target, id: id) else { return }
+        while isCurrent(id), state == .collecting || machine.isPaused {
+            let frame: CGImage
+            do throws(CaptureError) {
+                frame = try await frames.nextFrame()
+            } catch {
+                if isCurrent(id) { handle(error) }
+                return
+            }
+            guard await processCollectedFrame(frame, target: target, id: id) else { return }
+        }
+    }
+
+    private func startCollectionStream(_ target: CaptureTarget, id: UUID) async -> Bool {
+        guard isCurrent(id) else { return false }
         do throws(CaptureError) {
             stitcher.reset(direction: direction)
             machine.setStreamOwner(id)
             try await frames.start(target)
             guard isCurrent(id) else {
                 // A newer session's start replaced this stream; stopping now would stop that one.
-                if machine.releaseLateStreamStartIfOwner(id) {
-                    frames.stop()
-                }
-                return
+                if machine.releaseLateStreamStartIfOwner(id) { frames.stop() }
+                return false
             }
             machine.markStreamStarted()
+            return true
         } catch {
-            guard isCurrent(id) else { return }
-            handle(error)
-            return
+            if isCurrent(id) { handle(error) }
+            return false
         }
-        while isCurrent(id), state == .collecting || machine.isPaused {
-            let frame: CGImage
-            do throws(CaptureError) {
-                frame = try await frames.nextFrame()
-            } catch {
-                guard isCurrent(id) else { return }
-                handle(error)
-                return
-            }
-            guard isCurrent(id) else { return }
-            guard state == .collecting else { continue }  // paused: drop the frame, keep the stream
+    }
 
-            settleTask?.cancel()  // a frame answered the last scroll step
+    private func processCollectedFrame(_ frame: CGImage, target: CaptureTarget, id: UUID) async -> Bool {
+        guard isCurrent(id) else { return false }
+        guard state == .collecting else { return true }  // paused: drop the frame, keep the stream
+        settleTask?.cancel()  // a frame answered the last scroll step
 
-            let elapsed = elapsedSinceStart()
-            let lengthBefore = stitchedLength
-            machine.beginAppend()
-            let result = await stitcher.append(frame, elapsed: elapsed)
-            machine.finishAppend(for: id)
-            guard isCurrent(id) else { return }
+        let elapsed = elapsedSinceStart()
+        let lengthBefore = stitchedLength
+        machine.beginAppend()
+        let result = await stitcher.append(frame, elapsed: elapsed)
+        machine.finishAppend(for: id)
+        guard isCurrent(id) else { return false }
 
-            if case .accepted = result {
-                if lengthBefore > 0 { seams.append(lengthBefore) }
-                acceptedFrames = stitcher.acceptedFrameCount
-                outputSize = stitcher.outputSize
-            }
-            if let finish = machine.consumePendingFinish() {
-                // Stop landed during the append: its result is recorded above, so freeze now. A
-                // rejected viewport is missing from the review, so its reason labels it partial.
-                var partial = finish.partial
-                if partial == nil {
-                    switch result {
-                    case .ambiguous(let reason): partial = .ambiguous(reason)
-                    case .limitReached(let limit): partial = .limit(limit)
-                    case .accepted, .stationary: break
-                    }
-                }
-                completeFinish(partial: partial, event: finish.event)
-                return
-            }
+        if case .accepted = result {
+            if lengthBefore > 0 { seams.append(lengthBefore) }
+            acceptedFrames = stitcher.acceptedFrameCount
+            outputSize = stitcher.outputSize
+        }
+        if let finish = machine.consumePendingFinish() {
+            handlePendingFinish(finish, result: result)
+            return false
+        }
+        guard applyStitchResult(result), state == .collecting else { return state == .collecting || machine.isPaused }
+        switch await evaluateEndOfPage(target, id: id) {
+        case .finished: return false
+        case .skipAutoStep: return true
+        case .proceed: break
+        }
+        if mode == .automatic { await autoStep(target, id: id) }
+        return true
+    }
 
+    private enum EndOfPageOutcome {
+        case proceed
+        case skipAutoStep
+        case finished
+    }
+
+    private func handlePendingFinish(_ finish: ScrollPendingFinish, result: ScrollAppendResult) {
+        // Stop landed during the append: its result is recorded above, so freeze now. A
+        // rejected viewport is missing from the review, so its reason labels it partial.
+        var partial = finish.partial
+        if partial == nil {
             switch result {
-            case .accepted:
-                unansweredSteps = 0
-            case .stationary:
-                break
-            case .ambiguous(let reason):
-                _ = machine.pauseAmbiguous(reason)
-                continue
-            case .limitReached(let limit):
-                finishCollecting(partial: .limit(limit), event: .limitReached(limit))
-                return
+            case .ambiguous(let reason): partial = .ambiguous(reason)
+            case .limitReached(let limit): partial = .limit(limit)
+            case .accepted, .stationary: break
             }
-            // Paused while this frame was stitched: keep the loop (and the stream) for Resume.
-            guard state == .collecting else { continue }
-
-            if stitcher.endOfPageDetected {
-                if mode == .automatic {
-                    // Stationary frames are also what a stalled, lazy-loading page produces:
-                    // complete only when the target confirms its scroll area is at its end.
-                    let epoch = machine.pauseEpoch
-                    let atEnd: Bool? =
-                        if settings.preferences.automaticScrollingEnabled && accessibility.isTrusted {
-                            await autoScroller?.isAtEnd(target, direction: direction)
-                        } else {
-                            nil
-                        }
-                    guard isCurrent(id), machine.pendingFinish == nil else { return }
-                    guard state == .collecting, mode == .automatic, machine.pauseEpoch == epoch else { continue }
-                    finishCollecting(partial: atEnd == true ? nil : .stoppedMoving)
-                    return
-                }
-                pageEndLikely = true
-            } else {
-                pageEndLikely = false
-            }
-            if mode == .automatic { await autoStep(target, id: id) }
         }
+        completeFinish(partial: partial, event: finish.event)
+    }
+
+    private func applyStitchResult(_ result: ScrollAppendResult) -> Bool {
+        switch result {
+        case .accepted:
+            unansweredSteps = 0
+            return true
+        case .stationary:
+            return true
+        case .ambiguous(let reason):
+            _ = machine.pauseAmbiguous(reason)
+            return false
+        case .limitReached(let limit):
+            finishCollecting(partial: .limit(limit), event: .limitReached(limit))
+            return false
+        }
+    }
+
+    private func evaluateEndOfPage(_ target: CaptureTarget, id: UUID) async -> EndOfPageOutcome {
+        guard stitcher.endOfPageDetected else {
+            pageEndLikely = false
+            return .proceed
+        }
+        guard mode == .automatic else {
+            pageEndLikely = true
+            return .proceed
+        }
+        // Stationary frames are also what a stalled, lazy-loading page produces:
+        // complete only when the target confirms its scroll area is at its end.
+        let epoch = machine.pauseEpoch
+        let atEnd: Bool? =
+            if settings.preferences.automaticScrollingEnabled && accessibility.isTrusted {
+                await autoScroller?.isAtEnd(target, direction: direction)
+            } else {
+                nil
+            }
+        guard isCurrent(id), machine.pendingFinish == nil else { return .finished }
+        guard state == .collecting, mode == .automatic, machine.pauseEpoch == epoch else { return .skipAutoStep }
+        finishCollecting(partial: atEnd == true ? nil : .stoppedMoving)
+        return .finished
     }
 
     /// Sends one scroll step and, once it was sent, waits `automaticSettleInterval` for a frame.

@@ -21,6 +21,7 @@ final class LibraryWindowController: NSWindowController {
             backing: .buffered,
             defer: false)
         window.title = String(localized: "Library")
+        window.titleVisibility = .hidden
         window.toolbarStyle = .unified
         window.titlebarSeparatorStyle = .none
         window.isReleasedWhenClosed = false

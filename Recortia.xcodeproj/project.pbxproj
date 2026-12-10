@@ -33,6 +33,7 @@
 		1DC922DA995AA5D7779D0859 /* KeyboardShortcuts in Frameworks */ = {isa = PBXBuildFile; productRef = 8A3AA51A37D8658D03B1F675 /* KeyboardShortcuts */; };
 		1F084100BC0119FE0A6EF21D /* Sparkle-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = D7FB5DD21287CEDB063E76CB /* Sparkle-LICENSE.txt */; };
 		1F0E8DE884CC005296AD7EB0 /* EditorSidebarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 451B10A3F6F57E282EA0B1B5 /* EditorSidebarView.swift */; };
+		1F115E5DFBCCA5452CD67369 /* Scenarios+Library.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1BF43864652E9CA24B976367 /* Scenarios+Library.swift */; };
 		2133948662674C38E5A43683 /* Scenarios+LayerTransforms.swift in Sources */ = {isa = PBXBuildFile; fileRef = F92BB9D351D46D925D163B32 /* Scenarios+LayerTransforms.swift */; };
 		2185F4518EA6D1CC9153005D /* Scenarios+CurvedArrows.swift in Sources */ = {isa = PBXBuildFile; fileRef = F98A132D54EA8B060BEBA0EF /* Scenarios+CurvedArrows.swift */; };
 		264C7CB58873A517AFF4FF88 /* Fosco-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = 00D5C84AF5B28414C2FA8C5C /* Fosco-LICENSE.txt */; };
@@ -147,6 +148,7 @@
 		BDA05289D433A05B199B7881 /* ScrollViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A87968B857C53E0F4335F82 /* ScrollViews.swift */; };
 		BE76CF85696B2F1702597E5C /* Imaging in Frameworks */ = {isa = PBXBuildFile; productRef = CB78FDBEC0994FB58607CBEA /* Imaging */; };
 		BEC9B49F4546674FC58290C6 /* DesignTokens.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C105D1B70AD241C287604A0 /* DesignTokens.swift */; };
+		BF0DD0DCCE6E4FEB486ABC51 /* Domain in Frameworks */ = {isa = PBXBuildFile; productRef = A27228B73C821D8CE9781D3F /* Domain */; };
 		BFDFF7362CE5EC24BCDFBF6C /* Scenarios+EditorToolbar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48EBB8A0BC002235126E837B /* Scenarios+EditorToolbar.swift */; };
 		C0D959258567FF35F9DE5E90 /* Scenarios+Capture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B72F27D287E9DCACCD24661 /* Scenarios+Capture.swift */; };
 		C18E4C204D233AC24C4CB33B /* E2EAccessibilityControl.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2A3BC94BD76293FE30084D8 /* E2EAccessibilityControl.swift */; };
@@ -223,6 +225,7 @@
 		157FFAAB86E949F9B49035CB /* HostMain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostMain.swift; sourceTree = "<group>"; };
 		15C59423A6DA2A4DDE9C01F6 /* Scenarios+CapturePrecision.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Scenarios+CapturePrecision.swift"; sourceTree = "<group>"; };
 		1A4B3763DE55CA83F21962CF /* Recortia.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Recortia.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		1BF43864652E9CA24B976367 /* Scenarios+Library.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Scenarios+Library.swift"; sourceTree = "<group>"; };
 		1FCF94E91512C394BD839071 /* EditorPreview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorPreview.swift; sourceTree = "<group>"; };
 		293033569B29300AB2B89925 /* E2ESnapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = E2ESnapshot.swift; sourceTree = "<group>"; };
 		2B50ACF63F407E65634E6A9C /* Scenarios+Recognition.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Scenarios+Recognition.swift"; sourceTree = "<group>"; };
@@ -345,6 +348,14 @@
 				F58461558AAE86DB9A5FCF13 /* MacPlatform in Frameworks */,
 				735069F09C1DEBDBB2449990 /* Features in Frameworks */,
 				1DC922DA995AA5D7779D0859 /* KeyboardShortcuts in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A69E3106CC38CAB7049CE592 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				BF0DD0DCCE6E4FEB486ABC51 /* Domain in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -519,6 +530,7 @@
 				0B10382FE93CC129EE6BD463 /* Scenarios+LastWindow.swift */,
 				E7A3379CF69132E9EDEDD10D /* Scenarios+Latency.swift */,
 				F92BB9D351D46D925D163B32 /* Scenarios+LayerTransforms.swift */,
+				1BF43864652E9CA24B976367 /* Scenarios+Library.swift */,
 				AA78E46BB5E950F1B7908DD8 /* Scenarios+Output.swift */,
 				4EA685B6DEAA67735A12A3D2 /* Scenarios+PinsOnTop.swift */,
 				3B32C7A4F3E1EE9466F2B262 /* Scenarios+PrebuiltWindows.swift */,
@@ -613,6 +625,7 @@
 			buildConfigurationList = 4F196CB7CEF6F540A8007D24 /* Build configuration list for PBXNativeTarget "RecortiaE2EForegroundHost" */;
 			buildPhases = (
 				5D31091A981778C306BAF8A7 /* Sources */,
+				A69E3106CC38CAB7049CE592 /* Frameworks */,
 			);
 			buildRules = (
 			);
@@ -620,6 +633,7 @@
 			);
 			name = RecortiaE2EForegroundHost;
 			packageProductDependencies = (
+				A27228B73C821D8CE9781D3F /* Domain */,
 			);
 			productName = RecortiaE2EForegroundHost;
 			productReference = F6F75F17F28F9F2CBD1E4D14 /* RecortiaE2EForegroundHost.app */;
@@ -682,7 +696,7 @@
 			isa = PBXProject;
 			attributes = {
 				BuildIndependentTargetsInParallel = YES;
-				LastUpgradeCheck = 1430;
+				LastUpgradeCheck = 1600;
 				TargetAttributes = {
 					17668980554C494E982FC148 = {
 						DevelopmentTeam = Q96FUTC5G8;
@@ -852,6 +866,7 @@
 				3BB7356881116137AE7EAF5E /* Scenarios+LastWindow.swift in Sources */,
 				B77914BD58B9BEB0376A3883 /* Scenarios+Latency.swift in Sources */,
 				2133948662674C38E5A43683 /* Scenarios+LayerTransforms.swift in Sources */,
+				1F115E5DFBCCA5452CD67369 /* Scenarios+Library.swift in Sources */,
 				F109848DE51E902A419DBBF2 /* Scenarios+Output.swift in Sources */,
 				CEB6C99421BFA77CF5426484 /* Scenarios+PinsOnTop.swift in Sources */,
 				634BB4EC84974E27511E1B4D /* Scenarios+PrebuiltWindows.swift in Sources */,
@@ -1068,7 +1083,7 @@
 				CODE_SIGN_IDENTITY = "Developer ID Application";
 				CODE_SIGN_STYLE = Manual;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 39;
+				CURRENT_PROJECT_VERSION = 40;
 				DEAD_CODE_STRIPPING = YES;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = Q96FUTC5G8;
@@ -1087,7 +1102,7 @@
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 0.23.0;
+				MARKETING_VERSION = 0.24.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -1139,7 +1154,7 @@
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Manual;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 39;
+				CURRENT_PROJECT_VERSION = 40;
 				DEAD_CODE_STRIPPING = YES;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = Q96FUTC5G8;
@@ -1164,7 +1179,7 @@
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 0.23.0;
+				MARKETING_VERSION = 0.24.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -1321,6 +1336,10 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 093AF27D3CCEC7413585D2A0 /* XCRemoteSwiftPackageReference "KeyboardShortcuts" */;
 			productName = KeyboardShortcuts;
+		};
+		A27228B73C821D8CE9781D3F /* Domain */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = Domain;
 		};
 		CB78FDBEC0994FB58607CBEA /* Imaging */ = {
 			isa = XCSwiftPackageProductDependency;

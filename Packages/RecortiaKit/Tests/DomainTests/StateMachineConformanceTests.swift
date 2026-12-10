@@ -1431,4 +1431,384 @@ struct StateMachineConformanceTests {
         nextID += 1
         try Self.verifyTrace(spec: "ScrollSession", lines: lines)
     }
+
+    // MARK: - 11. ExportLifecycle
+
+    @Test("ExportLifecycleStateMachine traces conform to ExportLifecycle.tla")
+    func exportLifecycleConformance() throws {
+        var rng = ConformanceSplitMix64(seed: 0xE790_0011)
+        for trial in 0..<6 {
+            var machine = ExportLifecycleStateMachine<Int>()
+
+            func phaseString() -> String {
+                switch machine.state {
+                case nil: "none"
+                case .requested: "requested"
+                case .snapshotting: "snapshotting"
+                case .sanitizing: "sanitizing"
+                case .rendering: "rendering"
+                case .encoding: "encoding"
+                case .committing: "committing"
+                case .succeeded: "succeeded"
+                case .canceled: "canceled"
+                case .failed: "failed"
+                }
+            }
+
+            func canceledAfterCommit() -> Bool {
+                if case .succeeded(let afterCommit) = machine.state { return afterCommit }
+                return false
+            }
+
+            func snapshot() -> [String: Any] {
+                [
+                    "opActive": machine.isOperationActive,
+                    "phase": phaseString(),
+                    "canceledAfterCommit": canceledAfterCommit(),
+                    "opCancelRequested": machine.cancelRequested,
+                    "awaitingDrag": machine.awaitingDragReceiver,
+                    "hasPendingDrag": machine.hasPendingDrag,
+                    "hasDialog": machine.hasDialog,
+                    "batchActive": machine.batchActive,
+                ]
+            }
+
+            var lines = [TraceLine(action: nil, params: [], state: snapshot())]
+            var activeOpID: UUID?
+            for _ in 0..<24 {
+                let op = rng.int(in: 0...17)
+                switch op {
+                case 0 where !machine.batchActive && !machine.isOperationActive:
+                    if machine.beginBatch(documentID: 1) {
+                        lines.append(TraceLine(action: "BeginBatch", params: [], state: snapshot()))
+                    }
+                case 1 where machine.batchActive && !machine.isOperationActive:
+                    machine.endBatch()
+                    lines.append(TraceLine(action: "EndBatch", params: [], state: snapshot()))
+                case 2 where !machine.isOperationActive:
+                    let id = UUID()
+                    if machine.beginOperation(id: id, documentID: 1) {
+                        activeOpID = id
+                        lines.append(TraceLine(action: "BeginOperation", params: [], state: snapshot()))
+                    }
+                case 3 where machine.isOperationActive && machine.state == .requested && !machine.cancelRequested:
+                    try machine.apply(.snapshot)
+                    lines.append(TraceLine(action: "AdvanceSnapshot", params: [], state: snapshot()))
+                case 4 where machine.isOperationActive && machine.state == .snapshotting && !machine.cancelRequested:
+                    try machine.apply(.sanitize)
+                    lines.append(TraceLine(action: "AdvanceSanitize", params: [], state: snapshot()))
+                case 5 where machine.isOperationActive && machine.state == .sanitizing && !machine.cancelRequested:
+                    try machine.apply(.render)
+                    lines.append(TraceLine(action: "AdvanceRender", params: [], state: snapshot()))
+                case 6 where machine.isOperationActive && machine.state == .rendering && !machine.cancelRequested:
+                    try machine.apply(.encode)
+                    lines.append(TraceLine(action: "AdvanceEncode", params: [], state: snapshot()))
+                case 7
+                where machine.isOperationActive && machine.state == .encoding && !machine.hasDialog
+                    && !machine.awaitingDragReceiver && !machine.cancelRequested:
+                    machine.setDialogOpen(true)
+                    lines.append(TraceLine(action: "OpenDialog", params: [], state: snapshot()))
+                case 8 where machine.isOperationActive && machine.hasDialog:
+                    machine.setDialogOpen(false)
+                    lines.append(TraceLine(action: "CloseDialog", params: [], state: snapshot()))
+                case 9
+                where machine.isOperationActive && machine.state == .encoding && !machine.awaitingDragReceiver
+                    && !machine.hasDialog && !machine.cancelRequested:
+                    machine.beginDragOffer(documentID: 1)
+                    lines.append(TraceLine(action: "BeginDragOffer", params: [], state: snapshot()))
+                case 10 where machine.isOperationActive && machine.state == .encoding && machine.awaitingDragReceiver:
+                    if rng.bool() {
+                        machine.finishDragOffer()
+                        try machine.apply(.commit)
+                        lines.append(TraceLine(action: "ClaimDragAndCommit", params: [], state: snapshot()))
+                    } else {
+                        let canceled = machine.cancelRequested
+                        machine.finishDragOffer()
+                        if canceled {
+                            try machine.apply(.cancel)
+                        } else {
+                            try machine.apply(.fail(.staleDocument))
+                        }
+                        lines.append(TraceLine(action: "ResolveDragCanceledOrStale", params: [], state: snapshot()))
+                    }
+                case 11 where !machine.awaitingDragReceiver && machine.hasPendingDrag:
+                    machine.clearPendingDrag()
+                    lines.append(TraceLine(action: "RevokeIdlePendingDrag", params: [], state: snapshot()))
+                case 12
+                where machine.isOperationActive && machine.state == .encoding && !machine.hasDialog
+                    && !machine.awaitingDragReceiver && !machine.cancelRequested:
+                    try machine.apply(.commit)
+                    lines.append(TraceLine(action: "BeginCommit", params: [], state: snapshot()))
+                case 13
+                where machine.isOperationActive && machine.state == .committing && !machine.awaitingDragReceiver:
+                    if rng.int(in: 0...3) == 0 {
+                        try machine.apply(.destinationCollision)
+                        lines.append(TraceLine(action: "DestinationCollision", params: [], state: snapshot()))
+                    } else {
+                        try machine.apply(machine.cancelRequested ? .cancel : .committed)
+                        lines.append(TraceLine(action: "CompleteCommit", params: [], state: snapshot()))
+                    }
+                case 14 where machine.isOperationActive:
+                    _ = machine.requestCancelOperation()
+                    if let current = machine.state, !machine.awaitingDragReceiver {
+                        switch current {
+                        case .requested, .snapshotting, .sanitizing, .rendering, .encoding:
+                            machine.setDialogOpen(false)
+                            try machine.apply(.cancel)
+                        default: break
+                        }
+                    }
+                    lines.append(TraceLine(action: "RequestCancel", params: [], state: snapshot()))
+                case 15 where machine.isOperationActive && !machine.awaitingDragReceiver:
+                    if let current = machine.state {
+                        switch current {
+                        case .requested, .snapshotting, .sanitizing, .rendering, .encoding, .committing:
+                            machine.setDialogOpen(false)
+                            try machine.apply(.fail(.renderFailed))
+                            lines.append(TraceLine(action: "FailOperation", params: [], state: snapshot()))
+                        default: break
+                        }
+                    }
+                case 16 where machine.isOperationActive && !machine.awaitingDragReceiver && !machine.hasDialog:
+                    switch machine.state {
+                    case .succeeded, .canceled, .failed:
+                        if let id = activeOpID {
+                            machine.finishOperation(id: id)
+                            activeOpID = nil
+                            lines.append(TraceLine(action: "FinishOperation", params: [], state: snapshot()))
+                        }
+                    default: break
+                    }
+                default: break
+                }
+            }
+            if lines.count == 1 {
+                _ = machine.beginBatch(documentID: 1)
+                lines.append(TraceLine(action: "BeginBatch", params: [], state: snapshot()))
+            }
+            try Self.verifyTrace(spec: "ExportLifecycle", variant: "t\(trial)", lines: lines)
+        }
+    }
+
+    // MARK: - 12. AppPresenceLifecycle
+
+    @Test("AppPresenceStateMachine traces conform to AppPresenceLifecycle.tla")
+    func appPresenceConformance() throws {
+        var rng = ConformanceSplitMix64(seed: 0xA99E_0012)
+        for trial in 0..<6 {
+            var machine = AppPresenceStateMachine()
+            var lastFocusReturned = false
+            var lastNotifiedClosed = false
+
+            func snapshot() -> [String: Any] {
+                [
+                    "holds": machine.holds,
+                    "alwaysShowsInDock": machine.alwaysShowsInDock,
+                    "hasSwitchableWindows": machine.hasSwitchableWindows,
+                    "isAppHidden": machine.isAppHidden,
+                    "closedSwitchableWindow": machine.closedSwitchableWindow,
+                    "hasPreviousApp": machine.hasPreviousApp,
+                    "policy": machine.policy.rawValue,
+                    "lastFocusReturned": lastFocusReturned,
+                    "lastNotifiedClosed": lastNotifiedClosed,
+                ]
+            }
+
+            var lines = [TraceLine(action: nil, params: [], state: snapshot())]
+            for _ in 0..<24 {
+                let op = rng.int(in: 0...8)
+                switch op {
+                case 0 where machine.holds < 2:
+                    _ = machine.beginHold()
+                    lastFocusReturned = false
+                    lastNotifiedClosed = false
+                    lines.append(TraceLine(action: "BeginHold", params: [], state: snapshot()))
+                case 1 where machine.holds > 0:
+                    let effects = machine.endHold()
+                    lastFocusReturned = effects.shouldReturnFocus
+                    lastNotifiedClosed = effects.shouldNotifyLastWindowClosed
+                    lines.append(TraceLine(action: "EndHold", params: [], state: snapshot()))
+                case 2:
+                    let next = !machine.alwaysShowsInDock
+                    let effects = machine.setAlwaysShowsInDock(next)
+                    lastFocusReturned = effects.shouldReturnFocus
+                    lastNotifiedClosed = effects.shouldNotifyLastWindowClosed
+                    lines.append(TraceLine(action: "SetDockPreference", params: [next], state: snapshot()))
+                case 3:
+                    let next = !machine.isAppHidden
+                    let effects = machine.setAppHidden(next)
+                    lastFocusReturned = effects.shouldReturnFocus
+                    lastNotifiedClosed = effects.shouldNotifyLastWindowClosed
+                    lines.append(TraceLine(action: "SetAppHidden", params: [next], state: snapshot()))
+                case 4:
+                    let prev = rng.bool()
+                    _ = machine.recordPreviousApp(present: prev)
+                    _ = machine.noteSwitchableWindowPresented(hasSwitchableWindows: true)
+                    lastFocusReturned = false
+                    lastNotifiedClosed = false
+                    lines.append(TraceLine(action: "PresentWindow", params: [prev], state: snapshot()))
+                case 5 where machine.hasSwitchableWindows:
+                    let remaining = rng.bool()
+                    machine.noteSwitchableWindowClosed(hasRemainingSwitchableWindows: remaining)
+                    lastFocusReturned = false
+                    lastNotifiedClosed = false
+                    lines.append(
+                        TraceLine(action: "NoteSwitchableWindowClosed", params: [remaining], state: snapshot()))
+                case 6:
+                    let effects = machine.refresh()
+                    lastFocusReturned = effects.shouldReturnFocus
+                    lastNotifiedClosed = effects.shouldNotifyLastWindowClosed
+                    lines.append(TraceLine(action: "Refresh", params: [], state: snapshot()))
+                case 7 where machine.holds > 0:
+                    machine.releaseHold()
+                    lastFocusReturned = false
+                    lastNotifiedClosed = false
+                    lines.append(TraceLine(action: "ReleaseHold", params: [], state: snapshot()))
+                case 8:
+                    let w = rng.bool()
+                    let h = rng.bool()
+                    let d = rng.bool()
+                    let p = rng.bool()
+                    let effects = machine.refresh(
+                        hasSwitchableWindows: w, appHidden: h, alwaysShowsInDock: d, previousAppPresent: p)
+                    lastFocusReturned = effects.shouldReturnFocus
+                    lastNotifiedClosed = effects.shouldNotifyLastWindowClosed
+                    lines.append(TraceLine(action: "SyncRefresh", params: [w, h, d, p], state: snapshot()))
+                default: break
+                }
+            }
+            if lines.count == 1 {
+                _ = machine.beginHold()
+                lines.append(TraceLine(action: "BeginHold", params: [], state: snapshot()))
+            }
+            try Self.verifyTrace(spec: "AppPresenceLifecycle", variant: "t\(trial)", lines: lines)
+        }
+    }
+
+    @Test("AppPresenceStateMachine multi-flag refresh preserves closedSwitchableWindow (M-1)")
+    func appPresenceMultiFlagRefreshPreservesCloseSignal() {
+        var machine = AppPresenceStateMachine()
+        _ = machine.recordPreviousApp(present: true)
+        _ = machine.noteSwitchableWindowPresented(hasSwitchableWindows: true)
+        machine.noteSwitchableWindowClosed(hasRemainingSwitchableWindows: false)
+
+        // Synchronizing all external AppKit flags at once must deliver the close & focus signal once.
+        let first = machine.refresh(
+            hasSwitchableWindows: false, appHidden: false, alwaysShowsInDock: false, previousAppPresent: true)
+        #expect(first.targetPolicy == .accessory)
+        #expect(first.shouldNotifyLastWindowClosed)
+        #expect(first.shouldReturnFocus)
+
+        // A subsequent refresh without another close must not re-fire.
+        let second = machine.refresh(
+            hasSwitchableWindows: false, appHidden: false, alwaysShowsInDock: false, previousAppPresent: true)
+        #expect(!second.shouldNotifyLastWindowClosed)
+        #expect(!second.shouldReturnFocus)
+
+        // Closing while held clears the pending close signal so releaseHold + refresh stays quiet.
+        _ = machine.beginHold()
+        _ = machine.noteSwitchableWindowPresented(hasSwitchableWindows: true)
+        machine.noteSwitchableWindowClosed(hasRemainingSwitchableWindows: false)
+        let held = machine.refresh(
+            hasSwitchableWindows: false, appHidden: false, alwaysShowsInDock: false, previousAppPresent: true)
+        #expect(held.targetPolicy == .regular)
+        #expect(!held.shouldNotifyLastWindowClosed)
+        #expect(!held.shouldReturnFocus)
+
+        machine.releaseHold()
+        let afterRelease = machine.refresh(
+            hasSwitchableWindows: false, appHidden: false, alwaysShowsInDock: false, previousAppPresent: true)
+        #expect(afterRelease.targetPolicy == .accessory)
+        #expect(!afterRelease.shouldNotifyLastWindowClosed)
+        #expect(!afterRelease.shouldReturnFocus)
+
+        // With alwaysShowsInDock enabled, policy remains .regular while last-window close still fires.
+        _ = machine.noteSwitchableWindowPresented(hasSwitchableWindows: true)
+        machine.noteSwitchableWindowClosed(hasRemainingSwitchableWindows: false)
+        let docked = machine.refresh(
+            hasSwitchableWindows: false, appHidden: false, alwaysShowsInDock: true, previousAppPresent: true)
+        #expect(docked.targetPolicy == .regular)
+        #expect(docked.shouldNotifyLastWindowClosed)
+        #expect(docked.shouldReturnFocus)
+    }
+
+    // MARK: - 13. PinHoverFade
+
+    @Test("PinHoverFadeStateMachine traces conform to PinHoverFade.tla")
+    func pinHoverFadeConformance() throws {
+        var rng = ConformanceSplitMix64(seed: 0xFADE_0013)
+        for trial in 0..<6 {
+            var machine = PinHoverFadeStateMachine()
+
+            func snapshot() -> [String: Any] {
+                [
+                    "isClosed": machine.isClosed,
+                    "isClickThrough": machine.isClickThrough,
+                    "pointerInside": machine.pointerInside,
+                    "isFaded": machine.isFaded,
+                    "monitorActive": machine.monitorActive,
+                    "generation": Int(machine.generation),
+                ]
+            }
+
+            var lines = [TraceLine(action: nil, params: [], state: snapshot())]
+            for _ in 0..<20 {
+                guard machine.generation < 4 else { break }
+                let op = rng.int(in: 0...3)
+                switch op {
+                case 0, 1:
+                    let ct = rng.bool()
+                    let inside = rng.bool()
+                    _ = machine.reconfigure(isClickThrough: ct, pointerInside: inside)
+                    lines.append(TraceLine(action: "Reconfigure", params: [ct, inside], state: snapshot()))
+                case 2:
+                    let inside = rng.bool()
+                    let gen = UInt64(rng.int(in: 0...4))
+                    _ = machine.pointerMoved(inside: inside, generation: gen)
+                    lines.append(TraceLine(action: "PointerMoved", params: [inside, Int(gen)], state: snapshot()))
+                case 3 where !machine.isClosed:
+                    machine.close()
+                    lines.append(TraceLine(action: "ClosePin", params: [], state: snapshot()))
+                default: break
+                }
+            }
+            try Self.verifyTrace(spec: "PinHoverFade", variant: "t\(trial)", lines: lines)
+        }
+    }
+
+    // MARK: - 14. EditorFocusMode
+
+    @Test("EditorFocusModeStateMachine traces conform to EditorFocusMode.tla")
+    func editorFocusModeConformance() throws {
+        var rng = ConformanceSplitMix64(seed: 0xF0C0_0014)
+        for trial in 0..<6 {
+            var machine = EditorFocusModeStateMachine()
+
+            func snapshot() -> [String: Any] {
+                [
+                    "sidebarCollapsed": machine.sidebarCollapsed,
+                    "inspectorCollapsed": machine.inspectorCollapsed,
+                    "hasPreFocusSaved": machine.preFocusCollapsed != nil,
+                    "savedSidebar": machine.preFocusCollapsed?.sidebarCollapsed ?? false,
+                    "savedInspector": machine.preFocusCollapsed?.inspectorCollapsed ?? false,
+                ]
+            }
+
+            var lines = [TraceLine(action: nil, params: [], state: snapshot())]
+            for _ in 0..<18 {
+                switch rng.int(in: 0...2) {
+                case 0:
+                    _ = machine.toggleFocusMode()
+                    lines.append(TraceLine(action: "ToggleFocusMode", params: [], state: snapshot()))
+                case 1:
+                    _ = machine.toggleSidebar()
+                    lines.append(TraceLine(action: "ToggleSidebar", params: [], state: snapshot()))
+                default:
+                    _ = machine.toggleInspector()
+                    lines.append(TraceLine(action: "ToggleInspector", params: [], state: snapshot()))
+                }
+            }
+            try Self.verifyTrace(spec: "EditorFocusMode", variant: "t\(trial)", lines: lines)
+        }
+    }
 }

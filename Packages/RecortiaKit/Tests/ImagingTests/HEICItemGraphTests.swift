@@ -176,18 +176,22 @@ struct HEICItemGraphTests {
         return Data(bytes)
     }
 
+    private static let cachedTiled: (data: Data, primary: Int, tile: Int)? = {
+        guard let img = try? ChartFixture.photographic(width: 5120, height: 2880),
+            let data = try? ContainerCrafting.encode([img], type: "public.heic"),
+            let graph = try? itemGraph(data),
+            let primary = graph.primary,
+            graph.items[primary] == "grid",
+            let tile = graph.items.first(where: { $0.value == "hvc1" })?.key,
+            primary < 65_536 && tile < 65_536,
+            (try? ExportContainerFilter.heic(data)) != nil
+        else { return nil }
+        return (data, primary, tile)
+    }()
+
     /// A tiled HEIC straight from ImageIO, with its primary grid item and one tile, as 2-byte IDs.
     static func tiled() throws -> (data: Data, primary: Int, tile: Int) {
-        let data = try ContainerCrafting.encode(
-            [try ChartFixture.photographic(width: 5120, height: 2880)], type: "public.heic")
-        let graph = try itemGraph(data)
-        let primary = try #require(graph.primary)
-        try #require(graph.items[primary] == "grid", "items: \(graph.items)")
-        let tile = try #require(graph.items.first { $0.value == "hvc1" }?.key)
-        try #require(primary < 65_536 && tile < 65_536)
-        // Control: the unmodified file passes.
-        _ = try ExportContainerFilter.heic(data)
-        return (data, primary, tile)
+        try #require(cachedTiled)
     }
 
     static func id16(_ id: Int) -> [UInt8] { [UInt8(id >> 8), UInt8(id & 0xFF)] }
@@ -279,6 +283,47 @@ struct HEICItemGraphTests {
         let namedInfe = Self.box("infe", [2, 0, 0, 0, 0, 1, 0, 0] + Array("hvc1".utf8) + Array("secret\0".utf8))
         #expect(throws: ExportError.encodingFailed) {
             try ExportContainerFilter.heic(heicFile(iinfBody: [0, 0, 0, 0, 0, 1] + namedInfe))
+        }
+    }
+
+    @Test("The HEIC allowlist rejects dimg self-references, duplicate tile IDs, and excessive ISO box counts")
+    func rejectsDimgCyclesDuplicatesAndExcessiveBoxes() throws {
+        func gridHEIC(dimgTargets: [UInt8]) -> Data {
+            let entry1 = Self.box("infe", [2, 0, 0, 0, 0, 1, 0, 0] + Array("grid".utf8) + [0])
+            let entry2 = Self.box("infe", [2, 0, 0, 0, 0, 2, 0, 0] + Array("hvc1".utf8) + [0])
+            let iinf = Self.box("iinf", [0, 0, 0, 0, 0, 2] + entry1 + entry2)
+            let countHi = UInt8((dimgTargets.count / 2) >> 8)
+            let countLo = UInt8((dimgTargets.count / 2) & 0xFF)
+            let dimg = Self.box("dimg", [0, 1, countHi, countLo] + dimgTargets)
+            let iref = Self.box("iref", [0, 0, 0, 0] + dimg)
+            let meta = Self.box(
+                "meta",
+                [0, 0, 0, 0] + iinf + Self.box("pitm", [0, 0, 0, 0, 0, 1]) + iref
+                    + Self.box("iprp", Self.box("ipco", [])))
+            return Data(
+                Self.box("ftyp", Array("heic".utf8) + [0, 0, 0, 0] + Array("mif1heic".utf8)) + meta
+                    + Self.box("mdat", []))
+        }
+
+        // Control: primary grid (1) referencing single hvc1 tile (2) passes.
+        _ = try ExportContainerFilter.heic(gridHEIC(dimgTargets: [0, 2]))
+
+        // Self-reference (`tile == primary`) must be rejected.
+        #expect(throws: ExportError.encodingFailed) {
+            try ExportContainerFilter.heic(gridHEIC(dimgTargets: [0, 1]))
+        }
+
+        // Duplicate tile ID (`[2, 2]`) must be rejected.
+        #expect(throws: ExportError.encodingFailed) {
+            try ExportContainerFilter.heic(gridHEIC(dimgTargets: [0, 2, 0, 2]))
+        }
+
+        // More than `maxISOBoxes` (4_096) empty `free` boxes at top level must be rejected.
+        let oneFree = Self.box("free", [])
+        var bloated = Data(Self.box("ftyp", Array("heic".utf8) + [0, 0, 0, 0] + Array("mif1heic".utf8)))
+        for _ in 0..<4_100 { bloated.append(contentsOf: oneFree) }
+        #expect(throws: ExportError.encodingFailed) {
+            try ExportContainerFilter.heic(bloated)
         }
     }
 }

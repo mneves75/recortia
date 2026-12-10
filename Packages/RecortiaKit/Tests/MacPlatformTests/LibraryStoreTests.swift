@@ -85,5 +85,21 @@ struct LibraryStoreTests {
             relativePath: "spoofed-gif.png", filename: "spoofed-gif.png", folderName: nil,
             createdAt: Date(), byteCount: Int64(gifBytes.count))
         #expect(store.loadThumbnail(for: spoofedItem, in: root) == nil)
+
+        // Spoofed HEIF, AVIF, SVG/XXE, AVI, and MP4 payloads renamed .png/.jpg must fail closed.
+        let craftedPayloads: [(String, Data)] = [
+            ("bad-heif.png", Data([0, 0, 0, 0x18] + Array("ftypheic".utf8) + Data(repeating: 0, count: 12))),
+            ("bad-avif.jpg", Data([0, 0, 0, 0x18] + Array("ftypavif".utf8) + Data(repeating: 0, count: 12))),
+            ("bad-svg.png", Data(#"<!DOCTYPE svg><svg onload="alert(1)"/>"#.utf8)),
+            ("bad-avi.png", Data(Array("RIFF".utf8) + [0x20, 0, 0, 0] + Array("AVI LIST".utf8))),
+            ("bad-mp4.jpg", Data([0, 0, 0, 0x18] + Array("ftypisom".utf8) + Data(repeating: 0, count: 12))),
+        ]
+        for (name, bytes) in craftedPayloads {
+            try bytes.write(to: root.appendingPathComponent(name))
+            let item = LibraryItem(
+                relativePath: name, filename: name, folderName: nil,
+                createdAt: Date(), byteCount: Int64(bytes.count))
+            #expect(store.loadThumbnail(for: item, in: root) == nil, "accepted crafted payload: \(name)")
+        }
     }
 }

@@ -1,0 +1,119 @@
+#if DEBUG
+    import AppKit
+    import Domain
+    import Features
+    import MacPlatform
+    import RecortiaFixtures
+
+    /// Library window HIG, toolbar visibility, Light/Dark chrome contrast, search filter,
+    /// Grid/List mode switching, and Trash + Undo Trash verification (ADR-015, HIG).
+    @MainActor
+    enum LibraryScenarios {
+        static func library(_ harness: E2EHarness, _ context: ScenarioContext) async throws {
+            let root = harness.output.workDirectory.appending(path: "library-e2e", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: root) }
+
+            let store = LibraryStore()
+            let sampleImageA = try E2EDrawing.image(size: CGSize(width: 240, height: 150), scale: 1) { rect in
+                NSColor.systemBlue.setFill()
+                rect.fill()
+            }
+            let sampleImageB = try E2EDrawing.image(size: CGSize(width: 240, height: 150), scale: 1) { rect in
+                NSColor.systemGreen.setFill()
+                rect.fill()
+            }
+            let editorA = try await harness.openImported(sampleImageA, name: "library-sample-a.png")
+            defer { editorA.window?.close() }
+            let editorB = try await harness.openImported(sampleImageB, name: "library-sample-b.png")
+            defer { editorB.window?.close() }
+            let snapA = try await harness.features.export.makeSanitizedSnapshot(
+                for: editorA.model.session, options: ExportOptions())
+            let snapB = try await harness.features.export.makeSanitizedSnapshot(
+                for: editorB.model.session, options: ExportOptions())
+            let savedA = try store.save(snapA, in: root, appName: "Safari", organizeByApp: true)
+            let savedB = try store.save(snapB, in: root, appName: nil, organizeByApp: false)
+
+            let model = LibraryModel()
+            let controller = LibraryWindowController(
+                model: model,
+                onChooseFolder: {},
+                onOpenInEditor: { _ in },
+                onRevealInFinder: { _ in })
+            let window = try context.unwrap("library window", controller.window)
+            defer { window.close() }
+
+            model.reload(root: root)
+            E2ESnapshot.park(window, appearance: .aqua)
+            window.setContentSize(NSSize(width: 820, height: 540))
+            window.orderFront(nil)
+            let content = try context.unwrap("library content view", window.contentView)
+            let frameView = try context.unwrap("library frame view", content.superview)
+            await E2ESnapshot.settle(frameView, for: .milliseconds(300))
+
+            try context.require("library scanned two items", await E2EWait.until { model.items.count == 2 })
+
+            // Verify unified toolbar at minimum width has no overflow items (ignoring SwiftUI's internal split separator).
+            let spacers: Set<NSToolbarItem.Identifier> = [
+                .space, .flexibleSpace, .sidebarTrackingSeparator,
+                NSToolbarItem.Identifier("com.apple.SwiftUI.splitViewSeparator-0"),
+            ]
+            let items = (window.toolbar?.items ?? []).filter { !spacers.contains($0.itemIdentifier) }
+            let visible = Set((window.toolbar?.visibleItems ?? []).map(\.itemIdentifier))
+            let hidden = items.filter { !visible.contains($0.itemIdentifier) }
+            context.check(
+                "library toolbar has no overflow items at 820 pt",
+                !items.isEmpty && hidden.isEmpty,
+                "items=\(items.count), visible=\(visible.count), overflow=\(hidden.map(\.itemIdentifier.rawValue))")
+
+            try context.require(
+                "library toolbar AX nodes are materialized",
+                await E2EWait.until {
+                    (try? E2EAccessibilityControl.isEnabled("library.refresh", in: frameView, context)) == true
+                })
+            for id in [
+                "library.viewMode.grid", "library.viewMode.list", "library.stitch", "library.exportPDF",
+                "library.cleanup", "library.undoTrash", "library.refresh",
+            ] {
+                context.check(
+                    "\(id) is present in library frame",
+                    E2EAccessibilityControl.isPresent(id, in: frameView))
+            }
+
+            context.snapshot(frameView, shot: "grid-light")
+            await context.darkCompanion(frameView, in: window, shot: "grid", surface: "library")
+
+            model.searchQuery = "Safari"
+            await E2ESnapshot.settle(frameView)
+            context.check(
+                "search query filters displayed items",
+                model.filteredItems.count == 1 && model.filteredItems.first?.relativePath == savedA.relativePath,
+                "filtered=\(model.filteredItems.count), total=\(model.items.count), b=\(savedB.relativePath)")
+            model.searchQuery = ""
+
+            try E2EAccessibilityControl.pressCheckingEffect("library.viewMode.list", in: frameView, context)
+            try context.require("switched to list view mode", await E2EWait.until { model.viewMode == .list })
+            await E2ESnapshot.settle(frameView)
+            context.snapshot(frameView, shot: "list-light")
+            try E2EAccessibilityControl.pressCheckingEffect("library.viewMode.grid", in: frameView, context)
+            try context.require("switched back to grid view mode", await E2EWait.until { model.viewMode == .grid })
+
+            context.check(
+                "Undo Trash starts disabled",
+                try !E2EAccessibilityControl.isEnabled("library.undoTrash", in: frameView, context))
+            model.trashItems([savedA], in: root)
+            try context.require(
+                "trashing item leaves one item and enables Undo Trash",
+                await E2EWait.until { model.items.count == 1 && model.canUndoTrash })
+            await E2ESnapshot.settle(frameView)
+            context.check(
+                "Undo Trash toolbar button becomes enabled after Trash",
+                try E2EAccessibilityControl.isEnabled("library.undoTrash", in: frameView, context))
+
+            try E2EAccessibilityControl.pressCheckingEffect("library.undoTrash", in: frameView, context)
+            try context.require(
+                "Undo Trash restores the trashed capture",
+                await E2EWait.until { model.items.count == 2 && !model.canUndoTrash })
+        }
+    }
+#endif

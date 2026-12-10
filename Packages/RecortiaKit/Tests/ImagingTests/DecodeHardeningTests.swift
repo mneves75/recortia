@@ -307,4 +307,19 @@ struct DecodeHardeningTests {
         #expect(abs(Int(sample.b) - 195) <= 2)
         #expect(sample.a == 255)
     }
+
+    @Test("Spoofed HEIF, AVIF, SVG/XXE, AVI, and MP4 payloads are rejected fail-closed before ImageIO")
+    func spoofedNonImageAndVideoPayloadsRejected() {
+        let heif = Data([0x00, 0x00, 0x00, 0x18] + Array("ftypheic".utf8) + Array(repeating: 0, count: 12))
+        let avif = Data([0x00, 0x00, 0x00, 0x18] + Array("ftypavif".utf8) + Array(repeating: 0, count: 12))
+        let svgXXE = Data(
+            #"<?xml version="1.0"?><!DOCTYPE svg [<!ENTITY x SYSTEM "file:///etc/passwd">]><svg>&x;</svg>"#.utf8)
+        let avi = Data(Array("RIFF".utf8) + [0x20, 0, 0, 0] + Array("AVI LIST".utf8) + Array(repeating: 0, count: 16))
+        let mp4 = Data([0x00, 0x00, 0x00, 0x18] + Array("ftypisom".utf8) + Array(repeating: 0, count: 12))
+        for payload in [heif, avif, svgXXE, avi, mp4] {
+            #expect(throws: ImportError.unsupportedFormat) {
+                try ImageDecoder.decode(payload)
+            }
+        }
+    }
 }

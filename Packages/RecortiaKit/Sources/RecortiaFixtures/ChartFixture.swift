@@ -138,13 +138,29 @@ public enum ChartFixture {
         guard width > 1, height > 1, (0...127).contains(grain) else { throw FixtureError.invalidArgument }
         var random = SeededGenerator(seed: seed)
         var bytes = [UInt8](repeating: 255, count: width * height * 4)
-        for y in 0..<height {
-            for x in 0..<width {
-                let base = [40 + 160 * x / width, 30 + 180 * y / height, 200 - 150 * (x + y) / (width + height)]
-                let i = (y * width + x) * 4
-                for channel in 0..<3 {
-                    let noise = grain == 0 ? 0 : Int(random.next() % UInt64(2 * grain + 1)) - grain
-                    bytes[i + channel] = UInt8(clamping: base[channel] + noise)
+        let mod = UInt64(2 * grain + 1)
+        let sumWH = width + height
+        bytes.withUnsafeMutableBufferPointer { buf in
+            guard let ptr = buf.baseAddress else { return }
+            for y in 0..<height {
+                let b1 = 30 + 180 * y / height
+                var i = y * width * 4
+                for x in 0..<width {
+                    let b0 = 40 + 160 * x / width
+                    let b2 = 200 - 150 * (x + y) / sumWH
+                    if grain == 0 {
+                        ptr[i] = UInt8(clamping: b0)
+                        ptr[i + 1] = UInt8(clamping: b1)
+                        ptr[i + 2] = UInt8(clamping: b2)
+                    } else {
+                        let n0 = Int(random.next() % mod) - grain
+                        let n1 = Int(random.next() % mod) - grain
+                        let n2 = Int(random.next() % mod) - grain
+                        ptr[i] = UInt8(clamping: b0 + n0)
+                        ptr[i + 1] = UInt8(clamping: b1 + n1)
+                        ptr[i + 2] = UInt8(clamping: b2 + n2)
+                    }
+                    i += 4
                 }
             }
         }

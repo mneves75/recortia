@@ -1,4 +1,5 @@
 import AppKit
+import Domain
 import Observation
 
 /// Recortia is a menu-bar app (`LSUIElement`) that joins ⌘Tab and the Dock while it has a window
@@ -42,15 +43,14 @@ final class AppPresence {
             }
         }
     }
-    /// Active reasons to keep the app regular without a visible window (capture suspension).
-    private var holds = 0
+    /// Pure coordinator state machine governing Dock visibility, focus return, and last-window
+    /// notifications (`specs/tla/AppPresenceLifecycle.tla`).
+    private var machine = AppPresenceStateMachine()
     /// Observed mirror of `liveHasUserWindow` so `withObservationTracking` wakes on window/hide changes.
     private var trackedHasUserWindow = false
     /// Observed mirror of `holds == 0 && !switchableWindows.isEmpty` for Close All Windows.
     private var trackedHasClosableSwitchableWindows = false
     @ObservationIgnored private var refreshScheduled = false
-    /// A switchable window closed since the last refresh.
-    @ObservationIgnored private var closedSwitchableWindow = false
     /// The app that owned focus before Recortia promoted and activated a window.
     @ObservationIgnored private var previousApp: NSRunningApplication?
     @ObservationIgnored private var observers: [any NSObjectProtocol] = []
@@ -112,10 +112,14 @@ final class AppPresence {
     private func noteActivatedApplication(_ app: NSRunningApplication?) {
         guard let app, app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
         previousApp = app
+        _ = machine.recordPreviousApp(present: true)
     }
 
     private func windowWillClose(_ window: NSWindow?) {
-        if let window, Self.isSwitchable(window) { closedSwitchableWindow = true }
+        if let window, Self.isSwitchable(window) {
+            let hasRemaining = NSApp.windows.contains { $0 !== window && Self.isSwitchable($0) }
+            machine.noteSwitchableWindowClosed(hasRemainingSwitchableWindows: hasRemaining)
+        }
         setNeedsRefresh()
     }
 
@@ -147,6 +151,7 @@ final class AppPresence {
             frontmost.processIdentifier != ProcessInfo.processInfo.processIdentifier
         else { return }
         previousApp = frontmost
+        _ = machine.recordPreviousApp(present: true)
     }
 
     /// Becomes regular now, for a switchable window about to be ordered in.
@@ -173,12 +178,12 @@ final class AppPresence {
 
     /// Capture temporarily orders Recortia's windows out; they still exist for the user.
     func beginHold() {
-        holds += 1
+        _ = machine.beginHold()
         syncObservedPresence()
     }
 
     func endHold() {
-        holds = max(0, holds - 1)
+        machine.releaseHold()
         syncObservedPresence()
         setNeedsRefresh()
     }
@@ -186,13 +191,13 @@ final class AppPresence {
     /// True while capture suspension temporarily holds Recortia's windows ordered out.
     var isHeld: Bool {
         _ = trackedHasClosableSwitchableWindows
-        return holds > 0
+        return machine.holds > 0
     }
 
     /// True when at least one visible or miniaturized switchable window can be closed now.
     var hasClosableSwitchableWindows: Bool {
         _ = trackedHasClosableSwitchableWindows
-        return holds == 0 && !switchableWindows.isEmpty
+        return machine.holds == 0 && !switchableWindows.isEmpty
     }
 
     /// Every switchable window currently visible or miniaturized (single source of truth for
@@ -214,37 +219,39 @@ final class AppPresence {
     }
 
     private var liveHasUserWindow: Bool {
-        holds > 0 || NSApp.isHidden || NSApp.windows.contains(where: Self.isSwitchable)
+        machine.holds > 0 || NSApp.isHidden || NSApp.windows.contains(where: Self.isSwitchable)
     }
 
     private func syncObservedPresence() {
         let live = liveHasUserWindow
         if trackedHasUserWindow != live { trackedHasUserWindow = live }
-        let closable = holds == 0 && NSApp.windows.contains(where: Self.isSwitchable)
+        let closable = machine.holds == 0 && NSApp.windows.contains(where: Self.isSwitchable)
         if trackedHasClosableSwitchableWindows != closable { trackedHasClosableSwitchableWindows = closable }
     }
 
     private func refresh() {
-        // A close is reported in the turn that sees it or never: a capture holding the app then
-        // means the person is still working, and cancelling that capture must not quit.
-        let closed = closedSwitchableWindow
-        closedSwitchableWindow = false
+        let hasSwitchable = NSApp.windows.contains(where: Self.isSwitchable)
+        let effects = machine.refresh(
+            hasSwitchableWindows: hasSwitchable,
+            appHidden: NSApp.isHidden,
+            alwaysShowsInDock: alwaysShowsInDock,
+            previousAppPresent: previousApp != nil)
         syncObservedPresence()
-        if NSApp.windows.contains(where: Self.isSwitchable) {
+        if hasSwitchable {
             windowWillAppear()
             return
         }
-        guard holds == 0, !NSApp.isHidden else { return }
-        if !alwaysShowsInDock, NSApp.activationPolicy() == .regular {
+        guard machine.holds == 0, !NSApp.isHidden else { return }
+        if effects.targetPolicy == .accessory, NSApp.activationPolicy() == .regular {
             NSApp.setActivationPolicy(.accessory)
             #if DEBUG
                 demotions += 1
             #endif
         }
-        if closed {
+        if effects.shouldNotifyLastWindowClosed {
             let previous = previousApp
             previousApp = nil
-            if NSApp.isActive, let previous, !previous.isTerminated,
+            if effects.shouldReturnFocus, NSApp.isActive, let previous, !previous.isTerminated,
                 previous.processIdentifier != ProcessInfo.processInfo.processIdentifier
             {
                 returnFocus(previous)

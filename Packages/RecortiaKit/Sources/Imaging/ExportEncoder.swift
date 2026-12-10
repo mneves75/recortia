@@ -350,11 +350,16 @@ enum ExportContainerFilter {
                 else { throw ExportError.encodingFailed }
                 let count = reader.uint16(reference.body.lowerBound + idSize)
                 let first = reference.body.lowerBound + idSize + 2
-                guard first + count * idSize == reference.body.upperBound else { throw ExportError.encodingFailed }
+                let (tileBytes, countOverflow) = count.multipliedReportingOverflow(by: idSize)
+                let (expectedEnd, endOverflow) = first.addingReportingOverflow(tileBytes)
+                guard !countOverflow, !endOverflow, expectedEnd == reference.body.upperBound else {
+                    throw ExportError.encodingFailed
+                }
                 for index in 0..<count {
                     let tile = itemID(reader, at: first + index * idSize, size: idSize)
-                    guard items[tile] == "hvc1" else { throw ExportError.encodingFailed }
-                    picture.insert(tile)
+                    guard tile != primary, items[tile] == "hvc1", picture.insert(tile).inserted else {
+                        throw ExportError.encodingFailed
+                    }
                 }
             }
         }
@@ -406,6 +411,8 @@ enum ExportContainerFilter {
         return items
     }
 
+    private static let maxISOBoxes = 4_096
+
     /// The boxes that exactly tile `range`: each one's type and body (after its header).
     private static func isoBoxes(_ reader: DecodeByteReader, in range: Range<Int>) throws(ExportError)
         -> [(type: String, body: Range<Int>)]
@@ -413,7 +420,9 @@ enum ExportContainerFilter {
         var boxes: [(type: String, body: Range<Int>)] = []
         var offset = range.lowerBound
         while offset < range.upperBound {
-            guard offset + 8 <= range.upperBound else { throw ExportError.encodingFailed }
+            guard boxes.count < maxISOBoxes, offset + 8 <= range.upperBound else {
+                throw ExportError.encodingFailed
+            }
             let size32 = Int(reader.uint32(offset))
             let type = String(decoding: reader.slice((offset + 4)..<(offset + 8)), as: UTF8.self)
             var header = 8
@@ -524,43 +533,60 @@ enum PNGRowFilter {
     /// Classifies a 32-bit RGBX buffer sampled every eighth row. Falls back to `.mixed` for a
     /// buffer smaller than the rows it describes.
     static func classify(_ bytes: Data, width: Int, height: Int, bytesPerRow: Int) -> Profile {
-        let span = bytes.span
         let (rowBytes, rowOverflow) = width.multipliedReportingOverflow(by: 4)
         guard width > 1, height > 0, !rowOverflow, bytesPerRow >= rowBytes,
             case let (start, o1) = (height - 1).multipliedReportingOverflow(by: bytesPerRow), !o1,
-            case let (needed, o2) = start.addingReportingOverflow(rowBytes), !o2, span.count >= needed
+            case let (needed, o2) = start.addingReportingOverflow(rowBytes), !o2, bytes.count >= needed
         else { return .mixed }
+        @inline(__always)
         func step(_ a: UInt8, _ b: UInt8) -> UInt8 { a > b ? a - b : b - a }
         var sameLeft = 0
         var sameUp = 0
         var smooth = 0
         var totalLeft = 0
         var totalUp = 0
-        var row = 0
-        while row < height {
-            let base = row * bytesPerRow
-            var i = base + 4
-            while i < base + rowBytes {
-                let largest = max(
-                    step(span[i], span[i - 4]), step(span[i + 1], span[i - 3]), step(span[i + 2], span[i - 2]))
-                if largest == 0 { sameLeft += 1 } else if largest <= 2 { smooth += 1 }
-                i += 4
-            }
-            totalLeft += width - 1
-            if row > 0 {
-                let prev = (row - 1) * bytesPerRow
-                var x = 0
-                while x < rowBytes {
-                    if span[base + x] == span[prev + x], span[base + x + 1] == span[prev + x + 1],
-                        span[base + x + 2] == span[prev + x + 2]
-                    {
-                        sameUp += 1
+        unsafe bytes.withUnsafeBytes { raw in
+            var row = 0
+            while row < height {
+                let base = row * bytesPerRow
+                var prevPixel =
+                    UInt32(littleEndian: unsafe raw.loadUnaligned(fromByteOffset: base, as: UInt32.self)) & 0x00FF_FFFF
+                var i = base + 4
+                let rowEnd = base + rowBytes
+                while i < rowEnd {
+                    let curPixel =
+                        UInt32(littleEndian: unsafe raw.loadUnaligned(fromByteOffset: i, as: UInt32.self)) & 0x00FF_FFFF
+                    if curPixel == prevPixel {
+                        sameLeft += 1
+                    } else {
+                        let d0 = step(UInt8(truncatingIfNeeded: curPixel), UInt8(truncatingIfNeeded: prevPixel))
+                        let d1 = step(
+                            UInt8(truncatingIfNeeded: curPixel >> 8), UInt8(truncatingIfNeeded: prevPixel >> 8))
+                        let d2 = step(
+                            UInt8(truncatingIfNeeded: curPixel >> 16), UInt8(truncatingIfNeeded: prevPixel >> 16))
+                        if max(d0, max(d1, d2)) <= 2 { smooth += 1 }
                     }
-                    x += 4
+                    prevPixel = curPixel
+                    i += 4
                 }
-                totalUp += width
+                totalLeft += width - 1
+                if row > 0 {
+                    let prev = (row - 1) * bytesPerRow
+                    var x = 0
+                    while x < rowBytes {
+                        let pCur =
+                            UInt32(littleEndian: unsafe raw.loadUnaligned(fromByteOffset: base + x, as: UInt32.self))
+                            & 0x00FF_FFFF
+                        let pUp =
+                            UInt32(littleEndian: unsafe raw.loadUnaligned(fromByteOffset: prev + x, as: UInt32.self))
+                            & 0x00FF_FFFF
+                        if pCur == pUp { sameUp += 1 }
+                        x += 4
+                    }
+                    totalUp += width
+                }
+                row += 8
             }
-            row += 8
         }
         if sameLeft * 10 >= totalLeft * 9 && smooth * 4 <= totalLeft - sameLeft { return .interface }
         if totalUp > 0, sameLeft * 10 < totalLeft, sameUp * 10 < totalUp { return .photographic }
@@ -612,31 +638,37 @@ enum DirectPNGEncoder {
         var overflowed = false
 
         unsafe rgba.withUnsafeBytes { src in
-            var lastRGB: UInt32 = 0xFFFF_FFFF
-            // Invariant: `rgba.count == width * height * 4`.
-            for offset in stride(from: 0, to: width * height * 4, by: 4) {
-                let rgb = unsafe src.loadUnaligned(fromByteOffset: offset, as: UInt32.self).littleEndian & 0x00FF_FFFF
-                if rgb == lastRGB { continue }
-                lastRGB = rgb
-                var slot = Int(((rgb &* 0x9E37_79B1) >> 23) & 511)
-                while true {
-                    let entry = tableRGB[slot]
-                    if entry == rgb { break }
-                    if entry == 0xFFFF_FFFF {
-                        if colorCount == 256 {
-                            overflowed = true
-                            return
+            tableRGB.withUnsafeMutableBufferPointer { tRGB in
+                tableIdx.withUnsafeMutableBufferPointer { tIdx in
+                    guard let rgbPtr = tRGB.baseAddress, let idxPtr = tIdx.baseAddress else { return }
+                    var lastRGB: UInt32 = 0xFFFF_FFFF
+                    // Invariant: `rgba.count == width * height * 4`.
+                    for offset in stride(from: 0, to: width * height * 4, by: 4) {
+                        let rgb =
+                            unsafe src.loadUnaligned(fromByteOffset: offset, as: UInt32.self).littleEndian & 0x00FF_FFFF
+                        if rgb == lastRGB { continue }
+                        lastRGB = rgb
+                        var slot = Int(((rgb &* 0x9E37_79B1) >> 23) & 511)
+                        while true {
+                            let entry = unsafe rgbPtr[slot]
+                            if entry == rgb { break }
+                            if entry == 0xFFFF_FFFF {
+                                if colorCount == 256 {
+                                    overflowed = true
+                                    return
+                                }
+                                let idx = UInt8(colorCount)
+                                colorCount += 1
+                                unsafe rgbPtr[slot] = rgb
+                                unsafe idxPtr[slot] = idx
+                                palette.append(UInt8(rgb & 0xFF))
+                                palette.append(UInt8((rgb >> 8) & 0xFF))
+                                palette.append(UInt8((rgb >> 16) & 0xFF))
+                                break
+                            }
+                            slot = (slot + 1) & 511
                         }
-                        let idx = UInt8(colorCount)
-                        colorCount += 1
-                        tableRGB[slot] = rgb
-                        tableIdx[slot] = idx
-                        palette.append(UInt8(rgb & 0xFF))
-                        palette.append(UInt8((rgb >> 8) & 0xFF))
-                        palette.append(UInt8((rgb >> 16) & 0xFF))
-                        break
                     }
-                    slot = (slot + 1) & 511
                 }
             }
         }
@@ -654,39 +686,46 @@ enum DirectPNGEncoder {
             feed: { write in
                 unsafe rgba.withUnsafeBytes { src -> Bool in
                     strip.withUnsafeMutableBufferPointer { dst -> Bool in
-                        guard let dstBase = dst.baseAddress else { return false }
-                        var lastRGB: UInt32 = 0xFFFF_FFFF
-                        var lastIdx: UInt8 = 0
-                        var y0 = 0
-                        while y0 < height {
-                            let y1 = min(y0 + stripRows, height)
-                            let rows = y1 - y0
-                            for r in 0..<rows {
-                                let rowOffset = (y0 + r) * width * 4
-                                let dstRow = unsafe dstBase + r * stride
-                                unsafe dstRow[0] = 0
-                                for x in 0..<width {
-                                    let rgb =
-                                        unsafe src.loadUnaligned(
-                                            fromByteOffset: rowOffset + x * 4, as: UInt32.self
-                                        )
-                                        .littleEndian & 0x00FF_FFFF
-                                    if rgb == lastRGB {
-                                        unsafe dstRow[1 + x] = lastIdx
-                                        continue
+                        tableRGB.withUnsafeBufferPointer { tRGB -> Bool in
+                            tableIdx.withUnsafeBufferPointer { tIdx -> Bool in
+                                guard let dstBase = dst.baseAddress,
+                                    let rgbPtr = tRGB.baseAddress,
+                                    let idxPtr = tIdx.baseAddress
+                                else { return false }
+                                var lastRGB: UInt32 = 0xFFFF_FFFF
+                                var lastIdx: UInt8 = 0
+                                var y0 = 0
+                                while y0 < height {
+                                    let y1 = min(y0 + stripRows, height)
+                                    let rows = y1 - y0
+                                    for r in 0..<rows {
+                                        let rowOffset = (y0 + r) * width * 4
+                                        let dstRow = unsafe dstBase + r * stride
+                                        unsafe dstRow[0] = 0
+                                        for x in 0..<width {
+                                            let rgb =
+                                                unsafe src.loadUnaligned(
+                                                    fromByteOffset: rowOffset + x * 4, as: UInt32.self
+                                                )
+                                                .littleEndian & 0x00FF_FFFF
+                                            if rgb == lastRGB {
+                                                unsafe dstRow[1 + x] = lastIdx
+                                                continue
+                                            }
+                                            var slot = Int(((rgb &* 0x9E37_79B1) >> 23) & 511)
+                                            while unsafe rgbPtr[slot] != rgb { slot = (slot + 1) & 511 }
+                                            lastRGB = rgb
+                                            lastIdx = unsafe idxPtr[slot]
+                                            unsafe dstRow[1 + x] = lastIdx
+                                        }
                                     }
-                                    var slot = Int(((rgb &* 0x9E37_79B1) >> 23) & 511)
-                                    while tableRGB[slot] != rgb { slot = (slot + 1) & 511 }
-                                    lastRGB = rgb
-                                    lastIdx = tableIdx[slot]
-                                    unsafe dstRow[1 + x] = lastIdx
+                                    let flush = y1 == height ? Z_FINISH : Z_NO_FLUSH
+                                    guard unsafe write(dstBase, rows * stride, flush) else { return false }
+                                    y0 = y1
                                 }
+                                return true
                             }
-                            let flush = y1 == height ? Z_FINISH : Z_NO_FLUSH
-                            guard unsafe write(dstBase, rows * stride, flush) else { return false }
-                            y0 = y1
                         }
-                        return true
                     }
                 }
             })
@@ -701,7 +740,7 @@ enum DirectPNGEncoder {
         guard !r3Overflow, !rgbOverflow, !filtOverflow else { return nil }
 
         if profile == .interface {
-            let filtBase = unsafe UnsafeMutablePointer<UInt8>.allocate(capacity: filtStripBytes)
+            let filtBase = UnsafeMutablePointer<UInt8>.allocate(capacity: filtStripBytes)
             defer { unsafe filtBase.deallocate() }
             return unsafe streamZlibPNG(
                 width: width, height: height, colorType: 2, palette: nil, level: 3, strategy: Z_DEFAULT_STRATEGY,
@@ -742,11 +781,11 @@ enum DirectPNGEncoder {
             profile == .photographic
             ? min(16 * 1024 * 1024, max(256 * 1024, width * height * 2))
             : max(256 * 1024, min(4 * 1024 * 1024, (width * height) / 2))
-        let rgbBase = unsafe UnsafeMutablePointer<UInt8>.allocate(capacity: rgbStripBytes)
+        let rgbBase = UnsafeMutablePointer<UInt8>.allocate(capacity: rgbStripBytes)
         defer { unsafe rgbBase.deallocate() }
-        let filtBase = unsafe UnsafeMutablePointer<UInt8>.allocate(capacity: filtStripBytes)
+        let filtBase = UnsafeMutablePointer<UInt8>.allocate(capacity: filtStripBytes)
         defer { unsafe filtBase.deallocate() }
-        let prevBase = unsafe UnsafeMutablePointer<UInt8>.allocate(capacity: rowBytes3)
+        let prevBase = UnsafeMutablePointer<UInt8>.allocate(capacity: rowBytes3)
         defer { unsafe prevBase.deallocate() }
 
         return unsafe streamZlibPNG(
@@ -877,7 +916,7 @@ enum DirectPNGEncoder {
             defer { _ = unsafe deflateEnd(strm) }
 
             let chunkSize = 256 * 1024
-            let dstBase = unsafe UnsafeMutablePointer<UInt8>.allocate(capacity: chunkSize)
+            let dstBase = UnsafeMutablePointer<UInt8>.allocate(capacity: chunkSize)
             defer { unsafe dstBase.deallocate() }
             return unsafe feed { input, count, flush in
                 guard count <= Int(UInt32.max) else { return false }
