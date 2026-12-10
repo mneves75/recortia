@@ -1616,7 +1616,7 @@ struct StateMachineConformanceTests {
 
             var lines = [TraceLine(action: nil, params: [], state: snapshot())]
             for _ in 0..<24 {
-                let op = rng.int(in: 0...6)
+                let op = rng.int(in: 0...8)
                 switch op {
                 case 0 where machine.holds < 2:
                     _ = machine.beginHold()
@@ -1659,6 +1659,21 @@ struct StateMachineConformanceTests {
                     lastFocusReturned = effects.shouldReturnFocus
                     lastNotifiedClosed = effects.shouldNotifyLastWindowClosed
                     lines.append(TraceLine(action: "Refresh", params: [], state: snapshot()))
+                case 7 where machine.holds > 0:
+                    machine.releaseHold()
+                    lastFocusReturned = false
+                    lastNotifiedClosed = false
+                    lines.append(TraceLine(action: "ReleaseHold", params: [], state: snapshot()))
+                case 8:
+                    let w = rng.bool()
+                    let h = rng.bool()
+                    let d = rng.bool()
+                    let p = rng.bool()
+                    let effects = machine.refresh(
+                        hasSwitchableWindows: w, appHidden: h, alwaysShowsInDock: d, previousAppPresent: p)
+                    lastFocusReturned = effects.shouldReturnFocus
+                    lastNotifiedClosed = effects.shouldNotifyLastWindowClosed
+                    lines.append(TraceLine(action: "SyncRefresh", params: [w, h, d, p], state: snapshot()))
                 default: break
                 }
             }

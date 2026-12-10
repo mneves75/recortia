@@ -752,7 +752,21 @@ Branch `t3/liquid-glass-redesign` from `origin/main` `5d5afb6`. Spec and evidenc
   prefix hyphenation. Post-fix gate (`./init.sh check --unsigned`, `Xcode 27.3 RC 27C47`): **PASS**
   (`3m12s`, `1,303` SwiftPM tests [215+310+612+166] across `211` suites, `149` script gate tests
   [1 expected env skip], `951` `pt-BR` strings, `swift format lint --strict` clean, `verify-tla.py`
-  `14/14` PASS, `--conform` `51/51` CONFORM, `tests-report.py --check` exit 0).
-- **Not run / blocked:** Unlocked-console E2E for the 14 foreground-fixture scenarios (including
-  `last-window` live termination), physical displays/Spaces/TCC/IME/VoiceOver, and stable `Xcode 27.2`
-  release notarization (`scripts/release.sh`).
+  `tests-report.py --check` exit 0).
+- **Post-PR Review Follow-Ups (`OPUS-F1..F3`) & Unlocked E2E:** Closed `OPUS-F3` (`ReleaseHold` and
+  `SyncRefresh` added to `specs/tla/AppPresenceLifecycle.tla` + `StateMachineConformanceTests`,
+  expanding `AppPresenceLifecycle` to `2,481` generated / `104` distinct states) and `OPUS-F1`
+  (`ExternalLinkPolicy` fuzzer updated for deceptive `evil.example\@github.com` / `%`-host /
+  scheme checks plus defense-in-depth notes in `REPORT.md` and `AGENTS.md`). On an unlocked
+  console (`kCGSSessionOnConsoleKey = Yes`) with active user desktop apps (`WhatsApp.app` PID `88341`,
+  `Google Chrome.app` PID `779`), focused foreground E2E passed `window-presence` (`en`+`pt-BR`),
+  `launch-presentation` (`en`+`pt-BR`), `capture-focus` (`pt-BR`), `editor-presentation` (`pt-BR`),
+  `inspector-height` (`pt-BR`), and `heic-and-print` (`en`) (`3/16` `en`, `5/16` `pt-BR`), while
+  `last-window` (`0/1` solo) and the remaining foreground scenarios were preempted by
+  `foregroundPID=88341`/`779`/`onActiveSpace: false` (and `settings` failed `a registration
+  awaiting approval shows the warning`). Re-ran `./init.sh check --unsigned`: **PASS** (`5m43s`,
+  `1,303` SwiftPM tests, `149` script gate tests, `951` `pt-BR` strings, `verify-tla.py` `14/14`
+  PASS, `--conform` `51/51` CONFORM, `tests-report.py --check` exit 0).
+- **Not run / blocked:** Undisturbed desktop foreground E2E for `last-window` and the remaining
+  desktop-focus scenarios (`OPUS-F2`), physical displays/Spaces/TCC/IME/VoiceOver, and stable
+  `Xcode 27.2` release notarization (`scripts/release.sh`).

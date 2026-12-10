@@ -253,7 +253,8 @@ Reference parity & 2026-11-30 security audit invariants (`docs/specs/reference-g
   Fourteen `Domain` state machines + TLA+ specs (`specs/tla/*.tla`, adding `ExportLifecycle`,
   `AppPresenceLifecycle`, `PinHoverFade`, and `EditorFocusMode`) verify `ExportCoordinator`,
   `AppPresence`, `PinPanels`, and `EditorCommands`/`EditorWindowManager`. `ExternalLinkPolicy.canOpen`
-  and `SparkleUpdateService.feed` reject URLs containing `\` (`SEC-45`, `SEC-46`);
+  and `SparkleUpdateService.feed` enforce userinfo/ASCII-host/scheme checks with literal `\`
+  rejection as defense-in-depth alongside Foundation `%5C` encoding (`SEC-45`, `SEC-46`);
   `ExportContainerFilter.heic` enforces `maxISOBoxes = 4_096`, overflow-checked `dimg`, and rejects
   self/duplicate tiles (`SEC-47`). `EditorViewport.clampedBottomInset(_:forHeight:)` is the single
   canvas bottom-inset clamp; `LibraryView` renders an opaque `windowBackgroundColor` sidebar without

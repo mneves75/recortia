@@ -117,14 +117,41 @@ Refresh ==
           /\ UNCHANGED <<hasPreviousApp>>
     /\ UNCHANGED <<holds, alwaysShowsInDock, hasSwitchableWindows, isAppHidden>>
 
+ReleaseHold ==
+    /\ holds > 0
+    /\ holds' = holds - 1
+    /\ policy' = TargetPolicy(alwaysShowsInDock, hasSwitchableWindows, holds - 1)
+    /\ lastFocusReturned' = FALSE
+    /\ lastNotifiedClosed' = FALSE
+    /\ UNCHANGED <<alwaysShowsInDock, hasSwitchableWindows, isAppHidden,
+                   closedSwitchableWindow, hasPreviousApp>>
+
+SyncRefresh(w, h, d, p) ==
+    /\ hasSwitchableWindows' = w
+    /\ isAppHidden' = h
+    /\ alwaysShowsInDock' = d
+    /\ closedSwitchableWindow' = FALSE
+    /\ policy' = TargetPolicy(d, w, holds)
+    /\ IF holds = 0 /\ ~h /\ ~w THEN
+          /\ lastFocusReturned' = (closedSwitchableWindow /\ p)
+          /\ hasPreviousApp' = IF closedSwitchableWindow /\ p THEN FALSE ELSE p
+          /\ lastNotifiedClosed' = closedSwitchableWindow
+       ELSE
+          /\ lastFocusReturned' = FALSE
+          /\ lastNotifiedClosed' = FALSE
+          /\ hasPreviousApp' = p
+    /\ UNCHANGED <<holds>>
+
 Next ==
     \/ BeginHold
     \/ EndHold
+    \/ ReleaseHold
     \/ \E b \in {TRUE, FALSE}: SetDockPreference(b)
     \/ \E b \in {TRUE, FALSE}: SetAppHidden(b)
     \/ \E b \in {TRUE, FALSE}: PresentWindow(b)
     \/ \E b \in {TRUE, FALSE}: NoteSwitchableWindowClosed(b)
     \/ Refresh
+    \/ \E w, h, d, p \in {TRUE, FALSE}: SyncRefresh(w, h, d, p)
 
 Spec ==
     /\ Init
