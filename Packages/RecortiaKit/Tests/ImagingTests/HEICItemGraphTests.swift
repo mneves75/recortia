@@ -176,18 +176,22 @@ struct HEICItemGraphTests {
         return Data(bytes)
     }
 
+    private static let cachedTiled: (data: Data, primary: Int, tile: Int)? = {
+        guard let img = try? ChartFixture.photographic(width: 5120, height: 2880),
+            let data = try? ContainerCrafting.encode([img], type: "public.heic"),
+            let graph = try? itemGraph(data),
+            let primary = graph.primary,
+            graph.items[primary] == "grid",
+            let tile = graph.items.first(where: { $0.value == "hvc1" })?.key,
+            primary < 65_536 && tile < 65_536,
+            (try? ExportContainerFilter.heic(data)) != nil
+        else { return nil }
+        return (data, primary, tile)
+    }()
+
     /// A tiled HEIC straight from ImageIO, with its primary grid item and one tile, as 2-byte IDs.
     static func tiled() throws -> (data: Data, primary: Int, tile: Int) {
-        let data = try ContainerCrafting.encode(
-            [try ChartFixture.photographic(width: 5120, height: 2880)], type: "public.heic")
-        let graph = try itemGraph(data)
-        let primary = try #require(graph.primary)
-        try #require(graph.items[primary] == "grid", "items: \(graph.items)")
-        let tile = try #require(graph.items.first { $0.value == "hvc1" }?.key)
-        try #require(primary < 65_536 && tile < 65_536)
-        // Control: the unmodified file passes.
-        _ = try ExportContainerFilter.heic(data)
-        return (data, primary, tile)
+        try #require(cachedTiled)
     }
 
     static func id16(_ id: Int) -> [UInt8] { [UInt8(id >> 8), UInt8(id & 0xFF)] }
