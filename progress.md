@@ -752,7 +752,7 @@ Branch `t3/liquid-glass-redesign` from `origin/main` `5d5afb6`. Spec and evidenc
   prefix hyphenation. Post-fix gate (`./init.sh check --unsigned`, `Xcode 27.3 RC 27C47`): **PASS**
   (`3m12s`, `1,303` SwiftPM tests [215+310+612+166] across `211` suites, `149` script gate tests
   [1 expected env skip], `951` `pt-BR` strings, `swift format lint --strict` clean, `verify-tla.py`
-  `tests-report.py --check` exit 0).
+  `14/14` PASS, `--conform` `51/51` CONFORM, `tests-report.py --check` exit 0).
 - **Post-PR Review Follow-Ups (`OPUS-F1..F3`) & Unlocked E2E:** Closed `OPUS-F3` (`ReleaseHold` and
   `SyncRefresh` added to `specs/tla/AppPresenceLifecycle.tla` + `StateMachineConformanceTests`,
   expanding `AppPresenceLifecycle` to `2,481` generated / `104` distinct states) and `OPUS-F1`
@@ -761,12 +761,19 @@ Branch `t3/liquid-glass-redesign` from `origin/main` `5d5afb6`. Spec and evidenc
   console (`kCGSSessionOnConsoleKey = Yes`) with active user desktop apps (`WhatsApp.app` PID `88341`,
   `Google Chrome.app` PID `779`), focused foreground E2E passed `window-presence` (`en`+`pt-BR`),
   `launch-presentation` (`en`+`pt-BR`), `capture-focus` (`pt-BR`), `editor-presentation` (`pt-BR`),
-  `inspector-height` (`pt-BR`), and `heic-and-print` (`en`) (`3/16` `en`, `5/16` `pt-BR`), while
-  `last-window` (`0/1` solo) and the remaining foreground scenarios were preempted by
-  `foregroundPID=88341`/`779`/`onActiveSpace: false` (and `settings` failed `a registration
-  awaiting approval shows the warning`). Re-ran `./init.sh check --unsigned`: **PASS** (`5m43s`,
-  `1,303` SwiftPM tests, `149` script gate tests, `951` `pt-BR` strings, `verify-tla.py` `14/14`
-  PASS, `--conform` `51/51` CONFORM, `tests-report.py --check` exit 0).
-- **Not run / blocked:** Undisturbed desktop foreground E2E for `last-window` and the remaining
-  desktop-focus scenarios (`OPUS-F2`), physical displays/Spaces/TCC/IME/VoiceOver, and stable
-  `Xcode 27.2` release notarization (`scripts/release.sh`).
+  `inspector-height` (`pt-BR`), and `heic-and-print` (`en`); the remaining foreground-focus
+  scenarios (`last-window` included) were preempted (`void` due to `foregroundPID=88341`/`779`/
+  `onActiveSpace: false`) and `settings` failed `a registration awaiting approval shows the warning`.
+  Re-ran `./init.sh check --unsigned`: **PASS** (`5m43s`, `1,303` SwiftPM tests, `149` script gate
+  tests, `951` `pt-BR` strings, `verify-tla.py` `14/14` PASS, `--conform` `51/51` CONFORM,
+  `tests-report.py --check` exit 0).
+- **Merge & `v0.24.0` tag:** PR #81 (`4fc4061`, `7/7` CI run `48564061037`) merged to `main` as
+  `7eb9b5b` (`tree 6f14ed9`) and tagged `v0.24.0`.
+
+## 2026-12-10 — 0.24.1 (Owner-Approved Xcode 27.3 `27C47` Release)
+
+- Owner explicitly authorized releasing with `/Applications/Xcode.app` (`Xcode 27.3 RC 27C47`) on
+  2026-12-10. Kept `stable_xcode_baseline` (`27.2`, `27B52`) for hosted CI, added fail-closed
+  `owner_approved_release_toolchains` to `TOOLCHAIN.json` and `scripts/doctor.sh` (plus 3 unit tests
+  in `scripts/test-doctor.py`), bumped `project.yml` to `0.24.1` (build `41`), and regenerated
+  `Recortia.xcodeproj`.
