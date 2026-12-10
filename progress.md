@@ -699,3 +699,49 @@ Branch `t3/liquid-glass-redesign` from `origin/main` `5d5afb6`. Spec and evidenc
   (`.scratch/liquid-glass-0230/e2e/20261209-054923-73719`).
 - Not run: unlocked-console E2E (the 14 foreground scenarios, ⌥⌘F path), on-screen glass, Library
   E2E, stable toolchain release.
+
+## 2026-12-10 — 0.24.0 Distinguished Overhaul
+
+- Branch `feat/distinguished-overhaul-0-24-0` from `origin/main` `20db7d1` (`v0.23.0`, build `39`),
+  bumped `project.yml` to `0.24.0` (build `40`) and regenerated `Recortia.xcodeproj`.
+- **CI & Dependencies:** Upgraded `xcodegen` to `2.49.0` (`TOOLCHAIN.json`), upgraded
+  `.github/workflows/ci.yml` to `actions/cache` `v6.1.0`, added `.build` cache +
+  `--disable-index-store`, sharded `ImagingTests`, and cached 5K HEIC fixtures in
+  `HEICItemGraphTests` (`ChartFixture` `[Int]` removal). Verified Sparkle `2.10.1` and
+  KeyboardShortcuts `3.1.0` are latest stable.
+- **Imaging & Complexity:** Vectorized `PNGRowFilter.classify` and `tryPaletteEncode` in
+  `ExportEncoder.swift`; decomposed top `cccc` hotspots (`DecodePNGDirect.decodeIfEligible`
+  `76 -> 14`, `DecodePNGStructure.layout` `59`, `ExportCoordinator.perform` `57 -> 6`,
+  `EditorModel+Gestures.pointerDragged` `65` / `commitCreation` `54`, `ScrollSessionModel.collect`
+  `64`). Global `cccc` max cognitive dropped `76 -> 49` and total `9,147 -> 9,054` (255 files,
+  6,484 functions). Fixed `#StrictMemorySafety` warnings in `BoundarySnap` and `LibraryPDFExporter`.
+- **Formal Verification (`Specs 11–14`):** Added `ExportLifecycleStateMachine`,
+  `AppPresenceStateMachine`, `PinHoverFadeStateMachine`, and `EditorFocusModeStateMachine` in `Domain`
+  with TLA+ specs (`specs/tla/*.tla`). Caught and fixed `@ObservationIgnored` on
+  `ExportCoordinator.lifecycle` and `AppPresence.machine` so `withObservationTracking` wakes
+  `QuickActionsModel.waitForExportSlot` cleanly (`QuickActionsOptimizedSaveTests` 4/4 in 0.538s).
+  `verify-tla.py` + `everystate`: **14/14 specs PASS** (`1,957,859` generated / `163,778` distinct
+  states, `0` errors) and **51/51 traces CONFORM** (`--conform`).
+- **28-Vector Security Hardening (`docs/specs/security-audit-2026-12-10/REPORT.md`):** Hardened
+  `ExternalLinkPolicy.canOpen` against `\` (`SEC-45`), `SparkleUpdateService.feed` via
+  `ExternalLinkPolicy` + HTTPS (`SEC-46`), and `ExportContainerFilter.heic` (`maxISOBoxes = 4_096`,
+  overflow-checked `dimg`, self/duplicate tile rejection, `SEC-47`), with seeded property tests in
+  `HistoricalBugPropertyTests`, `HistoricalBugImagingPropertyTests`, and
+  `HistoricalBugFeaturesPropertyTests`. Scanners: `gitleaks dir` (`913.16 MB`, `0` leaks),
+  `gitleaks git origin/main..HEAD` (`6` commits, `0` leaks), `trivy fs` (`0` HIGH/CRITICAL).
+- **HIG, Library E2E & Static Site:** Replaced `NavigationSplitView` in `LibraryView.swift` with an
+  opaque `windowBackgroundColor` sidebar + `Divider()` + detail split, `window.titleVisibility = .hidden`,
+  icon-only toolbar labels, `.monospacedDigit()`, adaptive error banner, and linked `RecortiaKit/Domain`
+  to `RecortiaE2EForegroundHost`. Added bilingual `library` E2E scenario (`Scenarios+Library.swift`),
+  passing at `820 pt` in both `en` and `pt-BR`. Audited `origin/gh-pages` (`2a4f1eb`) in Chromium 1255
+  under Slow 3G (`46–47 KB` initial shell, `CLS = 0.0000`, `overflow: false`).
+- **Gates, A/B & E2E:** `./init.sh check --unsigned` (`Xcode 27.3 RC 27C47`): **PASS** (`3m57s`,
+  `1,302` SwiftPM tests [215+310+612+165], `149` script gate tests [1 expected env skip], `951`
+  `pt-BR` strings, `swift format lint --strict` clean, `tests-report.py --check` exit 0). Full
+  19-scenario Release `-O` `ab.py` (`20db7d1` vs `v024-final`): **19/19 exact digest MATCH**
+  (`docs/specs/performance-2026-12/results.md`, `.scratch/perf/ab-v024-final.json`). Bilingual
+  native E2E (`.scratch/e2e/20261210-053619-76140/`): **60/74** `en` and **60/74** `pt-BR` (`library`
+  PASS in both; all 14 failures per language are locked-console `owned foreground fixture state timed out`
+  with `key: false, active: false, foreground: false, visible: true, unoccluded: false`).
+- **Not run / blocked:** Unlocked-console E2E for the 14 foreground-fixture scenarios, physical
+  displays/Spaces/TCC/IME/VoiceOver, and stable `Xcode 27.2` release notarization (`scripts/release.sh`).

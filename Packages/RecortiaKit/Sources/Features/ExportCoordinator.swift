@@ -117,7 +117,7 @@ enum AutomaticStepCheck: Hashable, Sendable {
 @Observable
 public final class ExportCoordinator {
     public private(set) var state: ExportState?
-    @ObservationIgnored private var lifecycle = ExportLifecycleStateMachine<DocumentID>()
+    private var lifecycle = ExportLifecycleStateMachine<DocumentID>()
 
     @ObservationIgnored private let exporter: any ExportService
     @ObservationIgnored private let clipboard: any ClipboardSinkService

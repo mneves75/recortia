@@ -4,15 +4,20 @@ A native, local-first macOS screenshot utility: capture, annotate, redact for re
 and share from the menu bar. Nothing leaves your Mac unless you turn on the optional GitHub
 upload, and Recortia keeps no screenshot archive.
 
-The latest source release is **0.23.0** (build 39), built on top of published notarized **0.21.0** (build 37;
-[0.21.0 release](https://github.com/mneves75/recortia/releases/tag/v0.21.0)). **0.23.0** brings
-macOS 26 Liquid Glass floating panels and HUDs, a full-bleed editor canvas with floating status pills
-and **Focus Mode** (`⌥⌘F`), unified-toolbar Library cards inspired by `petekp/vignette` (MIT), and
-**0.22.0**'s WCAG-contrast keyline halos, auto-straightening curved arrows, Draw-then-Type notes,
-multi-capture stitching, and `Report a Problem…`. The physical checks listed under
-[Known limitations](#known-limitations) have not run. What changed in each version is in
-[CHANGELOG.md](CHANGELOG.md). Qualification and local installation records are in
-[BACKLOG.json](BACKLOG.json).
+The latest source release is **0.24.0** (build 40), built on top of **0.23.0** (build 39) and
+published notarized **0.21.0** (build 37;
+[0.21.0 release](https://github.com/mneves75/recortia/releases/tag/v0.21.0)). **0.24.0** delivers a
+distinguished overhaul: vectorized opaque PNG encoding and `DecodePNGDirect` decomposition, four
+new formal `everystate`/TLA+ state machines (`14` verified specs, `51` Swift conformance traces),
+28-vector security hardening (`SEC-45`–`SEC-47`), macOS 26 Library HIG polish with bilingual
+`library` E2E coverage, CI workflow caching/sharding, and global `cccc` complexity reduction. The
+latest UI polish (**0.23.0**) brings macOS 26 Liquid Glass floating panels and HUDs, a full-bleed
+editor canvas with floating status pills and **Focus Mode** (`⌥⌘F`), unified-toolbar Library
+cards inspired by `petekp/vignette` (MIT), and **0.22.0**'s WCAG-contrast keyline halos,
+auto-straightening curved arrows, Draw-then-Type notes, multi-capture stitching, and `Report a
+Problem…`. The physical checks listed under [Known limitations](#known-limitations) have not run.
+What changed in each version is in [CHANGELOG.md](CHANGELOG.md). Qualification and local
+installation records are in [BACKLOG.json](BACKLOG.json).
 
 Recortia is an independent open-source project and is not affiliated with any other screenshot
 app.

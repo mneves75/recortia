@@ -216,6 +216,20 @@
       ".scratch/local-install-build12-20261002/installation.json"
     ]
   },
+  "source_candidate_0_24_0": {
+    "version": "0.24.0",
+    "build": 40,
+    "date": "2026-12-10",
+    "branch": "feat/distinguished-overhaul-0-24-0",
+    "scope": "Distinguished overhaul: Imaging Release -O PNG/auto optimizations, 4 new Domain state machines (14 TLA+ specs / 51 conformance traces via everystate), 28-vector security hardening (SEC-45..47, docs/specs/security-audit-2026-12-10/REPORT.md), Library opaque sidebar HIG polish + bilingual library E2E, CI caching/sharding (xcodegen 2.49.0), cccc decomposition (max 76->49), and seeded property tests.",
+    "status": "awaiting_manual_validation",
+    "verification": "Development toolchain Xcode 27.3 RC (27C47); stable Xcode 27.2 not installed. ./init.sh check --unsigned PASS (3m57s, 215/310/612/165 = 1,302 SwiftPM tests, 149 script gate assertions with 1 expected env skip, 951 pt-BR strings, strict swift format, tests-report.py --check). verify-tla.py 14/14 PASS (1,957,859 generated / 163,778 distinct states) and --conform 51/51 CONFORM. 19-scenario Release -O A/B against origin/main (20db7d1): 19/19 MATCH (.scratch/perf/ab-v024-final.json, docs/specs/performance-2026-12/results.md). Bilingual E2E under e2e.lock (.scratch/e2e/20261210-053619-76140): 60/74 en and 60/74 pt-BR (library PASS in both; all 14 failures per language are locked-console foreground-fixture timeouts). gitleaks dir/branch 0 leaks; trivy fs 0 HIGH/CRITICAL.",
+    "remaining": [
+      "Unlocked idle-console E2E for the 14 foreground-fixture scenarios",
+      "Physical displays, Spaces, TCC, IME, VoiceOver, and Sparkle active-key checks",
+      "Stable Xcode 27.2 qualification, notarized DMG build, and owner release approval"
+    ]
+  },
   "source_candidate_0_23_0": {
     "version": "0.23.0",
     "build": 39,

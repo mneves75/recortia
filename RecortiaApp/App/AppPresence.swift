@@ -46,7 +46,7 @@ final class AppPresence {
     }
     /// Pure coordinator state machine governing Dock visibility, focus return, and last-window
     /// notifications (`specs/tla/AppPresenceLifecycle.tla`).
-    @ObservationIgnored private var machine = AppPresenceStateMachine()
+    private var machine = AppPresenceStateMachine()
     /// Observed mirror of `liveHasUserWindow` so `withObservationTracking` wakes on window/hide changes.
     private var trackedHasUserWindow = false
     /// Observed mirror of `holds == 0 && !switchableWindows.isEmpty` for Close All Windows.

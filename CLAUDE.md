@@ -20,7 +20,7 @@ blocked until a stable Xcode is installed (hosted CI still selects the stable ba
   all package tests, Debug build, pt-BR coverage of every extracted string, E2E target build); drop `--unsigned` when the signing identity is available.
 - Release check (hosted CI): `scripts/check-release-build.sh` (doctor `--release`, unsigned Release builds of Recortia and RecortiaE2E, scans for test-only code and the E2E runner).
 - One package test: `swift test --package-path Packages/RecortiaKit --filter <TestNameOrSuite>`.
-- Formal TLA+ state-machine check: `python3 scripts/verify-tla.py --tlc` (model-checks all 10 `specs/tla/*.tla` specs with fail-closed state/invariant verification) and `python3 scripts/verify-tla.py --conform` (verifies randomized Swift state-machine execution traces against TLA+ via `everystate conform`).
+- Formal TLA+ state-machine check: `python3 scripts/verify-tla.py --tlc` (model-checks all 14 `specs/tla/*.tla` specs with fail-closed state/invariant verification) and `python3 scripts/verify-tla.py --conform` (verifies randomized Swift state-machine execution traces against TLA+ via `everystate conform`).
 - Focused capture and framing acceptance: `./init.sh e2e --lang all --unsigned --only quick-actions,auto-redaction,framing-presets,inspector-context,pins,pin-on-top`
   with the shared native-test lock and an idle, unlocked console. Keep the provenance for each run.
 - End-to-end: `./init.sh e2e --lang all` runs the doctor, then the DEBUG scenario runner
