@@ -31,6 +31,23 @@ public struct LibraryStore: Sendable {
 
     public init() {}
 
+    package struct RootIdentity: Equatable {
+        let device: dev_t
+        let inode: ino_t
+        let birthSeconds: Int
+        let birthNanoseconds: Int
+    }
+
+    package func rootIdentity(at root: URL) -> RootIdentity? {
+        var info = stat()
+        guard root.isFileURL, unsafe lstat(root.path, &info) == 0,
+            (info.st_mode & S_IFMT) == S_IFDIR
+        else { return nil }
+        return RootIdentity(
+            device: info.st_dev, inode: info.st_ino,
+            birthSeconds: info.st_birthtimespec.tv_sec, birthNanoseconds: info.st_birthtimespec.tv_nsec)
+    }
+
     /// Saves one sanitized `ShareSnapshot` into `root`, optionally inside a sanitized app subfolder.
     public func save(
         _ snapshot: ShareSnapshot, in root: URL, appName: String?, organizeByApp: Bool

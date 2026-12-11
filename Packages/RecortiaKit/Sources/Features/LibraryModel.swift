@@ -19,6 +19,7 @@ public final class LibraryModel {
 
     @ObservationIgnored private let store = LibraryStore()
     @ObservationIgnored private var identities = LibraryStore.ScanIdentities()
+    @ObservationIgnored private var rootIdentity: LibraryStore.RootIdentity?
     private static let maxUndoBatches = 20
 
     public init() {}
@@ -76,8 +77,10 @@ public final class LibraryModel {
     }
 
     public func reload(root: URL?) {
-        if rootURL != root {
+        let identity = root.flatMap { store.rootIdentity(at: $0) }
+        if rootURL != root || (identity != nil && identity != rootIdentity) {
             rootURL = root
+            rootIdentity = identity
             identities = .init()
             undoStack.removeAll()
             selection.removeAll()
@@ -108,8 +111,18 @@ public final class LibraryModel {
         store.loadThumbnail(for: item, in: root)
     }
 
+    // A disconnected volume can return at the same path. Retry only on the original folder.
+    private func isCurrentFolder(_ root: URL) -> Bool {
+        guard root == rootURL else { return false }
+        guard let identity = store.rootIdentity(at: root), identity == rootIdentity else {
+            reload(root: root)
+            return false
+        }
+        return true
+    }
+
     public func trashItems(_ targets: [LibraryItem], in root: URL) {
-        guard root == rootURL, !targets.isEmpty else { return }
+        guard !targets.isEmpty, isCurrentFolder(root) else { return }
         do {
             let records = try store.trash(targets, in: root)
             if !records.isEmpty {
@@ -128,7 +141,7 @@ public final class LibraryModel {
     }
 
     public func undoLastTrash(in root: URL) {
-        guard root == rootURL, let batch = undoStack.last else { return }
+        guard let batch = undoStack.last, isCurrentFolder(root) else { return }
         do {
             _ = try store.restore(batch, in: root)
             undoStack.removeLast()

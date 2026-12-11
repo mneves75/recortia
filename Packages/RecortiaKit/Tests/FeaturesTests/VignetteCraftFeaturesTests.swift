@@ -131,8 +131,10 @@ struct VignetteCraftFeaturesTests {
         #expect(model.selectedFolder == nil)
     }
 
-    @Test("Changing the Library folder forgets the previous folder's Trash history")
-    func libraryRootTransition() throws {
+    @Test(
+        "Changing the Library folder forgets the previous folder's Trash history",
+        arguments: ["disconnect", "refresh", "undo"])
+    func libraryRootTransition(action: String) throws {
         let root = try makeLibraryRoot()
         defer { try? FileManager.default.removeItem(at: root) }
         try Data([1]).write(to: root.appendingPathComponent("a.png"))
@@ -141,16 +143,23 @@ struct VignetteCraftFeaturesTests {
         let item = try #require(model.items.first)
         model.trashItems([item], in: root)
         let batch = try #require(model.undoStack.last)
-        try FileManager.default.removeItem(at: root)
+        let original = root.deletingLastPathComponent().appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.moveItem(at: root, to: original)
+        defer { try? FileManager.default.removeItem(at: original) }
         model.undoLastTrash(in: root)
         #expect(model.lastError != nil)
         #expect(model.canUndoTrash)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
-        model.reload(root: nil)
+        switch action {
+        case "disconnect": model.reload(root: nil)
+        case "refresh": model.reload(root: root)
+        default: model.undoLastTrash(in: root)
+        }
         #expect(!model.canUndoTrash)
-        let restored = try LibraryStore().restore(batch, in: root)
+        #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("a.png").path))
+        let restored = try LibraryStore().restore(batch, in: original)
         #expect(restored == 1)
-        #expect(try Data(contentsOf: root.appendingPathComponent("a.png")) == Data([1]))
+        #expect(try Data(contentsOf: original.appendingPathComponent("a.png")) == Data([1]))
     }
 
     @Test("LibraryModel stitchSelected stitches visible selected items and refuses filtered-out selections")

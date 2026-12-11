@@ -20,7 +20,9 @@ Trash must use the Library folder in which the action began.
    limit. This adds a dictionary and avoids reopening images to compute content hashes.
    The key is a UI hint. Coarse timestamps and inode reuse limit what it can prove.
 4. Clear rows after failed scans. Reset filters and history on root changes, including
-   disconnection. Preserve the latest undo batch on thrown restore errors. Apple's
+   disconnection. Check device, inode and creation time before Trash, Undo and on refresh
+   so replacing the folder at the same URL also resets history. Keep Undo while the original
+   folder is temporarily unavailable. Apple's
    [Trash API](https://developer.apple.com/documentation/foundation/filemanager/trashitem%28at%3Aresultingitemurl%3A%29)
    supplies the resulting URL. The store records a relative destination, which only
    makes sense under the original root.
@@ -33,6 +35,7 @@ pass a selection-only assertion. Run package, Debug, Release and bilingual nativ
 before distribution. Keep the prior notarized build available for rollback. There is
 no data migration. Reinstalling a previous app cannot reverse files moved in Finder.
 
-Future work should qualify external volumes and directories replaced at the same URL.
+Future work should qualify external volumes. These checks do not make filesystem operations
+atomic with respect to a concurrent directory move.
 Do not infer a throughput improvement from eliminating one enumeration. Measure scan
 time and peak memory with a representative synthetic library before changing the index.

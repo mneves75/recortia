@@ -8,8 +8,9 @@ and `./init.sh e2e --lang all --only library --unsigned`.
 - Select a synthetic capture and refresh. Its row stays selected. Atomically replace it with a
   different file of equal length at the same path and refresh. The replacement is unselected.
 - Choose a missing folder. Show the read error with no previous rows, search or folder filter.
-- Trash a synthetic item and make its root unavailable. A thrown restore error must retain
-  Undo. Disconnect the folder and verify Undo disappears. Restore the fixture to the original
+- Trash a synthetic item and make its root unavailable. Keep Undo for a retry.
+  Disconnect or replace the folder at the same path. Verify both Refresh and direct Undo
+  discard the old history and leave the replacement empty. Restore the fixture to the original
   temporary directory and check its bytes before cleanup.
 - In both languages, press Refresh, switch grid/list, trash via the model and press Undo in
   the native Library. The context menu's Trash action remains a manual check.
