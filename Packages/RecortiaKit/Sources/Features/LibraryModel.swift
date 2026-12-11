@@ -8,7 +8,7 @@ import Observation
 @MainActor
 @Observable
 public final class LibraryModel {
-    public var rootURL: URL?
+    public private(set) var rootURL: URL?
     public private(set) var items: [LibraryItem] = []
     public var selectedFolder: String? = nil
     public var searchQuery: String = ""
@@ -18,6 +18,8 @@ public final class LibraryModel {
     public private(set) var lastError: String?
 
     @ObservationIgnored private let store = LibraryStore()
+    @ObservationIgnored private var identities = LibraryStore.ScanIdentities()
+    @ObservationIgnored private var rootIdentity: LibraryStore.RootIdentity?
     private static let maxUndoBatches = 20
 
     public init() {}
@@ -75,7 +77,16 @@ public final class LibraryModel {
     }
 
     public func reload(root: URL?) {
-        rootURL = root
+        let identity = root.flatMap { store.rootIdentity(at: $0) }
+        if rootURL != root || (identity != nil && identity != rootIdentity) {
+            rootURL = root
+            rootIdentity = identity
+            identities = .init()
+            undoStack.removeAll()
+            selection.removeAll()
+            selectedFolder = nil
+            searchQuery = ""
+        }
         guard let root else {
             items = []
             selection = []
@@ -83,11 +94,14 @@ public final class LibraryModel {
             return
         }
         do {
-            items = try store.scan(root: root)
+            items = try store.scan(root: root, identities: &identities)
             let validIDs = Set(items.map(\.id))
             selection = selection.intersection(validIDs)
             lastError = nil
         } catch {
+            identities = .init()
+            items = []
+            selection = []
             lastError = "Could not read the library folder."
         }
     }
@@ -97,8 +111,18 @@ public final class LibraryModel {
         store.loadThumbnail(for: item, in: root)
     }
 
+    // A disconnected volume can return at the same path. Retry only on the original folder.
+    private func isCurrentFolder(_ root: URL) -> Bool {
+        guard root == rootURL else { return false }
+        guard let identity = store.rootIdentity(at: root), identity == rootIdentity else {
+            reload(root: root)
+            return false
+        }
+        return true
+    }
+
     public func trashItems(_ targets: [LibraryItem], in root: URL) {
-        guard !targets.isEmpty else { return }
+        guard !targets.isEmpty, isCurrentFolder(root) else { return }
         do {
             let records = try store.trash(targets, in: root)
             if !records.isEmpty {
@@ -117,9 +141,10 @@ public final class LibraryModel {
     }
 
     public func undoLastTrash(in root: URL) {
-        guard let batch = undoStack.popLast() else { return }
+        guard let batch = undoStack.last, isCurrentFolder(root) else { return }
         do {
             _ = try store.restore(batch, in: root)
+            undoStack.removeLast()
             reload(root: root)
         } catch {
             lastError = "Could not restore items from the Trash."

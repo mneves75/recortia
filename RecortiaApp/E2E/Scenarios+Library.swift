@@ -114,6 +114,14 @@
             try context.require(
                 "Undo Trash restores the trashed capture",
                 await E2EWait.until { model.items.count == 2 && !model.canUndoTrash })
+
+            let selected = try context.unwrap("row to keep selected", model.items.first)
+            model.toggleSelection(selected.id, extending: false)
+            _ = try store.save(snapB, in: root, appName: "Notes", organizeByApp: true)
+            try E2EAccessibilityControl.pressCheckingEffect("library.refresh", in: frameView, context)
+            try context.require(
+                "Refresh discovers the new capture and keeps the original selection",
+                await E2EWait.until { model.items.count == 3 && model.selectedItems == [selected] })
         }
     }
 #endif

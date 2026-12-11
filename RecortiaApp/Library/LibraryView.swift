@@ -300,7 +300,7 @@ struct LibraryView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(item.filename)
                         .lineLimit(1)
-                    Text(item.folderName ?? "Unfiled")
+                    Text(item.folderName ?? String(localized: "Unfiled"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -359,7 +359,7 @@ private struct LibraryGridCard: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
             HStack {
-                Text(item.folderName ?? "Unfiled")
+                Text(item.folderName ?? String(localized: "Unfiled"))
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                 Spacer()

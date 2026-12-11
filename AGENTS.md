@@ -35,6 +35,11 @@ scripts/release.sh [--dry-run]                   # owner-only on v<version>[-bet
 - **Safety & testing bans:** Synthetic fixtures only—never commit real screenshots, logs, or credentials; never change `com.apple.symbolichotkeys` or TCC/SIP/Gatekeeper; never name competing commercial screenshot products in code/docs/commits (`docs/handoff/` stays untouched except that ban). Never hand-edit `tests.json` (`scripts/tests-report.py`). `E2E` never touches real screen, general pasteboard, app defaults, keychain, or global hotkeys.
 - **Toolchain & reporting:** Set `DEVELOPER_DIR` explicitly when selecting Xcode. End substantial implementation reports with the required 8-field block (`Task / requirement IDs`, `Changed files`, `Behavior delivered`, `Exact commands and environment`, `Passed checks and evidence paths`, `Failed or unrun checks`, `Known limitations / remaining risks`, `Next eligible task`).
 
+## Library refresh (ADR-015)
+
+Keep row identity local to consecutive scans of one folder. Test unchanged files and same-name
+replacements separately. A folder switch must invalidate the previous folder’s Undo records.
+
 ## Where to Look
 
 - **Deep reference (audit invariants `0.16.1`–`0.24.0`, F-1 fonts, Space/E2E rules, report template):** `docs/agents/reference.md`
