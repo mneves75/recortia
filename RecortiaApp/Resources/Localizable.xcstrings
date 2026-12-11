@@ -6074,6 +6074,16 @@
         }
       }
     },
+    "Unfiled": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sem pasta"
+          }
+        }
+      }
+    },
     "Unfiled (%lld)": {
       "localizations": {
         "pt-BR": {

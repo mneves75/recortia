@@ -19,6 +19,7 @@ On 2026-10-16 the repository history was squashed into one commit and the releas
 
 Source candidate, build 42.
 
+- Show “Sem pasta” for unfiled captures in both pt-BR Library views.
 - Preserve selection across Library refreshes for unchanged captures. A replacement at the
   same path gets a new row. Read and sort the root directory once per scan.
 - Clear stale rows on scan failure. Reset filters, selection and Trash undo history when
