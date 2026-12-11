@@ -69,18 +69,42 @@ public struct LibraryStore: Sendable {
 
     /// Scans `root` and its immediate non-hidden, non-symlink subdirectories for image files.
     public func scan(root: URL) throws(LibraryStoreError) -> [LibraryItem] {
+        var identities = ScanIdentities()
+        return try scan(root: root, identities: &identities)
+    }
+
+    /// View identity lasts for consecutive scans of one Library. Never persist filesystem metadata.
+    package struct ScanIdentities {
+        fileprivate struct Entry: Hashable {
+            let path: String
+            let device: dev_t
+            let inode: ino_t
+            let changed: Int
+            let nanoseconds: Int
+        }
+
+        fileprivate var rows: [Entry: UUID] = [:]
+        package init() {}
+    }
+
+    package func scan(root: URL, identities: inout ScanIdentities) throws(LibraryStoreError) -> [LibraryItem] {
         let canonicalRoot = try validatedDirectory(root)
         var items: [LibraryItem] = []
-        try scanDirectory(canonicalRoot, folderName: nil, into: &items)
-
-        let topEntries = (try? FileManager.default.contentsOfDirectory(atPath: canonicalRoot.path)) ?? []
-        for entry in topEntries.sorted() {
+        var next = ScanIdentities()
+        guard let topEntries = try? FileManager.default.contentsOfDirectory(atPath: canonicalRoot.path).sorted()
+        else { throw .invalidRoot }
+        scanDirectory(
+            canonicalRoot, names: topEntries, folderName: nil, into: &items, previous: identities, next: &next)
+        for entry in topEntries {
             guard items.count < Self.maxItems else { break }
             guard !entry.hasPrefix("."), entry != ".", entry != ".." else { continue }
             let sub = canonicalRoot.appendingPathComponent(entry, isDirectory: true)
             guard let safeSub = try? validatedDirectory(sub, inside: canonicalRoot) else { continue }
-            try scanDirectory(safeSub, folderName: entry, into: &items)
+            guard let names = try? FileManager.default.contentsOfDirectory(atPath: safeSub.path) else { continue }
+            scanDirectory(
+                safeSub, names: names.sorted(), folderName: entry, into: &items, previous: identities, next: &next)
         }
+        identities = next
         items.sort { $0.createdAt > $1.createdAt }
         return items
     }
@@ -274,10 +298,10 @@ public struct LibraryStore: Sendable {
     // MARK: - Descriptor & containment checks
 
     private func scanDirectory(
-        _ dir: URL, folderName: String?, into items: inout [LibraryItem]
-    ) throws(LibraryStoreError) {
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
-        for name in names.sorted() {
+        _ dir: URL, names: [String], folderName: String?, into items: inout [LibraryItem],
+        previous: ScanIdentities, next: inout ScanIdentities
+    ) {
+        for name in names {
             guard items.count < Self.maxItems else { break }
             guard !name.hasPrefix("."), name != ".", name != ".." else { continue }
             let ext = (name as NSString).pathExtension.lowercased()
@@ -287,9 +311,14 @@ public struct LibraryStore: Sendable {
             guard unsafe lstat(url.path, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else { continue }
             let created = Date(timeIntervalSince1970: TimeInterval(st.st_mtimespec.tv_sec))
             let relative = folderName.map { "\($0)/\(name)" } ?? name
+            let key = ScanIdentities.Entry(
+                path: relative, device: st.st_dev, inode: st.st_ino,
+                changed: st.st_ctimespec.tv_sec, nanoseconds: st.st_ctimespec.tv_nsec)
+            let id = previous.rows[key] ?? UUID()
+            next.rows[key] = id
             items.append(
                 LibraryItem(
-                    relativePath: relative, filename: name, folderName: folderName,
+                    id: id, relativePath: relative, filename: name, folderName: folderName,
                     createdAt: created, byteCount: st.st_size))
         }
     }

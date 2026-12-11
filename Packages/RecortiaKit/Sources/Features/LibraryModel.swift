@@ -8,7 +8,7 @@ import Observation
 @MainActor
 @Observable
 public final class LibraryModel {
-    public var rootURL: URL?
+    public private(set) var rootURL: URL?
     public private(set) var items: [LibraryItem] = []
     public var selectedFolder: String? = nil
     public var searchQuery: String = ""
@@ -18,6 +18,7 @@ public final class LibraryModel {
     public private(set) var lastError: String?
 
     @ObservationIgnored private let store = LibraryStore()
+    @ObservationIgnored private var identities = LibraryStore.ScanIdentities()
     private static let maxUndoBatches = 20
 
     public init() {}
@@ -75,7 +76,14 @@ public final class LibraryModel {
     }
 
     public func reload(root: URL?) {
-        rootURL = root
+        if rootURL != root {
+            rootURL = root
+            identities = .init()
+            undoStack.removeAll()
+            selection.removeAll()
+            selectedFolder = nil
+            searchQuery = ""
+        }
         guard let root else {
             items = []
             selection = []
@@ -83,11 +91,14 @@ public final class LibraryModel {
             return
         }
         do {
-            items = try store.scan(root: root)
+            items = try store.scan(root: root, identities: &identities)
             let validIDs = Set(items.map(\.id))
             selection = selection.intersection(validIDs)
             lastError = nil
         } catch {
+            identities = .init()
+            items = []
+            selection = []
             lastError = "Could not read the library folder."
         }
     }
@@ -98,7 +109,7 @@ public final class LibraryModel {
     }
 
     public func trashItems(_ targets: [LibraryItem], in root: URL) {
-        guard !targets.isEmpty else { return }
+        guard root == rootURL, !targets.isEmpty else { return }
         do {
             let records = try store.trash(targets, in: root)
             if !records.isEmpty {
@@ -117,9 +128,10 @@ public final class LibraryModel {
     }
 
     public func undoLastTrash(in root: URL) {
-        guard let batch = undoStack.popLast() else { return }
+        guard root == rootURL, let batch = undoStack.last else { return }
         do {
             _ = try store.restore(batch, in: root)
+            undoStack.removeLast()
             reload(root: root)
         } catch {
             lastError = "Could not restore items from the Trash."

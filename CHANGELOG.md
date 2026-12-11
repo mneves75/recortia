@@ -15,6 +15,15 @@ On 2026-10-16 the repository history was squashed into one commit and the releas
 
 ## [Unreleased]
 
+## [0.24.2] - 2026-12-11
+
+Source candidate, build 42.
+
+- Preserve selection across Library refreshes for unchanged captures. A replacement at the
+  same path gets a new row. Read and sort the root directory once per scan.
+- Clear stale rows on scan failure. Reset filters, selection and Trash undo history when
+  changing or disconnecting the Library folder. Keep the undo batch if restoration throws.
+
 ## [0.24.1] - 2026-12-10
 
 Release `0.24.1`, build `41`. Authorizes the owner-installed `Xcode 27.3 (27C47)` toolchain in

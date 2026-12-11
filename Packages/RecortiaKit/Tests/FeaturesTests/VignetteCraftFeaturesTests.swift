@@ -84,6 +84,75 @@ struct VignetteCraftFeaturesTests {
         #expect(m.document.annotations.first?.style.hasContrastOutline == false)
     }
 
+    private func makeLibraryRoot() throws -> URL {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        return root
+    }
+
+    @Test("Refresh preserves only unchanged selections", arguments: [false, true])
+    func libraryRefreshIdentity(replace: Bool) throws {
+        let root = try makeLibraryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appendingPathComponent("a.png")
+        try Data([1]).write(to: file)
+        let model = LibraryModel()
+        model.reload(root: root)
+        let id = try #require(model.items.first?.id)
+        model.toggleSelection(id, extending: false)
+        if replace { try Data([2]).write(to: file, options: .atomic) }
+        model.reload(root: root)
+        let row = try #require(model.items.first { $0.relativePath == "a.png" })
+        if replace {
+            #expect(row.id != id)
+            #expect(model.selection.isEmpty)
+        } else {
+            #expect(row.id == id)
+            #expect(model.selectedItems == [row])
+        }
+    }
+
+    @Test("An unreadable Library root clears stale rows and filters")
+    func libraryRootTransitionFailure() throws {
+        let root = try makeLibraryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try Data([1]).write(to: root.appendingPathComponent("a.png"))
+        let model = LibraryModel()
+        model.reload(root: root)
+        let item = try #require(model.items.first)
+        model.toggleSelection(item.id, extending: false)
+        model.searchQuery = "a"
+        model.selectedFolder = "Notes"
+        model.reload(root: root.appendingPathComponent("missing", isDirectory: true))
+        #expect(model.lastError != nil)
+        #expect(model.items.isEmpty)
+        #expect(model.selection.isEmpty)
+        #expect(model.searchQuery.isEmpty)
+        #expect(model.selectedFolder == nil)
+    }
+
+    @Test("Changing the Library folder forgets the previous folder's Trash history")
+    func libraryRootTransition() throws {
+        let root = try makeLibraryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try Data([1]).write(to: root.appendingPathComponent("a.png"))
+        let model = LibraryModel()
+        model.reload(root: root)
+        let item = try #require(model.items.first)
+        model.trashItems([item], in: root)
+        let batch = try #require(model.undoStack.last)
+        try FileManager.default.removeItem(at: root)
+        model.undoLastTrash(in: root)
+        #expect(model.lastError != nil)
+        #expect(model.canUndoTrash)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        model.reload(root: nil)
+        #expect(!model.canUndoTrash)
+        let restored = try LibraryStore().restore(batch, in: root)
+        #expect(restored == 1)
+        #expect(try Data(contentsOf: root.appendingPathComponent("a.png")) == Data([1]))
+    }
+
     @Test("LibraryModel stitchSelected stitches visible selected items and refuses filtered-out selections")
     func libraryStitchSelectedFlow() async throws {
         let root = FileManager.default.temporaryDirectory
