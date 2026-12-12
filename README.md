@@ -4,12 +4,14 @@ A native, local-first macOS screenshot utility: capture, annotate, redact for re
 and share from the menu bar. Nothing leaves your Mac unless you turn on the optional GitHub
 upload. The local Library saves sanitized captures only when you enable it.
 
-The **0.24.2 source candidate** (build 42) keeps unchanged Library rows selected on refresh.
+The **0.25.0 source candidate** (build 43) reuses Library search results while you select
+captures. Only visible selections participate in actions. Low-color indexed PNGs use stronger
+lossless compression. Unchanged Library rows stay selected on refresh.
 Switching the Library folder clears search, folder selection and Trash undo history. Restore
 any captures you need before switching, or use Finder’s Trash afterward.
 
-The latest published version is **0.24.1** (build 41;
-[0.24.1 release](https://github.com/mneves75/recortia/releases/tag/v0.24.1)), built on the
+The latest published version is **0.24.2** (build 42;
+[0.24.2 release](https://github.com/mneves75/recortia/releases/tag/v0.24.2)), built on the
 distinguished overhaul from **0.24.0** (build 40), **0.23.0** (build 39), and **0.21.0** (build
 37). **0.24.0**/**0.24.1** deliver vectorized opaque PNG encoding and `DecodePNGDirect`
 decomposition, four new formal `everystate`/TLA+ state machines (`14` verified specs, `51` Swift

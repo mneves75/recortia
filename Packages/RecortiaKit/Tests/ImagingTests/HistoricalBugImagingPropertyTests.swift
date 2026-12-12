@@ -143,6 +143,23 @@ struct HistoricalBugImagingPropertyTests {
         }
     }
 
+    @Test("Indexed PNG keeps repeated UI bands compact", arguments: [1, 2, 8])
+    func compactPalettePNG(colors: Int) throws {
+        let width = 1440
+        let height = 900
+        var pixels = Data()
+        for y in 0..<height {
+            pixels.append(Data(repeating: UInt8(y / 25 % colors), count: width * 4))
+        }
+        let png = try #require(
+            DirectPNGEncoder.encodeOpaqueRGBX(pixels, width: width, height: height, bytesPerRow: width * 4))
+        #expect(png[25] == 3)
+        if ProcessInfo.processInfo.environment["RECORTIA_LIBRARY_BENCH"] == "1" {
+            print("Palette \(colors): \(png.count)")
+        }
+        #expect(png.count < 3200)
+    }
+
     @Test("DirectPNGEncoder: randomized opaque palette and RGB24 round-trips match source pixels")
     func directPNGEncoderRandomizedRoundTrips() throws {
         var rng = SeededGenerator(seed: 0xD12E_0002)

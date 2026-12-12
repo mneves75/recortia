@@ -80,6 +80,12 @@
                     E2EAccessibilityControl.isPresent(id, in: frameView))
             }
 
+            func toolbarFrames() throws -> [NSRect] {
+                try ["library.refresh", "library.stitch", "library.undoTrash", "library.exportPDF"].map {
+                    try E2EAccessibilityControl.frame($0, in: frameView, context)
+                }
+            }
+            let initialFrames = try toolbarFrames()
             context.snapshot(frameView, shot: "grid-light")
             await context.darkCompanion(frameView, in: window, shot: "grid", surface: "library")
 
@@ -89,11 +95,13 @@
                 "search query filters displayed items",
                 model.filteredItems.count == 1 && model.filteredItems.first?.relativePath == savedA.relativePath,
                 "filtered=\(model.filteredItems.count), total=\(model.items.count), b=\(savedB.relativePath)")
+            context.check("Toolbar frames stable after search", try toolbarFrames() == initialFrames)
             model.searchQuery = ""
 
             try E2EAccessibilityControl.pressCheckingEffect("library.viewMode.list", in: frameView, context)
             try context.require("switched to list view mode", await E2EWait.until { model.viewMode == .list })
             await E2ESnapshot.settle(frameView)
+            context.check("Toolbar frames stable after list", try toolbarFrames() == initialFrames)
             context.snapshot(frameView, shot: "list-light")
             try E2EAccessibilityControl.pressCheckingEffect("library.viewMode.grid", in: frameView, context)
             try context.require("switched back to grid view mode", await E2EWait.until { model.viewMode == .grid })
@@ -110,6 +118,7 @@
                 "Undo Trash toolbar button becomes enabled after Trash",
                 try E2EAccessibilityControl.isEnabled("library.undoTrash", in: frameView, context))
 
+            context.check("Toolbar frames stable after trash", try toolbarFrames() == initialFrames)
             try E2EAccessibilityControl.pressCheckingEffect("library.undoTrash", in: frameView, context)
             try context.require(
                 "Undo Trash restores the trashed capture",

@@ -1,5 +1,17 @@
 # Acceptance tests and release gates
 
+## Library and PNG performance (0.25.0)
+
+- Run `RECORTIA_LIBRARY_BENCH=1 swift test --package-path Packages/RecortiaKit --filter libraryReadBenchmark`.
+  Compare the median of five batches of 100 reads with the same build configuration.
+  The timer excludes file creation, scan, search entry and selection changes.
+- `librarySelectionTransitions` crosses eight selection masks with four folders and four searches.
+  `LibrarySelection.tla` models rescan, root switch, filtering and selection over three row identities.
+  Its inputs assume IDs from live rows. Swift separately checks output order.
+- `compactPalettePNG` bounds encoded bytes for three synthetic banded images. Keep randomized
+  pixel round trips green. Count the GitHub JSON body as 46 + 4 × ceil(PNG bytes / 3).
+  This excludes transport headers, repository checks and responses.
+
 ## Library refresh (ADR-015, 0.24.2)
 
 Run `swift test --package-path Packages/RecortiaKit --filter 'libraryRefreshIdentity|libraryRootTransition'`

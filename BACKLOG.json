@@ -5,6 +5,16 @@
   "status": "beta_implemented_awaiting_manual_validation",
   "policy": "FR-01 through FR-14 implementation was approved on 2026-09-26; FR-15 GitHub upload and local test installation on 2026-10-01. No task is complete without recorded verification; other providers, FR-16, publishing and live-data access require separate authorization.",
   "current_candidate": {
+    "version": "0.25.0",
+    "app_version": "0.25.0",
+    "build": 43,
+    "date": "2026-12-12",
+    "branch": "perf/library-refresh-025",
+    "scope": "Library selection and redraw cost, indexed PNG compression and CI caching.",
+    "status": "source_candidate",
+    "verification": "See ACCEPTANCE_TESTS.md and PR #85. No distribution or installation implied."
+  },
+  "previous_candidate_0_24_2": {
     "version": "0.24.2",
     "app_version": "0.24.2",
     "build": 42,

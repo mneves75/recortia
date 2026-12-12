@@ -15,9 +15,19 @@ On 2026-10-16 the repository history was squashed into one commit and the releas
 
 ## [Unreleased]
 
+## [0.25.0] - 2026-12-12
+
+Source candidate, build 43.
+
+- Reuse Library folder summaries and filtered rows. Keep long folder names to one line
+  and ignore cancelled thumbnail loads.
+- Use zlib level 6 for indexed PNGs to reduce lossless export and upload size.
+- Check visible selection with Everystate and a Swift transition test.
+- Pin XcodeGen 2.49.1. Share one SwiftPM cache writer across CI test shards and omit debug symbols there.
+
 ## [0.24.2] - 2026-12-11
 
-Source candidate, build 42.
+Release 0.24.2, build 42.
 
 - Show “Sem pasta” for unfiled captures in both pt-BR Library views.
 - Preserve selection across Library refreshes for unchanged captures. A replacement at the

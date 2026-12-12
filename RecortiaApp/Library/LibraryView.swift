@@ -108,9 +108,8 @@ struct LibraryView: View {
                     systemImage: "photo.stack",
                     folder: nil
                 )
-                let unfiled = model.items.filter { $0.folderName == nil }.count
                 sidebarRow(
-                    title: String(localized: "Unfiled (\(unfiled))"),
+                    title: String(localized: "Unfiled (\(model.unfiledCount))"),
                     systemImage: "tray",
                     folder: ""
                 )
@@ -142,6 +141,7 @@ struct LibraryView: View {
             model.selectedFolder = folder
         } label: {
             Label(title, systemImage: systemImage)
+                .lineLimit(1)
                 .monospacedDigit()
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, DesignTokens.Space.s)
@@ -301,6 +301,7 @@ struct LibraryView: View {
                     Text(item.filename)
                         .lineLimit(1)
                     Text(item.folderName ?? String(localized: "Unfiled"))
+                        .lineLimit(1)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -360,6 +361,7 @@ private struct LibraryGridCard: View {
                 .truncationMode(.middle)
             HStack {
                 Text(item.folderName ?? String(localized: "Unfiled"))
+                    .lineLimit(1)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                 Spacer()
@@ -429,11 +431,11 @@ private struct LibraryThumbnail: View {
                     .foregroundStyle(.tertiary)
             }
         }
-        .task(id: item.relativePath) {
-            if let cg = await model.loadThumbnail(for: item, in: root) {
-                image = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
-            } else {
-                image = nil
+        .task(id: item.id) {
+            let thumbnail = await model.loadThumbnail(for: item, in: root)
+            guard !Task.isCancelled else { return }
+            image = thumbnail.map { cg in
+                NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
             }
         }
     }

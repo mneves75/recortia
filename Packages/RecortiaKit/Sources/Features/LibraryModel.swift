@@ -9,11 +9,22 @@ import Observation
 @Observable
 public final class LibraryModel {
     public private(set) var rootURL: URL?
-    public private(set) var items: [LibraryItem] = []
-    public var selectedFolder: String? = nil
-    public var searchQuery: String = ""
+    public private(set) var items: [LibraryItem] = [] {
+        didSet {
+            rebuildSidebar()
+            filterItems()
+        }
+    }
+    public var selectedFolder: String? {
+        didSet { if oldValue != selectedFolder { filterItems() } }
+    }
+    public var searchQuery: String = "" {
+        didSet { if oldValue != searchQuery { filterItems() } }
+    }
     public var viewMode: LibraryViewMode = .grid
-    public var selection: Set<UUID> = []
+    public var selection: Set<UUID> = [] {
+        didSet { updateTargets() }
+    }
     public private(set) var undoStack: [[LibraryTrashUndoRecord]] = []
     public private(set) var lastError: String?
 
@@ -24,7 +35,12 @@ public final class LibraryModel {
 
     public init() {}
 
-    public var folders: [LibraryFolderSummary] {
+    public private(set) var folders: [LibraryFolderSummary] = []
+    public private(set) var unfiledCount = 0
+    public private(set) var filteredItems: [LibraryItem] = []
+    public private(set) var selectedItems: [LibraryItem] = []
+
+    private func rebuildSidebar() {
         var grouped: [String: (count: Int, latest: Date)] = [:]
         for item in items {
             let key = item.folderName ?? ""
@@ -35,32 +51,33 @@ public final class LibraryModel {
                 grouped[key] = (1, item.createdAt)
             }
         }
-        return grouped.map { LibraryFolderSummary(name: $0.key, count: $0.value.count, latestDate: $0.value.latest) }
-            .sorted { $0.latestDate > $1.latestDate }
+        unfiledCount = items.count - grouped.values.reduce(0) { $0 + $1.count }
+        folders = grouped.map { LibraryFolderSummary(name: $0.key, count: $0.value.count, latestDate: $0.value.latest) }
+            .sorted { $0.latestDate == $1.latestDate ? $0.name < $1.name : $0.latestDate > $1.latestDate }
     }
 
-    public var filteredItems: [LibraryItem] {
+    private func filterItems() {
         let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        return items.filter { item in
-            if let folder = selectedFolder {
-                if folder.isEmpty {
-                    guard item.folderName == nil else { return false }
-                } else {
-                    guard item.folderName == folder else { return false }
-                }
+        let folder = selectedFolder
+        if folder == nil && query.isEmpty {
+            filteredItems = items
+        } else {
+            filteredItems = items.filter { item in
+                if let folder, (item.folderName ?? "") != folder { return false }
+                return query.isEmpty || item.filename.localizedCaseInsensitiveContains(query)
+                    || item.folderName?.localizedCaseInsensitiveContains(query) == true
             }
-            guard !query.isEmpty else { return true }
-            if item.filename.localizedCaseInsensitiveContains(query) { return true }
-            if let folderName = item.folderName, folderName.localizedCaseInsensitiveContains(query) { return true }
-            return false
         }
+        updateTargets()
+    }
+
+    // Hidden selections survive a filter change but must never enter an action.
+    private func updateTargets() {
+        let ids = selection
+        selectedItems = ids.isEmpty ? [] : filteredItems.filter { ids.contains($0.id) }
     }
 
     public var canUndoTrash: Bool { !undoStack.isEmpty }
-
-    public var selectedItems: [LibraryItem] {
-        filteredItems.filter { selection.contains($0.id) }
-    }
 
     public var canStitchSelection: Bool {
         (StitchLayout.minItems...StitchLayout.maxItems).contains(selectedItems.count)
@@ -95,8 +112,9 @@ public final class LibraryModel {
         }
         do {
             items = try store.scan(root: root, identities: &identities)
-            let validIDs = Set(items.map(\.id))
-            selection = selection.intersection(validIDs)
+            if !selection.isEmpty {
+                selection.formIntersection(items.lazy.map(\.id))
+            }
             lastError = nil
         } catch {
             identities = .init()
