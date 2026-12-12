@@ -31,7 +31,8 @@
                 for: editorA.model.session, options: ExportOptions())
             let snapB = try await harness.features.export.makeSanitizedSnapshot(
                 for: editorB.model.session, options: ExportOptions())
-            let savedA = try store.save(snapA, in: root, appName: "Safari", organizeByApp: true)
+            let savedA = try store.save(
+                snapA, in: root, appName: "Safari Research Workspace North", organizeByApp: true)
             let savedB = try store.save(snapB, in: root, appName: nil, organizeByApp: false)
 
             let model = LibraryModel()
@@ -126,11 +127,14 @@
 
             let selected = try context.unwrap("row to keep selected", model.items.first)
             model.toggleSelection(selected.id, extending: false)
-            _ = try store.save(snapB, in: root, appName: "Notes", organizeByApp: true)
+            _ = try store.save(snapB, in: root, appName: "Safari Research Workspace South", organizeByApp: true)
             try E2EAccessibilityControl.pressCheckingEffect("library.refresh", in: frameView, context)
             try context.require(
                 "Refresh discovers the new capture and keeps the original selection",
                 await E2EWait.until { model.items.count == 3 && model.selectedItems == [selected] })
+            await E2ESnapshot.settle(frameView)
+            context.check("Toolbar frames stable after refresh", try toolbarFrames() == initialFrames)
+            context.snapshot(frameView, shot: "long-folders")
         }
     }
 #endif

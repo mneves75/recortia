@@ -142,6 +142,7 @@ struct LibraryView: View {
         } label: {
             Label(title, systemImage: systemImage)
                 .lineLimit(1)
+                .truncationMode(.middle)
                 .monospacedDigit()
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, DesignTokens.Space.s)
@@ -302,6 +303,7 @@ struct LibraryView: View {
                         .lineLimit(1)
                     Text(item.folderName ?? String(localized: "Unfiled"))
                         .lineLimit(1)
+                        .truncationMode(.middle)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -362,6 +364,7 @@ private struct LibraryGridCard: View {
             HStack {
                 Text(item.folderName ?? String(localized: "Unfiled"))
                     .lineLimit(1)
+                    .truncationMode(.middle)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                 Spacer()

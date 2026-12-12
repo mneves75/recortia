@@ -418,3 +418,18 @@ opt-out and native settings EN/PT-BR. RED/EXP/PRIV remain binding. Live credenti
 require owner testing and are separate from synthetic evidence.
 
 All unexecuted or hardware-dependent cases remain explicitly `unrun`/`awaiting_manual_validation`. A passing unit-test suite does not convert them to passed.
+
+### Measurements on the M5, Xcode 27.3 (27C47), Debug
+
+The same SwiftPM native-engine harness on the original and changed code measured 403.924 ms
+and 0.0186 ms median respectively for the read batch. This measures reuse only. Scanning,
+building the first result and updating selected items still take work proportional to row count.
+
+| 1440 × 900 bands | PNG level 3 | PNG level 6 | Calculated GitHub body before → after |
+| --- | ---: | ---: | ---: |
+| One color | 5,763 | 1,365 | 7,730 → 1,866 |
+| Two colors | 6,750 | 2,277 | 9,046 → 3,082 |
+| Eight colors | 7,496 | 2,929 | 10,042 → 3,954 |
+
+These are synthetic low-color cases. Higher compression can cost CPU. Measure representative
+captures separately before extrapolating to total traffic or interactive latency.
