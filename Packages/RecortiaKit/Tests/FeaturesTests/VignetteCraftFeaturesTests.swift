@@ -230,6 +230,80 @@ struct VignetteCraftFeaturesTests {
         #expect(try Data(contentsOf: original.appendingPathComponent("a.png")) == Data([1]))
     }
 
+    private func libraryPNG(width: Int = 32, height: Int = 24) throws -> Data {
+        let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+        let ctx = try #require(
+            CGContext(
+                data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 4 * width,
+                space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        ctx.setFillColor(CGColor(srgbRed: 0.2, green: 0.5, blue: 0.9, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        let img = try #require(ctx.makeImage())
+        let data = NSMutableData()
+        let dest = try #require(CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil))
+        CGImageDestinationAddImage(dest, img, nil)
+        try #require(CGImageDestinationFinalize(dest))
+        return data as Data
+    }
+
+    @Test("Library thumbnails share one decode and retire with their scan identity")
+    func libraryThumbnailLifecycle() async throws {
+        let root = try makeLibraryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appendingPathComponent("a.png")
+        try libraryPNG(width: 1440, height: 900).write(to: file)
+        let model = LibraryModel()
+        model.reload(root: root)
+        let row = try #require(model.items.first)
+        async let one = model.loadThumbnail(for: row, in: root)
+        async let two = model.loadThumbnail(for: row, in: root)
+        let (first, second) = await (one, two)
+        let image = try #require(first)
+        #expect(image.width == 360)
+        #expect(image === second)
+        model.reload(root: root)
+        let start = ContinuousClock.now
+        var hits = 0
+        for _ in 0..<20 {
+            if await model.loadThumbnail(for: row, in: root) === image { hits += 1 }
+        }
+        if ProcessInfo.processInfo.environment["RECORTIA_LIBRARY_BENCH"] == "1" {
+            print("Library 20 revisits: \(start.duration(to: .now)), hits \(hits)")
+        }
+        #expect(hits == 20)
+        try libraryPNG().write(to: file, options: .atomic)
+        model.reload(root: root)
+        let replacement = try #require(model.items.first)
+        #expect(await model.loadThumbnail(for: row, in: root) == nil)
+        #expect(await model.loadThumbnail(for: replacement, in: root)?.width == 32)
+        model.reload(root: nil)
+        #expect(await model.loadThumbnail(for: replacement, in: root) == nil)
+    }
+
+    @Test("The thumbnail cache evicts the oldest image and retries failed decodes")
+    func libraryThumbnailEviction() async throws {
+        let root = try makeLibraryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let png = try libraryPNG()
+        for index in 0..<49 {
+            try png.write(to: root.appendingPathComponent("\(index).png"))
+        }
+        let model = LibraryModel()
+        model.reload(root: root)
+        let row = try #require(model.items.first)
+        let first = await model.loadThumbnail(for: row, in: root)
+        try #require(first != nil)
+        for other in model.items.dropFirst() {
+            #expect(await model.loadThumbnail(for: other, in: root) != nil)
+        }
+        let url = model.fileURL(for: row, in: root)
+        try Data().write(to: url)
+        #expect(await model.loadThumbnail(for: row, in: root) == nil)
+        try png.write(to: url)
+        let retried = await model.loadThumbnail(for: row, in: root)
+        #expect(retried != nil && retried !== first)
+    }
+
     @Test("LibraryModel stitchSelected stitches visible selected items and refuses filtered-out selections")
     func libraryStitchSelectedFlow() async throws {
         let root = FileManager.default.temporaryDirectory
@@ -237,20 +311,7 @@ struct VignetteCraftFeaturesTests {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
 
-        let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
-        let ctx = try #require(
-            CGContext(
-                data: nil, width: 32, height: 24, bitsPerComponent: 8, bytesPerRow: 128,
-                space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-        ctx.setFillColor(CGColor(srgbRed: 0.2, green: 0.5, blue: 0.9, alpha: 1))
-        ctx.fill(CGRect(x: 0, y: 0, width: 32, height: 24))
-        let img = try #require(ctx.makeImage())
-        let data = NSMutableData()
-        let dest = try #require(CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil))
-        CGImageDestinationAddImage(dest, img, nil)
-        try #require(CGImageDestinationFinalize(dest))
-        let png = data as Data
-
+        let png = try libraryPNG()
         let store = LibraryStore()
         _ = try store.save(
             ShareSnapshot(
