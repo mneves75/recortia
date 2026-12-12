@@ -104,8 +104,8 @@
                 "1:1", opening: "image.aspect", in: root, context)
             let free = String(localized: "Free", table: "Editor")
             context.check(
-                "the aspect menu offers Free and five ratios",
-                entries.map(\.title) == [free, "1:1", "4:5", "16:9", "9:16", "3:2"], "\(entries)")
+                "the aspect menu offers Free and six ratios",
+                entries.map(\.title) == [free, "1:1", "4:5", "4:3", "16:9", "9:16", "3:2"], "\(entries)")
             try context.require(
                 "1:1 is chosen", await E2EWait.until { model.document.presentation.aspect == .square },
                 "\(model.document.presentation.aspect)")

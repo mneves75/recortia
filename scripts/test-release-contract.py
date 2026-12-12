@@ -330,6 +330,7 @@ class ReleaseContractTests(unittest.TestCase):
 
     def test_manifest_source_is_frozen_before_build(self) -> None:
         script = RELEASE.read_text()
+        self.assertNotIn("git worktree prune", script, "release cleanup must be scoped to its checkout")
         for expected in (
             r"(?m)^source_commit=\$\(git rev-parse HEAD\)$",
             r'(?m)^version=\$\(git show "\$\{source_commit\}:project.yml" \| sed ',

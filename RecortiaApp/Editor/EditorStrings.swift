@@ -11,9 +11,12 @@ enum EditorStrings {
         switch format {
         case .hex: "HEX"
         case .cssRGB: "CSS rgb()"
+        case .cssHSL: "CSS hsl()"
+        case .hsb: "HSB"
         case .normalizedRGB: "RGB 0–1"
         case .swiftUI: "SwiftUI"
         case .uiKit: "UIKit"
+        case .appKit: "AppKit"
         case .android: "Android"
         case .oklch: "OKLCH"
         }

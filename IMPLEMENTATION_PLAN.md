@@ -1,5 +1,10 @@
 # Implementation plan and task contracts
 
+The 0.26.0 measurements cover FR-07 lossless PNG, FR-11 color copying and ADR-015
+thumbnail reuse. See [acceptance](ACCEPTANCE_TESTS.md#performance-and-color-copying-0260).
+Recording, translation, additional upload destinations and a separate mobile app remain
+outside these measurements. A mobile target would need its own capture and sharing design.
+
 Owner-authorized feature discovery/reference research (2026-10-14) uses the detailed plan in
 `docs/specs/feature-discovery/implementation-plan.md` and the capability inventory in
 `reference-matrix.md`. The first vertical slice extends FR-01 onboarding without permission or

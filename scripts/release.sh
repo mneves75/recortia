@@ -103,7 +103,6 @@ if ! mkdir "$out"; then
   echo "release: output directory already exists or cannot be reserved: $out; retained artifacts were not changed" >&2
   exit 1
 fi
-git worktree prune
 
 # Build from a fresh checkout of the selected commit with its own derived data and package checkouts, so nothing
 # ignored or cached in the working tree can reach the signed binary.

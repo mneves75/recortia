@@ -463,11 +463,14 @@ struct GitHubUploadTests {
         }
     }
 
-    @Test("Upload payload frames Base64 directly without JSON slash escaping (H15)")
-    func directBase64PayloadAvoidsSlashEscaping() throws {
+    @Test(
+        "Upload payload frames Base64 directly without JSON slash escaping (H15)",
+        arguments: [1, 2, 3, 96, 266, 749, 1365, 2170, 2277, 2929, 8191, 8192, 8193])
+    func directBase64PayloadAvoidsSlashEscaping(count: Int) throws {
         // 0xFF bytes base64-encode to "////" which JSONEncoder escapes as "\/\/\/\/".
-        let bytes = Data(repeating: 0xFF, count: 96)
+        let bytes = Data(repeating: 0xFF, count: count)
         let payload = GitHubUploader.uploadPayload(for: bytes)
+        #expect(payload.count == 46 + 4 * ((count + 2) / 3))
         let text = try #require(String(data: payload, encoding: .utf8))
         #expect(!text.contains(#"\/"#))
         let decoded = try #require(try JSONSerialization.jsonObject(with: payload) as? [String: String])

@@ -11,6 +11,7 @@ public final class LibraryModel {
     public private(set) var rootURL: URL?
     public private(set) var items: [LibraryItem] = [] {
         didSet {
+            reconcileThumbnails()
             rebuildSidebar()
             filterItems()
         }
@@ -124,9 +125,54 @@ public final class LibraryModel {
         }
     }
 
-    @concurrent
+    // A row ID survives only consecutive scans of the same unchanged file (ADR-015).
+    private enum Thumbnail {
+        case loading(Task<CGImage?, Never>)
+        case ready(CGImage)
+    }
+
+    @ObservationIgnored private var rows: [UUID: LibraryItem] = [:]
+    @ObservationIgnored private var thumbnails: [UUID: Thumbnail] = [:]
+    @ObservationIgnored private var readyOrder: [UUID] = []
+    private static let thumbnailLimit = 48
+
+    private func reconcileThumbnails() {
+        rows = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
+        readyOrder.removeAll { rows[$0] == nil }
+        thumbnails = thumbnails.filter { id, state in
+            guard rows[id] == nil else { return true }
+            if case .loading(let task) = state { task.cancel() }
+            return false
+        }
+    }
+
     public func loadThumbnail(for item: LibraryItem, in root: URL) async -> CGImage? {
-        store.loadThumbnail(for: item, in: root)
+        let id = item.id
+        guard !Task.isCancelled, root == rootURL, rows[id] == item else { return nil }
+        switch thumbnails[id] {
+        case .ready(let image):
+            return image
+        case .loading(let task):
+            let result = await task.value
+            return rows[id] == nil || Task.isCancelled ? nil : result
+        case nil:
+            let task = Task.detached(priority: .userInitiated) { [store] in
+                Task.isCancelled ? nil : store.loadThumbnail(for: item, in: root)
+            }
+            thumbnails[id] = .loading(task)
+            let result = await task.value
+            guard rows[id] != nil else { return nil }
+            guard let result else {
+                thumbnails[id] = nil
+                return nil
+            }
+            if readyOrder.count == Self.thumbnailLimit {
+                thumbnails[readyOrder.removeFirst()] = nil
+            }
+            readyOrder.append(id)
+            thumbnails[id] = .ready(result)
+            return Task.isCancelled ? nil : result
+        }
     }
 
     // A disconnected volume can return at the same path. Retry only on the original folder.

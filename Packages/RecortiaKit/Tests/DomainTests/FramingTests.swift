@@ -20,7 +20,8 @@ struct FramingTests {
     @Test(
         "Each preset is the smallest exact multiple of its ratio that keeps the padding",
         arguments: [
-            (FramingAspect.free, 120, 90), (.square, 120, 120), (.portrait4x5, 120, 150), (.landscape16x9, 160, 90),
+            (FramingAspect.free, 120, 90), (.square, 120, 120), (.portrait4x5, 120, 150), (.landscape4x3, 120, 90),
+            (.landscape16x9, 160, 90),
             (.portrait9x16, 126, 224), (.landscape3x2, 135, 90),
         ])
     func presetSize(aspect: FramingAspect, width: Int, height: Int) {

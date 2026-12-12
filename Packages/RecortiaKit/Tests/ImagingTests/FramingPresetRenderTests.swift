@@ -134,7 +134,9 @@ struct FramingPresetRenderTests {
     @Test(
         "Exported PNGs keep the preset's exact size and centre the content",
         arguments: [
-            (FramingAspect.square, 120, 120, 15, 30), (.portrait9x16, 126, 224, 18, 82),
+            (FramingAspect.square, 120, 120, 15, 30), (.portrait4x5, 120, 150, 15, 45),
+            (.landscape4x3, 120, 90, 15, 15), (.landscape16x9, 160, 90, 35, 15),
+            (.portrait9x16, 126, 224, 18, 82), (.landscape3x2, 135, 90, 22, 15),
         ])
     func export(aspect: FramingAspect, width: Int, height: Int, x: Int, y: Int) async throws {
         let harness = ImagingHarness()

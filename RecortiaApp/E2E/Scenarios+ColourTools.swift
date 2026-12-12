@@ -69,13 +69,17 @@
                 "the native Copy writes HEX",
                 await E2EWait.until { harness.textPasteboard.changeCount != beforePick && copied() == "#777777" },
                 String(describing: copied()))
+            let copyFrame = try E2EAccessibilityControl.frame("color.copy", in: root, context)
             let expected: [(ColorFormat, String)] = [
                 (.cssRGB, "rgb(119, 119, 119)"),
+                (.cssHSL, "hsl(0 0% 46.67%)"),
+                (.hsb, "0°, 0%, 46.67%"),
                 (.normalizedRGB, "0.467, 0.467, 0.467"),
                 (.swiftUI, "Color(red: 0.467, green: 0.467, blue: 0.467)"),
                 (.uiKit, "UIColor(red: 0.467, green: 0.467, blue: 0.467, alpha: 1)"),
                 (.android, "0xFF777777"),
                 (.oklch, "oklch(56.93% 0 0)"),
+                (.appKit, "NSColor(srgbRed: 0.467, green: 0.467, blue: 0.467, alpha: 1)"),
             ]
             for (format, string) in expected {
                 model.colorFormat = format
@@ -84,6 +88,10 @@
                 context.check(
                     "\(format) text on the private pasteboard", copied() == string, String(describing: copied()))
             }
+            await E2ESnapshot.settle(root)
+            context.check(
+                "Copy stays in place from HEX to a wrapping AppKit expression",
+                try E2EAccessibilityControl.frame("color.copy", in: root, context) == copyFrame)
             await show()
             context.check(
                 "the picker shows the text it copies",

@@ -1101,21 +1101,25 @@ private struct PixelToolsSection: View {
             : String(localized: "Values are image pixels; points use the capture's screen scale.", table: "Editor")
         Section {
             if model.tool == .colorPicker {
-                Picker(selection: $model.colorSampleSize) {
-                    Text("1×1 — Single pixel", tableName: "Editor").tag(PixelSampleSize.singlePixel)
-                    Text("3×3 — Average", tableName: "Editor").tag(PixelSampleSize.threeByThree)
-                    Text("5×5 — Average", tableName: "Editor").tag(PixelSampleSize.fiveByFive)
-                } label: {
-                    Text("Sample area", tableName: "Editor")
+                VStack(alignment: .leading, spacing: DesignTokens.Space.xs) {
+                    Text("Sample area", tableName: "Editor").accessibilityHidden(true)
+                    Picker(selection: $model.colorSampleSize) {
+                        Text("1×1 — Single pixel", tableName: "Editor").tag(PixelSampleSize.singlePixel)
+                        Text("3×3 — Average", tableName: "Editor").tag(PixelSampleSize.threeByThree)
+                        Text("5×5 — Average", tableName: "Editor").tag(PixelSampleSize.fiveByFive)
+                    } label: {
+                        Text("Sample area", tableName: "Editor")
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .accessibilityIdentifier("color-sample-size")
+                    .help(
+                        String(
+                            localized: "Area picks average sRGB colors and alpha. Samples stop at image edges.",
+                            table: "Editor")
+                    )
+                    .disabled(model.samplesDarkestPixel)
                 }
-                .pickerStyle(.menu)
-                .accessibilityIdentifier("color-sample-size")
-                .help(
-                    String(
-                        localized: "Area picks average sRGB colors and alpha. Samples stop at image edges.",
-                        table: "Editor")
-                )
-                .disabled(model.samplesDarkestPixel)
                 Toggle(String(localized: "Darkest Pixel", table: "Editor"), isOn: $model.samplesDarkestPixel)
                     .accessibilityIdentifier("color.samplesDarkest")
             }
@@ -1155,10 +1159,8 @@ private struct PixelSampleReadout: View {
                 LabeledContent(String(localized: "RGB", table: "Editor")) {
                     Text(sample.rgbText).monospacedDigit().textSelection(.enabled)
                 }
-                if !sample.color.isOpaque {
-                    LabeledContent(String(localized: "Alpha", table: "Editor")) {
-                        Text(verbatim: "\(sample.color.a)").monospacedDigit()
-                    }
+                LabeledContent(String(localized: "Alpha", table: "Editor")) {
+                    Text(verbatim: "\(sample.color.a)").monospacedDigit()
                 }
             }
             .help(units)
@@ -1172,11 +1174,6 @@ private struct PixelSampleReadout: View {
                 }
                 .pickerStyle(.menu)
                 .accessibilityIdentifier("color.format")
-                if let text = model.pickedColorText {
-                    Text(verbatim: text).monospaced().textSelection(.enabled)
-                        .accessibilityLabel(Text(verbatim: text))
-                        .accessibilityIdentifier("color.formatted")
-                }
                 ButtonRow {
                     Button(String(localized: "Copy", table: "Editor")) { model.copyPickedColor() }
                         .accessibilityIdentifier("color.copy")
@@ -1188,6 +1185,11 @@ private struct PixelSampleReadout: View {
                     }
                     .disabled(!sample.color.isOpaque)
                     .accessibilityIdentifier("color.useAsBackground")
+                }
+                if let text = model.pickedColorText {
+                    Text(verbatim: text).monospaced().lineLimit(3...).textSelection(.enabled)
+                        .accessibilityLabel(Text(verbatim: text))
+                        .accessibilityIdentifier("color.formatted")
                 }
             }
         } else {

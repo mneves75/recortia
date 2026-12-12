@@ -14,6 +14,9 @@ struct ColorFormatTests {
         let expected: [ColorFormat: String] = [
             .hex: "#1A2B3C",
             .cssRGB: "rgb(26, 43, 60)",
+            .cssHSL: "hsl(210 39.53% 16.86%)",
+            .hsb: "210°, 56.67%, 23.53%",
+            .appKit: "NSColor(srgbRed: 0.102, green: 0.169, blue: 0.235, alpha: 1)",
             .normalizedRGB: "0.102, 0.169, 0.235",
             .swiftUI: "Color(red: 0.102, green: 0.169, blue: 0.235)",
             .uiKit: "UIColor(red: 0.102, green: 0.169, blue: 0.235, alpha: 1)",
@@ -32,6 +35,9 @@ struct ColorFormatTests {
         let expected: [ColorFormat: String] = [
             .hex: "#1A2B3C80",
             .cssRGB: "rgba(26, 43, 60, 0.502)",
+            .cssHSL: "hsl(210 39.53% 16.86% / 0.502)",
+            .hsb: "210°, 56.67%, 23.53%, 50.2%",
+            .appKit: "NSColor(srgbRed: 0.102, green: 0.169, blue: 0.235, alpha: 0.502)",
             .normalizedRGB: "0.102, 0.169, 0.235, 0.502",
             .swiftUI: "Color(red: 0.102, green: 0.169, blue: 0.235, opacity: 0.502)",
             .uiKit: "UIColor(red: 0.102, green: 0.169, blue: 0.235, alpha: 0.502)",
@@ -43,12 +49,38 @@ struct ColorFormatTests {
         }
     }
 
+    @Test("Every grey has zero hue and saturation, with equal lightness and brightness")
+    func greyAxis() {
+        for byte in UInt8.min...UInt8.max {
+            let color = RGBA(r: byte, g: byte, b: byte)
+            let hsl = color.formatted(.cssHSL)
+            #expect(hsl.hasPrefix("hsl(0 0% "))
+            let lightness = hsl.dropFirst("hsl(0 0% ".count).dropLast()
+            #expect(color.formatted(.hsb) == "0°, 0%, \(lightness)")
+        }
+    }
+
+    @Test("Hue follows the colour wheel, including the wrap from magenta to red")
+    func hueSectors() {
+        let wheel: [RGBA] = [
+            RGBA(r: 255, g: 0, b: 0), RGBA(r: 255, g: 255, b: 0), RGBA(r: 0, g: 255, b: 0),
+            RGBA(r: 0, g: 255, b: 255), RGBA(r: 0, g: 0, b: 255), RGBA(r: 255, g: 0, b: 255),
+        ]
+        for (sector, color) in wheel.enumerated() {
+            #expect(color.formatted(.cssHSL) == "hsl(\(sector * 60) 100% 50%)")
+            #expect(color.formatted(.hsb) == "\(sector * 60)°, 100%, 100%")
+        }
+        #expect(RGBA(r: 255, g: 191, b: 223).formatted(.cssHSL) == "hsl(330 100% 87.45%)")
+    }
+
     @Test("Edge values: alpha 0, black and white, with no negative zero or powerless hue")
     func edgeFormats() {
         let cases: [(RGBA, ColorFormat, String)] = [
             (.clear, .hex, "#00000000"), (.clear, .cssRGB, "rgba(0, 0, 0, 0)"),
             (.clear, .normalizedRGB, "0, 0, 0, 0"), (.clear, .swiftUI, "Color(red: 0, green: 0, blue: 0, opacity: 0)"),
             (.clear, .uiKit, "UIColor(red: 0, green: 0, blue: 0, alpha: 0)"), (.clear, .android, "0x00000000"),
+            (.clear, .cssHSL, "hsl(0 0% 0% / 0)"), (.clear, .hsb, "0°, 0%, 0%, 0%"),
+            (.white, .cssHSL, "hsl(0 0% 100%)"), (.white, .hsb, "0°, 0%, 100%"),
             (.clear, .oklch, "oklch(0% 0 0 / 0)"),
             (.white, .normalizedRGB, "1, 1, 1"), (.white, .swiftUI, "Color(red: 1, green: 1, blue: 1)"),
             (.white, .android, "0xFFFFFFFF"), (.white, .oklch, "oklch(100% 0 0)"),

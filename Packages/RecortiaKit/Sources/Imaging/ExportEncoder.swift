@@ -6,6 +6,7 @@ import ImageIO
 
 // Only pure byte-scan and in-memory zlib deflate/CRC functions; no file or process APIs enter Imaging.
 import func Darwin.memchr
+import func Darwin.memcmp
 import func Darwin.memcpy
 import var zlib.Z_BUF_ERROR
 import var zlib.Z_DEFAULT_STRATEGY
@@ -630,6 +631,7 @@ enum DirectPNGEncoder {
     /// Encodes as color-type-3 indexed PNG when the raster uses at most 256 distinct opaque colors.
     /// First checks cardinality with zero image-sized allocation, aborting on the 257th color.
     private static func tryPaletteEncode(_ rgba: Data, width: Int, height: Int) -> Data? {
+        let rowBytes = width * 4
         var tableRGB = [UInt32](repeating: 0xFFFF_FFFF, count: 512)
         var tableIdx = [UInt8](repeating: 0, count: 512)
         var palette: [UInt8] = []
@@ -642,31 +644,35 @@ enum DirectPNGEncoder {
                 tableIdx.withUnsafeMutableBufferPointer { tIdx in
                     guard let rgbPtr = tRGB.baseAddress, let idxPtr = tIdx.baseAddress else { return }
                     var lastRGB: UInt32 = 0xFFFF_FFFF
-                    // Invariant: `rgba.count == width * height * 4`.
-                    for offset in stride(from: 0, to: width * height * 4, by: 4) {
-                        let rgb =
-                            unsafe src.loadUnaligned(fromByteOffset: offset, as: UInt32.self).littleEndian & 0x00FF_FFFF
-                        if rgb == lastRGB { continue }
-                        lastRGB = rgb
-                        var slot = Int(((rgb &* 0x9E37_79B1) >> 23) & 511)
-                        while true {
-                            let entry = unsafe rgbPtr[slot]
-                            if entry == rgb { break }
-                            if entry == 0xFFFF_FFFF {
-                                if colorCount == 256 {
-                                    overflowed = true
-                                    return
+                    guard let base = src.baseAddress else { return }
+                    for row in Swift.stride(from: 0, to: src.count, by: rowBytes) {
+                        if row > 0, unsafe memcmp(base + row, base + (row - rowBytes), rowBytes) == 0 { continue }
+                        for offset in Swift.stride(from: row, to: row + rowBytes, by: 4) {
+                            let rgb =
+                                unsafe src.loadUnaligned(fromByteOffset: offset, as: UInt32.self).littleEndian
+                                & 0x00FF_FFFF
+                            if rgb == lastRGB { continue }
+                            lastRGB = rgb
+                            var slot = Int(((rgb &* 0x9E37_79B1) >> 23) & 511)
+                            while true {
+                                let entry = unsafe rgbPtr[slot]
+                                if entry == rgb { break }
+                                if entry == 0xFFFF_FFFF {
+                                    if colorCount == 256 {
+                                        overflowed = true
+                                        return
+                                    }
+                                    let idx = UInt8(colorCount)
+                                    colorCount += 1
+                                    unsafe rgbPtr[slot] = rgb
+                                    unsafe idxPtr[slot] = idx
+                                    palette.append(UInt8(rgb & 0xFF))
+                                    palette.append(UInt8((rgb >> 8) & 0xFF))
+                                    palette.append(UInt8((rgb >> 16) & 0xFF))
+                                    break
                                 }
-                                let idx = UInt8(colorCount)
-                                colorCount += 1
-                                unsafe rgbPtr[slot] = rgb
-                                unsafe idxPtr[slot] = idx
-                                palette.append(UInt8(rgb & 0xFF))
-                                palette.append(UInt8((rgb >> 8) & 0xFF))
-                                palette.append(UInt8((rgb >> 16) & 0xFF))
-                                break
+                                slot = (slot + 1) & 511
                             }
-                            slot = (slot + 1) & 511
                         }
                     }
                 }
@@ -674,21 +680,27 @@ enum DirectPNGEncoder {
         }
         guard !overflowed, colorCount > 0 else { return nil }
 
-        let stride = width + 1
-        let maxStrip = min(stripRows, height)
-        guard let stripBytes = maxStrip.multipliedReportingOverflow(by: stride).overflow ? nil : maxStrip * stride
-        else { return nil }
-        var strip = [UInt8](repeating: 0, count: stripBytes)
+        let depth =
+            switch colorCount {
+            case 1...2: 1
+            case 3...4: 2
+            case 5...16: 4
+            default: 8
+            }
+        let pitch = 1 + (width * depth + 7) / 8
+        // The last row needs temporary space for unpacked indices before compaction in place.
+        var strip = [UInt8](repeating: 0, count: (min(stripRows, height) - 1) * pitch + width + 1)
 
         return unsafe streamZlibPNG(
-            width: width, height: height, colorType: 3, palette: palette, level: 6, strategy: Z_DEFAULT_STRATEGY,
-            estimatedIDAT: max(256 * 1024, min(4 * 1024 * 1024, (width * height) / 4)),
+            width: width, height: height, colorType: 3, palette: palette, bitDepth: UInt8(depth), level: 6,
+            strategy: Z_DEFAULT_STRATEGY,
+            estimatedIDAT: min(4 * 1024 * 1024, pitch * height / 4),
             feed: { write in
                 unsafe rgba.withUnsafeBytes { src -> Bool in
                     strip.withUnsafeMutableBufferPointer { dst -> Bool in
                         tableRGB.withUnsafeBufferPointer { tRGB -> Bool in
                             tableIdx.withUnsafeBufferPointer { tIdx -> Bool in
-                                guard let dstBase = dst.baseAddress,
+                                guard let dstBase = dst.baseAddress, let base = src.baseAddress,
                                     let rgbPtr = tRGB.baseAddress,
                                     let idxPtr = tIdx.baseAddress
                                 else { return false }
@@ -700,7 +712,14 @@ enum DirectPNGEncoder {
                                     let rows = y1 - y0
                                     for r in 0..<rows {
                                         let rowOffset = (y0 + r) * width * 4
-                                        let dstRow = unsafe dstBase + r * stride
+                                        let dstRow = unsafe dstBase + r * pitch
+                                        if r > 0,
+                                            unsafe memcmp(base + rowOffset, base + (rowOffset - rowBytes), rowBytes)
+                                                == 0
+                                        {
+                                            unsafe memcpy(dstRow, dstRow - pitch, pitch)
+                                            continue
+                                        }
                                         unsafe dstRow[0] = 0
                                         for x in 0..<width {
                                             let rgb =
@@ -718,9 +737,10 @@ enum DirectPNGEncoder {
                                             lastIdx = unsafe idxPtr[slot]
                                             unsafe dstRow[1 + x] = lastIdx
                                         }
+                                        if depth < 8 { unsafe pack(dstRow + 1, width: width, depth: depth) }
                                     }
                                     let flush = y1 == height ? Z_FINISH : Z_NO_FLUSH
-                                    guard unsafe write(dstBase, rows * stride, flush) else { return false }
+                                    guard unsafe write(dstBase, rows * pitch, flush) else { return false }
                                     y0 = y1
                                 }
                                 return true
@@ -729,6 +749,18 @@ enum DirectPNGEncoder {
                     }
                 }
             })
+    }
+
+    /// PNG places the leftmost sample in the high bits. Each row ends with zero padding.
+    private static func pack(_ row: UnsafeMutablePointer<UInt8>, width: Int, depth: Int) {
+        let perByte = 8 / depth
+        for start in stride(from: 0, to: width, by: perByte) {
+            var byte: UInt8 = 0
+            for i in 0..<min(perByte, width - start) {
+                byte |= unsafe row[start + i] << (8 - (i + 1) * depth)
+            }
+            unsafe row[start / perByte] = byte
+        }
     }
 
     private static func encodeRGB24(_ rgba: Data, width: Int, height: Int, profile: PNGRowFilter.Profile) -> Data? {
@@ -864,7 +896,7 @@ enum DirectPNGEncoder {
     }
 
     private static func startPNGHeader(
-        width: Int, height: Int, colorType: UInt8, palette: [UInt8]?, estimatedIDAT: Int = 256 * 1024
+        width: Int, height: Int, colorType: UInt8, palette: [UInt8]?, bitDepth: UInt8, estimatedIDAT: Int = 256 * 1024
     ) -> (png: Data, idatLengthOffset: Int, idatPayloadStart: Int) {
         let paletteBytes = palette.map { 12 + $0.count } ?? 0
         var png = Data(capacity: 8 + 25 + 13 + paletteBytes + 12 + estimatedIDAT + 12)
@@ -872,7 +904,7 @@ enum DirectPNGEncoder {
         var ihdr = Data(capacity: 13)
         appendBigEndian32(UInt32(width), to: &ihdr)
         appendBigEndian32(UInt32(height), to: &ihdr)
-        ihdr.append(contentsOf: [8, colorType, 0, 0, 0])
+        ihdr.append(contentsOf: [bitDepth, colorType, 0, 0, 0])
         appendChunk("IHDR", payload: ihdr, to: &png)
         appendChunk("sRGB", payload: Data([0]), to: &png)
         if let palette { appendChunk("PLTE", payload: Data(palette), to: &png) }
@@ -898,12 +930,14 @@ enum DirectPNGEncoder {
 
     /// Streams zlib deflate directly into the output PNG `Data`, updating `IDAT` CRC32 on the fly.
     private static func streamZlibPNG(
-        width: Int, height: Int, colorType: UInt8, palette: [UInt8]?, level: Int32, strategy: Int32,
+        width: Int, height: Int, colorType: UInt8, palette: [UInt8]?, bitDepth: UInt8 = 8, level: Int32,
+        strategy: Int32,
         estimatedIDAT: Int = 256 * 1024,
         feed: ((UnsafePointer<UInt8>, Int, Int32) -> Bool) -> Bool
     ) -> Data? {
         var (png, idatLengthOffset, idatPayloadStart) = startPNGHeader(
-            width: width, height: height, colorType: colorType, palette: palette, estimatedIDAT: estimatedIDAT)
+            width: width, height: height, colorType: colorType, palette: palette, bitDepth: bitDepth,
+            estimatedIDAT: estimatedIDAT)
         let idatTag: [UInt8] = [0x49, 0x44, 0x41, 0x54]
         var idatCRC: UInt = idatTag.withUnsafeBufferPointer { buf in
             unsafe crc32_z(0, buf.baseAddress, buf.count)
@@ -947,25 +981,6 @@ enum DirectPNGEncoder {
         guard ok else { return nil }
         return finishPNG(
             &png, idatLengthOffset: idatLengthOffset, idatPayloadStart: idatPayloadStart, idatCRC: idatCRC)
-    }
-
-    static func assemblePNG(
-        width: Int, height: Int, colorType: UInt8, palette: [UInt8]?, idat: Data
-    ) -> Data? {
-        guard idat.count <= 0x7FFF_FFFF else { return nil }
-        let paletteBytes = palette.map { 12 + $0.count } ?? 0
-        var png = Data(capacity: 8 + 25 + 13 + paletteBytes + 12 + idat.count + 12)
-        png.append(contentsOf: DecodeFormat.pngSignature)
-        var ihdr = Data(capacity: 13)
-        appendBigEndian32(UInt32(width), to: &ihdr)
-        appendBigEndian32(UInt32(height), to: &ihdr)
-        ihdr.append(contentsOf: [8, colorType, 0, 0, 0])
-        appendChunk("IHDR", payload: ihdr, to: &png)
-        appendChunk("sRGB", payload: Data([0]), to: &png)
-        if let palette { appendChunk("PLTE", payload: Data(palette), to: &png) }
-        appendChunk("IDAT", payload: idat, to: &png)
-        appendChunk("IEND", payload: Data(), to: &png)
-        return png
     }
 
     private static func appendChunk(_ type: String, payload: Data, to output: inout Data) {

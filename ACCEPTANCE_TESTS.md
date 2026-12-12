@@ -1,5 +1,31 @@
 # Acceptance tests and release gates
 
+## Performance and color copying (0.26.0)
+
+[Decision log](docs/specs/performance-0.26/decision.tsv) compares 7a22bc5 with the
+candidate on an Apple M5, Xcode 27.3 (27C47), macOS 27.3. Use synthetic inputs only.
+
+- Run `RECORTIA_LIBRARY_BENCH=1 swift test --package-path Packages/RecortiaKit --filter 'libraryThumbnail|compactPalettePNG|packedPaletteRows|directBase64PayloadAvoidsSlashEscaping'`.
+  Check 20 warm thumbnail hits, retry after decoding fails, FIFO eviction after 48 ready images,
+  replacement, and disconnection. No thumbnail is saved to a second file.
+- The 1440 × 900 single-, two- and eight-color band fixtures went from 1365/2277/2929
+  to 266/749/2170 PNG bytes. Including Base64 padding and the 46-byte JSON envelope,
+  the three PUT bodies total 4390 bytes, down from 8902 (50.7%). This excludes metadata
+  requests, headers, responses and transport overhead. Photos may show no improvement.
+- For timing, compile both encoder versions with `swiftc -O`, alternate order for 21 pairs
+  per image, and take each median. Use 25-row horizontal bands as in `compactPalettePNG`.
+  For 64/256/257 colors use index `(x / 24 + y * 17) % colors` encoded as
+  `[(index * 71) % 256, index / 256, 27, 255]`. Exclude image construction.
+  The opt-in package test instead prints a nine-run median for the current build.
+- Run `python3 scripts/verify-tla.py` and `python3 scripts/verify-tla.py --conform`.
+  The thumbnail model checks three identities and two slots, with nondeterministic
+  eviction. It covers late completion after retirement, single ownership and capacity.
+  The Swift lifecycle tests separately check the real cache. The 51 conformance traces
+  exercise other machines.
+- Run `./init.sh e2e --lang all --unsigned --only colour-tools,library` with the shared lock.
+  Check a stable Copy frame from HEX to AppKit, the whole sample-size menu label in
+  English and Portuguese, grid and list, light and dark. The app has no web routes.
+
 ## Library and PNG performance (0.25.0)
 
 - Run `RECORTIA_LIBRARY_BENCH=1 swift test --package-path Packages/RecortiaKit --filter libraryReadBenchmark`.
@@ -303,7 +329,7 @@ Combine at least three images with scaling, opacity, overlap, a background, roun
 Each aspect preset's output is an exact ratio no smaller than the padded content; a synthetic
 window with an asymmetric translucent margin is centred by its opaque body with Balance on and by
 its box with it off; a radial gradient has its centre colour in the middle and its edge colour at
-the corners; 1:1 and 9:16 PNG exports match their size pixel for pixel; a document written before
+the corners; all six PNG aspect presets match their size pixel for pixel; a document written before
 presets decodes unchanged. A saved default framing reaches new captures only (`framing-presets`,
 both languages, with dark companions).
 
