@@ -7,12 +7,18 @@ public enum ColorFormat: String, Hashable, Sendable, Codable, CaseIterable {
     case hex
     /// `rgb(26, 43, 60)`, or `rgba(26, 43, 60, 0.502)` when translucent.
     case cssRGB
+    /// CSS `hsl(H S% L%)`, `/ alpha` when translucent.
+    case cssHSL
+    /// Hue in degrees, saturation and brightness in percent, then alpha percent when translucent.
+    case hsb
     /// `0.102, 0.169, 0.235`, with a fourth alpha component when translucent.
     case normalizedRGB
     /// SwiftUI `Color(red:green:blue:)` (its default colour space is sRGB), `opacity:` when translucent.
     case swiftUI
     /// UIKit `UIColor(red:green:blue:alpha:)`.
     case uiKit
+    /// AppKit `NSColor(srgbRed:green:blue:alpha:)`.
+    case appKit
     /// Android `0xAARRGGBB`.
     case android
     /// CSS `oklch(L% C H)`, `/ alpha` when translucent.
@@ -22,20 +28,46 @@ public enum ColorFormat: String, Hashable, Sendable, Codable, CaseIterable {
 extension RGBA {
     /// This colour as `format` text.
     public func formatted(_ format: ColorFormat) -> String {
-        let alpha = isOpaque ? nil : Self.decimal(Double(a) / 255, digits: 3)
-        let units = [r, g, b].map { Self.decimal(Double($0) / 255, digits: 3) }
+        var alpha: String? { isOpaque ? nil : Self.decimal(Double(a) / 255, digits: 3) }
+        func unit(_ byte: UInt8) -> String { Self.decimal(Double(byte) / 255, digits: 3) }
         switch format {
         case .hex:
             return isOpaque ? hex : hex + String(format: "%02X", a)
         case .cssRGB:
             return alpha.map { "rgba(\(r), \(g), \(b), \($0))" } ?? "rgb(\(r), \(g), \(b))"
+        case .cssHSL, .hsb:
+            let red = Double(r), green = Double(g), blue = Double(b)
+            let high = max(red, green, blue), low = min(red, green, blue)
+            let range = high - low
+            let sector: Double
+            if range == 0 {
+                sector = 0
+            } else if high == red {
+                sector = (green - blue) / range + (green < blue ? 6 : 0)
+            } else if high == green {
+                sector = (blue - red) / range + 2
+            } else {
+                sector = (red - green) / range + 4
+            }
+            let hue = Self.decimal(sector * 60, digits: 2)
+            func percent(_ value: Double) -> String { Self.decimal(value * 100, digits: 2) + "%" }
+            if format == .hsb {
+                let saturation = high == 0 ? 0 : range / high
+                let opacity = isOpaque ? "" : ", " + percent(Double(a) / 255)
+                return "\(hue)°, \(percent(saturation)), \(percent(high / 255))\(opacity)"
+            }
+            let sum = high + low
+            let saturation = range == 0 ? 0 : range / min(sum, 510 - sum)
+            return "hsl(\(hue) \(percent(saturation)) \(percent(sum / 510))\(alpha.map { " / \($0)" } ?? ""))"
         case .normalizedRGB:
-            return (units + (alpha.map { [$0] } ?? [])).joined(separator: ", ")
+            return ([r, g, b].map(unit) + (alpha.map { [$0] } ?? [])).joined(separator: ", ")
         case .swiftUI:
             let opacity = alpha.map { ", opacity: \($0)" } ?? ""
-            return "Color(red: \(units[0]), green: \(units[1]), blue: \(units[2])\(opacity))"
+            return "Color(red: \(unit(r)), green: \(unit(g)), blue: \(unit(b))\(opacity))"
         case .uiKit:
-            return "UIColor(red: \(units[0]), green: \(units[1]), blue: \(units[2]), alpha: \(alpha ?? "1"))"
+            return "UIColor(red: \(unit(r)), green: \(unit(g)), blue: \(unit(b)), alpha: \(alpha ?? "1"))"
+        case .appKit:
+            return "NSColor(srgbRed: \(unit(r)), green: \(unit(g)), blue: \(unit(b)), alpha: \(alpha ?? "1"))"
         case .android:
             return String(format: "0x%02X%02X%02X%02X", a, r, g, b)
         case .oklch:
