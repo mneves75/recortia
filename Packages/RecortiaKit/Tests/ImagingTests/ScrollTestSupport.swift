@@ -125,18 +125,27 @@ enum ScrollHarness {
     static func mismatchedRows(
         output: ScrollPageBuffer, expected: ScrollPageBuffer, fixture: ScrollPageFixture, noise: Int = 1
     ) -> [Int] {
+        mismatchedRows(output: output, expected: expected, noise: noise, isAnimated: fixture.isAnimated)
+    }
+
+    /// Compare the three RGB channels first. Animation bounds matter only for out-of-tolerance pixels.
+    static func mismatchedRows(
+        output: ScrollPageBuffer, expected: ScrollPageBuffer, noise: Int = 1, isAnimated: (Int, Int) -> Bool
+    ) -> [Int] {
         guard output.width == expected.width, output.height == expected.height else { return [-1] }
         var rows: [Int] = []
         for y in 0..<output.height {
-            var bad = false
-            for x in 0..<output.width where !fixture.isAnimated(outputX: x, outputY: y) {
+            for x in 0..<output.width {
                 let i = (y * output.width + x) * 4
-                for c in 0..<3 where abs(Int(output.pixels[i + c]) - Int(expected.pixels[i + c])) > noise {
-                    bad = true
+                let differs =
+                    abs(Int(output.pixels[i]) - Int(expected.pixels[i])) > noise
+                    || abs(Int(output.pixels[i + 1]) - Int(expected.pixels[i + 1])) > noise
+                    || abs(Int(output.pixels[i + 2]) - Int(expected.pixels[i + 2])) > noise
+                if differs && !isAnimated(x, y) {
+                    rows.append(y)
+                    break
                 }
-                if bad { break }
             }
-            if bad { rows.append(y) }
         }
         return rows
     }

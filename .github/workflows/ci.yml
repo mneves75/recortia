@@ -18,6 +18,8 @@ env:
   # The hosted VM cannot run Vision text recognition; OCR recognition tests run in the local
   # gate, and a control test here fails if Vision starts working (OCRRecognitionTests.swift).
   RECORTIA_VISION_UNAVAILABLE: "1"
+  # Both jobs use the same expression so new tests always land in exactly one shard.
+  SCROLL_AND_TEXT_TESTS: '^ImagingTests\.(Scroll|SensitiveText)'
 
 jobs:
   scripts-and-lint:
@@ -52,7 +54,7 @@ jobs:
       - name: Generated project freshness
         run: scripts/check-project-fresh.sh
 
-  # All shards build the same test binary. Only core uploads the shared cache.
+  # Keep the long scroll fixtures parallel to the rest. Only core uploads the shared cache.
   package-tests-imaging-scroll:
     runs-on: xcode-27
     timeout-minutes: 20
@@ -76,28 +78,7 @@ jobs:
           restore-keys: |
             spm-build-${{ runner.os }}-${{ hashFiles('TOOLCHAIN.json', 'Packages/RecortiaKit/Package.resolved') }}-
       - name: Imaging scroll and sensitive-text tests
-        run: xcrun swift test --package-path Packages/RecortiaKit --force-resolved-versions --disable-index-store -debug-info-format none --parallel --filter '^ImagingTests\.(Scroll|SensitiveText)'
-
-  package-tests-imaging-core:
-    runs-on: xcode-27
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Select the stable Xcode named in TOOLCHAIN.json
-        shell: bash
-        run: |
-          sw_vers
-          developer_dir=$(scripts/select-xcode.sh)
-          echo "DEVELOPER_DIR=$developer_dir" >> "$GITHUB_ENV"
-      - name: Toolchain check
-        run: scripts/doctor.sh
-      - name: Cache SwiftPM build and checkouts (imaging-core)
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with: *package-cache
-      - name: Imaging core tests
-        run: xcrun swift test --package-path Packages/RecortiaKit --force-resolved-versions --disable-index-store -debug-info-format none --parallel --filter '^ImagingTests\.' --skip '^ImagingTests\.(Scroll|SensitiveText)'
+        run: xcrun swift test --package-path Packages/RecortiaKit --force-resolved-versions --disable-index-store -debug-info-format none --parallel --filter "$SCROLL_AND_TEXT_TESTS"
 
   package-tests-core:
     runs-on: xcode-27
@@ -117,8 +98,8 @@ jobs:
       - name: Cache SwiftPM build and checkouts (core)
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with: *package-cache
-      - name: Core package tests
-        run: xcrun swift test --package-path Packages/RecortiaKit --force-resolved-versions --disable-index-store -debug-info-format none --parallel --skip '^ImagingTests\.'
+      - name: All other package tests
+        run: xcrun swift test --package-path Packages/RecortiaKit --force-resolved-versions --disable-index-store -debug-info-format none --parallel --skip "$SCROLL_AND_TEXT_TESTS"
 
   app-debug:
     runs-on: xcode-27
@@ -191,7 +172,6 @@ jobs:
     needs:
       - scripts-and-lint
       - package-tests-imaging-scroll
-      - package-tests-imaging-core
       - package-tests-core
       - app-debug
       - app-release
@@ -202,7 +182,6 @@ jobs:
           for result in \
             "${{ needs.scripts-and-lint.result }}" \
             "${{ needs.package-tests-imaging-scroll.result }}" \
-            "${{ needs.package-tests-imaging-core.result }}" \
             "${{ needs.package-tests-core.result }}" \
             "${{ needs.app-debug.result }}" \
             "${{ needs.app-release.result }}"; do

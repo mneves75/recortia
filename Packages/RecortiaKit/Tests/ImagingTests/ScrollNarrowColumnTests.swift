@@ -12,7 +12,8 @@ import Testing
 /// the column. Every content row changes at most `column.count / width` of its pixels.
 struct NarrowColumnPage {
     let width: Int
-    let column: Range<Int>
+    private let leftMargin: ArraySlice<UInt8>
+    private let rightMargin: ArraySlice<UInt8>
     /// Full-width header, footer, and spinner box; its own page is unused.
     let chrome: ScrollPageFixture
     /// Column-width content.
@@ -36,7 +37,6 @@ struct NarrowColumnPage {
     ) {
         self.seed = seed
         self.width = width
-        self.column = column
         chrome = ScrollPageFixture(
             seed: seed, width: width, viewportHeight: viewportHeight, headerHeight: headerHeight,
             footerHeight: footerHeight, pageHeight: viewportHeight - headerHeight - footerHeight, noisy: false)
@@ -48,10 +48,8 @@ struct NarrowColumnPage {
         var animated = chrome.spinnerBox.map { [(x: $0.x..<($0.x + $0.width), y: $0.y..<($0.y + $0.height))] } ?? []
         if badge { animated.append((x: 40..<136, y: 8..<32)) }
         self.animated = animated
-    }
 
-    /// One content row: margins, a one-pixel border on each side of the column, and page row `y`.
-    private func contentRow(_ y: Int) -> [UInt8] {
+        // Every viewport shares the same margins and one-pixel column borders.
         var row = [UInt8](repeating: 255, count: width * 4)
         for x in 0..<width {
             let gray = x == column.lowerBound - 1 || x == column.upperBound ? Self.border : Self.margin
@@ -59,14 +57,18 @@ struct NarrowColumnPage {
             row[x * 4 + 1] = gray
             row[x * 4 + 2] = gray
         }
-        row.replaceSubrange((column.lowerBound * 4)..<(column.upperBound * 4), with: page.row(y))
-        return row
+        leftMargin = row[..<(column.lowerBound * 4)]
+        rightMargin = row[(column.upperBound * 4)...]
     }
 
     private func buffer(contentRows: Range<Int>) -> ScrollPageBuffer {
         var pixels = chrome.header.pixels
         pixels.reserveCapacity(width * (headerHeight + contentRows.count + footerHeight) * 4)
-        for y in contentRows { pixels += contentRow(y) }
+        for y in contentRows {
+            pixels += leftMargin
+            pixels += page.row(y)
+            pixels += rightMargin
+        }
         pixels += chrome.footer.pixels
         return ScrollPageBuffer(
             width: width, height: headerHeight + contentRows.count + footerHeight, pixels: pixels)
@@ -111,17 +113,6 @@ struct NarrowColumnPage {
         animated.contains { $0.x.contains(x) && $0.y.contains(y) }
     }
 
-    /// Rows differing from `expected` by more than the ±1 noise, ignoring animated header pixels.
-    func mismatchedRows(output: ScrollPageBuffer, expected: ScrollPageBuffer) -> [Int] {
-        guard output.width == expected.width, output.height == expected.height else { return [-1] }
-        return (0..<output.height).filter { y in
-            (0..<output.width).contains { x in
-                guard !isAnimated(x: x, y: y) else { return false }
-                let i = (y * output.width + x) * 4
-                return (0..<3).contains { abs(Int(output.pixels[i + $0]) - Int(expected.pixels[i + $0])) > 1 }
-            }
-        }
-    }
 }
 
 @Suite("SCR-01: a narrow scrolling column between static margins")
@@ -149,7 +140,8 @@ struct ScrollNarrowColumnTests {
         #expect(stitcher.endOfPageDetected)
         #expect(stitcher.outputSize == PixelSize(width: page.width, height: page.viewportHeight + page.maxOffset))
         let output = try #require(ScrollHarness.rgba(try stitcher.assemble()))
-        let bad = page.mismatchedRows(output: output, expected: page.expectedOutput(lastOffset: page.maxOffset))
+        let bad = ScrollHarness.mismatchedRows(
+            output: output, expected: page.expectedOutput(lastOffset: page.maxOffset), isAnimated: page.isAnimated)
         #expect(bad.isEmpty, "\(bad.count) mismatched rows, first \(bad.prefix(5))")
     }
 
