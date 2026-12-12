@@ -15,6 +15,19 @@ On 2026-10-16 the repository history was squashed into one commit and the releas
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-12
+
+Source candidate, build 44.
+
+- Copy sampled sRGB as CSS HSL, HSB or AppKit. Keep the Copy button above the preview,
+  reserve the alpha row and give the sample-size menu its own line.
+- Reuse concurrent Library thumbnail requests and up to 48 ready images in memory.
+  Discard a result if its file disappears or gets replaced on refresh.
+- Pack small indexed PNGs into 1, 2 or 4 bits per pixel. Reuse identical rows within
+  each strip and keep the 8-bit and true-color fallbacks.
+- Build the package in two CI jobs and reuse scroll fixture margins. Release cleanup
+  only removes the temporary checkout it created.
+
 ## [0.25.0] - 2026-12-12
 
 Source candidate, build 43.

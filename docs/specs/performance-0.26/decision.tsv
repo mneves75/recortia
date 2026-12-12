@@ -1,0 +1,12 @@
+scope	baseline	candidate	unit	decision	notes
+indexed PNG, 64 colors	8.114	10.369	ms	reject	Dictionary lookup and per-pixel shifting. 21 paired medians
+indexed PNG, 1 color	3.962	0.844	ms	keep	Fixed table. Copy identical rows and pack 1 bit
+indexed PNG, 2 colors	3.647	1.021	ms	keep	Fixed table. Copy identical rows and pack 1 bit
+indexed PNG, 8 colors	3.555	1.736	ms	keep	Fixed table. Copy identical rows and pack 4 bits
+indexed PNG, 64 colors	4.033	3.974	ms	control	8 bits. Bytes unchanged
+indexed PNG, 256 colors	4.091	4.016	ms	control	8 bits. Bytes unchanged
+RGB, 257 colors	4.967	4.975	ms	control	RGB fallback. Bytes unchanged
+1/2/8-color GitHub PUT bodies	8902	4390	bytes	keep	Three synthetic bodies. No request headers or responses
+Library, 20 revisits	89.365	0.073	ms	keep	Debug. One batch. Same image object returned 0 then 20 times
+Narrow scroll fixture	1038.131	210.872	ms CPU	keep	Debug. Five paired samples of construction and row comparison
+SwiftPM builds per CI run	3	2	jobs	keep	One expression partitions the suite. Wall time depends on runners

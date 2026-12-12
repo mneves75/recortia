@@ -4,9 +4,12 @@ A native, local-first macOS screenshot utility: capture, annotate, redact for re
 and share from the menu bar. Nothing leaves your Mac unless you turn on the optional GitHub
 upload. The local Library saves sanitized captures only when you enable it.
 
-The **0.25.0 source candidate** (build 43) reuses Library search results while you select
-captures. Only visible selections participate in actions. Low-color indexed PNGs use stronger
-lossless compression. Unchanged Library rows stay selected on refresh.
+The **0.26.0 source candidate** (build 44) adds CSS HSL, HSB and AppKit to the color picker.
+Switching copy formats keeps the Copy button in place. The Library reuses up to 48 thumbnails
+in memory, and exports with small palettes use fewer bits per pixel without losing colors.
+See the [measurements and limits](ACCEPTANCE_TESTS.md#performance-and-color-copying-0260).
+
+Only visible Library selections participate in actions. Unchanged rows stay selected on refresh.
 Switching the Library folder clears search, folder selection and Trash undo history. Restore
 any captures you need before switching, or use Finder’s Trash afterward.
 
@@ -32,8 +35,8 @@ app.
 
 Recortia requires macOS 26 or later on Apple Silicon.
 
-Download `Recortia-0.24.1.dmg` from the
-[0.24.1 release](https://github.com/mneves75/recortia/releases/tag/v0.24.1), open it and drag
+Download `Recortia-0.24.2.dmg` from the
+[0.24.2 release](https://github.com/mneves75/recortia/releases/tag/v0.24.2), open it and drag
 Recortia to Applications. To update, install a newer DMG the same way; there is no in-app updater
 yet.
 
@@ -82,7 +85,7 @@ The Homebrew cask (`brew install --cask mneves75/tap/recortia`) still installs t
   asks for Accessibility only when you turn it on. Ambiguous matches pause instead of producing a
   wrong stitch, and a session stops if its window, the foreground app or the display changes.
 - **Pixel tools**: nearest-neighbor loupe, ruler with edge-to-edge span measurement, and an sRGB
-  color picker (HEX/RGB), which can average a 3×3 or 5×5 area.
+  color picker with ten copy formats, which can average a 3×3 or 5×5 area.
 - **Compose and present** several images on one canvas: side by side, background (solid, gradient,
   sanitized blurred-capture backdrop, or document-scoped custom image), padding, rounded corners, shadow, nine-position alignment, `4:3`
   and social aspect ratios, bleed placement presets, an inner mat, spotlight and magnifier callouts,

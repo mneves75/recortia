@@ -5,6 +5,16 @@
   "status": "beta_implemented_awaiting_manual_validation",
   "policy": "FR-01 through FR-14 implementation was approved on 2026-09-26; FR-15 GitHub upload and local test installation on 2026-10-01. No task is complete without recorded verification; other providers, FR-16, publishing and live-data access require separate authorization.",
   "current_candidate": {
+    "version": "0.26.0",
+    "app_version": "0.26.0",
+    "build": 44,
+    "date": "2026-12-12",
+    "branch": "t3/perf-overhaul-feature-parity",
+    "scope": "FR-07 indexed PNG, FR-11 color formats, ADR-015 thumbnail reuse and CI.",
+    "status": "source_candidate",
+    "verification": "See ACCEPTANCE_TESTS.md and docs/specs/performance-0.26/decision.tsv. Local installation and public release are separate steps."
+  },
+  "previous_candidate_0_25_0": {
     "version": "0.25.0",
     "app_version": "0.25.0",
     "build": 43,
