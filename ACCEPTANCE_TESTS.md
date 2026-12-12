@@ -329,7 +329,7 @@ Combine at least three images with scaling, opacity, overlap, a background, roun
 Each aspect preset's output is an exact ratio no smaller than the padded content; a synthetic
 window with an asymmetric translucent margin is centred by its opaque body with Balance on and by
 its box with it off; a radial gradient has its centre colour in the middle and its edge colour at
-the corners; 1:1 and 9:16 PNG exports match their size pixel for pixel; a document written before
+the corners; all six PNG aspect presets match their size pixel for pixel; a document written before
 presets decodes unchanged. A saved default framing reaches new captures only (`framing-presets`,
 both languages, with dark companions).
 
