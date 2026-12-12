@@ -155,9 +155,44 @@ struct HistoricalBugImagingPropertyTests {
             DirectPNGEncoder.encodeOpaqueRGBX(pixels, width: width, height: height, bytesPerRow: width * 4))
         #expect(png[25] == 3)
         if ProcessInfo.processInfo.environment["RECORTIA_LIBRARY_BENCH"] == "1" {
-            print("Palette \(colors): \(png.count)")
+            let clock = ContinuousClock()
+            var samples: [Duration] = []
+            for _ in 0..<9 {
+                samples.append(
+                    clock.measure {
+                        _ = DirectPNGEncoder.encodeOpaqueRGBX(
+                            pixels, width: width, height: height, bytesPerRow: width * 4)
+                    })
+            }
+            print("Palette \(colors): \(png.count) bytes, median \(samples.sorted()[4])")
         }
-        #expect(png.count < 3200)
+        #expect(png.count < (colors == 1 ? 400 : colors == 2 ? 1000 : 2500))
+    }
+
+    @Test(
+        "Indexed rows round-trip across strip boundaries with byte padding",
+        arguments: [1, 2, 3, 4, 5, 16, 17, 256, 257])
+    func packedPaletteRows(colors: Int) throws {
+        for width in [17, 63, 128, 259] {
+            let height = 131
+            var rgbx = [UInt8]()
+            for y in 0..<height {
+                for x in 0..<width {
+                    let index = (y / 2 * ((width + 15) / 16) + x / 16) % colors
+                    rgbx += [UInt8(truncatingIfNeeded: index &* 71), UInt8(index >> 8), 27, 255]
+                }
+            }
+            let png = try #require(
+                DirectPNGEncoder.encodeOpaqueRGBX(Data(rgbx), width: width, height: height, bytesPerRow: width * 4))
+            let decoded = try ImageDecoder.decode(png)
+            #expect(try pixels(decoded.image).bytes == rgbx)
+            if colors == 257, width >= 128 {
+                #expect(png[25] == 2)
+            } else if colors <= 16 {
+                #expect(png[25] == 3)
+                #expect(png[24] == (colors <= 2 ? 1 : colors <= 4 ? 2 : 4))
+            }
+        }
     }
 
     @Test("DirectPNGEncoder: randomized opaque palette and RGB24 round-trips match source pixels")
