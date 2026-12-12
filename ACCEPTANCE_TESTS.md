@@ -1,5 +1,17 @@
 # Acceptance tests and release gates
 
+## Library and PNG performance (0.25.0)
+
+- Run `RECORTIA_LIBRARY_BENCH=1 swift test --package-path Packages/RecortiaKit --filter libraryReadBenchmark`.
+  Compare the median of five batches of 100 reads with the same build configuration.
+  The timer excludes file creation, scan, search entry and selection changes.
+- `librarySelectionTransitions` crosses eight selection masks with four folders and four searches.
+  `LibrarySelection.tla` models rescan, root switch, filtering and selection over three row identities.
+  Its inputs assume IDs from live rows. Swift separately checks output order.
+- `compactPalettePNG` bounds encoded bytes for three synthetic banded images. Keep randomized
+  pixel round trips green. Count the GitHub JSON body as 46 + 4 × ceil(PNG bytes / 3).
+  This excludes transport headers, repository checks and responses.
+
 ## Library refresh (ADR-015, 0.24.2)
 
 Run `swift test --package-path Packages/RecortiaKit --filter 'libraryRefreshIdentity|libraryRootTransition'`
@@ -406,3 +418,18 @@ opt-out and native settings EN/PT-BR. RED/EXP/PRIV remain binding. Live credenti
 require owner testing and are separate from synthetic evidence.
 
 All unexecuted or hardware-dependent cases remain explicitly `unrun`/`awaiting_manual_validation`. A passing unit-test suite does not convert them to passed.
+
+### Measurements on the M5, Xcode 27.3 (27C47), Debug
+
+The same SwiftPM native-engine harness on the original and changed code measured 403.924 ms
+and 0.0186 ms median respectively for the read batch. This measures reuse only. Scanning,
+building the first result and updating selected items still take work proportional to row count.
+
+| 1440 × 900 bands | PNG level 3 | PNG level 6 | Calculated GitHub body before → after |
+| --- | ---: | ---: | ---: |
+| One color | 5,763 | 1,365 | 7,730 → 1,866 |
+| Two colors | 6,750 | 2,277 | 9,046 → 3,082 |
+| Eight colors | 7,496 | 2,929 | 10,042 → 3,954 |
+
+These are synthetic low-color cases. Higher compression can cost CPU. Measure representative
+captures separately before extrapolating to total traffic or interactive latency.

@@ -681,7 +681,7 @@ enum DirectPNGEncoder {
         var strip = [UInt8](repeating: 0, count: stripBytes)
 
         return unsafe streamZlibPNG(
-            width: width, height: height, colorType: 3, palette: palette, level: 3, strategy: Z_DEFAULT_STRATEGY,
+            width: width, height: height, colorType: 3, palette: palette, level: 6, strategy: Z_DEFAULT_STRATEGY,
             estimatedIDAT: max(256 * 1024, min(4 * 1024 * 1024, (width * height) / 4)),
             feed: { write in
                 unsafe rgba.withUnsafeBytes { src -> Bool in

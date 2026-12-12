@@ -52,6 +52,7 @@ jobs:
       - name: Generated project freshness
         run: scripts/check-project-fresh.sh
 
+  # All shards build the same test binary. Only core uploads the shared cache.
   package-tests-imaging-scroll:
     runs-on: xcode-27
     timeout-minutes: 20
@@ -68,14 +69,14 @@ jobs:
       - name: Toolchain check
         run: scripts/doctor.sh
       - name: Cache SwiftPM build and checkouts (imaging-scroll)
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: &package-cache
           path: Packages/RecortiaKit/.build
-          key: spm-build-${{ runner.os }}-${{ hashFiles('TOOLCHAIN.json', 'Packages/RecortiaKit/Package.resolved') }}-${{ hashFiles('Packages/RecortiaKit/Package.swift', 'Packages/RecortiaKit/Sources/**') }}
+          key: spm-build-${{ runner.os }}-${{ hashFiles('TOOLCHAIN.json', 'Packages/RecortiaKit/Package.resolved') }}-${{ hashFiles('Packages/RecortiaKit/Package.swift', 'Packages/RecortiaKit/Sources/**', 'Packages/RecortiaKit/Tests/**') }}
           restore-keys: |
             spm-build-${{ runner.os }}-${{ hashFiles('TOOLCHAIN.json', 'Packages/RecortiaKit/Package.resolved') }}-
       - name: Imaging scroll and sensitive-text tests
-        run: xcrun swift test --package-path Packages/RecortiaKit --force-resolved-versions --disable-index-store --parallel --filter '^ImagingTests\.(Scroll|SensitiveText)'
+        run: xcrun swift test --package-path Packages/RecortiaKit --force-resolved-versions --disable-index-store -debug-info-format none --parallel --filter '^ImagingTests\.(Scroll|SensitiveText)'
 
   package-tests-imaging-core:
     runs-on: xcode-27
@@ -93,14 +94,10 @@ jobs:
       - name: Toolchain check
         run: scripts/doctor.sh
       - name: Cache SwiftPM build and checkouts (imaging-core)
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: Packages/RecortiaKit/.build
-          key: spm-build-${{ runner.os }}-${{ hashFiles('TOOLCHAIN.json', 'Packages/RecortiaKit/Package.resolved') }}-${{ hashFiles('Packages/RecortiaKit/Package.swift', 'Packages/RecortiaKit/Sources/**') }}
-          restore-keys: |
-            spm-build-${{ runner.os }}-${{ hashFiles('TOOLCHAIN.json', 'Packages/RecortiaKit/Package.resolved') }}-
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: *package-cache
       - name: Imaging core tests
-        run: xcrun swift test --package-path Packages/RecortiaKit --force-resolved-versions --disable-index-store --parallel --filter '^ImagingTests\.' --skip '^ImagingTests\.(Scroll|SensitiveText)'
+        run: xcrun swift test --package-path Packages/RecortiaKit --force-resolved-versions --disable-index-store -debug-info-format none --parallel --filter '^ImagingTests\.' --skip '^ImagingTests\.(Scroll|SensitiveText)'
 
   package-tests-core:
     runs-on: xcode-27
@@ -119,13 +116,9 @@ jobs:
         run: scripts/doctor.sh
       - name: Cache SwiftPM build and checkouts (core)
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: Packages/RecortiaKit/.build
-          key: spm-build-${{ runner.os }}-${{ hashFiles('TOOLCHAIN.json', 'Packages/RecortiaKit/Package.resolved') }}-${{ hashFiles('Packages/RecortiaKit/Package.swift', 'Packages/RecortiaKit/Sources/**') }}
-          restore-keys: |
-            spm-build-${{ runner.os }}-${{ hashFiles('TOOLCHAIN.json', 'Packages/RecortiaKit/Package.resolved') }}-
+        with: *package-cache
       - name: Core package tests
-        run: xcrun swift test --package-path Packages/RecortiaKit --force-resolved-versions --disable-index-store --parallel --skip '^ImagingTests\.'
+        run: xcrun swift test --package-path Packages/RecortiaKit --force-resolved-versions --disable-index-store -debug-info-format none --parallel --skip '^ImagingTests\.'
 
   app-debug:
     runs-on: xcode-27

@@ -90,6 +90,74 @@ struct VignetteCraftFeaturesTests {
         return root
     }
 
+    @Test("Visible action targets equal the ordered intersection after every filter and selection transition")
+    func librarySelectionTransitions() throws {
+        let root = try makeLibraryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = root.appendingPathComponent("Notes", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for url in [
+            root.appendingPathComponent("a.png"), folder.appendingPathComponent("b.png"),
+            folder.appendingPathComponent("c.png"),
+        ] {
+            try Data([1]).write(to: url)
+        }
+        let model = LibraryModel()
+        model.reload(root: root)
+        try #require(model.items.count == 3)
+        #expect(model.unfiledCount == 1)
+        #expect(model.folders.map(\.count) == [2])
+        for mask in 0..<8 {
+            model.selection = Set(
+                model.items.enumerated().compactMap { mask & (1 << $0.offset) != 0 ? $0.element.id : nil })
+            for folder in [nil, "", "Notes", "missing"] as [String?] {
+                model.selectedFolder = folder
+                for (query, matches) in [
+                    (" A.PnG ", ["a.png"]), ("NOTES", ["b.png", "c.png"]), (" ", ["a.png", "b.png", "c.png"]),
+                    ("zzz", []),
+                ] {
+                    model.searchQuery = query
+                    let visible = model.items.filter {
+                        matches.contains($0.filename) && (folder == nil || folder == ($0.folderName ?? ""))
+                    }
+                    #expect(model.filteredItems == visible)
+                    #expect(model.selectedItems == visible.filter { model.selection.contains($0.id) })
+                }
+            }
+        }
+        model.reload(root: nil)
+        #expect(model.folders.isEmpty && model.unfiledCount == 0)
+        #expect(model.filteredItems.isEmpty && model.selectedItems.isEmpty)
+    }
+
+    @Test(
+        "Measure repeated Library reads",
+        .enabled(if: ProcessInfo.processInfo.environment["RECORTIA_LIBRARY_BENCH"] == "1"))
+    func libraryReadBenchmark() throws {
+        let root = try makeLibraryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        for i in 0..<1000 {
+            let folder = root.appendingPathComponent("Group-\(i % 10)", isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data([1]).write(to: folder.appendingPathComponent("capture-\(i).png"))
+        }
+        let model = LibraryModel()
+        model.reload(root: root)
+        try #require(model.items.count == 1000)
+        model.searchQuery = "CAPTURE"
+        model.selection = Set(model.items.prefix(2).map(\.id))
+        for _ in 0..<5 {
+            var total = 0
+            let time = ContinuousClock().measure {
+                for _ in 0..<100 {
+                    total += model.folders.count + model.filteredItems.count + model.selectedItems.count
+                }
+            }
+            #expect(total == 101200)
+            print("Library 100 reads: \(time)")
+        }
+    }
+
     @Test("Refresh preserves only unchanged selections", arguments: [false, true])
     func libraryRefreshIdentity(replace: Bool) throws {
         let root = try makeLibraryRoot()
