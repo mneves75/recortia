@@ -459,3 +459,22 @@ building the first result and updating selected items still take work proportion
 
 These are synthetic low-color cases. Higher compression can cost CPU. Measure representative
 captures separately before extrapolating to total traffic or interactive latency.
+
+## Multi-monitor Capture & Core Hardening (0.27.0)
+
+- **Multi-monitor region overlay (`RegionOverlay`, `ScreenChoice`, `RegionPrecision`):** Verify
+  frame placement across displays with negative/offset coordinates (`OverlayWindow.constrainFrameRect`),
+  inclusive shared edges, non-stealing hover focus while a drag/selection is active, sibling clamp
+  notice + sibling right-click drag reset, Return refusal over undersized selections, IEEE-754 edge
+  rounding (`nextUp`/`nextDown`) at `1440 pt` `4:3`, and panel/Quick Actions/scroll anchoring on the
+  capture's display.
+- **Scroll, Imaging, Snapping & Library contracts:** Verify `ScrollSessionModel` preserves `.limit`
+  and `.ambiguous` partial reasons when pauses overlap append or resume ends automatically via
+  `isAtEnd`, `AutoScroller.targetIsCurrent` fails closed on incomplete occluding metadata,
+  `CanvasSnapping` omits off-canvas guide positions for both move and resize, `SensitiveText` +
+  `RenderRaster` preserve pixel/redaction invariants with framing + blur, and `LibraryStore.trash`
+  returns `TrashOutcome` without losing partial Undo records.
+- **Verification scope:** All `RecortiaKit` unit/conformance/TLA+ gates, localization parity, Debug &
+  unsigned Release builds, and targeted bilingual E2E (`other-spaces`, `screen-choice`,
+  `capture-precision` in `en` and `pt-BR`) pass. Full 74-scenario foreground-focus fixture E2E
+  remains `unrun` while macOS console is locked (`IOConsoleLocked = Yes`, `unoccluded: false`).

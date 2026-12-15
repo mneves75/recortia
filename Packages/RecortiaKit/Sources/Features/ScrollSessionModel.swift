@@ -83,6 +83,7 @@ public final class ScrollSessionModel {
     @ObservationIgnored private var deadlineTask: Task<Void, Never>?
     @ObservationIgnored private var settleTask: Task<Void, Never>?
     @ObservationIgnored private var unansweredSteps = 0
+    @ObservationIgnored private var rejectedAppendPartial: ScrollPartialReason?
 
     public init(
         frames: any ScrollFrameSourceService, stitcher: any ScrollStitchService, autoScroller: (any AutoScrollService)?,
@@ -204,9 +205,9 @@ public final class ScrollSessionModel {
     public func stop() {
         switch state {
         case .collecting:
-            finishCollecting(partial: nil)
+            finishCollecting(partial: rejectedAppendPartial)
         case .paused(let reason):
-            finishCollecting(partial: reason == .userPaused ? nil : .ambiguous(reason))
+            finishCollecting(partial: reason == .userPaused ? rejectedAppendPartial : .ambiguous(reason))
         default:
             break
         }
@@ -373,7 +374,21 @@ public final class ScrollSessionModel {
             handlePendingFinish(finish, result: result)
             return false
         }
-        guard applyStitchResult(result), state == .collecting else { return state == .collecting || machine.isPaused }
+        guard state == .collecting else {
+            switch result {
+            case .limitReached(let limit):
+                rejectedAppendPartial = .limit(limit)
+            case .ambiguous(let reason):
+                rejectedAppendPartial = .ambiguous(reason)
+            case .accepted, .stationary:
+                break
+            }
+            return machine.isPaused
+        }
+        if case .accepted = result, case .ambiguous = rejectedAppendPartial {
+            rejectedAppendPartial = nil
+        }
+        guard applyStitchResult(result) else { return state == .collecting || machine.isPaused }
         switch await evaluateEndOfPage(target, id: id) {
         case .finished: return false
         case .skipAutoStep: return true
@@ -535,7 +550,15 @@ public final class ScrollSessionModel {
     }
 
     private func finishCollecting(partial: ScrollPartialReason?, event: ScrollEvent = .stop) {
-        switch machine.requestFinish(partial: partial, event: event) {
+        let resolvedPartial: ScrollPartialReason? =
+            if case .limit = partial {
+                partial
+            } else if case .limit = rejectedAppendPartial {
+                rejectedAppendPartial
+            } else {
+                partial ?? rejectedAppendPartial
+            }
+        switch machine.requestFinish(partial: resolvedPartial, event: event) {
         case .alreadyPending:
             return
         case .deferred(let shouldStopStream):
@@ -545,7 +568,7 @@ public final class ScrollSessionModel {
         case .immediate(let shouldStopStream):
             stopStream(shouldStopFrames: shouldStopStream)
             cancelTimers()
-            completeFinish(partial: partial, event: event)
+            completeFinish(partial: resolvedPartial, event: event)
         }
     }
 
@@ -643,6 +666,7 @@ public final class ScrollSessionModel {
         preview = nil
         pageEndLikely = false
         startedAt = nil
+        rejectedAppendPartial = nil
     }
 
     /// The stitch's length along the scroll direction.

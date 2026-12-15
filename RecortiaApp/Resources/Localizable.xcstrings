@@ -6354,6 +6354,116 @@
         }
       }
     },
+    "Choose where local library captures are stored.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Escolha onde as capturas da biblioteca local ficam armazenadas."
+          }
+        }
+      }
+    },
+    "Could not export the selected captures as PDF.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível exportar as capturas selecionadas como PDF."
+          }
+        }
+      }
+    },
+    "Could not finish exporting the PDF; an incomplete file (%@) may remain.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível concluir a exportação do PDF; um arquivo incompleto (%@) pode permanecer."
+          }
+        }
+      }
+    },
+    "Could not finish saving the stitched image; an incomplete file (%@) may remain.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível concluir o salvamento da imagem combinada; um arquivo incompleto (%@) pode permanecer."
+          }
+        }
+      }
+    },
+    "Could not move selected captures to the Trash.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível mover as capturas selecionadas para o Lixo."
+          }
+        }
+      }
+    },
+    "Could not read the library folder.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível ler a pasta da biblioteca."
+          }
+        }
+      }
+    },
+    "Could not restore items from the Trash.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível restaurar os itens do Lixo."
+          }
+        }
+      }
+    },
+    "Could not stitch the selected captures.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível combinar as capturas selecionadas."
+          }
+        }
+      }
+    },
+    "PDF export supports up to %lld captures at once.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A exportação em PDF aceita no máximo %lld capturas por vez."
+          }
+        }
+      }
+    },
+    "Select 2 to 12 captures to stitch together.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Selecione de 2 a 12 capturas para combinar."
+          }
+        }
+      }
+    },
+    "Selected captures are too large to stitch into one image.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "As capturas selecionadas são grandes demais para combinar em uma imagem."
+          }
+        }
+      }
+    },
     "Stitch Selected…": {
       "localizations": {
         "pt-BR": {

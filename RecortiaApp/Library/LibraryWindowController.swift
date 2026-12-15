@@ -25,7 +25,6 @@ final class LibraryWindowController: NSWindowController {
         window.toolbarStyle = .unified
         window.titlebarSeparatorStyle = .none
         window.isReleasedWhenClosed = false
-        window.center()
         SpacePolicy.follow(window)
         let host = NSHostingController(
             rootView: LibraryView(
@@ -44,6 +43,8 @@ final class LibraryWindowController: NSWindowController {
     func present(rootURL: URL?) {
         model.reload(root: rootURL)
         guard let window else { return }
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        if !window.isVisible { window.center(on: ScreenChoice.screen()) }
         AppPresence.shared.present(window)
     }
 }

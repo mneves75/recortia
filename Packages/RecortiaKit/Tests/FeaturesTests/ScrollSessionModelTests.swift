@@ -202,6 +202,68 @@ struct ScrollSessionModelTests {
         #expect(h.frames.stopCount >= 1)
     }
 
+    @Test("Paused during an in-flight limitReached append preserves pause without stopping the stream")
+    func pausedDuringInFlightLimitReachedPreservesPausedStream() async {
+        let h = ScrollHarness()
+        h.stitcher.script = [.accepted(offset: 0), .limitReached(.height)]
+        await h.startCollecting()
+        h.frames.deliver()
+        await waitFor("frame 1 accepted") { h.model.acceptedFrames == 1 && h.frames.frames.waiterCount == 1 }
+
+        h.stitcher.holdAppends = true
+        h.frames.deliver()
+        await waitFor("frame 2 append in flight") { h.stitcher.appends.waiterCount == 1 }
+        h.model.pause()
+        #expect(h.model.state == .paused(.userPaused))
+
+        h.stitcher.appends.resolve(())
+        await waitFor("append settled") { h.frames.frames.waiterCount == 1 || h.frames.stopCount > 0 }
+        #expect(h.model.state == .paused(.userPaused))
+        #expect(h.frames.stopCount == 0)
+
+        h.model.stop()
+        await waitFor("review settled") { h.model.state == .reviewing }
+        #expect(h.model.acceptedFrames == 1)
+        #expect(h.model.partialReason == .limit(.height))
+    }
+
+    @Test("Automatic end after resuming from a limitReached append during pause preserves limit partialReason")
+    func automaticEndAfterPausedLimitReachedPreservesLimitReason() async {
+        let h = ScrollHarness(trusted: true, automaticPreference: true)
+        h.scroller.atEnd = true
+        h.stitcher.script = [.accepted(offset: 0), .limitReached(.height)]
+        await h.startCollecting()
+
+        h.frames.deliver()
+        await waitFor("frame 1 accepted and first step armed") {
+            h.model.acceptedFrames == 1
+                && ScrollSessionModelEndingTests.settleArmed(h, steps: 1)
+                && h.frames.frames.waiterCount == 1
+        }
+
+        h.stitcher.holdAppends = true
+        h.frames.deliver()
+        await waitFor("frame 2 append in flight") { h.stitcher.appends.waiterCount == 1 }
+        h.model.pause()
+        #expect(h.model.state == .paused(.userPaused))
+
+        h.stitcher.appends.resolve(())
+        await waitFor("append settled while paused") { h.frames.frames.waiterCount == 1 || h.frames.stopCount > 0 }
+        #expect(h.model.state == .paused(.userPaused))
+
+        h.model.resume()
+        await waitFor("resume step armed") { ScrollSessionModelEndingTests.settleArmed(h, steps: 2) }
+        for retry in 1..<ScrollSessionModelEndingTests.endThreshold {
+            h.clock.advance(bySeconds: ScrollSessionModelEndingTests.settleSeconds)
+            await waitFor("retry step \(retry)") { ScrollSessionModelEndingTests.settleArmed(h, steps: 2 + retry) }
+        }
+        h.clock.advance(bySeconds: ScrollSessionModelEndingTests.settleSeconds)
+
+        await waitFor("reviewing") { h.model.state == .reviewing }
+        #expect(h.model.acceptedFrames == 1)
+        #expect(h.model.partialReason == .limit(.height))
+    }
+
     @Test(
         "Stream errors stop the session with a typed failure",
         arguments: [

@@ -878,9 +878,7 @@ public struct SensitiveTextScanner: Sendable {
         imageIsOpaqueCanonical: Bool
     ) async throws -> [BoxedMatch] {
         try Task.checkCancellation()
-        let width = Int((sourceRect.width * layout.scale).rounded())
-        let height = Int((sourceRect.height * layout.scale).rounded())
-        guard width > 0, height > 0 else { throw SensitiveTextError.tileUnavailable }
+        _ = try Self.tilePixelSize(for: sourceRect, scale: layout.scale)
         let uniformCheck = isUniformCanonicalTile(of: image, in: sourceRect, knownOpaque: imageIsOpaqueCanonical)
         if uniformCheck == true { return [] }
         let tile = try renderTile(
@@ -1004,16 +1002,9 @@ public struct SensitiveTextScanner: Sendable {
     static func isCanonicalOpaqueSRGB(_ image: CGImage) -> Bool {
         guard RenderRaster.isCanonicalSRGB(image), image.width > 0, image.height > 0 else { return false }
         if image.alphaInfo == .noneSkipLast { return true }
-        let rowBytes = image.bytesPerRow
-        let widthBytes = image.width * 4
-        guard rowBytes >= widthBytes,
-            let cfData = image.dataProvider?.data,
-            CFDataGetLength(cfData) >= (image.height - 1) * rowBytes + widthBytes,
-            let ptr = unsafe CFDataGetBytePtr(cfData)
-        else { return false }
         let mask: UInt64 = 0xFF00_0000_FF00_0000
-        let rawLen = CFDataGetLength(cfData)
-        return withExtendedLifetime(cfData) {
+        return unsafe RenderRaster.withCanonicalBytes(in: image) { ptr, rowBytes, rawLen, _ in
+            let widthBytes = rowBytes
             let raw = unsafe UnsafeRawBufferPointer(start: ptr, count: rawLen)
             if rowBytes == widthBytes {
                 let total = widthBytes * image.height
@@ -1045,7 +1036,7 @@ public struct SensitiveTextScanner: Sendable {
                 if i + 3 < end, unsafe raw[i + 3] != 255 { return false }
             }
             return true
-        }
+        } ?? false
     }
 
     /// SIMD check for an exact constant canonical tile (min == max in every channel, so zero
@@ -1062,15 +1053,8 @@ public struct SensitiveTextScanner: Sendable {
         let x1 = min(image.width, Int(sourceRect.maxX.rounded(.up)))
         let y1 = min(image.height, Int(sourceRect.maxY.rounded(.up)))
         guard x1 > x0, y1 > y0 else { return true }
-        let rowBytes = image.bytesPerRow
-        guard rowBytes >= image.width * 4,
-            let cfData = image.dataProvider?.data,
-            CFDataGetLength(cfData) >= (y1 - 1) * rowBytes + x1 * 4,
-            let ptr = unsafe CFDataGetBytePtr(cfData)
-        else { return nil }
-        let skipAlpha = knownOpaque || image.alphaInfo == .noneSkipLast
-        let rawLen = CFDataGetLength(cfData)
-        return withExtendedLifetime(cfData) {
+        return unsafe RenderRaster.withCanonicalBytes(in: image) { ptr, rowBytes, rawLen, opaqueAlpha in
+            let skipAlpha = knownOpaque || opaqueAlpha
             let raw = unsafe UnsafeRawBufferPointer(start: ptr, count: rawLen)
             var minV = SIMD16<UInt8>(repeating: 255)
             var maxV = SIMD16<UInt8>(repeating: 0)
@@ -1133,15 +1117,28 @@ public struct SensitiveTextScanner: Sendable {
             of: image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height), knownOpaque: false) == true
     }
 
+    /// Pixel dimensions for resampling `sourceRect` at `scale`, keeping non-empty HiDPI slivers >= 1 px.
+    static func tilePixelSize(for sourceRect: CGRect, scale: CGFloat) throws(SensitiveTextError) -> (
+        width: Int, height: Int
+    ) {
+        guard sourceRect.width.isFinite, sourceRect.height.isFinite, sourceRect.width > 0, sourceRect.height > 0,
+            scale.isFinite, scale > 0
+        else { throw SensitiveTextError.tileUnavailable }
+        let scaledWidth = (sourceRect.width * scale).rounded()
+        let scaledHeight = (sourceRect.height * scale).rounded()
+        guard scaledWidth.isFinite, scaledHeight.isFinite,
+            scaledWidth <= Double(Int32.max), scaledHeight <= Double(Int32.max)
+        else { throw SensitiveTextError.tileUnavailable }
+        return (max(1, Int(scaledWidth)), max(1, Int(scaledHeight)))
+    }
+
     /// Crops and resamples one tile onto an opaque white sRGB bitmap, whatever the source format.
     /// When `scale == 1` on a known-opaque canonical sRGB image with integral crop bounds, copies
     /// rows directly into a tightly packed `noneSkipLast` sRGB image without `CGContext` fill/draw.
     static func renderTile(
         of image: CGImage, sourceRect: CGRect, scale: CGFloat, knownOpaqueCanonical: Bool = false
     ) throws -> CGImage {
-        let width = Int((sourceRect.width * scale).rounded())
-        let height = Int((sourceRect.height * scale).rounded())
-        guard width > 0, height > 0 else { throw SensitiveTextError.tileUnavailable }
+        let (width, height) = try tilePixelSize(for: sourceRect, scale: scale)
         if knownOpaqueCanonical, scale == 1, sourceRect.integral == sourceRect,
             let fast = copyOpaqueCanonicalTile(of: image, sourceRect: sourceRect, width: width, height: height)
         {
@@ -1168,30 +1165,30 @@ public struct SensitiveTextScanner: Sendable {
     ) -> CGImage? {
         let x0 = Int(sourceRect.minX)
         let y0 = Int(sourceRect.minY)
-        guard x0 >= 0, y0 >= 0, x0 + width <= image.width, y0 + height <= image.height else { return nil }
-        let srcRowBytes = image.bytesPerRow
+        guard width > 0, height > 0, x0 >= 0, y0 >= 0, x0 + width <= image.width, y0 + height <= image.height,
+            let space = RenderRaster.colorSpace
+        else { return nil }
         let dstRowBytes = width * 4
         let totalBytes = dstRowBytes * height
-        guard srcRowBytes >= image.width * 4,
-            let cfData = image.dataProvider?.data,
-            CFDataGetLength(cfData) >= (y0 + height - 1) * srcRowBytes + (x0 + width) * 4,
-            let srcPtr = unsafe CFDataGetBytePtr(cfData),
-            let space = RenderRaster.colorSpace,
-            let raw = unsafe malloc(totalBytes)
+        guard
+            let copied = unsafe RenderRaster.withCanonicalBytes(
+                in: image,
+                { srcPtr, srcRowBytes, _, _ -> Data? in
+                    guard let raw = unsafe malloc(totalBytes) else { return nil }
+                    if x0 == 0 && srcRowBytes == dstRowBytes {
+                        _ = unsafe memcpy(raw, srcPtr.advanced(by: y0 * srcRowBytes), totalBytes)
+                    } else {
+                        for row in 0..<height {
+                            _ = unsafe memcpy(
+                                raw.advanced(by: row * dstRowBytes),
+                                srcPtr.advanced(by: (y0 + row) * srcRowBytes + x0 * 4), dstRowBytes)
+                        }
+                    }
+                    return unsafe Data(bytesNoCopy: raw, count: totalBytes, deallocator: .free)
+                }),
+            let data = copied,
+            let provider = CGDataProvider(data: data as CFData)
         else { return nil }
-        withExtendedLifetime(cfData) {
-            if x0 == 0 && srcRowBytes == dstRowBytes {
-                _ = unsafe memcpy(raw, srcPtr.advanced(by: y0 * srcRowBytes), totalBytes)
-            } else {
-                for row in 0..<height {
-                    _ = unsafe memcpy(
-                        raw.advanced(by: row * dstRowBytes),
-                        srcPtr.advanced(by: (y0 + row) * srcRowBytes + x0 * 4), dstRowBytes)
-                }
-            }
-        }
-        let data = unsafe Data(bytesNoCopy: raw, count: totalBytes, deallocator: .free)
-        guard let provider = CGDataProvider(data: data as CFData) else { return nil }
         return unsafe CGImage(
             width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: dstRowBytes,
             space: space,

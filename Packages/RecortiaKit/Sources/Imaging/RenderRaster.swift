@@ -40,6 +40,28 @@ struct RenderRaster {
         return alpha == .premultipliedLast || alpha == .noneSkipLast
     }
 
+    /// Invokes `body` with tightly packed canonical RGBA8 bytes when `image` owns an uncropped backing buffer.
+    static func withCanonicalBytes<R>(
+        in image: CGImage,
+        _ body: (_ bytes: UnsafePointer<UInt8>, _ rowBytes: Int, _ totalBytes: Int, _ isOpaqueAlpha: Bool) -> R
+    ) -> R? {
+        guard image.width > 0, image.height > 0, isCanonicalSRGB(image) else { return nil }
+        let (rowBytes, rowOverflow) = image.width.multipliedReportingOverflow(by: 4)
+        let (totalBytes, totalOverflow) = rowBytes.multipliedReportingOverflow(by: image.height)
+        // Requiring `bytesPerRow == rowBytes` and exact `CFDataGetLength == totalBytes` proves
+        // `image` is not a parent-backed `CGImage.cropping(to:)` subimage whose data provider starts
+        // at the parent's (0, 0) instead of the crop origin.
+        guard !rowOverflow, !totalOverflow, image.bytesPerRow == rowBytes,
+            let cfData = image.dataProvider?.data,
+            CFDataGetLength(cfData) == totalBytes,
+            let ptr = unsafe CFDataGetBytePtr(cfData)
+        else { return nil }
+        let opaque = image.alphaInfo == .noneSkipLast
+        return withExtendedLifetime(cfData) {
+            unsafe body(ptr, rowBytes, totalBytes, opaque)
+        }
+    }
+
     /// True when `image` is already tightly packed canonical premultiplied sRGB RGBA8 and carries
     /// no non-zero RGB under alpha 0 (RED-02), so `renderBase` can return it without copying.
     static func isNormalizedCanonical(_ image: CGImage) -> Bool {
@@ -128,22 +150,10 @@ struct RenderRaster {
     /// Copies canonical sRGB RGBA8 pixels directly when `image` fits inside this raster at `(dx, dy)`.
     /// Returns true on success; callers fall back to `CGContext.draw` when false.
     mutating func copyCanonicalPixels(from image: CGImage, toOffsetX dx: Int = 0, y dy: Int = 0) -> Bool {
-        guard dx >= 0, dy >= 0, dx + image.width <= width, dy + image.height <= height, Self.isCanonicalSRGB(image)
-        else { return false }
-        let srcWidthBytes = image.width * 4
+        guard dx >= 0, dy >= 0, dx + image.width <= width, dy + image.height <= height else { return false }
         let dstRowBytes = width * 4
-        let srcRowBytes = image.bytesPerRow
-        let (totalBytes, totalOverflow) = srcWidthBytes.multipliedReportingOverflow(by: image.height)
-        // Requiring `srcRowBytes == srcWidthBytes` and exact `CFDataGetLength == totalBytes` proves
-        // `image` is not a parent-backed `CGImage.cropping(to:)` subimage whose data provider starts
-        // at the parent's (0, 0) instead of the crop origin.
-        guard !totalOverflow, srcRowBytes == srcWidthBytes,
-            let cfData = image.dataProvider?.data,
-            let srcPtr = unsafe CFDataGetBytePtr(cfData),
-            CFDataGetLength(cfData) == totalBytes
-        else { return false }
-        let forceOpaque = image.alphaInfo == .noneSkipLast
-        withExtendedLifetime(cfData) {
+        return unsafe Self.withCanonicalBytes(in: image) { srcPtr, srcRowBytes, totalBytes, forceOpaque in
+            let srcWidthBytes = srcRowBytes
             unsafe bytes.withUnsafeMutableBytes { dstBuffer in
                 guard let dstBase = dstBuffer.baseAddress else { return }
                 if dx == 0 && srcWidthBytes == dstRowBytes {
@@ -171,8 +181,8 @@ struct RenderRaster {
                     }
                 }
             }
-        }
-        return true
+            return true
+        } ?? false
     }
 
     /// Runs `body` with a bitmap context over this raster (Core Graphics default: y up, pixel units).

@@ -34,11 +34,12 @@ struct LibraryStoreTests {
         #expect(scanned.count == 1)
         #expect(scanned.first?.relativePath == saved.relativePath)
 
-        let undoRecords = try store.trash(scanned, in: root)
-        #expect(undoRecords.count == 1)
+        let trashOutcome = try store.trash(scanned, in: root)
+        #expect(trashOutcome.error == nil)
+        #expect(trashOutcome.records.count == 1)
         #expect(try store.scan(root: root).isEmpty)
 
-        let restoredCount = try store.restore(undoRecords, in: root)
+        let restoredCount = try store.restore(trashOutcome.records, in: root)
         #expect(restoredCount == 1)
         let afterRestore = try store.scan(root: root)
         #expect(afterRestore.count == 1)
@@ -66,12 +67,22 @@ struct LibraryStoreTests {
         let items = try store.scan(root: root)
         #expect(items.isEmpty)
 
+        let validURL = root.appendingPathComponent("valid-atomic.png")
+        try Data([0x89, 0x50, 0x4E, 0x47]).write(to: validURL)
+        defer { try? FileManager.default.removeItem(at: validURL) }
+        let validItem = LibraryItem(
+            relativePath: "valid-atomic.png", filename: "valid-atomic.png", folderName: nil,
+            createdAt: Date(), byteCount: 4)
         let hostileItem = LibraryItem(
             relativePath: "../secret.png", filename: "secret.png", folderName: nil, createdAt: Date(), byteCount: 4)
-        #expect(throws: LibraryStoreError.unsafePath) {
-            _ = try store.trash([hostileItem], in: root)
-        }
+        let partialOutcome = try store.trash([validItem, hostileItem], in: root)
+        #expect(partialOutcome.error == .unsafePath)
         #expect(FileManager.default.fileExists(atPath: secretOutside.path))
+        #expect(partialOutcome.records.map(\.originalRelativePath) == ["valid-atomic.png"])
+        #expect(!FileManager.default.fileExists(atPath: validURL.path))
+        let partialRestored = try store.restore(partialOutcome.records, in: root)
+        #expect(partialRestored == 1)
+        #expect(FileManager.default.fileExists(atPath: validURL.path))
 
         // SEC-43: loadThumbnail must reject non-PNG/JPEG payloads (e.g. GIF89a renamed .png) fail-closed.
         let gifBytes = Data([
@@ -101,5 +112,19 @@ struct LibraryStoreTests {
                 createdAt: Date(), byteCount: Int64(bytes.count))
             #expect(store.loadThumbnail(for: item, in: root) == nil, "accepted crafted payload: \(name)")
         }
+
+        // Unsanitized subfolder names (leading/trailing spaces rewritten by LibraryFolderNameSanitizer)
+        // must be skipped cleanly without hiding sibling valid captures.
+        let cleanRoot = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: cleanRoot) }
+        let badDir = cleanRoot.appendingPathComponent(" Unsafe ", isDirectory: true)
+        let goodDir = cleanRoot.appendingPathComponent("Safari", isDirectory: true)
+        try FileManager.default.createDirectory(at: badDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: goodDir, withIntermediateDirectories: true)
+        let samplePNG = Data([0x89, 0x50, 0x4E, 0x47])
+        try samplePNG.write(to: badDir.appendingPathComponent("ignored.png"))
+        try samplePNG.write(to: goodDir.appendingPathComponent("kept.png"))
+        let scanned = try store.scan(root: cleanRoot)
+        #expect(scanned.map(\.relativePath) == ["Safari/kept.png"])
     }
 }

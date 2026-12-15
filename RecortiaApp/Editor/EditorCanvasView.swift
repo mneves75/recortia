@@ -1010,11 +1010,11 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
     }
 
     func textDidEndEditing(_ notification: Notification) {
-        finishTextEditing(commit: true)
+        finishTextEditing(commit: true, restoreFocus: false)
     }
 
     /// Commits (or cancels) the text being edited. Safe to call when nothing is being edited.
-    func finishTextEditing(commit: Bool) {
+    func finishTextEditing(commit: Bool, restoreFocus: Bool = true) {
         guard let textView else { return }
         let string = textView.string
         self.textView = nil
@@ -1023,7 +1023,7 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
         textDecorationView = nil
         textView.removeFromSuperview()
         if commit { model.commitTextEditing(string) } else { model.cancelTextEditing() }
-        window?.makeFirstResponder(self)
+        if restoreFocus { window?.makeFirstResponder(self) }
     }
 
     // MARK: - Accessibility

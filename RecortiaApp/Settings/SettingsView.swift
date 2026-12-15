@@ -269,6 +269,7 @@ struct ExportSettingsTab: View {
     let folders: (any SaveFolderService)?
     var chooseFolder: () -> URL? = { nil }
     var report: (UserMessage) -> Void = { _ in }
+    var chooseLibraryFolder: () -> URL? = { LibraryFolderPanel.choose() }
     /// The folder's reachability lives in the file system, which SwiftUI does not observe, so it
     /// is resolved when this pane appears, when the remembered folder changes, and whenever one
     /// of this app's windows becomes key (the person may have moved or deleted it meanwhile).
@@ -373,7 +374,7 @@ struct ExportSettingsTab: View {
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            LocalLibrarySettingsSection(settings: settings, chooseFolder: chooseFolder)
+            LocalLibrarySettingsSection(settings: settings, chooseFolder: chooseLibraryFolder, report: report)
         }
         .formStyle(.grouped)
         .onAppear(perform: refreshFolderStatus)
@@ -412,11 +413,7 @@ struct ExportSettingsTab: View {
         do {
             try change()
         } catch {
-            report(
-                UserMessage(
-                    title: String(localized: "The folder could not be saved"),
-                    detail: String(
-                        localized: "Recortia could not remember access to that folder. Choose another folder.")))
+            report(.folderBookmarkFailed)
         }
     }
 }
@@ -425,6 +422,7 @@ struct ExportSettingsTab: View {
 private struct LocalLibrarySettingsSection: View {
     let settings: SettingsStore
     var chooseFolder: () -> URL?
+    var report: (UserMessage) -> Void = { _ in }
 
     var body: some View {
         Section {
@@ -494,10 +492,14 @@ private struct LocalLibrarySettingsSection: View {
     }
 
     private func chooseLibraryFolder() {
-        guard let folder = chooseFolder(),
+        guard let folder = chooseFolder() else { return }
+        guard
             let bookmark = try? folder.bookmarkData(
                 options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
-        else { return }
+        else {
+            report(.folderBookmarkFailed)
+            return
+        }
         settings.update {
             $0.libraryFolderBookmark = bookmark
             $0.keepsLocalLibrary = true
@@ -508,14 +510,25 @@ private struct LocalLibrarySettingsSection: View {
 @MainActor
 enum SaveFolderPanel {
     static func choose() -> URL? {
+        chooseFolder(message: String(localized: "Choose where automatic saves go."))
+    }
+
+    static func chooseFolder(message: String) -> URL? {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.canCreateDirectories = true
         panel.allowsMultipleSelection = false
         panel.prompt = String(localized: "Choose")
-        panel.message = String(localized: "Choose where automatic saves go.")
+        panel.message = message
         return FilePanelPresenter.runModal(panel)
+    }
+}
+
+@MainActor
+enum LibraryFolderPanel {
+    static func choose() -> URL? {
+        SaveFolderPanel.chooseFolder(message: String(localized: "Choose where local library captures are stored."))
     }
 }
 

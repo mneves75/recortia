@@ -252,8 +252,10 @@ public struct PinSlotStateMachine<PinID: Hashable & Sendable, DocumentID: Hashab
         pixelWidth: Int, pixelHeight: Int, hasUploadedURL: Bool
     ) throws(PinSlotError) {
         guard records.count < maxPins else { throw .limitReached }
-        let (pixels, overflow) = pixelWidth.multipliedReportingOverflow(by: pixelHeight)
-        guard !overflow, pixels >= 0, retainedPixelCount + pixels <= maxTotalPixels else {
+        guard pixelWidth > 0, pixelHeight > 0 else { throw .memoryBudgetExceeded }
+        let (pixels, mulOverflow) = pixelWidth.multipliedReportingOverflow(by: pixelHeight)
+        let (nextRetained, addOverflow) = retainedPixelCount.addingReportingOverflow(pixels)
+        guard !mulOverflow, !addOverflow, nextRetained <= maxTotalPixels else {
             throw .memoryBudgetExceeded
         }
         records.append(

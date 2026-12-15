@@ -37,13 +37,19 @@ final class RegionOverlayController {
     var isFrozenActive: (() -> Bool)?
 
     private var windows: [CGDirectDisplayID: OverlayWindow] = [:]
+    private var displayOrder: [CGDirectDisplayID] = []
+    private let screenForDisplay: (DisplayInfo) -> NSScreen?
     private let pool: WindowSparePool<DisplayInfo, OverlayWindow>
 
     init(
         prebuilds: Bool = RegionOverlayController.prebuildsByDefault,
-        makeWindow: @escaping (DisplayInfo, NSScreen) -> OverlayWindow = { OverlayWindow(display: $0, screen: $1) }
+        makeWindow: @escaping (DisplayInfo, NSScreen) -> OverlayWindow = { OverlayWindow(display: $0, screen: $1) },
+        screenForDisplay: @escaping (DisplayInfo) -> NSScreen? = { $0.screen }
     ) {
-        pool = WindowSparePool(isEnabled: prebuilds) { display in display.screen.map { makeWindow(display, $0) } }
+        self.screenForDisplay = screenForDisplay
+        pool = WindowSparePool(isEnabled: prebuilds) { display in
+            screenForDisplay(display).map { makeWindow(display, $0) }
+        }
     }
 
     var isPresented: Bool { !windows.isEmpty }
@@ -65,17 +71,24 @@ final class RegionOverlayController {
         displays: [DisplayInfo], notice: String?, allowsWindowSwitch: Bool, aspect: SelectionAspect?,
         snapFrames: [Rect<DesktopSpace>], allowsFreeze: Bool = false, freeze: CaptureCoordinator.RegionFreeze? = nil
     ) {
-        let wanted = Set(displays.map(\.id))
+        displayOrder = displays.map(\.id)
+        let wanted = Set(displayOrder)
         for (id, window) in windows where !wanted.contains(id) {
             hide(window)
             windows[id] = nil
         }
         for display in displays {
+            guard let screen = screenForDisplay(display) else { continue }
             if let existing = windows[display.id] {
-                configure(existing.selectionView, notice, allowsWindowSwitch, aspect, snapFrames, allowsFreeze, freeze)
-                continue
+                if existing.display == display {
+                    existing.reanchorForPresentation(on: screen, syncFrame: true)
+                    configure(
+                        existing.selectionView, notice, allowsWindowSwitch, aspect, snapFrames, allowsFreeze, freeze)
+                    continue
+                }
+                retire(existing)
+                windows[display.id] = nil
             }
-            guard let screen = display.screen else { continue }
             let reused = pool.spare(for: display) != nil
             guard let window = pool.take(display) else { continue }
             let view = window.selectionView
@@ -84,33 +97,75 @@ final class RegionOverlayController {
             view.onCommit = { [weak self] rect, display in self?.onCommit?(rect, display) }
             view.onCancel = { [weak self] in self?.onCancel?() }
             view.onAspectChange = { [weak self] in self?.onAspectChange?($0) }
+            view.onRightClickReset = { [weak self] in
+                guard let self else { return false }
+                let hasAny = self.windows.values.contains {
+                    $0.selectionView.hasSelection || $0.selectionView.isActivelyDragging
+                }
+                guard hasAny else { return false }
+                for other in self.windows.values { other.selectionView.clearSelection() }
+                return true
+            }
             view.onFreezeToggle = { [weak self] in
                 guard let self else { return }
-                let pointer = NSEvent.mouseLocation
-                let target = self.windows.values.first { $0.frame.contains(pointer) }
+                let target = self.window(at: NSEvent.mouseLocation)
                 self.onFreezeToggle?(target?.display ?? (self.windows.count == 1 ? display : nil))
             }
             view.isFrozenActive = { [weak self] in self?.isFrozenActive?() ?? false }
-            view.onSelectionBegan = { [weak self, weak view] in
+            view.onPointerEntered = { [weak self, weak window] in
+                guard let self, let window else { return }
+                let activeElsewhere = self.windows.values.contains {
+                    $0.selectionView.hasSelection || $0.selectionView.isActivelyDragging
+                }
+                if !activeElsewhere {
+                    self.focus(window)
+                }
+            }
+            view.onPointerLeftDisplayChanged = { [weak self, weak view] left in
                 guard let self else { return }
                 for other in self.windows.values where other.selectionView !== view {
+                    other.selectionView.siblingClampNotice = left
+                }
+            }
+            view.onSelectionBegan = { [weak self, weak window] in
+                guard let self, let window else { return }
+                self.focus(window)
+                for other in self.windows.values where other !== window {
                     other.selectionView.clearSelection()
                 }
             }
             windows[display.id] = window
+            window.reanchorForPresentation(on: screen, syncFrame: reused)
             if reused {
-                if window.frame != screen.frame { window.setFrame(screen.frame, display: false) }
                 // Drawn while hidden, so ordering in never shows the previous capture's frame.
                 window.displayIfNeeded()
             }
             window.orderFrontRegardless()
         }
-        focusWindowUnderPointer()
+        if let activeWindow = windows.values.first(where: {
+            $0.selectionView.hasSelection || $0.selectionView.isActivelyDragging
+        }) {
+            if !activeWindow.isKeyWindow || activeWindow.firstResponder !== activeWindow.selectionView {
+                focus(activeWindow)
+            }
+        } else if !windows.values.contains(where: \.isKeyWindow) {
+            focusWindowUnderPointer()
+        }
     }
 
     func dismiss() {
         for window in windows.values { hide(window) }
         windows.removeAll()
+        displayOrder.removeAll()
+    }
+
+    /// Deterministically resolves the overlay window containing `pointer`, honoring inclusive right/top edges.
+    func window(at pointer: CGPoint) -> OverlayWindow? {
+        let ordered = displayOrder.compactMap { windows[$0] }
+        return ordered.first { $0.frame.contains(pointer) }
+            ?? ordered.first { ScreenChoice.containsInclusive($0.frame, pointer) }
+            ?? ordered.first
+            ?? windows.values.first
     }
 
     /// Orders `window` out and keeps it for the next capture when pre-building wants it.
@@ -125,6 +180,22 @@ final class RegionOverlayController {
         }
     }
 
+    private func retire(_ window: OverlayWindow) {
+        window.orderOut(nil)
+        window.selectionView.resetSelection()
+        window.close()
+    }
+
+    private func focus(_ window: OverlayWindow) {
+        window.makeKey()
+        window.makeFirstResponder(window.selectionView)
+    }
+
+    private func focusWindowUnderPointer() {
+        guard let target = window(at: NSEvent.mouseLocation) else { return }
+        focus(target)
+    }
+
     private func configure(
         _ view: RegionSelectionView, _ notice: String?, _ allowsWindowSwitch: Bool, _ aspect: SelectionAspect?,
         _ snapFrames: [Rect<DesktopSpace>], _ allowsFreeze: Bool, _ freeze: CaptureCoordinator.RegionFreeze?
@@ -135,14 +206,6 @@ final class RegionOverlayController {
         view.aspect = aspect ?? .free
         view.snapFrames = snapFrames
         view.configureFreeze(allowed: allowsFreeze, freeze)
-    }
-
-    private func focusWindowUnderPointer() {
-        let pointer = NSEvent.mouseLocation
-        let target = windows.values.first { $0.frame.contains(pointer) } ?? windows.values.first
-        guard let target else { return }
-        target.makeKey()
-        target.makeFirstResponder(target.selectionView)
     }
 }
 
@@ -156,6 +219,8 @@ final class OverlayWindow: NSPanel {
         super.init(
             contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         isReleasedWhenClosed = false
+        isRestorable = false
+        setFrameAutosaveName("")
         isOpaque = false
         backgroundColor = .clear
         hasShadow = false
@@ -167,6 +232,21 @@ final class OverlayWindow: NSPanel {
         collectionBehavior = SpacePolicy.joinsAllSpaces.union([.stationary, .ignoresCycle])
         contentView = selectionView
         setFrame(screen.frame, display: false)
+    }
+
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        // Keep full-screen overlay coordinates exact on secondary displays with menu bars,
+        // notches, negative origins, or separate Spaces.
+        frameRect
+    }
+
+    /// Re-asserts Space/level flags on reused panels and re-homes stale screen frames before display.
+    func reanchorForPresentation(on screen: NSScreen, syncFrame: Bool) {
+        level = .screenSaver
+        collectionBehavior = SpacePolicy.joinsAllSpaces.union([.stationary, .ignoresCycle])
+        if syncFrame, screen.displayID == display.id, (frame != screen.frame || self.screen?.displayID != display.id) {
+            setFrame(screen.frame, display: false)
+        }
     }
 
     override var canBecomeKey: Bool { true }
@@ -181,10 +261,19 @@ final class RegionSelectionView: NSView {
     var onCancel: (() -> Void)?
     var onSwitchToWindow: (() -> Void)?
     var onAspectChange: ((SelectionAspect) -> Void)?
+    var onRightClickReset: (() -> Bool)?
     var onFreezeToggle: (() -> Void)?
     var isFrozenActive: (() -> Bool)?
     /// A drag began here, so the other displays' overlays drop their selections.
     var onSelectionBegan: (() -> Void)?
+    var onPointerEntered: (() -> Void)?
+    var onPointerLeftDisplayChanged: ((Bool) -> Void)?
+    var siblingClampNotice = false {
+        didSet {
+            guard siblingClampNotice != oldValue else { return }
+            needsDisplay = true
+        }
+    }
     var notice: String? {
         didSet {
             setAccessibilityHelp(accessibilityInstructions)
@@ -232,12 +321,18 @@ final class RegionSelectionView: NSView {
     private var held: Rect<DisplaySpace>?
     private var isDragging = false
     private var keys = SelectionKeys()
-    private var pointerLeftDisplay = false
+    private var pointerLeftDisplay = false {
+        didSet {
+            guard pointerLeftDisplay != oldValue else { return }
+            needsDisplay = true
+            onPointerLeftDisplayChanged?(pointerLeftDisplay)
+        }
+    }
     private var allowsFreeze = false
     private var isFreezing = false
     private var frozenImage: CGImage?
     private var magnifierPointer: CGPoint?
-    private var magnifierTracking: NSTrackingArea?
+    private var overlayTracking: NSTrackingArea?
     private(set) var hasShownFrozenFrame = false
 
     init(display: DisplayInfo) {
@@ -266,6 +361,7 @@ final class RegionSelectionView: NSView {
 
     /// Whether a drag is in progress or a nudged selection is held.
     var hasSelection: Bool { selection != nil }
+    var isActivelyDragging: Bool { isDragging }
     var showsFrozenFrame: Bool { frozenImage != nil }
 
     /// Forgets the selection, the held modifiers and the window frames, so a reused overlay starts
@@ -322,14 +418,21 @@ final class RegionSelectionView: NSView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        if let magnifierTracking { removeTrackingArea(magnifierTracking) }
-        magnifierTracking = nil
-        guard frozenImage != nil else { return }
-        let tracking = NSTrackingArea(
-            rect: .zero, options: [.activeAlways, .inVisibleRect, .mouseMoved, .mouseEnteredAndExited],
-            owner: self, userInfo: nil)
+        if let overlayTracking { removeTrackingArea(overlayTracking) }
+        var options: NSTrackingArea.Options = [.activeAlways, .inVisibleRect, .mouseEnteredAndExited, .cursorUpdate]
+        if frozenImage != nil { options.insert(.mouseMoved) }
+        let tracking = NSTrackingArea(rect: .zero, options: options, owner: self, userInfo: nil)
         addTrackingArea(tracking)
-        magnifierTracking = tracking
+        overlayTracking = tracking
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        let point = eventPoint(from: event)
+        if !aspectControl.isHidden, aspectControl.frame.contains(point) {
+            NSCursor.arrow.set()
+        } else {
+            NSCursor.crosshair.set()
+        }
     }
 
     override func layout() {
@@ -357,17 +460,26 @@ final class RegionSelectionView: NSView {
         held = nil
         isDragging = false
         pointerLeftDisplay = false
+        siblingClampNotice = false
         selectionDidChange()
     }
 
     // MARK: Input
+
+    private func eventPoint(from event: NSEvent) -> CGPoint {
+        if let other = event.window, let own = window, other !== own {
+            let screenPoint = other.convertPoint(toScreen: event.locationInWindow)
+            return convert(own.convertPoint(fromScreen: screenPoint), from: nil)
+        }
+        return convert(event.locationInWindow, from: nil)
+    }
 
     override func mouseDown(with event: NSEvent) {
         onSelectionBegan?()
         clearSelection()
         keys = Self.keys(event.modifierFlags)
         let start = RegionPrecision.snappedAnchor(
-            localPoint(convert(event.locationInWindow, from: nil)), keys: keys, guides: snapGuides())
+            localPoint(eventPoint(from: event)), keys: keys, guides: snapGuides())
         anchor = start.corner
         pointer = start.corner
         drag = start
@@ -375,26 +487,41 @@ final class RegionSelectionView: NSView {
         selectionDidChange()
     }
 
+    override func rightMouseDown(with event: NSEvent) {
+        if onRightClickReset?() == true { return }
+        if isDragging || held != nil {
+            clearSelection()
+        } else {
+            super.rightMouseDown(with: event)
+        }
+    }
+
     override func mouseDragged(with event: NSEvent) {
         guard isDragging, held == nil, anchor != nil else { return }
-        let raw = convert(event.locationInWindow, from: nil)
+        let raw = eventPoint(from: event)
         if frozenImage != nil { magnifierPointer = raw }
-        pointerLeftDisplay = !bounds.contains(raw)
+        pointerLeftDisplay = !ScreenChoice.containsInclusive(bounds, raw)
         pointer = localPoint(raw)
         keys = Self.keys(event.modifierFlags)
         resolveDrag()
     }
 
-    override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }
+    override func mouseEntered(with event: NSEvent) {
+        onPointerEntered?()
+        cursorUpdate(with: event)
+        if frozenImage != nil { mouseMoved(with: event) }
+    }
 
     override func mouseMoved(with event: NSEvent) {
-        magnifierPointer = convert(event.locationInWindow, from: nil)
+        magnifierPointer = eventPoint(from: event)
         needsDisplay = true
     }
 
     override func mouseExited(with event: NSEvent) {
-        magnifierPointer = nil
-        needsDisplay = true
+        if magnifierPointer != nil {
+            magnifierPointer = nil
+            needsDisplay = true
+        }
     }
 
     override func mouseUp(with event: NSEvent) {
@@ -436,7 +563,7 @@ final class RegionSelectionView: NSView {
             if let rect = committable {
                 clearSelection()
                 onCommit?(desktopRect(for: rect), display)
-            } else {
+            } else if selection == nil {
                 onCommit?(display.frame, display)
             }
         case 49:  // Space: choose a window instead, unless a selection is in progress
@@ -516,6 +643,7 @@ final class RegionSelectionView: NSView {
         guard cases.indices.contains(sender.selectedSegment) else { return }
         aspect = cases[sender.selectedSegment]
         onAspectChange?(aspect)
+        window?.makeKey()
         window?.makeFirstResponder(self)
     }
 
@@ -593,7 +721,7 @@ final class RegionSelectionView: NSView {
         var lines = [instructions]
         if let freezeInstruction { lines.append(freezeInstruction) }
         if let notice { lines.insert(notice, at: 0) }
-        if pointerLeftDisplay {
+        if pointerLeftDisplay || siblingClampNotice {
             lines.append(String(localized: "A selection stays on the display where it started."))
         }
         drawLabel(

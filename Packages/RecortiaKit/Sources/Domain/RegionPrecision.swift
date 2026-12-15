@@ -226,34 +226,64 @@ public enum RegionPrecision {
         _ rect: Rect<Space>, dx: Double, dy: Double, ratio: (width: Double, height: Double)?,
         within bounds: Rect<Space>, minimumSide: Double
     ) -> Rect<Space> {
-        let maxWidth = bounds.maxX - rect.minX, maxHeight = bounds.maxY - rect.minY
-        var width = rect.width + dx, height = rect.height + dy
-        if let ratio {
-            // Only a vertical key lets the height drive; otherwise the width does.
-            if dx == 0, dy != 0 {
-                width = height * ratio.width / ratio.height
-            } else {
-                height = width * ratio.height / ratio.width
-            }
-            if width > maxWidth {
-                width = maxWidth
-                height = width * ratio.height / ratio.width
-            }
-            if height > maxHeight {
-                height = maxHeight
-                width = height * ratio.width / ratio.height
-            }
-            if height < minimumSide {
-                height = minimumSide
-                width = height * ratio.width / ratio.height
-            }
-            if width < minimumSide {
-                width = minimumSide
-                height = width * ratio.height / ratio.width
-            }
+        guard let ratio else {
+            let maxWidth = max(minimumSide, bounds.maxX - rect.minX)
+            let maxHeight = max(minimumSide, bounds.maxY - rect.minY)
+            let width = min(max(rect.width + dx, minimumSide), min(bounds.width, maxWidth))
+            let height = min(max(rect.height + dy, minimumSide), min(bounds.height, maxHeight))
+            let x = max(bounds.minX, min(rect.minX, bounds.maxX - width))
+            let y = max(bounds.minY, min(rect.minY, bounds.maxY - height))
+            return Rect(x: x, y: y, width: width, height: height)
         }
-        width = min(max(width, minimumSide), maxWidth)
-        height = min(max(height, minimumSide), maxHeight)
-        return Rect(x: rect.minX, y: rect.minY, width: width, height: height)
+        var width = rect.width + dx, height = rect.height + dy
+        // Only a vertical key lets the height drive; otherwise the width does.
+        if dx == 0, dy != 0 {
+            width = height * ratio.width / ratio.height
+        } else {
+            height = width * ratio.height / ratio.width
+        }
+        var minScale = max(minimumSide / ratio.width, minimumSide / ratio.height)
+        while minScale * ratio.width < minimumSide || minScale * ratio.height < minimumSide {
+            minScale = minScale.nextUp
+        }
+        let maxBoundsScale = min(bounds.width / ratio.width, bounds.height / ratio.height)
+        if maxBoundsScale >= minScale,
+            (bounds.maxX - bounds.minX) / ratio.width >= minScale,
+            (bounds.maxY - bounds.minY) / ratio.height >= minScale
+        {
+            let desiredScale = width / ratio.width
+            // If anchoring at (minX, minY) leaves less room than the smallest ratio-locked box,
+            // shift the origin left/up just enough to stay inside `bounds` while keeping `ratio`.
+            // Guard against IEEE-754 subtraction rounding (e.g., 1440 - 4/3) leaving < minScale room.
+            let minWidth = max(minimumSide, minScale * ratio.width)
+            let minHeight = max(minimumSide, minScale * ratio.height)
+            let anchoredX = max(bounds.minX, rect.minX)
+            var originX = bounds.maxX - anchoredX >= minWidth ? anchoredX : max(bounds.minX, bounds.maxX - minWidth)
+            while originX > bounds.minX
+                && (bounds.maxX - originX < minWidth || (bounds.maxX - originX) / ratio.width < minScale)
+            {
+                originX = max(bounds.minX, originX.nextDown)
+            }
+            let anchoredY = max(bounds.minY, rect.minY)
+            var originY = bounds.maxY - anchoredY >= minHeight ? anchoredY : max(bounds.minY, bounds.maxY - minHeight)
+            while originY > bounds.minY
+                && (bounds.maxY - originY < minHeight || (bounds.maxY - originY) / ratio.height < minScale)
+            {
+                originY = max(bounds.minY, originY.nextDown)
+            }
+            let maxEdgeScale = min((bounds.maxX - originX) / ratio.width, (bounds.maxY - originY) / ratio.height)
+            let clampedScale = min(max(desiredScale, minScale), max(minScale, maxEdgeScale))
+            return Rect(
+                x: originX, y: originY,
+                width: max(minimumSide, clampedScale * ratio.width),
+                height: max(minimumSide, clampedScale * ratio.height))
+        }
+        let fallbackWidth = min(max(width, minimumSide), bounds.width)
+        let fallbackHeight = min(max(height, minimumSide), bounds.height)
+        return Rect(
+            x: max(bounds.minX, min(rect.minX, bounds.maxX - fallbackWidth)),
+            y: max(bounds.minY, min(rect.minY, bounds.maxY - fallbackHeight)),
+            width: fallbackWidth, height: fallbackHeight
+        )
     }
 }

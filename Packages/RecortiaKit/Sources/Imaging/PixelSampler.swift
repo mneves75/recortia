@@ -97,16 +97,8 @@ public enum PixelSampler {
         in image: CGImage, x0: Int, y0: Int, x1: Int, y1: Int,
         _ body: (UnsafePointer<UInt8>, Int, Bool) -> R
     ) -> R? {
-        guard RenderRaster.isCanonicalSRGB(image) else { return nil }
-        let rowBytes = image.bytesPerRow
-        guard rowBytes >= image.width * 4,
-            let cfData = image.dataProvider?.data,
-            CFDataGetLength(cfData) >= (y1 - 1) * rowBytes + x1 * 4,
-            let ptr = unsafe CFDataGetBytePtr(cfData)
-        else { return nil }
-        let opaque = image.alphaInfo == .noneSkipLast
-        // Invariant: `cfData` stays alive across `body`, and `(x0..<x1, y0..<y1)` fits in `cfData`.
-        return withExtendedLifetime(cfData) {
+        guard x0 >= 0, y0 >= 0, x1 > x0, y1 > y0, x1 <= image.width, y1 <= image.height else { return nil }
+        return unsafe RenderRaster.withCanonicalBytes(in: image) { ptr, rowBytes, _, opaque in
             unsafe body(ptr, rowBytes, opaque)
         }
     }

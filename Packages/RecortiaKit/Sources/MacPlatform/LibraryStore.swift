@@ -116,7 +116,10 @@ public struct LibraryStore: Sendable {
             guard items.count < Self.maxItems else { break }
             guard !entry.hasPrefix("."), entry != ".", entry != ".." else { continue }
             let sub = canonicalRoot.appendingPathComponent(entry, isDirectory: true)
-            guard let safeSub = try? validatedDirectory(sub, inside: canonicalRoot) else { continue }
+            // Skip symbolic-link or unsanitized entries so one hostile folder cannot hide valid captures.
+            guard LibraryFolderNameSanitizer.sanitize(entry) == entry,
+                let safeSub = try? validatedDirectory(sub, inside: canonicalRoot)
+            else { continue }
             guard let names = try? FileManager.default.contentsOfDirectory(atPath: safeSub.path) else { continue }
             scanDirectory(
                 safeSub, names: names.sorted(), folderName: entry, into: &items, previous: identities, next: &next)
@@ -243,19 +246,38 @@ public struct LibraryStore: Sendable {
         return data
     }
 
-    /// Moves each item to the macOS Trash via `FileManager.trashItem(at:resultingItemURL:)`.
-    /// Never calls permanent `removeItem`.
-    public func trash(_ items: [LibraryItem], in root: URL) throws(LibraryStoreError) -> [LibraryTrashUndoRecord] {
+    public struct TrashOutcome: Equatable, Sendable {
+        public var records: [LibraryTrashUndoRecord]
+        public var error: LibraryStoreError?
+
+        public init(records: [LibraryTrashUndoRecord] = [], error: LibraryStoreError? = nil) {
+            self.records = records
+            self.error = error
+        }
+    }
+
+    /// Moves each validated item to the macOS Trash via `FileManager.trashItem(at:resultingItemURL:)`
+    /// and returns every succeeded undo record alongside the first failure. Never calls permanent
+    /// `removeItem`. Throws before mutating anything if `root` is invalid.
+    public func trash(_ items: [LibraryItem], in root: URL) throws(LibraryStoreError) -> TrashOutcome {
         let canonicalRoot = try validatedDirectory(root)
         var records: [LibraryTrashUndoRecord] = []
         records.reserveCapacity(items.count)
+        var firstError: LibraryStoreError?
         for item in items {
-            let target = try validatedFile(relativePath: item.relativePath, inside: canonicalRoot)
+            let target: URL
+            do throws(LibraryStoreError) {
+                target = try validatedFile(relativePath: item.relativePath, inside: canonicalRoot)
+            } catch {
+                if firstError == nil { firstError = error }
+                continue
+            }
             var resulting: NSURL?
             do {
                 try unsafe FileManager.default.trashItem(at: target, resultingItemURL: &resulting)
             } catch {
-                throw .trashFailed
+                if firstError == nil { firstError = .trashFailed }
+                continue
             }
             if let trashedURL = resulting as URL? {
                 records.append(
@@ -263,7 +285,7 @@ public struct LibraryStore: Sendable {
                         originalRelativePath: item.relativePath, trashedURL: trashedURL, item: item))
             }
         }
-        return records
+        return TrashOutcome(records: records, error: firstError)
     }
 
     /// Restores previously trashed items back to their original paths inside `root`.

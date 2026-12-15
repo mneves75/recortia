@@ -17,11 +17,19 @@ final class QuickActionsUIController: NSObject, NSWindowDelegate {
     private var loop: ObservationLoop?
     private var activeDialogID: UUID?
     private var cancelActiveDialog: (@MainActor () -> Void)?
+    private var customPresent: (@MainActor (HostingPanel) -> Void)?
     /// Orders the panel in; scenarios park it offscreen instead.
-    var present: @MainActor (HostingPanel) -> Void = { $0.presentInCorner() }
+    var present: @MainActor (HostingPanel) -> Void {
+        get { customPresent ?? { $0.presentInCorner() } }
+        set { customPresent = newValue }
+    }
     /// A destination for Save when Settings names no folder; scenarios never show a panel.
     var chooseSaveDestination: @MainActor () async -> (url: URL, format: ExportFormatChoice)?
-    var confirmReplacement: @MainActor (_ existing: URL) async -> Bool = { MessagePresenter.confirmReplacement(of: $0) }
+    private var customConfirmReplacement: (@MainActor (_ existing: URL) async -> Bool)?
+    var confirmReplacement: @MainActor (_ existing: URL) async -> Bool {
+        get { customConfirmReplacement ?? { MessagePresenter.confirmReplacement(of: $0) } }
+        set { customConfirmReplacement = newValue }
+    }
     /// Lets the synthetic scenario supply destinations without opening actual save panels.
     var optimizedSaveDialogs:
         (
@@ -55,7 +63,21 @@ final class QuickActionsUIController: NSObject, NSWindowDelegate {
         // overlays the preview). Tracked sizing looped through constraint passes until AppKit threw.
         panel.setContent(QuickActionsView(capture: shown, model: model, actions: self), fixedToFittingSize: true)
         self.panel = panel
-        present(panel)
+        if let customPresent {
+            customPresent(panel)
+        } else {
+            panel.presentInCorner(on: ScreenChoice.screen(displayID: Self.captureDisplayID(of: shown.session)))
+        }
+    }
+
+    private static func captureDisplayID(of session: DocumentSession) -> CGDirectDisplayID? {
+        let assets = session.document.assets.values
+        guard assets.count == 1, case .captured(let geometry)? = assets.first?.origin else { return nil }
+        return switch geometry.source {
+        case .display(let id): id
+        case .window(_, let id): id
+        case .region(let id): id
+        }
     }
 
     static func makePanel(title: String = String(localized: "Quick Actions")) -> HostingPanel {
@@ -159,13 +181,28 @@ final class QuickActionsUIController: NSObject, NSWindowDelegate {
     }
 
     func save() async -> String? {
-        Self.failure(
+        let customConfirm = customConfirmReplacement
+        let captureID = shownID
+        let activePanel = panel
+        return Self.failure(
             await model.save(
                 choosing: { [weak self] in
                     guard let self else { return nil }
                     return await self.runDialog { await self.chooseSaveDestination() }
                 },
-                confirmReplacement: confirmReplacement))
+                confirmReplacement: { [weak self] existing in
+                    guard let self else { return false }
+                    if let customConfirm {
+                        return await self.runDialog { await customConfirm(existing) }
+                    }
+                    guard let captureID, let activePanel, self.canUseActions(captureID, from: activePanel) else {
+                        return false
+                    }
+                    return await self.runDialog {
+                        guard self.canUseActions(captureID, from: activePanel) else { return false }
+                        return await Self.confirmOptimizedReplacement(existing, in: activePanel)
+                    }
+                }))
     }
 
     func saveOptimized() async -> String? {
@@ -279,10 +316,10 @@ final class QuickActionsUIController: NSObject, NSWindowDelegate {
 }
 
 extension HostingPanel {
-    /// The lower-right corner of the screen with the pointer, without activating Recortia.
-    func presentInCorner() {
+    /// The lower-right corner of the chosen screen (defaulting to the pointer's screen), without activating Recortia.
+    func presentInCorner(on screen: NSScreen? = nil) {
         sizeToContentIfUnsized()
-        if let visible = ScreenChoice.screen()?.visibleFrame {
+        if let visible = (screen ?? ScreenChoice.screen())?.visibleFrame {
             let inset = DesignTokens.Space.l
             setFrameOrigin(CGPoint(x: visible.maxX - frame.width - inset, y: visible.minY + inset))
         }

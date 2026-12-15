@@ -53,7 +53,7 @@ struct LibraryView: View {
             Divider()
             VStack(spacing: 0) {
                 if let error = model.lastError {
-                    Label(error, systemImage: "exclamationmark.triangle.fill")
+                    Label(Self.errorMessage(for: error), systemImage: "exclamationmark.triangle.fill")
                         .font(.callout)
                         .foregroundStyle(.primary)
                         .padding(.horizontal, DesignTokens.Space.m)
@@ -324,6 +324,30 @@ struct LibraryView: View {
             }
         }
         .scrollEdgeEffectStyle(.soft, for: .vertical)
+    }
+    private static func errorMessage(for notice: LibraryErrorNotice) -> String {
+        switch notice {
+        case .readFolderFailed:
+            String(localized: "Could not read the library folder.")
+        case .trashFailed:
+            String(localized: "Could not move selected captures to the Trash.")
+        case .restoreFailed:
+            String(localized: "Could not restore items from the Trash.")
+        case .pdfTooManyPages(let limit):
+            String(localized: "PDF export supports up to \(limit) captures at once.")
+        case .pdfLeftover(let name):
+            String(localized: "Could not finish exporting the PDF; an incomplete file (\(name)) may remain.")
+        case .pdfExportFailed:
+            String(localized: "Could not export the selected captures as PDF.")
+        case .stitchInvalidCount:
+            String(localized: "Select 2 to 12 captures to stitch together.")
+        case .stitchBudgetExceeded:
+            String(localized: "Selected captures are too large to stitch into one image.")
+        case .stitchLeftover(let name):
+            String(localized: "Could not finish saving the stitched image; an incomplete file (\(name)) may remain.")
+        case .stitchFailed:
+            String(localized: "Could not stitch the selected captures.")
+        }
     }
 }
 

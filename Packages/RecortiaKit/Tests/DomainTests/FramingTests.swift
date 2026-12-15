@@ -198,4 +198,16 @@ struct FramingTests {
             }
         }
     }
+
+    @Test("Empty content or non-positive scale produces an empty OutputFrame even with padding")
+    func emptyOrNonPositiveOutputFrameReturnsEmpty() {
+        var emptyDoc = Self.document(
+            width: 0, height: 40,
+            presentation: Presentation(background: .solid(.black), padding: 20))
+        #expect(emptyDoc.outputFrame(exportScale: 1).pixelSize == PixelSize(width: 0, height: 0))
+        emptyDoc.canvasSize = Size(width: 100, height: 80)
+        for badScale in [0.0, -1.0, .nan, .infinity] {
+            #expect(emptyDoc.outputFrame(exportScale: badScale).pixelSize == PixelSize(width: 0, height: 0))
+        }
+    }
 }

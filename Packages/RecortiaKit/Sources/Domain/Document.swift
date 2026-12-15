@@ -479,13 +479,19 @@ public struct Document: Identifiable, Hashable, Sendable, Codable {
     /// and left sides keep it to the whole pixel below, the bottom and right sides in full.
     public func outputFrame(exportScale: Double) -> OutputFrame {
         let empty = OutputFrame(pixelSize: PixelSize(width: 0, height: 0), contentOriginX: 0, contentOriginY: 0)
+        guard exportScale.isFinite, exportScale > 0, resizeScale.isFinite, resizeScale > 0,
+            !contentRect.isEmpty, contentRect.width.isFinite, contentRect.height.isFinite
+        else { return empty }
         let scale = exportScale * resizeScale
         let padding = presentation.padding
         let inset = presentation.effectiveInsetWidth
         let margin = padding + inset
         let width = (contentRect.width + margin * 2) * scale
         let height = (contentRect.height + margin * 2) * scale
-        guard width.isFinite, height.isFinite, width < Double(Int32.max), height < Double(Int32.max) else {
+        guard scale.isFinite, scale > 0, margin.isFinite, margin >= 0,
+            width.isFinite, height.isFinite, width > 0, height > 0,
+            width < Double(Int32.max), height < Double(Int32.max)
+        else {
             return empty
         }
         let framed = PixelSize(width: max(1, Int(width.rounded())), height: max(1, Int(height.rounded())))

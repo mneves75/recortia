@@ -119,6 +119,8 @@ final class AppModel: AppActions {
     @ObservationIgnored private let requestTermination: @MainActor () -> Void
     /// Asks the person for the automatic-save folder; nil when they cancel.
     @ObservationIgnored let chooseSaveFolder: @MainActor () -> URL?
+    /// Asks the person for the local-library folder; nil when they cancel.
+    @ObservationIgnored let chooseLibraryFolderPanel: @MainActor () -> URL?
     /// Automatic exports from scheduling until their results were reported.
     private var automaticExportsInFlight = 0
     /// Tracked pending automatic-export tasks so screen lock cancels waiting batches (SEC-07).
@@ -138,6 +140,7 @@ final class AppModel: AppActions {
         confirmUpdate: @escaping @MainActor (UserMessage) -> Bool = { MessagePresenter.confirmUpdate($0) },
         requestTermination: @escaping @MainActor () -> Void = { NSApp.terminate(nil) },
         chooseSaveFolder: @escaping @MainActor () -> URL? = { SaveFolderPanel.choose() },
+        chooseLibraryFolderPanel: @escaping @MainActor () -> URL? = { LibraryFolderPanel.choose() },
         textClipboard: any TextClipboardService = PasteboardTextClipboard()
     ) {
         self.settings = settings
@@ -146,6 +149,7 @@ final class AppModel: AppActions {
         self.confirmUpdate = confirmUpdate
         self.requestTermination = requestTermination
         self.chooseSaveFolder = chooseSaveFolder
+        self.chooseLibraryFolderPanel = chooseLibraryFolderPanel
         onboarding = OnboardingModel(settings: settings)
         shortcutStatus = ShortcutStatusModel(registry: shortcutRegistry, names: ShortcutBinding.names)
         features = FeatureModels(services: services, settings: settings, textClipboard: textClipboard)
@@ -190,15 +194,25 @@ final class AppModel: AppActions {
                 resolvingBookmarkData: bookmark, options: [.withoutUI, .withoutMounting],
                 relativeTo: nil, bookmarkDataIsStale: &stale)
         else { return nil }
+        if stale,
+            let renewed = try? url.bookmarkData(
+                options: [], includingResourceValuesForKeys: nil, relativeTo: nil),
+            renewed != bookmark
+        {
+            settings.update { $0.libraryFolderBookmark = renewed }
+        }
         return url
     }
 
     func chooseLibraryFolder() {
-        guard let folder = chooseSaveFolder() else { return }
+        guard let folder = chooseLibraryFolderPanel() else { return }
         guard
             let bookmark = try? folder.bookmarkData(
                 options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
-        else { return }
+        else {
+            showMessage(.folderBookmarkFailed, .app)
+            return
+        }
         settings.update {
             $0.libraryFolderBookmark = bookmark
             $0.keepsLocalLibrary = true

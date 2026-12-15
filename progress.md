@@ -777,3 +777,19 @@ Branch `t3/liquid-glass-redesign` from `origin/main` `5d5afb6`. Spec and evidenc
   `owner_approved_release_toolchains` to `TOOLCHAIN.json` and `scripts/doctor.sh` (plus 3 unit tests
   in `scripts/test-doctor.py`), bumped `project.yml` to `0.24.1` (build `41`), and regenerated
   `Recortia.xcodeproj`.
+
+## 2026-12-15 — 0.27.0 (Multi-Monitor Capture & Audit Release)
+
+- Fixed multi-monitor overlay placement/clamping (`OverlayWindow`, `ScreenChoice.containsInclusive`),
+  non-stealing pointer/snap focus, sibling right-click reset, `RegionPrecision` IEEE-754 edge
+  rounding, `CaptureWindowVisibility` active-Space window hiding, `HostingPanel`/`QuickActionsPanel`/
+  `ScrollUIController` target display anchoring, and off-screen window recentering.
+- Hardened `RenderRaster`, `PixelSampler`, `SensitiveText`, `ScrollStateMachine`, `ScrollSessionModel`,
+  `AutoScroller`, `ScrollFrameSource`, `CanvasSnapping`, `Document`, `PinSlotStateMachine`,
+  `LibraryStore` (`TrashOutcome`), `LibraryModel`, `EditorModel`, `EditorCanvasView`, and bookmark/UI
+  error surfaces.
+- Addressed Round-1 (`2 P1`, `4 P2`) and Round-2 (`1 P1`, `2 P2`) findings from independent
+  cross-model review (`gpt-6.3-astra`), updated targeted unit and E2E regression tests, bumped to
+  `0.27.0` (`45`), and ran final validation (`./init.sh check`, `scripts/check-release-build.sh`,
+  `verify-tla.py` + `--conform`, targeted bilingual E2E `other-spaces,screen-choice,capture-precision`;
+  foreground-focus E2E unrun under locked console `IOConsoleLocked = Yes`).

@@ -109,6 +109,33 @@ struct RegionPrecisionTests {
             anchor: Point(x: 400, y: 100), pointer: Point(x: 400, y: 160), aspect: .square, keys: SelectionKeys(),
             guides: [], within: bounds)
         #expect(fromEdge.corner == Point(x: 340, y: 160))
+
+        // Near the right edge where anchoring at minX cannot hold minimumSide at 16:9, origin shifts left to preserve ratio.
+        let nearRight = Rect<DisplaySpace>(x: 388, y: 40, width: 12, height: 20)
+        let refitted = RegionPrecision.fitted(nearRight, to: .sixteenByNine, within: bounds, minimumSide: 16)
+        #expect(refitted.maxX <= bounds.maxX + 1e-9 && refitted.minX >= bounds.minX)
+        #expect(refitted.width >= 16 && refitted.height >= 16)
+        #expect(abs(refitted.width * 9 - refitted.height * 16) < 1e-9)
+
+        let nudgedAtEdge = RegionPrecision.nudged(
+            refitted, .right, keys: SelectionKeys(option: true), aspect: .sixteenByNine,
+            within: bounds, minimumSide: 16)
+        #expect(nudgedAtEdge.maxX <= bounds.maxX + 1e-9)
+        #expect(nudgedAtEdge.width >= 16 && nudgedAtEdge.height >= 16)
+        #expect(abs(nudgedAtEdge.width * 9 - nudgedAtEdge.height * 16) < 1e-9)
+
+        // Exact IEEE-754 edge rounding case: 1440 pt display, 1 pt selection on right edge, 4:3, minimumSide = 1.
+        for displayBounds in [
+            Rect<DisplaySpace>(x: 0, y: 0, width: 1440, height: 900),
+            Rect<DisplaySpace>(x: 1440, y: 0, width: 1440, height: 900),
+        ] {
+            let edgeSliver = Rect<DisplaySpace>(x: displayBounds.maxX - 1, y: 100, width: 1, height: 1)
+            let fittedEdge = RegionPrecision.fitted(edgeSliver, to: .fourByThree, within: displayBounds, minimumSide: 1)
+            #expect(fittedEdge.minX >= displayBounds.minX)
+            #expect(fittedEdge.maxX <= displayBounds.maxX + 1e-9)
+            #expect(fittedEdge.width >= 1 && fittedEdge.height >= 1)
+            #expect(abs(fittedEdge.width * 3 - fittedEdge.height * 4) < 1e-9)
+        }
     }
 
     @Test("An edge within 6 pt snaps to the nearest display or window edge, and not one pt beyond")

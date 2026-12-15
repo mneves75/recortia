@@ -280,13 +280,15 @@ final class OnboardingWindowController {
     var isVisible: Bool { window?.isVisible == true }
 
     func show(onboarding: OnboardingModel, shortcutStatus: ShortcutStatusModel) {
-        if let window { return AppPresence.shared.present(window) }
-        let window = Self.makeWindow(onboarding: onboarding, shortcutStatus: shortcutStatus) { [weak self] in
-            self?.close()
-        }
-        window.center(on: ScreenChoice.screen())
-        self.window = window
-        AppPresence.shared.present(window)
+        let target =
+            window
+            ?? Self.makeWindow(onboarding: onboarding, shortcutStatus: shortcutStatus) { [weak self] in
+                self?.close()
+            }
+        window = target
+        if target.isMiniaturized { target.deminiaturize(nil) }
+        if !target.isVisible { target.center(on: ScreenChoice.screen()) }
+        AppPresence.shared.present(target)
     }
 
     private func close() {

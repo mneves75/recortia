@@ -15,6 +15,31 @@ On 2026-10-16 the repository history was squashed into one commit and the releas
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-15
+
+Build 45.
+
+- Fix multi-monitor region capture, overlay focus, and secondary display windowing:
+  override `OverlayWindow.constrainFrameRect` with restoration/autosave disabled and explicit
+  re-anchoring, resolve shared screen edges inclusively in `ScreenChoice.pick`, keep active drags
+  and selections intact on pointer hover and async `snapFrames` refreshes, mirror clamp notices and
+  reset drags via sibling right-click, prevent Return from capturing an entire monitor over an
+  undersized active selection, guard `RegionPrecision.resized` IEEE-754 edge rounding with
+  `nextUp`/`nextDown`, hide all active-Space `PinPanel`/`DragChipPanel` windows during capture,
+  anchor Quick Actions and scroll HUDs/review windows on the capture's own display, and
+  deminiaturize/recenter off-screen Library, Settings, and Onboarding windows.
+- Harden imaging, domain, scroll, and Library invariants: prove canonical sRGB buffer tightness in
+  `RenderRaster.withCanonicalBytes`, cover 1x1 HiDPI sliver tiles via `tilePixelSize`, pass
+  presented state into `SensitiveText` layer sanitization for framed blurred captures, enforce
+  `.reviewing` phase and preserve `rejectedAppendPartial` across pauses and automatic endings in
+  `ScrollSessionModel`, fail closed in `AutoScroller.targetIsCurrent` when occluding window
+  metadata is incomplete, clamp `ScrollFrameSource` / `LiveScrolling` target regions cleanly, bound
+  `CanvasSnapping` guide coordinates to canvas limits, unify `LibraryStore.trash(_:in:)` around
+  `TrashOutcome` so partial Trash preserves every Undo record, skip unsanitized subfolder names in
+  `LibraryStore.scan`, renew stale Library bookmarks with localized error banners, commit inline
+  text edits on focus loss, add `Open Library…` (`⇧⌘L`), and isolate `last-window` E2E sheet
+  contrast under Dark system appearance.
+
 ## [0.26.0] - 2026-12-12
 
 Source candidate, build 44.

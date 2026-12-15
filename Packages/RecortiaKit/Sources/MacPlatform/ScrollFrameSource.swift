@@ -81,6 +81,10 @@ public final class ScrollFrameSource {
     /// numbers. The region is clamped to the display; an empty result fails at `start()`.
     public convenience init(region: Rect<DesktopSpace>, display: DisplayInfo, excludingWindowNumbers: [Int] = []) {
         let local = DesktopGeometry.pixelAlignedLocalRect(region, on: display)
+        let clampedRegion =
+            local.map { DesktopGeometry.desktopRect(fromLocal: $0, on: display) }
+            ?? DesktopGeometry.clamp(region, to: display)
+            ?? region
         self.init(
             producer: SCStreamFrameProducer(
                 displayID: display.id,
@@ -88,7 +92,7 @@ public final class ScrollFrameSource {
                 expectedScale: display.pointPixelScale,
                 excludedWindowIDs: excludingWindowNumbers.compactMap { CGWindowID(exactly: $0) },
                 ownProcessID: ProcessInfo.processInfo.processIdentifier),
-            targetChecker: LiveScrollTargetChecker(region: region, display: display))
+            targetChecker: LiveScrollTargetChecker(region: clampedRegion, display: display))
         observeDisplayChanges()
     }
 
@@ -180,6 +184,16 @@ public final class ScrollFrameSource {
         if let displayObserver {
             NotificationCenter.default.removeObserver(displayObserver)
             self.displayObserver = nil
+        }
+    }
+
+    isolated deinit {
+        targetWatch?.cancel()
+        if let activationObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(activationObserver)
+        }
+        if let displayObserver {
+            NotificationCenter.default.removeObserver(displayObserver)
         }
     }
 

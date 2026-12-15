@@ -130,8 +130,8 @@ final class StatusBarController: NSObject {
         addCommand(.openImage)
         addCommand(.pasteImage)
         let library = NSMenuItem(
-            title: String(localized: "Open Library…"), action: #selector(openLibrary), keyEquivalent: "0")
-        library.keyEquivalentModifierMask = .command
+            title: String(localized: "Open Library…"), action: #selector(openLibrary), keyEquivalent: "l")
+        library.keyEquivalentModifierMask = [.command, .shift]
         library.target = self
         menu.addItem(library)
         openLibraryItem = library

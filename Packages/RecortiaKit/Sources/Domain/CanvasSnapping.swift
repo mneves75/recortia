@@ -97,15 +97,25 @@ public enum CanvasSnapping {
         let dy = bestDY?.delta ?? 0
         let snappedRect = moving.offsetBy(dx: dx, dy: dy)
         var guides: [CanvasSnapGuide] = []
-        if let hit = bestDX {
-            let start = max(canvasRect.minY, min(snappedRect.minY, hit.spanMin))
-            let end = min(canvasRect.maxY, max(snappedRect.maxY, hit.spanMax))
-            guides.append(CanvasSnapGuide(axis: .vertical, position: hit.target, start: start, end: end))
+        if let hit = bestDX,
+            let guide = Self.clampedGuide(
+                axis: .vertical, position: hit.target,
+                startA: snappedRect.minY, endA: snappedRect.maxY,
+                startB: hit.spanMin, endB: hit.spanMax,
+                axisMinLimit: canvasRect.minX, axisMaxLimit: canvasRect.maxX,
+                minLimit: canvasRect.minY, maxLimit: canvasRect.maxY)
+        {
+            guides.append(guide)
         }
-        if let hit = bestDY {
-            let start = max(canvasRect.minX, min(snappedRect.minX, hit.spanMin))
-            let end = min(canvasRect.maxX, max(snappedRect.maxX, hit.spanMax))
-            guides.append(CanvasSnapGuide(axis: .horizontal, position: hit.target, start: start, end: end))
+        if let hit = bestDY,
+            let guide = Self.clampedGuide(
+                axis: .horizontal, position: hit.target,
+                startA: snappedRect.minX, endA: snappedRect.maxX,
+                startB: hit.spanMin, endB: hit.spanMax,
+                axisMinLimit: canvasRect.minY, axisMaxLimit: canvasRect.maxY,
+                minLimit: canvasRect.minX, maxLimit: canvasRect.maxX)
+        {
+            guides.append(guide)
         }
         return MoveResult(dx: dx, dy: dy, guides: guides)
     }
@@ -153,9 +163,28 @@ public enum CanvasSnapping {
             }
         }
         guard let hit = best else { return (value, nil) }
-        let limit = axis == .vertical ? canvasSize.height : canvasSize.width
-        let start = max(0, min(crossMin, hit.spanMin))
-        let end = min(limit, max(crossMax, hit.spanMax))
-        return (hit.target, CanvasSnapGuide(axis: axis, position: hit.target, start: start, end: end))
+        let axisLimit = axis == .vertical ? canvasSize.width : canvasSize.height
+        let crossLimit = axis == .vertical ? canvasSize.height : canvasSize.width
+        let guide = clampedGuide(
+            axis: axis, position: hit.target,
+            startA: crossMin, endA: crossMax,
+            startB: hit.spanMin, endB: hit.spanMax,
+            axisMinLimit: 0, axisMaxLimit: axisLimit,
+            minLimit: 0, maxLimit: crossLimit)
+        return (hit.target, guide)
+    }
+
+    private static func clampedGuide(
+        axis: CanvasSnapGuide.Axis, position: Double,
+        startA: Double, endA: Double,
+        startB: Double, endB: Double,
+        axisMinLimit: Double, axisMaxLimit: Double,
+        minLimit: Double, maxLimit: Double
+    ) -> CanvasSnapGuide? {
+        guard position.isFinite, position >= axisMinLimit, position <= axisMaxLimit else { return nil }
+        let start = max(minLimit, min(startA, startB))
+        let end = min(maxLimit, max(endA, endB))
+        guard end > start else { return nil }
+        return CanvasSnapGuide(axis: axis, position: position, start: start, end: end)
     }
 }

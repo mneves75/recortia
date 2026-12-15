@@ -86,6 +86,24 @@ struct AutoScrollerTests {
                 in: [
                     entry(id: 99, pid: ProcessInfo.processInfo.processIdentifier), entry(),
                 ]))
+        // Fail closed when a window ahead of the target lacks an owner PID or valid geometry.
+        let malformedBounds: [String: Any] = [
+            kCGWindowNumber as String: NSNumber(value: 7),
+            kCGWindowOwnerPID as String: NSNumber(value: targetPID + 1),
+            kCGWindowBounds as String: "not-a-rect",
+        ]
+        #expect(
+            !LiveAutoScrollEnvironment.targetIsCurrent(
+                target, at: point,
+                in: [
+                    [kCGWindowNumber as String: 42], entry(),
+                ]))
+        #expect(
+            !LiveAutoScrollEnvironment.targetIsCurrent(
+                target, at: point,
+                in: [
+                    malformedBounds, entry(),
+                ]))
     }
 
     private func make(_ observation: AutoScrollObservation = observation()) throws -> (

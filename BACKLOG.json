@@ -5,6 +5,16 @@
   "status": "beta_implemented_awaiting_manual_validation",
   "policy": "FR-01 through FR-14 implementation was approved on 2026-09-26; FR-15 GitHub upload and local test installation on 2026-10-01. No task is complete without recorded verification; other providers, FR-16, publishing and live-data access require separate authorization.",
   "current_candidate": {
+    "version": "0.27.0",
+    "app_version": "0.27.0",
+    "build": 45,
+    "date": "2026-12-15",
+    "branch": "t3/multi-monitor-capture-audit-and-release",
+    "scope": "Multi-monitor overlay/display anchoring, precision/snapping/imaging/scroll/Library hardening.",
+    "status": "release_candidate",
+    "verification": "See ACCEPTANCE_TESTS.md and progress.md (2026-12-15). Local installation and GitHub release recorded after release.sh."
+  },
+  "previous_candidate_0_26_0": {
     "version": "0.26.0",
     "app_version": "0.26.0",
     "build": 44,
