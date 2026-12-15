@@ -89,17 +89,17 @@ final class HostingPanel: NSPanel {
         setContentSize(content.fittingSize)
     }
 
-    /// Sizes an unsized panel to its content and places it near the top center of the screen with
-    /// the pointer, without showing it.
-    func placeNearTop() {
+    /// Sizes an unsized panel to its content and places it near the top center of the chosen
+    /// screen (defaulting to the pointer's screen), without showing it.
+    func placeNearTop(on screen: NSScreen? = nil) {
         sizeToContentIfUnsized()
-        guard let visible = ScreenChoice.screen()?.visibleFrame else { return }
+        guard let visible = (screen ?? ScreenChoice.screen())?.visibleFrame else { return }
         let size = frame.size
         setFrameOrigin(CGPoint(x: visible.midX - size.width / 2, y: visible.maxY - size.height - visible.height * 0.18))
     }
 
-    func present(activate: Bool) {
-        placeNearTop()
+    func present(activate: Bool, on screen: NSScreen? = nil) {
+        placeNearTop(on: screen)
         if activate {
             NSApp.activate()
             makeKeyAndOrderFront(nil)

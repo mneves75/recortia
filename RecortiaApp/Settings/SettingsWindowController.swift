@@ -16,11 +16,12 @@ final class SettingsWindowController {
 
     func show() {
         if window == nil {
-            let created = Self.makeWindow(model: model)
-            created.center(on: ScreenChoice.screen())
-            window = created
+            window = Self.makeWindow(model: model)
         }
-        if let window { AppPresence.shared.present(window) }
+        guard let window else { return }
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        if !window.isVisible { window.center(on: ScreenChoice.screen()) }
+        AppPresence.shared.present(window)
     }
 
     static func makeWindow(model: AppModel) -> NSWindow {
@@ -77,7 +78,8 @@ final class SettingsWindowController {
             AnyView(
                 ExportSettingsTab(
                     settings: model.settings, folders: model.features.services.folders,
-                    chooseFolder: model.chooseSaveFolder, report: model.report))
+                    chooseFolder: model.chooseSaveFolder, report: model.report,
+                    chooseLibraryFolder: model.chooseLibraryFolderPanel))
         case 4:
             AnyView(
                 GitHubUploadSettings(

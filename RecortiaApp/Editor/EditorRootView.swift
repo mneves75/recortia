@@ -122,8 +122,8 @@ struct EditorNoticePresentation {
     /// Failures and refusals show a warning symbol; everything else shows the information symbol.
     static func isProblem(_ notice: EditorNotice) -> Bool {
         switch notice {
-        case .copyFailed, .recognitionFailed, .linkNotAllowed, .previewFailed, .redactionRefused, .importFailed,
-            .pinFailed, .noPreferredFolder, .arrowGeometryRefused, .automaticExportFailed:
+        case .copyFailed, .recognitionFailed, .linkNotAllowed, .previewFailed, .redactionRefused, .maskingFailed,
+            .importFailed, .pinFailed, .noPreferredFolder, .arrowGeometryRefused, .automaticExportFailed:
             true
         case .exported(.failed), .exported(.alreadyCompleted(.failed)): true
         default: false

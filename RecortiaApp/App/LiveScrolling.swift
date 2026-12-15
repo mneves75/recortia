@@ -69,14 +69,17 @@ final class LiveScrollFrames: ScrollFrameSourceService {
     static func region(for target: CaptureTarget) -> (Rect<DesktopSpace>, DisplayInfo)? {
         switch target {
         case .region(let rect, let display):
-            return (rect, display)
+            guard let clamped = DesktopGeometry.clamp(rect, to: display) else { return nil }
+            return (clamped, display)
         case .display(let display):
             return (display.frame, display)
         case .window(let window):
-            guard let display = DesktopGeometry.displays().first(where: { $0.id == window.displayID }) else {
+            guard let display = DesktopGeometry.displays().first(where: { $0.id == window.displayID }),
+                let clamped = DesktopGeometry.clamp(window.frame, to: display)
+            else {
                 return nil
             }
-            return (window.frame, display)
+            return (clamped, display)
         }
     }
 }

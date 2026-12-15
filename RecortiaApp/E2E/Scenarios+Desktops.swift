@@ -21,14 +21,25 @@
         static func otherSpaces(_ harness: E2EHarness, _ context: ScenarioContext) async throws {
             let here = parked(NSWindow.self)
             let elsewhere = parked(OtherSpaceWindow.self)
-            defer { [here, elsewhere].forEach { $0.close() } }
-            try context.require("both windows start ordered", here.isVisible && elsewhere.isVisible)
+            let pinID = try harness.features.pins.add(harness.desktop, source: nil, displayScale: 1)
+            let pin = PinPanel(pinID: pinID, model: harness.features.pins)
+            pin.alphaValue = 0
+            E2ESnapshot.park(pin)
+            pin.orderBack(nil)
+            defer {
+                [here, elsewhere, pin].forEach { $0.close() }
+                harness.features.pins.close(pinID)
+            }
+            try context.require("all windows start ordered", here.isVisible && elsewhere.isVisible && pin.isVisible)
 
             harness.app.perform(.captureRegion)
             context.check("selection hides a window on the current Space", !here.isVisible)
+            context.check("selection hides a PinPanel excluded from orderedWindows", !pin.isVisible)
             context.check("selection leaves a window on another Space where it is", elsewhere.isVisible)
             harness.features.capture.cancel()
-            try context.require("cancel restores the current Space's window", await E2EWait.until { here.isVisible })
+            try context.require(
+                "cancel restores current Space windows",
+                await E2EWait.until { here.isVisible && pin.isVisible })
             context.check("the other Space's window stays visible", elsewhere.isVisible)
         }
 
@@ -47,6 +58,90 @@
                 "a display that went away falls back to the pointer", pick(9, CGPoint(x: 100, y: 100)) == primary)
             context.check(
                 "a pointer between screens falls back to the first", pick(nil, CGPoint(x: 9000, y: 9000)) == primary)
+            context.check(
+                "exact top-right edge of primary resolves inclusively",
+                pick(nil, CGPoint(x: 1512, y: 982)) == primary)
+            context.check(
+                "exact top edge of secondary left display resolves inclusively",
+                pick(nil, CGPoint(x: -2560, y: 1440)) == left)
+
+            // Multi-monitor overlay controller preserves negative/offset frames, mirrors sibling clamp
+            // notices, and resets drag cleanly on right-click.
+            if let realScreen = ScreenChoice.screen() {
+                let displayA = DisplayInfo(
+                    id: 101, frame: Rect(x: 0, y: 0, width: 400, height: 300),
+                    pointPixelScale: 1, fingerprint: "e2e-multi-a")
+                let displayB = DisplayInfo(
+                    id: 102, frame: Rect(x: -500, y: 0, width: 500, height: 400),
+                    pointPixelScale: 1, fingerprint: "e2e-multi-b")
+                var overlayWindows: [CGDirectDisplayID: OverlayWindow] = [:]
+                let overlay = RegionOverlayController(
+                    prebuilds: false,
+                    makeWindow: { display, screen in
+                        let window = OverlayWindow(display: display, screen: screen)
+                        window.alphaValue = 0
+                        window.ignoresMouseEvents = true
+                        let frame = CGRect(
+                            x: display.frame.minX, y: display.frame.minY,
+                            width: display.frame.width, height: display.frame.height)
+                        window.setFrame(frame, display: false)
+                        overlayWindows[display.id] = window
+                        return window
+                    },
+                    screenForDisplay: { _ in realScreen })
+                defer { overlay.dismiss() }
+                overlay.present(
+                    displays: [displayA, displayB], notice: nil, allowsWindowSwitch: false,
+                    aspect: .free, snapFrames: [])
+                if let windowA = overlayWindows[displayA.id], let windowB = overlayWindows[displayB.id] {
+                    let offsetFrame = CGRect(x: -1200, y: 200, width: 800, height: 600)
+                    context.check(
+                        "OverlayWindow.constrainFrameRect preserves secondary display coordinates",
+                        windowB.constrainFrameRect(offsetFrame, to: realScreen) == offsetFrame)
+                    context.check(
+                        "overlay.window(at:) resolves inclusive edge of secondary display",
+                        overlay.window(at: CGPoint(x: -500, y: 400)) === windowB
+                            && overlay.window(at: CGPoint(x: 400, y: 300)) === windowA)
+
+                    let down = try E2EActions.mouseEvent(
+                        .leftMouseDown, at: CGPoint(x: 20, y: 20), in: windowA.selectionView)
+                    windowA.selectionView.mouseDown(with: down)
+                    let draggedOutside = try E2EActions.mouseEvent(
+                        .leftMouseDragged, at: CGPoint(x: -40, y: 20), in: windowA.selectionView)
+                    windowA.selectionView.mouseDragged(with: draggedOutside)
+                    context.check(
+                        "dragging past display edge mirrors clamp notice onto sibling display",
+                        windowB.selectionView.siblingClampNotice)
+                    let rightDownOnSibling = try E2EActions.mouseEvent(
+                        .rightMouseDown, at: CGPoint(x: 30, y: 30), in: windowB.selectionView)
+                    windowB.selectionView.rightMouseDown(with: rightDownOnSibling)
+                    context.check(
+                        "right-click on sibling display resets active drag and clamp notice",
+                        !windowA.selectionView.hasSelection
+                            && !windowA.selectionView.isActivelyDragging
+                            && !windowB.selectionView.siblingClampNotice)
+
+                    var committedCount = 0
+                    overlay.onCommit = { _, _ in committedCount += 1 }
+                    let undersizedDown = try E2EActions.mouseEvent(
+                        .leftMouseDown, at: CGPoint(x: 50, y: 50), in: windowA.selectionView)
+                    windowA.selectionView.mouseDown(with: undersizedDown)
+                    if let returnEvent = NSEvent.keyEvent(
+                        with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                        windowNumber: windowA.windowNumber, context: nil,
+                        characters: "\r", charactersIgnoringModifiers: "\r",
+                        isARepeat: false, keyCode: 36)
+                    {
+                        windowA.selectionView.keyDown(with: returnEvent)
+                    }
+                    context.check(
+                        "Return does not fall back to full display when an undersized selection exists",
+                        committedCount == 0 && windowA.selectionView.hasSelection)
+                    let cleanupUp = try E2EActions.mouseEvent(
+                        .leftMouseUp, at: CGPoint(x: 50, y: 50), in: windowA.selectionView)
+                    windowA.selectionView.mouseUp(with: cleanupUp)
+                }
+            }
 
             // A large pin is sized for the screen it appears on, not the key window's screen.
             let small = CGRect(x: -1280, y: 0, width: 1280, height: 720)

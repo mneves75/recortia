@@ -54,7 +54,7 @@ enum RenderEngine {
             into: &raster, document, sources: sources, map: map, content: content, pixelClip: contentBounds)
         var images: [CGImage]?
         if !usedDirect {
-            let layerImages = try sanitizedLayerImages(document, sources: sources)
+            let layerImages = try sanitizedLayerImages(document, sources: sources, presented: presented)
             images = layerImages
             try composeBase(
                 into: &raster, document, images: layerImages, map: map, clip: content, pixelClip: contentBounds)
@@ -108,7 +108,7 @@ enum RenderEngine {
             return fast
         }
 
-        let images = try sanitizedLayerImages(document, sources: sources)
+        let images = try sanitizedLayerImages(document, sources: sources, presented: false)
         var raster = try RenderRaster(width: size.width, height: size.height)
         try composeBase(
             into: &raster, document, images: images, map: map, clip: document.canvasRect, pixelClip: raster.bounds)
@@ -350,9 +350,9 @@ enum RenderEngine {
 
     /// One image per layer: a copy of the source with every source-bound mask filled opaquely,
     /// then cropped. Masks bound to an asset apply to every layer that references it (FR-06).
-    static func sanitizedLayerImages(_ document: Document, sources: [AssetID: CGImage]) throws(RenderError)
-        -> [CGImage]
-    {
+    static func sanitizedLayerImages(
+        _ document: Document, sources: [AssetID: CGImage], presented: Bool = true
+    ) throws(RenderError) -> [CGImage] {
         var perAsset: [AssetID: CGImage] = [:]
         var result: [CGImage] = []
         // A mask also covers, in source pixels, whatever layer lies under its output rectangle now
@@ -368,7 +368,7 @@ enum RenderEngine {
                 throw RenderError.invalidGeometry
             }
         }
-        if case .image(let assetID) = document.presentation.background {
+        if presented, case .image(let assetID) = document.presentation.background {
             guard document.assets[assetID] != nil, sources[assetID] != nil else {
                 throw RenderError.missingPixels
             }

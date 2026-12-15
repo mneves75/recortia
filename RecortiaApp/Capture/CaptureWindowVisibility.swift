@@ -43,7 +43,18 @@ final class CaptureWindowVisibility: NSObject {
             let second = panelOrder.firstIndex(of: $1.windowNumber) ?? panelOrder.count
             return first < second
         }
-        let appWindows = NSApp.orderedWindows.filter { window in !panels.contains { $0 === window } }
+        var appWindows: [NSWindow] = []
+        // Include NSPanel instances (pins, drag chips) excluded from `NSApp.orderedWindows`, while
+        // keeping status-bar system chrome and the region overlays themselves untouched.
+        NSApp.enumerateWindows(options: [.orderedFrontToBack]) { window, _ in
+            guard !panels.contains(where: { $0 === window }),
+                !(window is OverlayWindow),
+                window.level != .statusBar,
+                window is PinPanel || window is DragChipPanel || window is any SwitchableAtAnyLevel
+                    || window.styleMask.contains(.titled) || window.level == .normal || window.level == .modalPanel
+            else { return }
+            appWindows.append(window)
+        }
         let windows = (orderedPanels + appWindows).filter {
             $0.isVisible && $0.isOnActiveSpace && !$0.isMiniaturized && $0.parent == nil && $0.sheetParent == nil
         }

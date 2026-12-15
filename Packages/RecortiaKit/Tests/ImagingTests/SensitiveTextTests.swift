@@ -830,6 +830,38 @@ struct SensitiveTextCoveragePixelTests {
         #expect(matches.items.count == SensitiveTextScanner.maximumMatchesPerTile)
     }
 
+    @Test("SEC-34: cropped subimage fast paths inspect the crop, not the parent origin")
+    func croppedSubimageRespectsCropOrigin() throws {
+        // Left half (0..<60) is solid white; right half (60..<120) has a dark horizontal stripe.
+        let width = 120
+        let height = 60
+        var bytes = [UInt8](repeating: 255, count: width * height * 4)
+        for y in 20..<30 {
+            for x in 60..<120 {
+                let offset = (y * width + x) * 4
+                bytes[offset] = 10
+                bytes[offset + 1] = 20
+                bytes[offset + 2] = 30
+                bytes[offset + 3] = 255
+            }
+        }
+        let parent = try ChartFixture.image(width: width, height: height, premultipliedRGBA: bytes)
+        let cropped = try #require(parent.cropping(to: CGRect(x: 60, y: 0, width: 60, height: 60)))
+        #expect(!SensitiveTextScanner.isUniformCanonicalImage(cropped))
+        let tile = try SensitiveTextScanner.renderTile(
+            of: cropped, sourceRect: CGRect(x: 0, y: 0, width: 60, height: 60), scale: 1, knownOpaqueCanonical: true)
+        let sampled = PixelSampler.color(atX: 5, y: 25, in: tile)
+        #expect(sampled == RGBA(r: 10, g: 20, b: 30, a: 255))
+    }
+
+    @Test("One-pixel HiDPI slivers produce at least a 1x1 tile instead of failing with tileUnavailable")
+    func onePixelHiDPITileDoesNotRoundToZero() throws {
+        let sliver = try ChartFixture.solid(width: 1, height: 40, color: ChartFixture.Color(255, 255, 255))
+        let tile = try SensitiveTextScanner.renderTile(
+            of: sliver, sourceRect: CGRect(x: 0, y: 0, width: 1, height: 40), scale: 1.0 / 3.0)
+        #expect(tile.width == 1 && tile.height == 13)
+    }
+
     /// Pixels of `rect` (integral, top-left) inside the union of `regions` (integral).
     private static func coverage(of rect: CGRect, by regions: [CGRect]) -> (covered: Int, total: Int) {
         let candidates = regions.filter { $0.intersects(rect) }

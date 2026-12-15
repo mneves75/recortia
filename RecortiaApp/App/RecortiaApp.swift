@@ -28,6 +28,7 @@ struct RecortiaApp: App {
                 // open a new editor.
                 EditorMenuCommands(commands: .shared, app: appDelegate.model)
                 ReopenMenuCommands(state: appDelegate.model.reopenMenu, app: appDelegate.model)
+                LibraryMenuCommands(app: appDelegate.model)
                 PinMenuCommands(state: appDelegate.model.pinMenu, app: appDelegate.model)
                 CommandGroup(replacing: .help) {}
             }

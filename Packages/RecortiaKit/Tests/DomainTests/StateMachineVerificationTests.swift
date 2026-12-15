@@ -499,6 +499,17 @@ struct StateMachineVerificationTests {
         let sleepResult = machine.cancelForSleep()
         #expect(sleepResult == (canceled: true, stopStream: true))
         #expect(machine.phase == .canceled)
+
+        // completeFinish returns false when the event cannot transition phase to .reviewing (e.g. paused + limitReached).
+        var pausedMachine = ScrollSessionStateMachine<Int>()
+        let pausedBegan = pausedMachine.beginSession(id: 3)
+        let pausedChose = pausedMachine.chooseTarget(isAutomatic: false)
+        let pausedStarted = pausedMachine.startCollection()
+        let pausedState = pausedMachine.pause()
+        let pausedLimitFinished = pausedMachine.completeFinish(event: .limitReached(.height), acceptedFrameCount: 1)
+        #expect(pausedBegan && pausedChose && pausedStarted && pausedState)
+        #expect(!pausedLimitFinished)
+        #expect(pausedMachine.phase == .paused(.userPaused))
     }
 
     // MARK: - 4. CaptureMaskExportStateMachine & PinSlotStateMachine
@@ -556,6 +567,14 @@ struct StateMachineVerificationTests {
             try pins.insert(
                 id: 12, sourceDocumentID: 1, privacyEpoch: 1, exportID: 102, pixelWidth: Int.max, pixelHeight: 2,
                 hasUploadedURL: false)
+        }
+        // Negative-times-negative and zero dimensions, plus retainedPixelCount + pixels integer overflow.
+        for (w, h) in [(-10, -10), (0, 10), (10, 0), (Int.max, 1)] {
+            #expect(throws: PinSlotError.memoryBudgetExceeded) {
+                try pins.insert(
+                    id: 13, sourceDocumentID: 1, privacyEpoch: 1, exportID: 103, pixelWidth: w, pixelHeight: h,
+                    hasUploadedURL: false)
+            }
         }
 
         // Reopen ticket rejected if privacy epoch invalidates pin mid-flight.

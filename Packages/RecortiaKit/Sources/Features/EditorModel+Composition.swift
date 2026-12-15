@@ -325,7 +325,7 @@ extension EditorModel {
         return ok
     }
 
-    private static func pruneUnusedAssets(_ document: inout Document) {
+    static func pruneUnusedAssets(_ document: inout Document) {
         var referenced = Set(document.layers.map(\.assetID))
         if case .image(let bgID) = document.presentation.background { referenced.insert(bgID) }
         for id in Array(document.assets.keys) where !referenced.contains(id) {

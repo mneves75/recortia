@@ -208,6 +208,14 @@ extension UserMessage {
             ))
     }
 
+    /// Shared error shown when a chosen folder's security/bookmark access cannot be persisted.
+    static var folderBookmarkFailed: UserMessage {
+        UserMessage(
+            title: String(localized: "The folder could not be saved"),
+            detail: String(
+                localized: "Recortia could not remember access to that folder. Choose another folder."))
+    }
+
     static func capture(_ failure: CaptureFailure) -> UserMessage {
         switch failure {
         case .permissionDenied:

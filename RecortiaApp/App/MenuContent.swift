@@ -22,7 +22,7 @@ struct MenuContent: View {
             item(.openImage)
             item(.pasteImage)
             Button(String(localized: "Open Library…")) { model.showLibrary() }
-                .keyboardShortcut("0", modifiers: .command)
+                .keyboardShortcut("l", modifiers: [.command, .shift])
             item(.reopenClosedCapture)
                 .keyboardShortcut("t", modifiers: [.command, .shift])
             item(.closeAllWindows)
@@ -79,6 +79,18 @@ struct ReopenMenuCommands: Commands {
             Button(AppCommand.reopenClosedCapture.title) { app.perform(.reopenClosedCapture) }
                 .keyboardShortcut("t", modifiers: [.command, .shift])
                 .disabled(!state.canReopen)
+        }
+    }
+}
+
+/// File › Open Library… (`⇧⌘L`), after Open Image… and Paste Image.
+struct LibraryMenuCommands: Commands {
+    let app: AppModel
+
+    var body: some Commands {
+        CommandGroup(after: .newItem) {
+            Button(String(localized: "Open Library…")) { app.showLibrary() }
+                .keyboardShortcut("l", modifiers: [.command, .shift])
         }
     }
 }

@@ -206,6 +206,7 @@ public struct ScrollSessionStateMachine<ID: Hashable & Sendable>: Hashable, Send
             sessionID = nil
             return false
         }
+        guard phase == .reviewing else { return false }
         return true
     }
 

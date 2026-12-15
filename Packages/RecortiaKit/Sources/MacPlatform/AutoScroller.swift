@@ -184,6 +184,12 @@ public final class AutoScroller {
         }
     }
 
+    isolated deinit {
+        if let activationObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(activationObserver)
+        }
+    }
+
     /// Stops at once when another app becomes active, without waiting for the next step. Only the
     /// live initializer installs it; the per-step policy check is the guarantee either way.
     private func observeActivations() {

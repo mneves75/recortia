@@ -4,19 +4,12 @@ A native, local-first macOS screenshot utility: capture, annotate, redact for re
 and share from the menu bar. Nothing leaves your Mac unless you turn on the optional GitHub
 upload. The local Library saves sanitized captures only when you enable it.
 
-The **0.26.0 source candidate** (build 44) adds CSS HSL, HSB and AppKit to the color picker.
-Switching copy formats keeps the Copy button in place. The Library reuses up to 48 thumbnails
-in memory, and exports with small palettes use fewer bits per pixel without losing colors.
-See the [measurements and limits](ACCEPTANCE_TESTS.md#performance-and-color-copying-0260).
-
-Only visible Library selections participate in actions. Unchanged rows stay selected on refresh.
-Switching the Library folder clears search, folder selection and Trash undo history. Restore
-any captures you need before switching, or use Finder’s Trash afterward.
-
-The latest published version is **0.24.2** (build 42;
-[0.24.2 release](https://github.com/mneves75/recortia/releases/tag/v0.24.2)), built on the
-distinguished overhaul from **0.24.0** (build 40), **0.23.0** (build 39), and **0.21.0** (build
-37). **0.24.0**/**0.24.1** deliver vectorized opaque PNG encoding and `DecodePNGDirect`
+The latest published version is **0.27.0** (build 45;
+[0.27.0 release](https://github.com/mneves75/recortia/releases/tag/v0.27.0)), fixing
+multi-monitor region selection, overlay focus, secondary-display HUD/Quick Actions anchoring, and
+hardening imaging, scroll partial-limit reporting, canvas snap bounds, and Library Trash Undo
+reliability (building on the **0.25.0**–**0.26.0** source candidates and the **0.24.0**–**0.24.2**
+baseline). **0.24.0**/**0.24.1** deliver vectorized opaque PNG encoding and `DecodePNGDirect`
 decomposition, four new formal `everystate`/TLA+ state machines (`14` verified specs, `51` Swift
 conformance traces), 28-vector security hardening (`SEC-45`–`SEC-47`), macOS 26 Library HIG polish
 with bilingual `library` E2E coverage, CI workflow caching/sharding, and global `cccc` complexity
@@ -35,8 +28,8 @@ app.
 
 Recortia requires macOS 26 or later on Apple Silicon.
 
-Download `Recortia-0.24.2.dmg` from the
-[0.24.2 release](https://github.com/mneves75/recortia/releases/tag/v0.24.2), open it and drag
+Download `Recortia-0.27.0.dmg` from the
+[0.27.0 release](https://github.com/mneves75/recortia/releases/tag/v0.27.0), open it and drag
 Recortia to Applications. To update, install a newer DMG the same way; there is no in-app updater
 yet.
 
@@ -90,7 +83,7 @@ The Homebrew cask (`brew install --cask mneves75/tap/recortia`) still installs t
   sanitized blurred-capture backdrop, or document-scoped custom image), padding, rounded corners, shadow, nine-position alignment, `4:3`
   and social aspect ratios, bleed placement presets, an inner mat, spotlight and magnifier callouts,
   and 2×–4× sanitized Carousel Split export. Auto-Trim removes uniform outer margins in one undoable crop.
-- **Optional sanitized Local Library (`⌘0`):** off by default and HMAC-sealed (`ADR-015`). Saves only
+- **Optional sanitized Local Library (`⇧⌘L`):** off by default and HMAC-sealed (`ADR-015`). Saves only
   flattened, sanitized PNGs to your chosen folder (never unredacted originals or window titles),
   supports metadata-free multi-page PDF export (`LibraryPDFExporter`) and numbered multi-capture
   image stitching (`LibraryStitchExporter`), validates every thumbnail via `ImageDecoder`, and

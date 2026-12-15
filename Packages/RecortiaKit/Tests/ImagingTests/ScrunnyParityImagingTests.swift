@@ -98,9 +98,16 @@ struct ScrunnyParityImagingTests {
         #expect(snapA.pixelSize.width > 0 && snapA.pixelSize.height > 0)
         #expect(SHA256.hash(data: snapA.bytes) == SHA256.hash(data: snapB.bytes))
 
-        // Adversarial Finding #2 regression: renderBase ignores presentation and must succeed with `.image` background.
+        // Adversarial Finding #2 regression: renderBase ignores presentation and must succeed with `.image` background,
+        // including when obfuscations bypass `fastSingleIdentityRenderBase` into `sanitizedLayerImages`.
         let baseImg = try await PrivacyRenderer(store: storeA).renderBase(docA, scale: 1)
         #expect(baseImg.width == 180 && baseImg.height == 100)
+        var docBlurred = docA
+        docBlurred.obfuscations = [
+            CosmeticObfuscation(rect: Rect(x: 10, y: 10, width: 30, height: 20), style: .blur(radius: 6))
+        ]
+        let blurredBaseImg = try await PrivacyRenderer(store: storeA).renderBase(docBlurred, scale: 1)
+        #expect(blurredBaseImg.width == 180 && blurredBaseImg.height == 100)
 
         // Missing background image asset must fail closed with RenderError.missingPixels.
         var brokenDoc = docA

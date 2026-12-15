@@ -230,6 +230,27 @@ struct VignetteCraftFeaturesTests {
         #expect(try Data(contentsOf: original.appendingPathComponent("a.png")) == Data([1]))
     }
 
+    @Test("Partial Trash records undo batch and keeps trashFailed error after reload")
+    func libraryPartialTrashPreservesUndoAndError() throws {
+        let root = try makeLibraryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try Data([1, 2, 3]).write(to: root.appendingPathComponent("good.png"))
+        let model = LibraryModel()
+        model.reload(root: root)
+        let good = try #require(model.items.first)
+        let hostile = LibraryItem(
+            relativePath: "../escape.png", filename: "escape.png", folderName: nil, createdAt: Date(), byteCount: 3)
+
+        model.trashItems([good, hostile], in: root)
+        #expect(model.lastError == .trashFailed)
+        #expect(model.items.isEmpty)
+        #expect(model.undoStack.count == 1)
+
+        model.undoLastTrash(in: root)
+        #expect(model.lastError == nil)
+        #expect(model.items.map(\.filename) == ["good.png"])
+    }
+
     private func libraryPNG(width: Int = 32, height: Int = 24) throws -> Data {
         let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
         let ctx = try #require(

@@ -167,6 +167,30 @@ struct EditorExportTests {
         #expect(h.assets.released.isEmpty)
     }
 
+    @Test("Deleting a layer keeps a framing background image asset alive (deleteSelection pruning)")
+    func deleteSelectionPreservesBackgroundImageAsset() async throws {
+        let h = EditorHarness(session: EditorFixtures.session(undoLimit: 1))
+        let bgURL = URL(fileURLWithPath: "/tmp/recortia-tests/bg-frame.png")
+        let layerURL = URL(fileURLWithPath: "/tmp/recortia-tests/extra-layer.png")
+        h.input.files[bgURL] = .success(Data([2]))
+        h.input.files[layerURL] = .success(Data([3]))
+        #expect(await h.model.setBackgroundImage(from: .file(bgURL)))
+        guard case .image(let bgID) = h.model.document.presentation.background else {
+            Issue.record("expected .image background")
+            return
+        }
+        #expect(await h.model.addImageLayer(from: .file(layerURL)))
+        let addedLayer = try #require(h.model.document.layers.last)
+
+        h.model.select(.layer(addedLayer.id))
+        h.model.deleteSelection()
+        #expect(h.model.document.assets[bgID] != nil)
+        #expect(h.model.document.assets[addedLayer.assetID] == nil)
+
+        h.model.setResizeScale(0.5)
+        #expect(h.assets.released == [addedLayer.assetID])
+    }
+
     @Test("Close releases every asset the editor added, including undone ones")
     func closeReleasesAddedAssets() async {
         let h = EditorHarness()

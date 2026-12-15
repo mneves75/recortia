@@ -4,6 +4,20 @@ import Foundation
 import MacPlatform
 import Observation
 
+/// Localized error notices emitted by `LibraryModel`.
+public enum LibraryErrorNotice: Equatable, Sendable {
+    case readFolderFailed
+    case trashFailed
+    case restoreFailed
+    case pdfTooManyPages(limit: Int)
+    case pdfLeftover(name: String)
+    case pdfExportFailed
+    case stitchInvalidCount
+    case stitchBudgetExceeded
+    case stitchLeftover(name: String)
+    case stitchFailed
+}
+
 /// Manages the opt-in sanitized local capture library UI state (ADR-015).
 @MainActor
 @Observable
@@ -27,7 +41,7 @@ public final class LibraryModel {
         didSet { updateTargets() }
     }
     public private(set) var undoStack: [[LibraryTrashUndoRecord]] = []
-    public private(set) var lastError: String?
+    public private(set) var lastError: LibraryErrorNotice?
 
     @ObservationIgnored private let store = LibraryStore()
     @ObservationIgnored private var identities = LibraryStore.ScanIdentities()
@@ -121,7 +135,7 @@ public final class LibraryModel {
             identities = .init()
             items = []
             selection = []
-            lastError = "Could not read the library folder."
+            lastError = .readFolderFailed
         }
     }
 
@@ -188,14 +202,19 @@ public final class LibraryModel {
     public func trashItems(_ targets: [LibraryItem], in root: URL) {
         guard !targets.isEmpty, isCurrentFolder(root) else { return }
         do {
-            let records = try store.trash(targets, in: root)
-            if !records.isEmpty {
-                undoStack.append(records)
+            let outcome = try store.trash(targets, in: root)
+            if !outcome.records.isEmpty {
+                undoStack.append(outcome.records)
                 if undoStack.count > Self.maxUndoBatches { undoStack.removeFirst() }
+                reload(root: root)
+            } else if outcome.error == nil {
+                reload(root: root)
             }
-            reload(root: root)
+            if outcome.error != nil {
+                lastError = .trashFailed
+            }
         } catch {
-            lastError = "Could not move selected captures to the Trash."
+            lastError = .trashFailed
         }
     }
 
@@ -211,7 +230,7 @@ public final class LibraryModel {
             undoStack.removeLast()
             reload(root: root)
         } catch {
-            lastError = "Could not restore items from the Trash."
+            lastError = .restoreFailed
         }
     }
 
@@ -225,11 +244,11 @@ public final class LibraryModel {
         if let error {
             switch error {
             case .tooManyPages(let limit):
-                lastError = "PDF export supports up to \(limit) captures at once."
+                lastError = .pdfTooManyPages(limit: limit)
             case .leftover(let name):
-                lastError = "Could not finish exporting the PDF; an incomplete file (\(name)) may remain."
+                lastError = .pdfLeftover(name: name)
             default:
-                lastError = "Could not export the selected captures as PDF."
+                lastError = .pdfExportFailed
             }
             return false
         }
@@ -251,20 +270,20 @@ public final class LibraryModel {
 
     public func stitchSelected(_ targets: [LibraryItem], in root: URL, to destination: URL) async -> Bool {
         guard (StitchLayout.minItems...StitchLayout.maxItems).contains(targets.count) else {
-            lastError = "Select 2 to 12 captures to stitch together."
+            lastError = .stitchInvalidCount
             return false
         }
         let error: LibraryStitchExportError? = await Self.stitchOffMain(targets, in: root, to: destination)
         if let error {
             switch error {
             case .invalidCount:
-                lastError = "Select 2 to 12 captures to stitch together."
+                lastError = .stitchInvalidCount
             case .budgetExceeded:
-                lastError = "Selected captures are too large to stitch into one image."
+                lastError = .stitchBudgetExceeded
             case .leftover(let name):
-                lastError = "Could not finish saving the stitched image; an incomplete file (\(name)) may remain."
+                lastError = .stitchLeftover(name: name)
             default:
-                lastError = "Could not stitch the selected captures."
+                lastError = .stitchFailed
             }
             return false
         }

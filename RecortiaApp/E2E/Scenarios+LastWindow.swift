@@ -315,6 +315,7 @@
                 "the review window is shown",
                 await E2EWait.until { NSApp.windows.contains { $0.delegate === controller && $0.isVisible } }
                     ? NSApp.windows.first { $0.delegate === controller } : nil)
+            window.appearance = NSAppearance(named: .aqua)
             window.ignoresMouseEvents = true
             let root = try context.unwrap("the review has content", window.contentView)
             await E2ESnapshot.settle(root)
@@ -363,6 +364,7 @@
                 "the second review window is shown",
                 await E2EWait.until { NSApp.windows.contains { $0.delegate === controller && $0.isVisible } }
                     ? NSApp.windows.last { $0.delegate === controller && $0.isVisible } : nil)
+            accepted.appearance = NSAppearance(named: .aqua)
             accepted.ignoresMouseEvents = true
             let acceptedRoot = try context.unwrap("the second review has content", accepted.contentView)
             await E2ESnapshot.settle(acceptedRoot)

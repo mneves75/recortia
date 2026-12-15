@@ -175,4 +175,23 @@ struct PixelSamplerTests {
                 == RGBA(r: 20, g: 30, b: 10, a: 255))
     }
 
+    @Test("SEC-34: cropped subimages read their own origin instead of parent byte 0")
+    func croppedSubimageReadsOwnOrigin() async throws {
+        // Left half (x 0..<2) is bright red, right half (x 2..<4) is deep blue.
+        var raw: [UInt8] = []
+        for _ in 0..<4 {
+            for x in 0..<4 {
+                raw += x < 2 ? [255, 0, 0, 255] : [0, 20, 220, 255]
+            }
+        }
+        let parent = try ChartFixture.image(width: 4, height: 4, premultipliedRGBA: raw)
+        let cropped = try #require(parent.cropping(to: CGRect(x: 2, y: 0, width: 2, height: 4)))
+        #expect(PixelSampler.color(atX: 0, y: 0, in: cropped) == RGBA(r: 0, g: 20, b: 220, a: 255))
+        #expect(
+            await PixelSampler.averageColor(atX: 1, y: 1, in: cropped, radius: 1) == RGBA(r: 0, g: 20, b: 220, a: 255))
+        #expect(
+            await PixelSampler.darkestColor(centerX: 1, y: 1, in: cropped, side: 3) == RGBA(r: 0, g: 20, b: 220, a: 255)
+        )
+    }
+
 }

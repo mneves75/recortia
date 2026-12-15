@@ -690,8 +690,7 @@ public final class EditorModel {
         edit("Delete") { document in
             document.annotations.removeAll { items.contains(.annotation($0.id)) }
             document.layers.removeAll { items.contains(.layer($0.id)) }
-            let usedAssets = Set(document.layers.map(\.assetID))
-            document.assets = document.assets.filter { usedAssets.contains($0.key) }
+            Self.pruneUnusedAssets(&document)
             document.masks.removeAll { items.contains(.mask($0.id)) }
             document.obfuscations.removeAll { items.contains(.obfuscation($0.id)) }
             document.callouts.removeAll { items.contains(.callout($0.id)) }

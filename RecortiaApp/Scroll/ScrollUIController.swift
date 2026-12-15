@@ -9,7 +9,7 @@ import SwiftUI
 final class ScrollUIController: NSObject, NSWindowDelegate {
     private let model: ScrollSessionModel
     private let displays: () -> [DisplayInfo]
-    private let overlay = RegionOverlayController()
+    private let overlay = RegionOverlayController(prebuilds: false)
     private var hud: HostingPanel?
     private var review: NSWindow?
     private var lastState: ScrollState = .idle
@@ -64,7 +64,7 @@ final class ScrollUIController: NSObject, NSWindowDelegate {
         let panel = Self.makeHUDPanel()
         panel.setContent(LiveScrollHUD(model: model))
         hud = panel
-        panel.present(activate: false)
+        panel.present(activate: false, on: ScreenChoice.screen(displayID: targetDisplayID))
     }
 
     /// Shown without taking focus from the page being scrolled; a click makes it key.
@@ -79,17 +79,19 @@ final class ScrollUIController: NSObject, NSWindowDelegate {
         hud = nil
     }
 
+    private var targetDisplayID: CGDirectDisplayID? {
+        switch model.target {
+        case .region(_, let display)?, .display(let display)?: display.id
+        case .window(let info)?: info.displayID
+        case nil: nil
+        }
+    }
+
     private func showReview() {
         guard review == nil else { return }
         let window = makeReviewWindow()
         // On the display that was scrolled, not the key window's (FR-01).
-        let displayID: CGDirectDisplayID? =
-            switch model.target {
-            case .region(_, let display)?, .display(let display)?: display.id
-            case .window(let info)?: info.displayID
-            case nil: nil
-            }
-        window.center(on: ScreenChoice.screen(displayID: displayID))
+        window.center(on: ScreenChoice.screen(displayID: targetDisplayID))
         AppPresence.shared.present(window)
     }
 

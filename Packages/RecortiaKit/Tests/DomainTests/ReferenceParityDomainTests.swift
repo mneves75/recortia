@@ -34,6 +34,44 @@ struct ReferenceParityDomainTests {
         #expect(result.guide?.position == 280)
     }
 
+    @Test("CanvasSnapping omits inverted guides when aligned targets lie completely off-canvas")
+    func canvasSnappingOmitsOffCanvasGuides() {
+        let canvas = Size<DocumentSpace>(width: 400, height: 300)
+        let offCanvasSibling = Rect<DocumentSpace>(x: 100, y: 420, width: 80, height: 40)
+        let offCanvasMoving = Rect<DocumentSpace>(x: 102, y: 421, width: 60, height: 30)
+        let moved = CanvasSnapping.snapMove(
+            moving: offCanvasMoving, canvasSize: canvas, siblings: [offCanvasSibling], threshold: 6)
+        #expect(moved.guides.allSatisfy { $0.start < $0.end })
+        #expect(!moved.guides.contains { $0.axis == .vertical })
+
+        let resized = CanvasSnapping.snapCoordinate(
+            99, axis: .vertical, crossMin: 420, crossMax: 460,
+            canvasSize: canvas, siblings: [offCanvasSibling], threshold: 6)
+        #expect(resized.value == 100)
+        #expect(resized.guide == nil)
+
+        // Vertical/horizontal positions outside 0...canvasSize must also suppress guides
+        // even when their cross-axis span overlaps the canvas.
+        let offAxisSibling = Rect<DocumentSpace>(x: -50, y: 40, width: 30, height: 40)
+        let offAxisMoving = Rect<DocumentSpace>(x: -22, y: 40, width: 20, height: 40)
+        let movedOffAxis = CanvasSnapping.snapMove(
+            moving: offAxisMoving, canvasSize: canvas, siblings: [offAxisSibling], threshold: 6)
+        #expect(!movedOffAxis.guides.contains { $0.axis == .vertical && $0.position == -20 })
+
+        let resizedOffAxisX = CanvasSnapping.snapCoordinate(
+            -21, axis: .vertical, crossMin: 40, crossMax: 80,
+            canvasSize: canvas, siblings: [offAxisSibling], threshold: 6)
+        #expect(resizedOffAxisX.value == -20)
+        #expect(resizedOffAxisX.guide == nil)
+
+        let offAxisYSibling = Rect<DocumentSpace>(x: 40, y: -50, width: 80, height: 30)
+        let resizedOffAxisY = CanvasSnapping.snapCoordinate(
+            -19, axis: .horizontal, crossMin: 40, crossMax: 120,
+            canvasSize: canvas, siblings: [offAxisYSibling], threshold: 6)
+        #expect(resizedOffAxisY.value == -20)
+        #expect(resizedOffAxisY.guide == nil)
+    }
+
     @Test("FramingAlignment positions content across all 9 grid anchors and Presentation.Inset expands card")
     func framingAlignmentAndInset() {
         let asset = ImageAssetInfo(
