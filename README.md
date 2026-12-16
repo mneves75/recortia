@@ -33,7 +33,7 @@ Download `Recortia-0.27.0.dmg` from the
 Recortia to Applications. To update, install a newer DMG the same way; there is no in-app updater
 yet.
 
-The Homebrew cask (`brew install --cask mneves75/tap/recortia`) still installs the older 0.12.4.
+The Homebrew cask (`brew install --cask mneves75/tap/recortia`) installs 0.27.0.
 
 ## What it does
 

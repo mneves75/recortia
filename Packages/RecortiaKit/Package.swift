@@ -20,7 +20,7 @@ let package = Package(
     // Sparkle (FP-024): the signed updater, an upstream binary target whose checksum its manifest
     // pins at this exact tag. Only `MacPlatform/SparkleUpdateService.swift` imports it.
     dependencies: [
-        .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.10.1")
+        .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.11.0")
     ],
     targets: [
         .target(name: "Domain"),
