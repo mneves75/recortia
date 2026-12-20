@@ -15,6 +15,27 @@ import Testing
 struct ShortcutStatusModelTests {
     private let names = ["captureRegion", "captureDisplay", "captureWindow"]
 
+    @Test("A transient registration failure on the third activation recovers without another activation")
+    func retryFailedRegistrations() {
+        let registry = FakeShortcutRegistry(assigned: Set(names))
+        let model = ShortcutStatusModel(registry: registry, names: names)
+        model.refreshAll()
+        model.refreshAll()
+        var notified = false
+        model.onRegistrationUnavailable = { notified = true }
+        registry.failing = ["captureDisplay"]
+        model.refreshAll()
+        #expect(model.state(of: "captureDisplay") == .failed)
+        #expect(notified && model.needsRegistrationRetry)
+        #expect(!model.isHoldingAny)
+        let previous = registry.probed
+        registry.failing = []
+        model.retryUnavailable()
+        #expect(model.state(of: "captureDisplay") == .active)
+        #expect(!model.needsRegistrationRetry)
+        #expect(registry.probed == previous + ["captureDisplay"])
+    }
+
     @Test("Registration failures are tracked per name")
     func registrationFailure() {
         let registry = FakeShortcutRegistry(assigned: ["captureRegion", "captureWindow"])
@@ -55,7 +76,7 @@ struct ShortcutStatusModelTests {
         let registry = FakeShortcutRegistry(assigned: ["captureRegion"])
         let model = ShortcutStatusModel(registry: registry, names: names)
         var reports = 0
-        model.onHold = { reports += 1 }
+        model.onRegistrationUnavailable = { reports += 1 }
         model.refreshAll()
         #expect(reports == 0)
 
@@ -74,12 +95,12 @@ struct ShortcutStatusModelTests {
         model.refreshAll()
         let probesBefore = registry.probed
 
-        model.refreshHeld()
+        model.retryUnavailable()
         #expect(registry.probed == probesBefore)
         #expect(model.state(of: "captureRegion") == .heldBySystem)
 
         registry.takenBySystem = []
-        model.refreshHeld()
+        model.retryUnavailable()
         #expect(model.state(of: "captureRegion") == .active)
         #expect(registry.probed == probesBefore + ["captureRegion"])
         #expect(!model.isHoldingAny)

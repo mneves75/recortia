@@ -102,8 +102,9 @@ final class AppModel: AppActions {
     @ObservationIgnored private var systemEvents: SystemEventMonitor?
     @ObservationIgnored private var didLaunch = false
     @ObservationIgnored private lazy var captureMenu = CaptureMenuPresenter(actions: self)
-    /// Re-checks held shortcuts until macOS lets their keys go (ADR-005).
+    /// Retries failed registrations and checks for keys released by macOS (ADR-005).
     @ObservationIgnored private var heldShortcutWatch: Task<Void, Never>?
+    @ObservationIgnored private var menuEndObserver: (any NSObjectProtocol)?
     @ObservationIgnored private var activationObserver: (any NSObjectProtocol)?
     @ObservationIgnored private var resignObserver: (any NSObjectProtocol)?
     /// Adopts framework-made windows (About, alerts) that lack a Space policy before the app
@@ -167,8 +168,8 @@ final class AppModel: AppActions {
         preferencesLoop = ObservationLoop { [weak self] in
             self?.applyAppPreferences()
         }
-        // Every path that holds a shortcut starts the watch, including a recording in Settings.
-        shortcutStatus.onHold = { [weak self] in self?.watchHeldShortcuts() }
+        // Every unavailable shortcut starts the watch, including a recording in Settings.
+        shortcutStatus.onRegistrationUnavailable = { [weak self] in self?.watchHeldShortcuts() }
         shortcutStatus.onAttention = { [weak self] in self?.watchHeldShortcuts(restart: true) }
         AppPresence.shared.onLastWindowClosed = { [weak self] in self?.lastWindowClosed() }
     }
@@ -879,21 +880,21 @@ final class AppModel: AppActions {
     }
 
     private func registerShortcutHandlers() {
-        // Hold what macOS claims before any handler exists, so KeyboardShortcuts never registers
-        // those keys, even briefly.
-        refreshShortcuts()
+        // Install handlers while disabled, then check macOS ownership before enabling any.
+        KeyboardShortcuts.disable(ShortcutBinding.all.map(\.name))
         for binding in ShortcutBinding.all {
             let name = binding.name
             KeyboardShortcuts.onKeyUp(for: name) { [weak self] in
-                // A press macOS also claims (its shortcut was turned back on) is left to macOS.
-                guard let self else { return }
-                guard self.shortcutStatus.admitPress(named: name.rawValue) else { return }
-                if let command = binding.command {
-                    self.perform(command)
-                } else if name == .scrollingToggle {
-                    self.toggleScrollingCapture()
-                }
+                self?.handleShortcut(binding)
             }
+        }
+        refreshShortcuts()
+        // KeyboardShortcuts resumes Carbon registrations when tracking ends. Check on the
+        // next turn, after its observer has removed any registrations that failed to resume.
+        menuEndObserver = NotificationCenter.default.addObserver(
+            forName: NSMenu.didEndTrackingNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.refreshShortcuts() }
         }
         activationObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
@@ -908,8 +909,16 @@ final class AppModel: AppActions {
         }
     }
 
-    /// Registers or holds every shortcut. Holding one starts a two-second watch (`onHold`), so a
-    /// default starts working soon after the user turns the macOS shortcut off (ADR-005).
+    func handleShortcut(_ binding: ShortcutBinding) {
+        guard shortcutStatus.admitPress(named: binding.id) else { return }
+        if let command = binding.command {
+            perform(command)
+        } else if binding.name == .scrollingToggle {
+            toggleScrollingCapture()
+        }
+    }
+
+    /// Retry unavailable keys until registration succeeds (ADR-005).
     func refreshShortcuts() {
         shortcutStatus.refreshAll()
         watchHeldShortcuts(restart: true)
@@ -928,7 +937,7 @@ final class AppModel: AppActions {
     }
 
     private func watchHeldShortcuts(restart: Bool = false) {
-        guard shortcutStatus.isHoldingAny else {
+        guard shortcutStatus.needsRegistrationRetry else {
             heldShortcutWatch?.cancel()
             heldShortcutWatch = nil
             return
@@ -944,8 +953,8 @@ final class AppModel: AppActions {
                 try? await Task.sleep(for: Self.heldShortcutPollDelay(afterChecks: checks))
                 checks += 1
                 guard let self, !Task.isCancelled else { return }
-                self.shortcutStatus.refreshHeld()
-                if !self.shortcutStatus.isHoldingAny {
+                self.shortcutStatus.retryUnavailable()
+                if !self.shortcutStatus.needsRegistrationRetry {
                     self.heldShortcutWatch = nil
                     return
                 }

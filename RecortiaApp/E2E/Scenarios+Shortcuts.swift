@@ -59,6 +59,20 @@
                 "\(status.state(of: "captureRegion")) / \(status.state(of: "captureDisplay"))")
             context.check("nothing is held any more", !status.isHoldingAny)
             context.check("a press now runs the command", status.admitPress(named: "captureRegion"))
+            let binding = try context.unwrap(
+                "display shortcut binding", ShortcutBinding.all.first { $0.name == .captureDisplay })
+            let initialCount = harness.capture.captures.count
+            for press in 1...6 {
+                let before = harness.editors.controllers.count
+                app.handleShortcut(binding)
+                _ = try await E2EActions.waitForNewEditor(harness, after: before, context)
+                app.refreshShortcuts()
+                context.check(
+                    "display shortcut press \(press) captures exactly once and stays active",
+                    harness.capture.captures.count == initialCount + press
+                        && harness.capture.captures.last == .display(harness.capture.display)
+                        && status.state(of: binding.id) == .active)
+            }
             await E2ESnapshot.settle(root)
             context.snapshot(root, shot: "active")
             await context.darkHosted(

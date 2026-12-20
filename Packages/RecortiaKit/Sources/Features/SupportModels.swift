@@ -83,9 +83,8 @@ public final class ShortcutStatusModel {
     public private(set) var assignmentRevision = 0
     @ObservationIgnored private let registry: any ShortcutRegistry
     @ObservationIgnored private let names: [String]
-    /// Called whenever a refresh holds a shortcut (a launch, a recording forced onto macOS's keys, a
-    /// press macOS reclaimed), so the caller can watch for macOS to let the keys go.
-    @ObservationIgnored public var onHold: (() -> Void)?
+    /// Starts the retry watch for a system conflict or a failed registration.
+    @ObservationIgnored public var onRegistrationUnavailable: (() -> Void)?
     /// Called when the person looks at shortcut settings, so a held key they free next is
     /// noticed quickly instead of at the watch's backed-off interval.
     @ObservationIgnored public var onAttention: (() -> Void)?
@@ -98,6 +97,8 @@ public final class ShortcutStatusModel {
     public func state(of name: String) -> ShortcutState { states[name] ?? .unassigned }
     /// True while a shortcut waits for macOS to let its keys go, so the caller keeps checking.
     public var isHoldingAny: Bool { states.values.contains(.heldBySystem) }
+
+    public var needsRegistrationRetry: Bool { isHoldingAny || states.values.contains(.failed) }
 
     public func refreshAll() {
         for name in names { refresh(named: name) }
@@ -118,10 +119,10 @@ public final class ShortcutStatusModel {
         assignmentRevision += 1
     }
 
-    /// Re-checks only the held shortcuts, for the periodic watch while macOS claims one; active
+    /// Re-checks only held and failed shortcuts during the periodic watch. Active
     /// registrations are left alone.
-    public func refreshHeld() {
-        for name in names where states[name] == .heldBySystem { refresh(named: name) }
+    public func retryUnavailable() {
+        for name in names where states[name] == .heldBySystem || states[name] == .failed { refresh(named: name) }
     }
 
     /// Re-reads one shortcut (after a recording, a reset, or a System Settings change) and
@@ -139,7 +140,7 @@ public final class ShortcutStatusModel {
             state = registry.canRegister(shortcutNamed: name) ? .active : .failed
         }
         if states[name] != state { states[name] = state }
-        if state == .heldBySystem { onHold?() }
+        if state == .heldBySystem || state == .failed { onRegistrationUnavailable?() }
     }
 
     /// Called when the shortcut fires. A press that arrives while macOS also claims the keys (the
