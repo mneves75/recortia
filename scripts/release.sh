@@ -211,7 +211,7 @@ mkdir -p "$staging"
 ditto "$app" "$staging/Recortia.app"
 ln -s /Applications "$staging/Applications"
 dmg="$out/Recortia-$label.dmg"
-hdiutil create -volname "Recortia $label" -srcfolder "$staging" -fs HFS+ -format UDZO -ov "$dmg" >/dev/null
+hdiutil create -volname "Recortia $label" -srcfolder "$staging" -fs HFS+ -format ULMO -ov "$dmg" >/dev/null
 codesign --sign "Developer ID Application: Marcus Neves (Q96FUTC5G8)" --timestamp "$dmg"
 codesign --verify --strict --verbose=2 "$dmg"
 
