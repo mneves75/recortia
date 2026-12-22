@@ -185,10 +185,6 @@ package struct ScrollFrame: Sendable {
         luma[(rows.lowerBound * width)..<(rows.upperBound * width)]
     }
 
-    package func signatureRows(_ rows: Range<Int>) -> ArraySlice<Float> {
-        signature[(rows.lowerBound * blockCount)..<(rows.upperBound * blockCount)]
-    }
-
     /// Copies `height` rows of `width` RGBA8 pixels from `source` into `destination` with the axes
     /// swapped: source pixel (x, y) lands at row x, column `columnOffset + y` of a destination
     /// `destinationWidth` pixels wide. Pixels are moved whole, never blended.

@@ -222,6 +222,17 @@
             harness.features.capture.cancel()
             try await waitFor("the region overlay hides again") { !overlay.isPresented }
 
+            harness.app.perform(.captureRegion)
+            try await waitFor("the region overlay appears for a freeze") { overlay.isPresented }
+            harness.features.capture.toggleRegionFreeze(on: display)
+            try await waitFor("the overlay shows the frozen frame") { view.showsFrozenFrame }
+            harness.features.capture.cancel()
+            try await waitFor("the frozen overlay hides") { !overlay.isPresented }
+            await settle()
+            context.check(
+                "a frozen panel is replaced by a new pre-built one, never reused",
+                overlay.spare(for: display).map { $0 !== shown && !$0.selectionView.hasShownFrozenFrame } == true)
+
             let changed = DisplayInfo(
                 id: display.id, frame: display.frame, pointPixelScale: display.pointPixelScale,
                 fingerprint: display.fingerprint + "-changed")

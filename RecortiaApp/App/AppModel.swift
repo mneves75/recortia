@@ -90,6 +90,7 @@ final class AppModel: AppActions {
     @ObservationIgnored private let onboardingWindow = OnboardingWindowController()
     @ObservationIgnored private var libraryWindow: LibraryWindowController?
     @ObservationIgnored private let libraryModel = LibraryModel()
+    @ObservationIgnored private var appliedLibraryBookmark: Data?
     @ObservationIgnored private var preferencesLoop: ObservationLoop?
     /// Open requests the system made before launch wired the editors, each kept apart: a cold
     /// launch by Open With, a drop on the Dock icon or `open -a` delivers them before
@@ -174,6 +175,10 @@ final class AppModel: AppActions {
     func applyAppPreferences() {
         NSApp.appearance = Self.nsAppearance(for: settings.preferences.appAppearance)
         AppPresence.shared.alwaysShowsInDock = settings.preferences.alwaysShowsInDock
+        // Resolving a bookmark asks the file system, so only a new bookmark pays for it.
+        let bookmark = settings.preferences.libraryFolderBookmark
+        guard bookmark != appliedLibraryBookmark else { return }
+        appliedLibraryBookmark = bookmark
         let resolved = resolvedLibraryFolder()
         if libraryModel.rootURL != resolved { libraryModel.reload(root: resolved) }
     }
@@ -271,11 +276,8 @@ final class AppModel: AppActions {
             guard self.settings.preferences.keepsLocalLibrary,
                 let currentRoot = self.resolvedLibraryFolder(), currentRoot == root
             else { return }
-            if (try? LibraryStore().save(snapshot, in: currentRoot, appName: appName, organizeByApp: organizeByApp))
-                != nil
-            {
-                self.libraryModel.reload(root: currentRoot)
-            }
+            _ = await self.libraryModel.archive(
+                snapshot, in: currentRoot, appName: appName, organizeByApp: organizeByApp)
         }
     }
 
@@ -689,6 +691,7 @@ final class AppModel: AppActions {
         _ session: DocumentSession, plan: AutomaticExportPlan,
         pinningIfAllowedBy permission: (any ScreenPermissionService)?
     ) {
+        if permission?.isGranted != false { archiveToLibraryIfEnabled(for: session, editor: nil, masks: false) }
         let presentation = features.quickActions.schedulePresentation(
             session, after: plan, pinningIfAllowedBy: permission)
         let id = UUID()

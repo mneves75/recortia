@@ -15,6 +15,25 @@ On 2026-10-16 the repository history was squashed into one commit and the releas
 
 ## [Unreleased]
 
+## [0.28.0] - 2026-12-22
+
+Source candidate, build 46.
+
+- Save captures to the Library and list them off the main thread. With 1,000 files and a 4 MB
+  capture, the longest pause went from about 1 s to 0.1–0.2 s on a loaded Mac.
+- Keep a capture in the Library when its follow-up is the thumbnail or a pin. Only captures that
+  opened in the editor were saved before.
+- After a frozen region capture, build the next overlay ahead of time. The first capture after a
+  freeze used to wait for a new window.
+- Resolve the Library folder only when the folder setting changes, not on every setting change,
+  and skip overlay redraws when nothing changed.
+- Compress the disk image with LZMA: 3.91 MB to 2.58 MB for the same app.
+- Remove two state machines that no app code used, with their TLA+ specs, and other unused code.
+  Add `LibraryArchive.tla` for saves that race Trash, Refresh and other saves.
+- Run package tests optimized through `scripts/test-packages.sh`, locally and in hosted CI.
+  Hosted CI reuses compile results by content and needs one job fewer.
+- Build with stable Xcode 27.3 (27C47).
+
 ## [0.27.0] - 2026-12-15
 
 Build 45.

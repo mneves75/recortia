@@ -31,11 +31,6 @@ enum DesignTokens {
         static func snappy(reduceMotion: Bool) -> Animation? {
             reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.84)
         }
-
-        /// Smooth morphing spring for Liquid Glass container layout shifts; `nil` when Reduce Motion is on.
-        static func fluid(reduceMotion: Bool) -> Animation? {
-            reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.82)
-        }
     }
 
     /// One selection idiom everywhere: list rows, tiles and swatches.

@@ -18,8 +18,9 @@ env:
   # The hosted VM cannot run Vision text recognition; OCR recognition tests run in the local
   # gate, and a control test here fails if Vision starts working (OCRRecognitionTests.swift).
   RECORTIA_VISION_UNAVAILABLE: "1"
-  # Both jobs use the same expression so new tests always land in exactly one shard.
-  SCROLL_AND_TEXT_TESTS: '^ImagingTests\.(Scroll|SensitiveText)'
+  # Every xcodebuild in these jobs reads this file: compile results are reused by content hash.
+  # Local gates and scripts/release.sh never set it, so a release is always compiled from source.
+  XCODE_XCCONFIG_FILE: ${{ github.workspace }}/.github/ci.xcconfig
 
 jobs:
   scripts-and-lint:
@@ -54,8 +55,7 @@ jobs:
       - name: Generated project freshness
         run: scripts/check-project-fresh.sh
 
-  # Keep the long scroll fixtures parallel to the rest. Only core uploads the shared cache.
-  package-tests-imaging-scroll:
+  package-tests:
     runs-on: xcode-27
     timeout-minutes: 20
     steps:
@@ -70,36 +70,14 @@ jobs:
           echo "DEVELOPER_DIR=$developer_dir" >> "$GITHUB_ENV"
       - name: Toolchain check
         run: scripts/doctor.sh
-      - name: Cache SwiftPM build and checkouts (imaging-scroll)
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with: &package-cache
-          path: Packages/RecortiaKit/.build
-          key: spm-build-${{ runner.os }}-${{ hashFiles('TOOLCHAIN.json', 'Packages/RecortiaKit/Package.resolved') }}-${{ hashFiles('Packages/RecortiaKit/Package.swift', 'Packages/RecortiaKit/Sources/**', 'Packages/RecortiaKit/Tests/**') }}
-          restore-keys: |
-            spm-build-${{ runner.os }}-${{ hashFiles('TOOLCHAIN.json', 'Packages/RecortiaKit/Package.resolved') }}-
-      - name: Imaging scroll and sensitive-text tests
-        run: xcrun swift test --package-path Packages/RecortiaKit --force-resolved-versions --disable-index-store -debug-info-format none --parallel --filter "$SCROLL_AND_TEXT_TESTS"
-
-  package-tests-core:
-    runs-on: xcode-27
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Select the stable Xcode named in TOOLCHAIN.json
-        shell: bash
-        run: |
-          sw_vers
-          developer_dir=$(scripts/select-xcode.sh)
-          echo "DEVELOPER_DIR=$developer_dir" >> "$GITHUB_ENV"
-      - name: Toolchain check
-        run: scripts/doctor.sh
-      - name: Cache SwiftPM build and checkouts (core)
+      - name: Restore compile cache (tests)
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with: *package-cache
-      - name: All other package tests
-        run: xcrun swift test --package-path Packages/RecortiaKit --force-resolved-versions --disable-index-store -debug-info-format none --parallel --skip "$SCROLL_AND_TEXT_TESTS"
+        with:
+          path: .build/cas
+          key: cas-tests-${{ hashFiles('TOOLCHAIN.json', '.github/ci.xcconfig') }}-${{ hashFiles('Packages/RecortiaKit/**') }}
+          restore-keys: cas-tests-${{ hashFiles('TOOLCHAIN.json', '.github/ci.xcconfig') }}-
+      - name: Package tests
+        run: scripts/test-packages.sh
 
   app-debug:
     runs-on: xcode-27
@@ -116,11 +94,14 @@ jobs:
           echo "DEVELOPER_DIR=$developer_dir" >> "$GITHUB_ENV"
       - name: Toolchain check
         run: scripts/doctor.sh
-      - name: Cache Xcode SourcePackages (debug)
+      - name: Restore packages and compile cache (debug)
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: .build/dd/SourcePackages
-          key: xcode-spm-debug-${{ runner.os }}-${{ hashFiles('Packages/RecortiaKit/Package.resolved', 'Recortia.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+          path: |
+            .build/dd/SourcePackages
+            .build/cas
+          key: cas-debug-${{ hashFiles('TOOLCHAIN.json', '.github/ci.xcconfig') }}-${{ hashFiles('Packages/RecortiaKit/Sources/**', 'Packages/RecortiaKit/Package.*', 'RecortiaApp/**', 'Recortia.xcodeproj/**') }}
+          restore-keys: cas-debug-${{ hashFiles('TOOLCHAIN.json', '.github/ci.xcconfig') }}-
       - name: Debug app build
         shell: bash
         run: |
@@ -156,11 +137,14 @@ jobs:
           sw_vers
           developer_dir=$(scripts/select-xcode.sh)
           echo "DEVELOPER_DIR=$developer_dir" >> "$GITHUB_ENV"
-      - name: Cache Xcode SourcePackages (release)
+      - name: Restore packages and compile cache (release)
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: .build/dd-release/SourcePackages
-          key: xcode-spm-release-${{ runner.os }}-${{ hashFiles('Packages/RecortiaKit/Package.resolved', 'Recortia.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+          path: |
+            .build/dd-release/SourcePackages
+            .build/cas
+          key: cas-release-${{ hashFiles('TOOLCHAIN.json', '.github/ci.xcconfig') }}-${{ hashFiles('Packages/RecortiaKit/Sources/**', 'Packages/RecortiaKit/Package.*', 'RecortiaApp/**', 'Recortia.xcodeproj/**') }}
+          restore-keys: cas-release-${{ hashFiles('TOOLCHAIN.json', '.github/ci.xcconfig') }}-
       - name: Release build and test-only code scan
         # The Debug gate above never compiles Release; release.sh was the first Release check.
         run: scripts/check-release-build.sh
@@ -171,8 +155,7 @@ jobs:
     if: always()
     needs:
       - scripts-and-lint
-      - package-tests-imaging-scroll
-      - package-tests-core
+      - package-tests
       - app-debug
       - app-release
     steps:
@@ -181,8 +164,7 @@ jobs:
         run: |
           for result in \
             "${{ needs.scripts-and-lint.result }}" \
-            "${{ needs.package-tests-imaging-scroll.result }}" \
-            "${{ needs.package-tests-core.result }}" \
+            "${{ needs.package-tests.result }}" \
             "${{ needs.app-debug.result }}" \
             "${{ needs.app-release.result }}"; do
             if [[ "$result" != "success" ]]; then

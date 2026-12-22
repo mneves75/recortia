@@ -40,6 +40,9 @@ final class RegionOverlayController {
     private var displayOrder: [CGDirectDisplayID] = []
     private let screenForDisplay: (DisplayInfo) -> NSScreen?
     private let pool: WindowSparePool<DisplayInfo, OverlayWindow>
+    private var preparedDisplays: [DisplayInfo] = []
+    /// A panel closed after a freeze left its display without a spare.
+    private var needsReplacement = false
 
     init(
         prebuilds: Bool = RegionOverlayController.prebuildsByDefault,
@@ -63,6 +66,7 @@ final class RegionOverlayController {
     /// Builds and draws a hidden panel for each display, replacing those of displays that changed
     /// or went away. Does nothing without pre-building.
     func prepare(displays: [DisplayInfo]) {
+        preparedDisplays = displays
         pool.prepare(displays)
         for display in displays { pool.spare(for: display)?.displayIfNeeded() }
     }
@@ -157,6 +161,13 @@ final class RegionOverlayController {
         for window in windows.values { hide(window) }
         windows.removeAll()
         displayOrder.removeAll()
+        guard needsReplacement else { return }
+        needsReplacement = false
+        // On a later main-actor turn, so the capture in progress never waits for the new panel.
+        Task { @MainActor [weak self] in
+            guard let self, !isPresented else { return }
+            prepare(displays: preparedDisplays)
+        }
     }
 
     /// Deterministically resolves the overlay window containing `pointer`, honoring inclusive right/top edges.
@@ -175,6 +186,7 @@ final class RegionOverlayController {
         // A panel that drew screen pixels is discarded with its backing store.
         if window.selectionView.hasShownFrozenFrame {
             window.close()
+            needsReplacement = true
         } else {
             pool.giveBack(window, for: window.display)
         }
@@ -276,6 +288,7 @@ final class RegionSelectionView: NSView {
     }
     var notice: String? {
         didSet {
+            guard notice != oldValue else { return }
             setAccessibilityHelp(accessibilityInstructions)
             needsDisplay = true
         }
@@ -283,6 +296,7 @@ final class RegionSelectionView: NSView {
     /// Whether Space switches to a window selection (a plain region capture, not Capture Text).
     var allowsWindowSwitch = false {
         didSet {
+            guard allowsWindowSwitch != oldValue else { return }
             setAccessibilityHelp(accessibilityInstructions)
             needsDisplay = true
         }
@@ -290,6 +304,7 @@ final class RegionSelectionView: NSView {
     /// Whether the size label offers the aspect control; without it a selection is free.
     var offersAspect = true {
         didSet {
+            guard offersAspect != oldValue else { return }
             aspectControl.isHidden = !offersAspect
             selectionDidChange()
         }

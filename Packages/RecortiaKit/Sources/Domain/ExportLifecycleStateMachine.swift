@@ -28,7 +28,6 @@ public struct ExportLifecycleStateMachine<ID: Hashable & Sendable>: Sendable, Eq
     public init() {}
 
     public var isOperationActive: Bool { operationID != nil }
-    public var isCancelRequested: Bool { cancelRequested }
 
     public mutating func beginBatch(documentID: ID) -> Bool {
         guard !batchActive, operationID == nil else { return false }

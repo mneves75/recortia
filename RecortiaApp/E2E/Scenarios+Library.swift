@@ -135,6 +135,41 @@
             await E2ESnapshot.settle(frameView)
             context.check("Toolbar frames stable after refresh", try toolbarFrames() == initialFrames)
             context.snapshot(frameView, shot: "long-folders")
+            try await checkThumbnailCapture(harness, context, root: root)
+        }
+
+        /// The Library keeps every capture, also one whose follow-up is the thumbnail (ADR-015).
+        private static func checkThumbnailCapture(
+            _ harness: E2EHarness, _ context: ScenarioContext, root: URL
+        ) async throws {
+            let store = LibraryStore()
+            let before = try store.scan(root: root).count
+            let bookmark = try root.bookmarkData(
+                options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
+            harness.settings.update {
+                $0.libraryFolderBookmark = bookmark
+                $0.keepsLocalLibrary = true
+                $0.libraryOrganizesByApp = false
+                $0.afterCapture = .showQuickActions
+            }
+            defer {
+                harness.settings.update {
+                    $0.keepsLocalLibrary = false
+                    $0.libraryFolderBookmark = nil
+                    $0.afterCapture = .openEditor
+                }
+                harness.features.quickActions.dismiss()
+            }
+            let capture = harness.features.capture
+            harness.app.perform(.captureRegion)
+            try context.require(
+                "the region is captured",
+                capture.commitRegion(
+                    E2EActions.desktopRect(SyntheticDesktop.notesWindow), on: harness.capture.display))
+            context.check(
+                "a capture shown as a thumbnail is saved to the Library",
+                await E2EWait.until { (try? store.scan(root: root).count) == before + 1 },
+                "\((try? store.scan(root: root).count) ?? -1) of \(before + 1)")
         }
     }
 #endif

@@ -135,36 +135,4 @@ struct ScrunnyParityDomainTests {
         #expect(truncated != nil)
         #expect((truncated?.utf8.count ?? 999) <= LibraryFolderNameSanitizer.maxUTF8Bytes)
     }
-
-    @Test("Property: LibraryStateMachine preserves sealed-consent and trash/undo invariants across random transitions")
-    func libraryStateMachineInvariants() {
-        var rng = SplitMix64(state: 0x0A15_0015_2026_1202)
-        var sm = LibraryStateMachine(maxUndoDepth: 4)
-        for _ in 0..<1_000 {
-            let op = rng.next() % 7
-            let prevTotal = sm.activeCount + sm.trashedCount
-            switch op {
-            case 0: sm.setFolderAuthorized((rng.next() & 1) == 1, sealed: (rng.next() & 1) == 1)
-            case 1: sm.setLibraryEnabled((rng.next() & 1) == 1)
-            case 2: sm.setMaskingPending((rng.next() & 1) == 1)
-            case 3: sm.dropUnverifiedConsent()
-            case 4:
-                let allowed = sm.canArchiveSnapshot
-                let archived = sm.archiveSanitizedSnapshot()
-                #expect(archived == allowed)
-            case 5:
-                let trashed = sm.trashOne()
-                if trashed { #expect(sm.activeCount + sm.trashedCount == prevTotal) }
-            default:
-                let undone = sm.undoTrashOne()
-                if undone { #expect(sm.activeCount + sm.trashedCount == prevTotal) }
-            }
-            if sm.libraryEnabled {
-                #expect(sm.consentSealed && sm.hasFolder)
-            }
-            #expect(sm.undoDepth <= sm.trashedCount)
-            #expect(sm.undoDepth <= sm.maxUndoDepth)
-            #expect(sm.activeCount >= 0 && sm.trashedCount >= 0)
-        }
-    }
 }

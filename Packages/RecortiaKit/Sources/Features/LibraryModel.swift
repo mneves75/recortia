@@ -120,23 +120,69 @@ public final class LibraryModel {
             searchQuery = ""
         }
         guard let root else {
+            revision += 1
             items = []
             selection = []
             lastError = nil
             return
         }
-        do {
-            items = try store.scan(root: root, identities: &identities)
-            if !selection.isEmpty {
-                selection.formIntersection(items.lazy.map(\.id))
-            }
-            lastError = nil
-        } catch {
-            identities = .init()
-            items = []
-            selection = []
-            lastError = .readFolderFailed
+        apply(Self.scan(root, identities: identities))
+    }
+
+    /// Writes `snapshot` into `root` and lists it, with the file work off the main actor so a
+    /// capture never waits for the disk (ADR-015). Returns whether the capture was written.
+    public func archive(
+        _ snapshot: ShareSnapshot, in root: URL, appName: String?, organizeByApp: Bool
+    ) async -> Bool {
+        if rootURL != root { reload(root: root) }
+        guard await Self.saveOffMain(snapshot, in: root, appName: appName, organizeByApp: organizeByApp) else {
+            return false
         }
+        // A folder chosen during the write lists its own files.
+        while rootURL == root {
+            let started = revision
+            let result = await Self.scanOffMain(root, identities: identities)
+            guard revision == started else { continue }
+            if result?.root == rootIdentity { apply(result) } else { reload(root: root) }
+            break
+        }
+        return true
+    }
+
+    /// Counts applied listings. A scan that started before the current one is stale: applying it
+    /// could bring back a trashed row or replace the identity of an unchanged file
+    /// (`LibraryArchive.tla`).
+    @ObservationIgnored private var revision = 0
+
+    private typealias Scan = (root: LibraryStore.RootIdentity?, items: [LibraryItem], next: LibraryStore.ScanIdentities)
+
+    private func apply(_ scan: Scan?) {
+        revision += 1
+        identities = scan?.next ?? .init()
+        items = scan?.items ?? []
+        if !selection.isEmpty { selection.formIntersection(items.lazy.map(\.id)) }
+        lastError = scan == nil ? .readFolderFailed : nil
+    }
+
+    private nonisolated static func scan(_ root: URL, identities: LibraryStore.ScanIdentities) -> Scan? {
+        let store = LibraryStore()
+        let identity = store.rootIdentity(at: root)
+        var next = identities
+        guard let items = try? store.scan(root: root, identities: &next) else { return nil }
+        return (identity, items, next)
+    }
+
+    @concurrent
+    private static func scanOffMain(_ root: URL, identities: LibraryStore.ScanIdentities) async -> Scan? {
+        scan(root, identities: identities)
+    }
+
+    @concurrent
+    private static func saveOffMain(
+        _ snapshot: ShareSnapshot, in root: URL, appName: String?, organizeByApp: Bool
+    ) async -> Bool {
+        guard !Task.isCancelled else { return false }
+        return (try? LibraryStore().save(snapshot, in: root, appName: appName, organizeByApp: organizeByApp)) != nil
     }
 
     // A row ID survives only consecutive scans of the same unchanged file (ADR-015).

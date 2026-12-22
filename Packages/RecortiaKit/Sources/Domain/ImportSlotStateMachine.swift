@@ -46,10 +46,6 @@ public struct ImportSlotStateMachine<ID: Hashable & Sendable>: Hashable, Sendabl
 
     public var isActive: Bool { state.isActive }
 
-    public func ownsSlot(_ id: ID) -> Bool {
-        state == .admitted(id) || state == .importing(id)
-    }
-
     @discardableResult
     public mutating func apply(_ event: ImportSlotEvent<ID>) throws(ImportSlotRejection) -> ImportSlotEffect {
         switch (state, event) {

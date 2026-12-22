@@ -5,7 +5,7 @@ Read order for tasks: `AGENTS.md` → `SPEC.md` → `IMPLEMENTATION_PLAN.md` →
 
 ## Architecture Map (1-line)
 
-`RecortiaApp/` (MainActor root: `App/AppServices.live()`, `AppModel`, `AppPresence`, `SpacePolicy`, `StatusBarController`, `Editor/`, `Capture/`, `Pins/`, `Scroll/`, `Settings/`, `Onboarding/`, DEBUG `E2E/`) → `Packages/RecortiaKit` (`Domain` pure geometry/state machines/16 TLA+ specs → `Imaging` `ImageStore`/`PrivacyRenderer`/`ExportPipeline` → `MacPlatform` ScreenCaptureKit/Sparkle/POSIX sinks → `Features`).
+`RecortiaApp/` (MainActor root: `App/AppServices.live()`, `AppModel`, `AppPresence`, `SpacePolicy`, `StatusBarController`, `Editor/`, `Capture/`, `Pins/`, `Scroll/`, `Settings/`, `Onboarding/`, DEBUG `E2E/`) → `Packages/RecortiaKit` (`Domain` pure geometry/state machines/15 TLA+ specs → `Imaging` `ImageStore`/`PrivacyRenderer`/`ExportPipeline` → `MacPlatform` ScreenCaptureKit/Sparkle/POSIX sinks → `Features`).
 
 > Full invariants (2026-10/11/12 security & performance audits, Space/window qualification, Liquid Glass, TLA+ state machines, appearance controls, and report template) live in `docs/agents/reference.md`.
 
@@ -16,8 +16,9 @@ Read order for tasks: `AGENTS.md` → `SPEC.md` → `IMPLEMENTATION_PLAN.md` →
 ```sh
 ./init.sh check --unsigned                       # doctor, E2E-isolation/entitlement regressions, swift format lint, xcodegen freshness, package tests, Debug build, pt-BR parity, E2E target
 scripts/check-release-build.sh                   # hosted CI: doctor --release, unsigned Release builds, test-only/E2E scans
+scripts/test-packages.sh                         # every package test, optimized build (local gate and hosted CI)
 swift test --package-path Packages/RecortiaKit --filter <TestNameOrSuite>
-python3 scripts/verify-tla.py --tlc              # check all 16 specs/tla/*.tla specs
+python3 scripts/verify-tla.py --tlc              # check all 15 specs/tla/*.tla specs
 python3 scripts/verify-tla.py --conform          # randomized Swift traces vs TLA+ (everystate conform)
 python3 scripts/test-e2e-isolation.py            # E2E sandbox/API isolation guard
 ./init.sh e2e --lang all [--unsigned]            # real app DEBUG runner (-RecortiaE2E <dir>) -> .scratch/e2e/ (take .scratch/e2e.lock; redirect output to file, no pipe)
@@ -42,6 +43,8 @@ See `LibrarySelection.tla` and `librarySelectionTransitions`. Keep row identity 
 replacements separately. A folder switch must invalidate the previous folder’s Undo records.
 Thumbnail tasks and ready images belong to that same scan identity. Retire stale entries before
 accepting late results. See `LibraryThumbnail.tla` and `libraryThumbnailLifecycle`.
+Captures are written and listed off the main actor. A scan older than the current listing is
+stale and runs again. See `LibraryArchive.tla` and `libraryArchiveInterleavings`.
 
 ## Where to Look
 
