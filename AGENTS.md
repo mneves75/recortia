@@ -18,7 +18,7 @@ Read order for tasks: `AGENTS.md` → `SPEC.md` → `IMPLEMENTATION_PLAN.md` →
 scripts/check-release-build.sh                   # hosted CI: doctor --release, unsigned Release builds, test-only/E2E scans
 scripts/test-packages.sh                         # every package test, optimized build (local gate and hosted CI)
 swift test --package-path Packages/RecortiaKit --filter <TestNameOrSuite>
-python3 scripts/verify-tla.py --tlc              # check all 15 specs/tla/*.tla specs
+python3 scripts/verify-tla.py                    # check all 15 specs/tla/*.tla specs (everystate, or TLC without it)
 python3 scripts/verify-tla.py --conform          # randomized Swift traces vs TLA+ (everystate conform)
 python3 scripts/test-e2e-isolation.py            # E2E sandbox/API isolation guard
 ./init.sh e2e --lang all [--unsigned]            # real app DEBUG runner (-RecortiaE2E <dir>) -> .scratch/e2e/ (take .scratch/e2e.lock; redirect output to file, no pipe)

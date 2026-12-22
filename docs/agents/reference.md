@@ -190,7 +190,7 @@ Reference parity & 2026-11-30 security audit invariants (`docs/specs/reference-g
   `RenderRaster(width:height:)`, and `drawBackground` propagates `CGGradient` failures.
   `ImportSlotStateMachine`, `SettingsPrivacyStateMachine`, `ScrollSessionStateMachine`,
   and `PinSlotStateMachine` live in pure `Domain` with matching
-  TLA+ specs in `specs/tla/` verified by `scripts/verify-tla.py --tlc`; routine `SettingsStore.update`
+  TLA+ specs in `specs/tla/` verified by `scripts/verify-tla.py`; routine `SettingsStore.update`
   never clears `unverifiedPrivacyChoice`. Deterministic seeded `HistoricalBug*PropertyTests` run
   in every test gate. Hosted CI runs 4 parallel jobs behind the required `check` aggregator, and
   `scripts/tests-report.py --run-tests` runs script gates in parallel while preserving deterministic
@@ -522,7 +522,7 @@ against `stable_xcode_baseline` (`27.3 (27C47)`, also used by hosted CI), fallin
   all package tests, Debug build, pt-BR coverage of every extracted string, E2E target build); drop `--unsigned` when the signing identity is available.
 - Release check (hosted CI): `scripts/check-release-build.sh` (doctor `--release`, unsigned Release builds of Recortia and RecortiaE2E, scans for test-only code and the E2E runner).
 - One package test: `swift test --package-path Packages/RecortiaKit --filter <TestNameOrSuite>`.
-- Formal TLA+ state-machine check: `python3 scripts/verify-tla.py --tlc` (model-checks all 15 `specs/tla/*.tla` specs with fail-closed state/invariant verification) and `python3 scripts/verify-tla.py --conform` (verifies randomized Swift state-machine execution traces against TLA+ via `everystate conform`).
+- Formal TLA+ state-machine check: `python3 scripts/verify-tla.py` (model-checks all 15 `specs/tla/*.tla` specs with fail-closed state/invariant verification) and `python3 scripts/verify-tla.py --conform` (verifies randomized Swift state-machine execution traces against TLA+ via `everystate conform`).
 - Focused capture and framing acceptance: `./init.sh e2e --lang all --unsigned --only quick-actions,auto-redaction,framing-presets,inspector-context,pins,pin-on-top`
   with the shared native-test lock and an idle, unlocked console. Keep the provenance for each run.
 - End-to-end: `./init.sh e2e --lang all` runs the doctor, then the DEBUG scenario runner

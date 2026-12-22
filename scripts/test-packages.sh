@@ -10,6 +10,13 @@ cd "${0:A:h}/.."
 export DEVELOPER_DIR
 # xcodebuild hands the test process only TEST_RUNNER_ variables, without the prefix.
 export TEST_RUNNER_RECORTIA_VISION_UNAVAILABLE=${RECORTIA_VISION_UNAVAILABLE:-}
+# Each of the four test processes runs as many tests at once as the Mac has cores. With many cores
+# that starves the system's background queues: a 1 ms read waited 2 to 4 s for a thread. Half the
+# cores per process leaves room. Small machines, hosted CI included, keep the default.
+width=$(( $(sysctl -n hw.ncpu) / 2 ))
+if (( width >= 4 )); then
+  export TEST_RUNNER_SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=$width
+fi
 
 root=$PWD
 log=$root/.build/test-packages.log
