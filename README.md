@@ -10,5 +10,8 @@ Static site published from this `gh-pages` branch at https://mneves75.github.io/
   Playwright's cache). After `pnpm install --frozen-lockfile` in `_test/`, `SITE_DIR=.. node _test/e2e.mjs` serves this
   branch locally under `/recortia/`, and `BASE=https://mneves75.github.io/recortia/ node _test/e2e.mjs` checks
   the live site. Screenshots and `report.json` go to `_test/out/`.
+  The slow connection run disables the cache at 400 and 1440 px. It records shifts during video
+  playback, scrolling, sound and comparison controls, copy feedback and language changes.
+  The suite also checks the 404 page, double-size text at 320 px, touch and reduced motion.
 
 Third-party notices: `THIRD_PARTY.txt`.
