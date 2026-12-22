@@ -542,30 +542,30 @@ class DoctorTests(unittest.TestCase):
                 self.assertIn(f"!= expected {SWIFT_MAJOR_MINOR}", result.stderr)
 
     def test_owner_approved_release_toolchain_passes_stable_and_release(self) -> None:
-        approved = [{"version": "27.3", "build": "27C47", "release_channel": "release_candidate", "approved_by": "owner"}]
+        approved = [{"version": "27.4", "build": "27E47", "release_channel": "release_candidate", "approved_by": "owner"}]
         for args in ((), ("--release",)):
             with self.subTest(args=args):
                 result = self.run_doctor(
-                    version="27.3", build="27C47", mode=None, arguments=args, owner_approved=approved
+                    version="27.4", build="27E47", mode=None, arguments=args, owner_approved=approved
                 )
                 self.assertEqual(0, result.returncode, result.stdout + result.stderr)
                 self.assertIn("owner-approved release toolchain", result.stdout)
 
     def test_owner_approved_release_toolchain_rejects_beta_and_unapproved(self) -> None:
         for entry in (
-            [{"version": "27.3", "build": "27C5000", "release_channel": "beta", "approved_by": "owner"}],
-            [{"version": "27.3", "build": "27C47", "release_channel": "release_candidate", "approved_by": "ci"}],
+            [{"version": "27.4", "build": "27C5000", "release_channel": "beta", "approved_by": "owner"}],
+            [{"version": "27.4", "build": "27E47", "release_channel": "release_candidate", "approved_by": "ci"}],
         ):
             with self.subTest(entry=entry):
                 result = self.run_doctor(
-                    version="27.3", build=entry[0]["build"], arguments=("--release",), owner_approved=entry
+                    version="27.4", build=entry[0]["build"], arguments=("--release",), owner_approved=entry
                 )
                 self.assertNotEqual(0, result.returncode, result.stdout)
 
     def test_owner_approved_release_toolchain_still_rejects_unlisted_builds(self) -> None:
-        approved = [{"version": "27.3", "build": "27C47", "release_channel": "release_candidate", "approved_by": "owner"}]
+        approved = [{"version": "27.4", "build": "27E47", "release_channel": "release_candidate", "approved_by": "owner"}]
         result = self.run_doctor(
-            version="27.3", build="27C999", arguments=("--release",), owner_approved=approved
+            version="27.4", build="27E999", arguments=("--release",), owner_approved=approved
         )
         self.assertNotEqual(0, result.returncode, result.stdout)
 
