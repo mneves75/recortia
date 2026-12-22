@@ -26,6 +26,7 @@ const SPEC = {
   },
 };
 const DOWNLOAD = 'https://github.com/mneves75/recortia/releases/latest';
+const IMAGES = 13;   // on each page; a removed image must not pass the size check
 
 // ---- local server (mimics GitHub Pages project path)
 let server, BASE = process.env.BASE;
@@ -71,6 +72,14 @@ async function walk(page) {
   const broken = await page.evaluate(() => [...document.images].filter(i => !i.complete || i.naturalWidth === 0).map(i => i.getAttribute('src')));
   await page.evaluate(() => window.scrollTo(0, 0));
   return broken;
+}
+// planted control: the image check must name a missing file
+{
+  const ctx = await browser.newContext(); const page = await ctx.newPage(); await page.goto(BASE + '404.html');
+  await page.evaluate(() => { for (const s of ['favicon.png', 'nope.webp']) { const i = new Image(); i.src = 'assets/' + s; document.body.append(i); } });
+  const broken = await walk(page);
+  check('control: a planted missing image is reported', broken.join() === 'assets/nope.webp', broken.join(' '));
+  await ctx.close();
 }
 async function axe(page) {
   await page.addScriptTag({ content: axeSrc });
@@ -131,6 +140,18 @@ for (const [lang, S] of Object.entries(SPEC)) {
       // video
       const vsrc = await page.$$eval('video source', ss => ss.map(s => s.getAttribute('src')));
       check(`${tag}: AV1 first, H.264 fallback`, vsrc.join() === [S.video.replace('.mp4', '-av1.mp4'), S.video].join(), vsrc.join(' '));
+      check(`${tag}: the AV1 file is the one selected`, (await page.$eval('video', v => v.currentSrc)).endsWith('-av1.mp4'));
+      // each file on its own: the browser plays only the first one it accepts, so the other could be broken
+      for (const src of vsrc) {
+        const alone = await page.evaluate(src => new Promise(res => {
+          const v = document.createElement('video'); v.muted = true; v.src = src;
+          const end = why => res({ why, duration: v.duration, width: v.videoWidth });
+          v.addEventListener('timeupdate', () => { if (v.currentTime > 0.2) end('played'); });
+          v.addEventListener('error', () => end('error ' + v.error.message)); setTimeout(() => end('timeout'), 8000);
+          v.play().catch(e => end(e.message));
+        }), src);
+        check(`${tag}: ${path.basename(src)} plays on its own`, alone.why === 'played' && Math.abs(alone.duration - 15) < 0.2 && alone.width > 0, JSON.stringify(alone));
+      }
       const dur = await page.$eval('video', v => new Promise(res => { if (v.readyState >= 1) return res(v.duration); v.addEventListener('loadedmetadata', () => res(v.duration), { once: true }); setTimeout(() => res(-1), 8000); }));
       check(`${tag}: video plays 15 s`, dur > 14.8 && dur < 15.2, dur);
       const playing = await page.waitForFunction(() => { const v = document.querySelector('video'); return v && !v.paused && v.currentTime > 0.2; }, null, { timeout: 8000 }).then(() => true, () => false);
@@ -175,6 +196,7 @@ for (const [lang, S] of Object.entries(SPEC)) {
     // a wrong or missing size reserves no space, so the page jumps when the image arrives
     const unsized = await page.$$eval('img', is => is.filter(i => { const w = Number(i.getAttribute('width')), h = Number(i.getAttribute('height')); return !(w > 0 && h > 0 && Math.abs(w / h - i.naturalWidth / i.naturalHeight) < 0.02); }).map(i => i.getAttribute('src') + ' ' + i.getAttribute('width') + 'x' + i.getAttribute('height')));
     check(`${tag}: every image reserves its real aspect`, unsized.length === 0, unsized.join(' | '));
+    const count = await page.locator('img').count(); check(`${tag}: ${IMAGES} images`, count === IMAGES, count);
     const v = await axe(page);
     check(`${tag}: axe WCAG 2.2 AA`, v.length === 0, JSON.stringify(v));
     await page.evaluate(() => window.scrollTo(0, 0));
@@ -194,7 +216,8 @@ for (const [lang, S] of Object.entries(SPEC)) {
     await page.addInitScript(observeShifts);
     await page.goto(url, { waitUntil: 'load' });
     for (let y = 0; y < await page.evaluate(() => document.body.scrollHeight); y += 300) { await page.evaluate(y => window.scrollTo(0, y), y); await page.waitForTimeout(150); }
-    await page.waitForFunction(() => [...document.images].every(i => i.complete), null, { timeout: 15000 }).catch(() => {});
+    const loaded = await page.waitForFunction(() => [...document.images].every(i => i.complete), null, { timeout: 30000 }).then(() => true, () => false);
+    check(`${lang} ${w}px: every image arrives on the slow link`, loaded);
     await page.click('button.copy'); await page.waitForTimeout(300);
     const shifts = await page.evaluate(() => window.shifts);
     check(`${lang} ${w}px: no layout shift on load, scroll or click`, shiftTotal(shifts) < 0.0005, JSON.stringify(shifts));
