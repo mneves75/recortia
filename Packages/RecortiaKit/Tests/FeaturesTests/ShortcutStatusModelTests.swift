@@ -106,6 +106,19 @@ struct ShortcutStatusModelTests {
         #expect(!model.isHoldingAny)
     }
 
+    @Test("Of two commands on the same keys only the first is registered, until one of them gets other keys")
+    func sharedKeys() {
+        let registry = FakeShortcutRegistry(assigned: Set(names))
+        registry.sharing = ["captureWindow": "captureRegion"]
+        let model = ShortcutStatusModel(registry: registry, names: names)
+        model.refreshAll()
+        #expect(names.map { registry.registered[$0] } == [true, true, false])
+        #expect(model.state(of: "captureRegion") == .active)
+
+        model.reassign { registry.sharing = [:] }
+        #expect(names.allSatisfy { registry.registered[$0] == true && model.state(of: $0) == .active })
+    }
+
     @Test("An unassigned shortcut is left registrable so a new recording works at once")
     func unassignedStaysRegistrable() {
         let registry = FakeShortcutRegistry(assigned: [])

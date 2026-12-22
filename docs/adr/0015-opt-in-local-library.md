@@ -40,6 +40,7 @@ A naive library implementation (such as storing `original.png` alongside a remov
    - The write runs off the main actor, so checking a setting or a document just before it can be too late. Each copy holds one `ExportLease` from its capture (`ExportCoordinator.beginLibraryCopy`) until the write claims it. Nothing else permits the write, and nothing renews it.
    - These withdraw it in the same main-actor turn: an edit or a close in any editor of that capture, including one opened from its thumbnail or pin; the Library turned off, moved or reset; a screen lock; and sleep.
    - The masks of automatic redaction are part of the copy, which waits for them, so they do not withdraw it.
+   - Replacing the folder in Finder does not withdraw it. macOS resolves the bookmark by path first, so a folder put in the Library's place becomes the Library for this copy and the next ones, as in 0.27.0.
    - `LibraryArchive.tla` checks that no withdrawn copy is written (`NoWithdrawnWrite`).
 
 ## Alternatives rejected

@@ -103,6 +103,19 @@
                 "only Capture Region accepts ⇧⌘4 while it uses it",
                 recorders.count > 1 && recorders.allSatisfy { accepts($0) == ($0.shortcut == region) })
 
+            // Recortia before 0.28.0 let two commands use the same keys.
+            status.reassign { KeyboardShortcuts.setShortcut(region, for: .captureWindow) }
+            await E2ESnapshot.settle(root)
+            context.check(
+                "Capture Region keeps the keys it shares with Capture Window",
+                status.state(of: "captureRegion") == .active
+                    && status.state(of: "captureWindow") == .usedBy("captureRegion"),
+                "\(status.state(of: "captureRegion")) / \(status.state(of: "captureWindow"))")
+            context.snapshot(root, shot: "shared-keys")
+            await context.darkHosted(
+                tab.frame(width: 560, height: 760), light: root, shot: "shared-keys", surface: "Shortcuts sharing keys")
+            status.reassign { KeyboardShortcuts.setShortcut(nil, for: .captureWindow) }
+
             // KeyboardShortcuts drops a key another app took while it had released its own.
             app.observeShortcutReleases()
             let recorder = try context.unwrap("Capture Region's recorder", recorders.first { $0.shortcut == region })

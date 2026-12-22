@@ -44,6 +44,8 @@ changes without a relaunch.
   them, which could lose a key-up, and did not show whether the next registration worked.
 - (Amended 2026-12-22) The recorder refuses keys that another Recortia command uses and names that
   command. KeyboardShortcuts runs every command that shares a combination, so one press ran both.
+  When earlier versions left two commands on the same keys, the first one in Settings keeps them.
+  The other is not registered, and its row names the first.
 - A shortcut that fires while macOS also claims it does nothing, so a macOS shortcut turned back on
   later never makes both apps react.
 - Changing one assignment or restoring defaults first unregisters all Recortia shortcuts, then

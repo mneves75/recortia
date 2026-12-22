@@ -82,7 +82,9 @@
     final class PreviewShortcutRegistry: ShortcutRegistry {
         var failing: Set<String> = []
         var held: Set<String> = []
-        func isAssigned(shortcutNamed name: String) -> Bool { failing.contains(name) || held.contains(name) }
+        func keys(ofShortcutNamed name: String) -> AnyHashable? {
+            failing.contains(name) || held.contains(name) ? name : nil
+        }
         func isTakenBySystem(shortcutNamed name: String) -> Bool { held.contains(name) }
         func canRegister(shortcutNamed name: String) -> Bool { !failing.contains(name) }
         func setRegistered(_ registered: Bool, shortcutNamed name: String) {}

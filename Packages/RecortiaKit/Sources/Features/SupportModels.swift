@@ -69,6 +69,8 @@ public enum ShortcutState: Hashable, Sendable {
     /// An enabled macOS shortcut uses the same keys; Recortia keeps it unregistered until the user
     /// turns the macOS one off, so one key press never drives both.
     case heldBySystem
+    /// An earlier Recortia command, named here, uses the same keys and keeps them.
+    case usedBy(String)
     /// The system refused the registration (another app may hold it).
     case failed
 }
@@ -129,9 +131,15 @@ public final class ShortcutStatusModel {
     /// registers or holds it.
     public func refresh(named name: String) {
         let state: ShortcutState
-        if !registry.isAssigned(shortcutNamed: name) {
+        let keys = registry.keys(ofShortcutNamed: name)
+        let earlier = names.prefix { $0 != name }
+        if keys == nil {
             registry.setRegistered(true, shortcutNamed: name)
             state = .unassigned
+        } else if let owner = earlier.first(where: { registry.keys(ofShortcutNamed: $0) == keys }) {
+            // The shortcut library runs every registered command that shares the pressed keys.
+            registry.setRegistered(false, shortcutNamed: name)
+            state = .usedBy(owner)
         } else if registry.isTakenBySystem(shortcutNamed: name) {
             registry.setRegistered(false, shortcutNamed: name)
             state = .heldBySystem

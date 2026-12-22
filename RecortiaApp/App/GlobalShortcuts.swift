@@ -111,8 +111,8 @@ final class KeyboardShortcutsRegistry: ShortcutRegistry {
         self.probe = probe
     }
 
-    func isAssigned(shortcutNamed name: String) -> Bool {
-        KeyboardShortcuts.getShortcut(for: KeyboardShortcuts.Name(name)) != nil
+    func keys(ofShortcutNamed name: String) -> AnyHashable? {
+        KeyboardShortcuts.getShortcut(for: KeyboardShortcuts.Name(name)).map(AnyHashable.init)
     }
 
     func isTakenBySystem(shortcutNamed name: String) -> Bool {

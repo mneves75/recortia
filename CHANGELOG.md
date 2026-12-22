@@ -23,7 +23,7 @@ Build 46.
   registration fails. A failed shortcut is now tried again until it registers, and checking its
   state no longer releases the keys.
 - Refuse a shortcut that another Recortia command already uses, and name that command. One press
-  used to run both.
+  used to run both. If two commands already share keys, the first one in Settings keeps them.
 - Save captures to the Library and list them off the main thread. With 1,000 files and a 4 MB
   capture, the longest pause went from about 1 s to 0.1–0.2 s on a loaded Mac.
 - Keep a capture in the Library when its follow-up is the thumbnail or a pin. Only captures that
