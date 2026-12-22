@@ -48,17 +48,32 @@ struct EditorExportTests {
         #expect(outcome.didWrite)
     }
 
-    @Test("Redacting or closing stops a Library copy that is not written yet (RED-03)", arguments: [true, false])
-    func changeRevokesLibraryCopy(redacts: Bool) throws {
+    enum LibraryWithdrawal: CaseIterable { case redact, close, turnOff, move, reset, editPin }
+
+    @Test("Every withdrawal stops an unwritten Library copy in the same turn", arguments: LibraryWithdrawal.allCases)
+    func withdrawalRevokesLibraryCopy(_ withdrawal: LibraryWithdrawal) async throws {
         let h = EditorHarness()
-        let lease = ExportLease()
-        h.model.libraryLease = lease
-        if redacts {
+        h.settings.update {
+            $0.libraryFolderBookmark = Data([1])
+            $0.keepsLocalLibrary = true
+        }
+        let lease = h.export.beginLibraryCopy(of: h.model.session.document.id)
+        h.settings.update { $0.autoCopy.toggle() }
+        #expect(!lease.isRevoked)
+        switch withdrawal {
+        case .redact:
             h.model.selectTool(.redact)
-            #expect(!lease.isRevoked)
             h.drag((10, 10), (40, 30))
-        } else {
-            h.model.close()
+        case .close: h.model.close()
+        case .turnOff: h.settings.update { $0.keepsLocalLibrary = false }
+        case .move: h.settings.update { $0.libraryFolderBookmark = Data([2]) }
+        case .reset: h.settings.resetToDefaults()
+        case .editPin:
+            let session = h.model.session
+            let pin = try await h.pins.pin(session, currentSession: { session })
+            let reopened = try #require(await h.pins.reopenSession(for: pin, assets: h.assets))
+            #expect(!lease.isRevoked)
+            h.export.revokeLibraryCopy(of: reopened.document.id)
         }
         #expect(lease.isRevoked)
     }

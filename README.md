@@ -6,7 +6,7 @@ upload. The local Library saves sanitized captures only when you enable it.
 
 The latest published version is **0.28.0** (build 46;
 [0.28.0 release](https://github.com/mneves75/recortia/releases/tag/v0.28.0)). It saves to the
-Library without pausing the app, keeps global shortcuts working after a failed registration, and
+Library in the background, keeps global shortcuts working after a failed registration, and
 is a smaller download. **0.27.0** fixed multi-monitor region selection, overlay focus and
 secondary-display HUD/Quick Actions anchoring, and hardened imaging, scroll partial-limit reporting, canvas snap bounds, and Library Trash Undo
 reliability (building on the **0.25.0**–**0.26.0** source candidates and the **0.24.0**–**0.24.2**

@@ -194,6 +194,43 @@
             context.check(
                 "a capture whose screen access was withdrawn is not saved to the Library", after == before + 1,
                 "\(after) of \(before + 1)")
+            harness.permission.isGranted = true
+
+            // Both withdrawals happen while the Library copy is still being rendered.
+            harness.settings.update { $0.afterCapture = .showQuickActions }
+            func checkWithdrawn(_ reason: String, by withdraw: () async throws -> Void) async throws {
+                gate.holdNextSnapshot = true
+                harness.app.perform(.captureRegion)
+                try context.require(
+                    "a region is captured (\(reason))",
+                    capture.commitRegion(
+                        E2EActions.desktopRect(SyntheticDesktop.notesWindow), on: harness.capture.display))
+                try context.require(
+                    "the Library copy waits at the render (\(reason))", await E2EWait.until { gate.isWaiting })
+                try await withdraw()
+                gate.release()
+                try context.require(
+                    "the exports end (\(reason))",
+                    await E2EWait.until { harness.app.automaticExportsInFlight == 0 })
+                let count = try store.scan(root: root).count
+                context.check(
+                    "no older copy is saved to the Library (\(reason))", count == before + 1,
+                    "\(count) of \(before + 1)")
+            }
+            try await checkWithdrawn("redacted in an editor opened from the thumbnail") {
+                try context.require(
+                    "the thumbnail shows", await E2EWait.until { harness.features.quickActions.isShown })
+                let editors = harness.editors.controllers.count
+                harness.features.quickActions.openInEditor()
+                let editor = try await E2EActions.waitForNewEditor(harness, after: editors, context)
+                E2EActions.drag(
+                    editor.model, .redact, from: E2EActions.point(20, 20), to: E2EActions.point(80, 60))
+                context.check("the redaction lands", editor.model.document.masks.count == 1)
+            }
+            try await checkWithdrawn("Library turned off and on again") {
+                harness.settings.update { $0.keepsLocalLibrary = false }
+                harness.settings.update { $0.keepsLocalLibrary = true }
+            }
         }
     }
 #endif

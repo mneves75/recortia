@@ -373,9 +373,6 @@ public final class EditorModel {
         knownAssets.subtract(unreachable)
     }
 
-    /// The Library copy being written now. A change or a close stops it before its file is written.
-    @ObservationIgnored public var libraryLease: ExportLease?
-
     func didChange(from before: Document, epoch: UInt64) {
         noteUndoEvictionIfNeeded()
         guard session.document != before || session.privacyEpoch != epoch else { return }
@@ -384,7 +381,7 @@ public final class EditorModel {
         releaseUnreachableAssets()
         // A drag offered for the previous state must not deliver it (RED-03, EXP-02).
         environment.export.invalidatePendingDrag(documentID: session.document.id)
-        libraryLease?.revoke()
+        environment.export.revokeLibraryCopy(of: session.document.id)
         let existing = Set(allItemIDs)
         selection = selection.filter(existing.contains)
         loadSelectedTextAppearance()

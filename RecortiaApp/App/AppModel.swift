@@ -91,8 +91,6 @@ final class AppModel: AppActions {
     @ObservationIgnored private var libraryWindow: LibraryWindowController?
     @ObservationIgnored private let libraryModel = LibraryModel()
     @ObservationIgnored private var appliedLibraryBookmark: Data?
-    /// Library copies not written yet; turning the Library off or moving it revokes them.
-    @ObservationIgnored private var libraryLeases: [UUID: ExportLease] = [:]
     @ObservationIgnored private var preferencesLoop: ObservationLoop?
     /// Open requests the system made before launch wired the editors, each kept apart: a cold
     /// launch by Open With, a drop on the Dock icon or `open -a` delivers them before
@@ -178,7 +176,6 @@ final class AppModel: AppActions {
     func applyAppPreferences() {
         NSApp.appearance = Self.nsAppearance(for: settings.preferences.appAppearance)
         AppPresence.shared.alwaysShowsInDock = settings.preferences.alwaysShowsInDock
-        if !settings.preferences.keepsLocalLibrary { libraryLeases.values.forEach { $0.revoke() } }
         // Resolving a bookmark asks the file system, so only a new bookmark pays for it.
         let bookmark = settings.preferences.libraryFolderBookmark
         guard bookmark != appliedLibraryBookmark else { return }
@@ -227,7 +224,6 @@ final class AppModel: AppActions {
             $0.libraryFolderBookmark = bookmark
             $0.keepsLocalLibrary = true
         }
-        libraryLeases.values.forEach { $0.revoke() }
         libraryModel.reload(root: folder)
         libraryWindow?.present(rootURL: folder)
     }
@@ -247,49 +243,33 @@ final class AppModel: AppActions {
     /// Saves a sanitized `ShareSnapshot` of `session` into the opt-in local library (ADR-015).
     /// Only runs when `keepsLocalLibrary` is enabled, a valid folder bookmark is resolved, and
     /// automatic masking is not pending. Tracked in `pendingAutomaticExports` and counted in
-    /// `automaticExportsInFlight` so `.screenLocked`, `.sleeping`, editor close, privacy-epoch
-    /// edits, and `QuitAfterLastWindow` govern it identically to every other automatic export.
+    /// `automaticExportsInFlight` so `QuitAfterLastWindow` waits for it like every other automatic
+    /// export. The lease starts with the capture and is the only permission to write: an edit or a
+    /// close in any editor of the capture, the Library turned off or moved, a screen lock and sleep
+    /// each revoke it at once (`ExportCoordinator.beginLibraryCopy`).
     private func archiveToLibraryIfEnabled(
-        for session: DocumentSession, editor: EditorModel?, masks: Bool,
-        ifAllowedBy permission: (any ScreenPermissionService)? = nil
+        for session: DocumentSession, masks: Bool, ifAllowedBy permission: (any ScreenPermissionService)? = nil
     ) {
         guard settings.preferences.keepsLocalLibrary, !masks, let root = resolvedLibraryFolder() else { return }
         let organizeByApp = settings.preferences.libraryOrganizesByApp
         let appName = NSWorkspace.shared.frontmostApplication?.localizedName
         let options = settings.exportOptions
         let exporter = features.export
+        let lease = exporter.beginLibraryCopy(of: session.document.id)
         let id = UUID()
         automaticExportsInFlight += 1
         pendingAutomaticExports[id] = Task { [weak self] in
             defer {
-                self?.libraryLeases[id] = nil
+                exporter.endLibraryCopy(lease)
                 self?.pendingAutomaticExports.removeValue(forKey: id)
                 self?.automaticExportsInFlight -= 1
             }
-            guard let self, !Task.isCancelled else { return }
-            let liveSession: DocumentSession
-            if let editor {
-                guard !editor.isClosed, !editor.isMaskingPending else { return }
-                liveSession = editor.session
-            } else {
-                liveSession = session
-            }
-            guard let snapshot = try? await exporter.makeSanitizedSnapshot(for: liveSession, options: options) else {
-                return
-            }
-            guard !Task.isCancelled else { return }
-            if let editor {
-                guard !editor.isClosed, !editor.isMaskingPending, editor.session.accepts(snapshot) else { return }
-            }
-            guard self.settings.preferences.keepsLocalLibrary, permission?.isGranted != false,
-                let currentRoot = self.resolvedLibraryFolder(), currentRoot == root
+            guard !lease.isRevoked,
+                let snapshot = try? await exporter.makeSanitizedSnapshot(for: session, options: options),
+                let self, !lease.isRevoked, permission?.isGranted != false
             else { return }
-            // Set in the same turn as the checks above, so no later change can slip between.
-            let lease = ExportLease()
-            self.libraryLeases[id] = lease
-            editor?.libraryLease = lease
             _ = await self.libraryModel.archive(
-                snapshot, in: currentRoot, appName: appName, organizeByApp: organizeByApp, lease: lease)
+                snapshot, in: root, appName: appName, organizeByApp: organizeByApp, lease: lease)
         }
     }
 
@@ -693,6 +673,7 @@ final class AppModel: AppActions {
     /// Cancels every pending automatic-export task (including batches waiting on masking or an
     /// export slot) so screen lock never allows a deferred write to start later (SEC-07).
     private func cancelPendingAutomaticExports() {
+        features.export.revokeLibraryCopies()
         let tasks = pendingAutomaticExports.values
         pendingAutomaticExports.removeAll()
         for task in tasks { task.cancel() }
@@ -703,7 +684,7 @@ final class AppModel: AppActions {
         _ session: DocumentSession, plan: AutomaticExportPlan,
         pinningIfAllowedBy permission: (any ScreenPermissionService)?
     ) {
-        archiveToLibraryIfEnabled(for: session, editor: nil, masks: false, ifAllowedBy: permission)
+        archiveToLibraryIfEnabled(for: session, masks: false, ifAllowedBy: permission)
         let presentation = features.quickActions.schedulePresentation(
             session, after: plan, pinningIfAllowedBy: permission)
         let id = UUID()
@@ -759,7 +740,7 @@ final class AppModel: AppActions {
     private func runAutomaticExports(
         _ plan: AutomaticExportPlan, for session: DocumentSession, editor: EditorModel?, masks: Bool
     ) {
-        archiveToLibraryIfEnabled(for: session, editor: editor, masks: masks)
+        archiveToLibraryIfEnabled(for: session, masks: masks)
         guard !plan.isEmpty else { return }
         let export = features.export
         let id = UUID()

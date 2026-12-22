@@ -11,6 +11,8 @@ root=$PWD
 
 : "${DEVELOPER_DIR:=/Applications/Xcode.app/Contents/Developer}"
 export DEVELOPER_DIR
+# Hosted CI points this at a compile cache; a signed build never reads one.
+unset XCODE_XCCONFIG_FILE
 
 # Anything but no argument or exactly --dry-run is refused: a misspelt dry run must never select
 # the real release path.

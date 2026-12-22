@@ -122,7 +122,9 @@ public final class PinsModel {
             assets.release(info.id)
             return nil
         }
-        return DocumentSession(document: Document(asset: info))
+        let document = Document(asset: info)
+        if let source = pin.sourceDocumentID { exports.shareLibraryCopy(of: source, with: document.id) }
+        return DocumentSession(document: document)
     }
 
     /// Appends a pin into a free slot. A rendering request calls this while still holding its own
