@@ -117,9 +117,9 @@ def page(lang, t):
     url = ORIGIN + t['dir']
     feats = '\n'.join(f'''        <article class="cell cell-{k}" data-reveal>
           <div class="shot"><img src="{r}assets/img/{t['img']}/{img}.webp" alt="{e(alt)}" width="{w}" height="{h}" loading="lazy" decoding="async"></div>
-          <h3>{e(h)}</h3>
+          <h3>{e(title)}</h3>
           <p>{e(p)}</p>
-        </article>''' for k, img, w, h, h, p, alt in t['feats'])
+        </article>''' for k, img, w, h, title, p, alt in t['feats'])
     privs = '\n'.join(f'''        <div class="fact" data-reveal>
           {icon(ic)}
           <h3>{e(h)}</h3>
@@ -186,6 +186,7 @@ def page(lang, t):
     </div>
     <figure class="player">
       <video playsinline loop muted controls preload="metadata" poster="{r}assets/{t['poster']}" width="1920" height="1080" aria-label="{e(t['video_label'])}">
+        <source src="{r}assets/{t['video'].replace('.mp4', '-av1.mp4')}" type='video/mp4; codecs="av01.0.09M.10, opus"'>
         <source src="{r}assets/{t['video']}" type="video/mp4">
       </video>
       <button class="sound" type="button" aria-pressed="false" hidden data-on="{e(t['sound_on'])}" data-off="{e(t['sound_off'])}">{icon('speaker-slash', 'ico off')}{icon('speaker-high', 'ico on')}<span class="lbl" data-a="{e(t['sound_on'])}" data-b="{e(t['sound_off'])}"><span class="lbl-t">{e(t['sound_on'])}</span></span></button>

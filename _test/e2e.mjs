@@ -4,7 +4,7 @@
 // Writes screenshots + report.json to ./out/<run>/ and exits non-zero on any failure.
 import { chromium } from 'playwright-core';
 import { createServer } from 'node:http';
-import { readFileSync, existsSync, statSync, mkdirSync, writeFileSync } from 'node:fs';
+import { readFileSync, readdirSync, existsSync, statSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -54,7 +54,10 @@ if (!BASE) {
 const results = []; let failed = 0;
 const check = (name, ok, detail = '') => { results.push({ name, ok: !!ok, detail: String(detail).slice(0, 400) }); if (!ok) { failed++; console.log('FAIL', name, detail); } else console.log('ok  ', name); };
 
-const exe = `${process.env.HOME}/Library/Caches/ms-playwright/chromium_headless_shell-1243/chrome-headless-shell-mac-arm64/chrome-headless-shell`;
+// the newest headless shell Playwright has installed on this Mac
+const cache = `${process.env.HOME}/Library/Caches/ms-playwright`;
+const shell = readdirSync(cache).filter(d => d.startsWith('chromium_headless_shell-')).sort((a, b) => a.split('-').at(-1) - b.split('-').at(-1)).at(-1);
+const exe = `${cache}/${shell}/chrome-headless-shell-mac-arm64/chrome-headless-shell`;
 const browser = await chromium.launch({ executablePath: exe, args: ['--autoplay-policy=no-user-gesture-required'] });
 const axeSrc = readFileSync(path.join(here, 'node_modules/axe-core/axe.min.js'), 'utf8');
 
@@ -86,6 +89,19 @@ async function axe(page) {
   await ctx.close();
 }
 
+// records every layout shift, including those within 500 ms of input
+const observeShifts = () => { window.shifts = []; new PerformanceObserver(l => { for (const e of l.getEntries()) window.shifts.push([e.value, ...e.sources.map(s => s.node?.className || s.node?.nodeName)]); }).observe({ type: 'layout-shift', buffered: true }); };
+const shiftTotal = shifts => shifts.reduce((n, [v]) => n + v, 0);
+// planted control: text pushed down by late content must be recorded
+{
+  const ctx = await browser.newContext(); const page = await ctx.newPage(); await page.addInitScript(observeShifts);
+  await page.goto('data:text/html,<title>c</title><p id=a>first</p><p>pushed down</p>'); await page.waitForTimeout(200);
+  await page.evaluate(() => { document.querySelector('#a').style.height = '300px'; }); await page.waitForTimeout(300);
+  const shifts = await page.evaluate(() => window.shifts);
+  check('control: a planted layout shift is recorded', shiftTotal(shifts) > 0.0005, JSON.stringify(shifts));
+  await ctx.close();
+}
+
 for (const [lang, S] of Object.entries(SPEC)) {
   const url = BASE + S.path;
   for (const scheme of ['dark', 'light']) {
@@ -113,8 +129,8 @@ for (const [lang, S] of Object.entries(SPEC)) {
       const txt = await page.evaluate(() => document.body.innerText);
       check(`${tag}: no em or en dashes in visible text`, !/[—–]/.test(txt), (txt.match(/.{0,30}[—–].{0,30}/) || [''])[0]);
       // video
-      const vsrc = await attr(page, 'video source', 'src');
-      check(`${tag}: video source`, vsrc === S.video, vsrc);
+      const vsrc = await page.$$eval('video source', ss => ss.map(s => s.getAttribute('src')));
+      check(`${tag}: AV1 first, H.264 fallback`, vsrc.join() === [S.video.replace('.mp4', '-av1.mp4'), S.video].join(), vsrc.join(' '));
       const dur = await page.$eval('video', v => new Promise(res => { if (v.readyState >= 1) return res(v.duration); v.addEventListener('loadedmetadata', () => res(v.duration), { once: true }); setTimeout(() => res(-1), 8000); }));
       check(`${tag}: video plays 15 s`, dur > 14.8 && dur < 15.2, dur);
       const playing = await page.waitForFunction(() => { const v = document.querySelector('video'); return v && !v.paused && v.currentTime > 0.2; }, null, { timeout: 8000 }).then(() => true, () => false);
@@ -156,6 +172,9 @@ for (const [lang, S] of Object.entries(SPEC)) {
     await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: scheme });
     const broken = await walk(page);
     check(`${tag}: every image loads`, broken.length === 0, broken.join(' '));
+    // a wrong or missing size reserves no space, so the page jumps when the image arrives
+    const unsized = await page.$$eval('img', is => is.filter(i => { const w = Number(i.getAttribute('width')), h = Number(i.getAttribute('height')); return !(w > 0 && h > 0 && Math.abs(w / h - i.naturalWidth / i.naturalHeight) < 0.02); }).map(i => i.getAttribute('src') + ' ' + i.getAttribute('width') + 'x' + i.getAttribute('height')));
+    check(`${tag}: every image reserves its real aspect`, unsized.length === 0, unsized.join(' | '));
     const v = await axe(page);
     check(`${tag}: axe WCAG 2.2 AA`, v.length === 0, JSON.stringify(v));
     await page.evaluate(() => window.scrollTo(0, 0));
@@ -163,6 +182,22 @@ for (const [lang, S] of Object.entries(SPEC)) {
     await page.screenshot({ path: path.join(OUT, `${lang}-${scheme}-1440-fold.png`) });
     check(`${tag}: no console errors`, errors.length === 0, errors.join(' | '));
     check(`${tag}: no failed requests`, bad.length === 0, bad.join(' | '));
+    await ctx.close();
+  }
+  // layout shifts on a slow link with the cache off: load, scroll, then the main controls
+  for (const w of [1440, 400]) {
+    const ctx = await browser.newContext({ viewport: { width: w, height: 860 } }); const page = await ctx.newPage();
+    const cdp = await ctx.newCDPSession(page); await cdp.send('Network.enable');
+    await cdp.send('Network.setCacheDisabled', { cacheDisabled: true });
+    await cdp.send('Network.emulateNetworkConditions', { offline: false, latency: 150, downloadThroughput: 200_000, uploadThroughput: 90_000 });
+    await page.route('**/*.mp4', r => r.abort());   // the player reserves its own box; do not wait for the video
+    await page.addInitScript(observeShifts);
+    await page.goto(url, { waitUntil: 'load' });
+    for (let y = 0; y < await page.evaluate(() => document.body.scrollHeight); y += 300) { await page.evaluate(y => window.scrollTo(0, y), y); await page.waitForTimeout(150); }
+    await page.waitForFunction(() => [...document.images].every(i => i.complete), null, { timeout: 15000 }).catch(() => {});
+    await page.click('button.copy'); await page.waitForTimeout(300);
+    const shifts = await page.evaluate(() => window.shifts);
+    check(`${lang} ${w}px: no layout shift on load, scroll or click`, shiftTotal(shifts) < 0.0005, JSON.stringify(shifts));
     await ctx.close();
   }
   // widths: no horizontal scroll, screenshots
