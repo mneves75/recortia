@@ -40,12 +40,12 @@ if ! xcodebuild test-without-building "${common[@]}" -parallel-testing-enabled Y
   exit 1
 fi
 
-# xcodebuild also succeeds when it finds no tests, so every bundle must report some.
+# xcodebuild also succeeds when tests are missing or skipped, so every bundle must pass some.
 xcrun xcresulttool get test-results tests --path "$result" | python3 -c '
 import json, sys
 
 def cases(node):
-    own = 1 if node.get("nodeType") == "Test Case" else 0
+    own = 1 if node.get("nodeType") == "Test Case" and node.get("result") == "Passed" else 0
     return own + sum(map(cases, node.get("children", [])))
 
 def bundles(node):
@@ -61,7 +61,7 @@ for node in json.load(sys.stdin)["testNodes"]:
 expected = {"DomainTests", "FeaturesTests", "ImagingTests", "MacPlatformTests"}
 missing = [name for name in sorted(expected) if not found.get(name)]
 if missing:
-    sys.exit("test-packages: no tests ran in " + ", ".join(missing))
+    sys.exit("test-packages: no test passed in " + ", ".join(missing))
 detail = ", ".join(f"{name} {count}" for name, count in sorted(found.items()))
 print(f"test-packages: {sum(found.values())} tests passed ({detail})")
 '

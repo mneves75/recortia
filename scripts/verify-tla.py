@@ -19,6 +19,7 @@ DEFAULT_TLA2TOOLS_JAR = Path.home() / ".cache" / "tlaplus" / "tla2tools.jar"
 ROOT = Path(__file__).resolve().parent.parent
 TLA_DIR = ROOT / "specs" / "tla"
 SUBPROCESS_TIMEOUT_SECONDS = 120
+BUILD_TIMEOUT_SECONDS = 1200
 
 STATS_RE = re.compile(
     r"(\d[\d,]*)\s+states generated,\s+(\d[\d,]*)\s+distinct states found",
@@ -217,23 +218,23 @@ def generate_swift_traces(trace_dir: Path) -> tuple[int, str]:
     env = os.environ.copy()
     env.setdefault("DEVELOPER_DIR", "/Applications/Xcode.app/Contents/Developer")
     env["RECORTIA_TLA_TRACE_DIR"] = str(trace_dir)
-    cmd = [
-        "xcrun",
-        "swift",
-        "test",
-        "--force-resolved-versions",
-        "--package-path",
-        "Packages/RecortiaKit",
-        "--filter",
-        "StateMachineConformanceTests",
+    package = ["--force-resolved-versions", "--package-path", "Packages/RecortiaKit"]
+    # Built on its own: after a clean checkout the build alone can pass the limit for the traces.
+    steps = [
+        (["xcrun", "swift", "build", "--build-tests", *package], BUILD_TIMEOUT_SECONDS),
+        (
+            ["xcrun", "swift", "test", "--skip-build", *package, "--filter", "StateMachineConformanceTests"],
+            SUBPROCESS_TIMEOUT_SECONDS,
+        ),
     ]
-    try:
-        proc = subprocess.run(
-            cmd, cwd=ROOT, env=env, capture_output=True, text=True, timeout=SUBPROCESS_TIMEOUT_SECONDS
-        )
-        return proc.returncode, proc.stdout + proc.stderr
-    except subprocess.TimeoutExpired as exc:
-        return 124, f"timeout after {SUBPROCESS_TIMEOUT_SECONDS}s: {exc}"
+    for cmd, limit in steps:
+        try:
+            proc = subprocess.run(cmd, cwd=ROOT, env=env, capture_output=True, text=True, timeout=limit)
+        except subprocess.TimeoutExpired as exc:
+            return 124, f"timeout after {limit}s: {exc}"
+        if proc.returncode != 0:
+            break
+    return proc.returncode, proc.stdout + proc.stderr
 
 
 def main() -> int:

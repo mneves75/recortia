@@ -52,6 +52,19 @@ struct WindowSparePoolTests {
         #expect(builder.built.sorted() == ["a", "b", "c"])
     }
 
+    @Test("Preparing while a window is in use builds no second one, and that window can still return")
+    func prepareSkipsTakenKeys() throws {
+        let builder = Builder()
+        let pool = WindowSparePool<String, Window>(isEnabled: true, build: builder.build)
+        pool.prepare(["a", "b"])
+        let shown = try #require(pool.take("a"))
+        pool.prepare(["a", "b"], taken: ["a"])
+        #expect(pool.spare(for: "a") == nil)
+        #expect(builder.built.sorted() == ["a", "b"])
+        #expect(pool.giveBack(shown, for: "a"))
+        #expect(pool.spare(for: "a") === shown)
+    }
+
     @Test("A window given back is kept only for a wanted key without a spare")
     func giveBackIsBounded() throws {
         let builder = Builder()

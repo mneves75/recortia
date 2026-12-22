@@ -799,8 +799,15 @@ Branch `t3/liquid-glass-redesign` from `origin/main` `5d5afb6`. Spec and evidenc
 - Every attempt, kept or rejected, with its numbers: `docs/specs/hillclimb-2026-12-21/decision.tsv`.
 - Moved Library saves off the main actor, kept thumbnail and pin captures in the Library, and
   rebuilt the spare overlay after a frozen capture. Removed two state machines that only tests ran.
-- `LibraryArchive.tla`: 24,530 distinct states pass. Without the stale-scan check, TLC finds a
+- `LibraryArchive.tla`: 26,312 distinct states pass. Without the stale-scan check, TLC finds a
   trashed capture coming back in 7 steps, and `libraryArchiveInterleavings` fails 3 times out of 3.
+- An independent review (`gpt-6.3-astra`) found eight problems. Fixed: a screen lock during folder
+  work could still let the Library write start; Automatic Pin saved to the Library after screen
+  access was withdrawn; an archive could still list a new or replaced folder on the main actor; a
+  disconnected Library folder was not tried again; preparing overlays could build a second panel
+  for a display already in use; a bundle with only skipped tests counted as run; a test could wait
+  forever; the toolchain fixture used the new stable version.
+- `verify-tla.py --conform` builds the tests before its 120 s limit starts. A cold build used it up.
 - Hosted CI on `0c63989` passed: 1,320 package tests, both Debug targets, Release build and scans.
 - Native E2E, `en` and `pt-BR`: `library`, `latency-prebuilt` and `capture-precision` pass.
   `quick-actions` passes in `en`; in `pt-BR` another app held the foreground.

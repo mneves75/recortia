@@ -178,8 +178,9 @@ final class AppModel: AppActions {
         // Resolving a bookmark asks the file system, so only a new bookmark pays for it.
         let bookmark = settings.preferences.libraryFolderBookmark
         guard bookmark != appliedLibraryBookmark else { return }
-        appliedLibraryBookmark = bookmark
         let resolved = resolvedLibraryFolder()
+        // A folder on a disconnected volume is tried again on the next change.
+        appliedLibraryBookmark = resolved == nil ? nil : bookmark
         if libraryModel.rootURL != resolved { libraryModel.reload(root: resolved) }
     }
 
@@ -244,7 +245,8 @@ final class AppModel: AppActions {
     /// `automaticExportsInFlight` so `.screenLocked`, `.sleeping`, editor close, privacy-epoch
     /// edits, and `QuitAfterLastWindow` govern it identically to every other automatic export.
     private func archiveToLibraryIfEnabled(
-        for session: DocumentSession, editor: EditorModel?, masks: Bool
+        for session: DocumentSession, editor: EditorModel?, masks: Bool,
+        ifAllowedBy permission: (any ScreenPermissionService)? = nil
     ) {
         guard settings.preferences.keepsLocalLibrary, !masks, let root = resolvedLibraryFolder() else { return }
         let organizeByApp = settings.preferences.libraryOrganizesByApp
@@ -273,7 +275,7 @@ final class AppModel: AppActions {
             if let editor {
                 guard !editor.isClosed, !editor.isMaskingPending, editor.session.accepts(snapshot) else { return }
             }
-            guard self.settings.preferences.keepsLocalLibrary,
+            guard self.settings.preferences.keepsLocalLibrary, permission?.isGranted != false,
                 let currentRoot = self.resolvedLibraryFolder(), currentRoot == root
             else { return }
             _ = await self.libraryModel.archive(
@@ -691,7 +693,7 @@ final class AppModel: AppActions {
         _ session: DocumentSession, plan: AutomaticExportPlan,
         pinningIfAllowedBy permission: (any ScreenPermissionService)?
     ) {
-        if permission?.isGranted != false { archiveToLibraryIfEnabled(for: session, editor: nil, masks: false) }
+        archiveToLibraryIfEnabled(for: session, editor: nil, masks: false, ifAllowedBy: permission)
         let presentation = features.quickActions.schedulePresentation(
             session, after: plan, pinningIfAllowedBy: permission)
         let id = UUID()

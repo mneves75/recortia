@@ -159,6 +159,9 @@
                     $0.afterCapture = .openEditor
                 }
                 harness.features.quickActions.dismiss()
+                harness.permission.isGranted = true
+                harness.exportGate.holdNextSnapshot = false
+                harness.exportGate.release()
             }
             let capture = harness.features.capture
             harness.app.perform(.captureRegion)
@@ -170,6 +173,25 @@
                 "a capture shown as a thumbnail is saved to the Library",
                 await E2EWait.until { (try? store.scan(root: root).count) == before + 1 },
                 "\((try? store.scan(root: root).count) ?? -1) of \(before + 1)")
+
+            // Automatic Pin: access is withdrawn while the Library copy is still being rendered.
+            harness.features.quickActions.dismiss()
+            harness.settings.update { $0.afterCapture = .pin }
+            let gate = harness.exportGate
+            gate.holdNextSnapshot = true
+            harness.app.perform(.captureRegion)
+            try context.require(
+                "the region for the pin is captured",
+                capture.commitRegion(
+                    E2EActions.desktopRect(SyntheticDesktop.notesWindow), on: harness.capture.display))
+            try context.require("the Library copy waits at the render", await E2EWait.until { gate.isWaiting })
+            harness.permission.isGranted = false
+            gate.release()
+            try? await Task.sleep(for: .milliseconds(700))
+            let after = try store.scan(root: root).count
+            context.check(
+                "a capture whose screen access was withdrawn is not saved to the Library", after == before + 1,
+                "\(after) of \(before + 1)")
         }
     }
 #endif

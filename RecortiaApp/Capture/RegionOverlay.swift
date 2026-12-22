@@ -67,7 +67,7 @@ final class RegionOverlayController {
     /// or went away. Does nothing without pre-building.
     func prepare(displays: [DisplayInfo]) {
         preparedDisplays = displays
-        pool.prepare(displays)
+        pool.prepare(displays, taken: Set(windows.values.map(\.display)))
         for display in displays { pool.spare(for: display)?.displayIfNeeded() }
     }
 

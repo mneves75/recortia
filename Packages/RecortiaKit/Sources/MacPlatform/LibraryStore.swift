@@ -7,6 +7,7 @@ import Imaging
 
 /// Errors reported by the opt-in sanitized local library store (ADR-015).
 public enum LibraryStoreError: Error, Equatable, Sendable {
+    case canceled
     case invalidRoot
     case unsafePath
     case writeFailed(SinkError)
@@ -48,6 +49,7 @@ public struct LibraryStore: Sendable {
     }
 
     /// Saves one sanitized `ShareSnapshot` into `root`, optionally inside a sanitized app subfolder.
+    /// A task cancelled before the write starts writes nothing; a write that started finishes.
     public func save(
         _ snapshot: ShareSnapshot, in root: URL, appName: String?, organizeByApp: Bool
     ) throws(LibraryStoreError) -> LibraryItem {
@@ -70,6 +72,8 @@ public struct LibraryStore: Sendable {
             targetDir = canonicalRoot
         }
 
+        // Preparing the folder can take long on a slow volume, and a screen lock cancels meanwhile.
+        guard !Task.isCancelled else { throw .canceled }
         let savedURL: URL
         do throws(SinkError) {
             savedURL = try FileSink().saveUnique(snapshot, in: targetDir)

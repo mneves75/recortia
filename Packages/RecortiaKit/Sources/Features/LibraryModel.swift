@@ -110,23 +110,22 @@ public final class LibraryModel {
 
     public func reload(root: URL?) {
         let identity = root.flatMap { store.rootIdentity(at: $0) }
-        if rootURL != root || (identity != nil && identity != rootIdentity) {
-            rootURL = root
-            rootIdentity = identity
-            identities = .init()
-            undoStack.removeAll()
-            selection.removeAll()
-            selectedFolder = nil
-            searchQuery = ""
-        }
-        guard let root else {
-            revision += 1
-            items = []
-            selection = []
-            lastError = nil
-            return
-        }
-        apply(Self.scan(root, identities: identities))
+        if rootURL != root || (identity != nil && identity != rootIdentity) { adopt(root, identity) }
+        if let root { apply(Self.scan(root, identities: identities)) }
+    }
+
+    /// Starts over on `root` with nothing listed: rows, selection and Undo belong to the old folder.
+    private func adopt(_ root: URL?, _ identity: LibraryStore.RootIdentity?) {
+        revision += 1
+        rootURL = root
+        rootIdentity = identity
+        identities = .init()
+        undoStack.removeAll()
+        selection.removeAll()
+        selectedFolder = nil
+        searchQuery = ""
+        items = []
+        lastError = nil
     }
 
     /// Writes `snapshot` into `root` and lists it, with the file work off the main actor so a
@@ -134,19 +133,21 @@ public final class LibraryModel {
     public func archive(
         _ snapshot: ShareSnapshot, in root: URL, appName: String?, organizeByApp: Bool
     ) async -> Bool {
-        if rootURL != root { reload(root: root) }
-        guard await Self.saveOffMain(snapshot, in: root, appName: appName, organizeByApp: organizeByApp) else {
-            return false
-        }
+        if rootURL != root { adopt(root, store.rootIdentity(at: root)) }
+        let saved = await Self.saveOffMain(snapshot, in: root, appName: appName, organizeByApp: organizeByApp)
         // A folder chosen during the write lists its own files.
         while rootURL == root {
             let started = revision
             let result = await Self.scanOffMain(root, identities: identities)
             guard revision == started else { continue }
-            if result?.root == rootIdentity { apply(result) } else { reload(root: root) }
+            if let result, result.root != rootIdentity {
+                adopt(root, result.root)
+                continue
+            }
+            apply(result)
             break
         }
-        return true
+        return saved
     }
 
     /// Counts applied listings. A scan that started before the current one is stale: applying it
@@ -181,8 +182,7 @@ public final class LibraryModel {
     private static func saveOffMain(
         _ snapshot: ShareSnapshot, in root: URL, appName: String?, organizeByApp: Bool
     ) async -> Bool {
-        guard !Task.isCancelled else { return false }
-        return (try? LibraryStore().save(snapshot, in: root, appName: appName, organizeByApp: organizeByApp)) != nil
+        (try? LibraryStore().save(snapshot, in: root, appName: appName, organizeByApp: organizeByApp)) != nil
     }
 
     // A row ID survives only consecutive scans of the same unchanged file (ADR-015).

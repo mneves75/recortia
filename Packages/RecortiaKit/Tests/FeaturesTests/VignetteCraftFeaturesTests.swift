@@ -288,7 +288,9 @@ struct VignetteCraftFeaturesTests {
         for index in 0..<8 {
             let name = "new-\(index).png"
             let running = archive(name)
+            let deadline = ContinuousClock.now + .seconds(30)
             while !FileManager.default.fileExists(atPath: root.appendingPathComponent(name).path) {
+                try #require(ContinuousClock.now < deadline, "attempt \(index): the archive wrote no file")
                 await Task.yield()
             }
             try await Task.sleep(for: .microseconds(300 * index))
@@ -307,12 +309,41 @@ struct VignetteCraftFeaturesTests {
         #expect(model.rootURL == other && model.items.isEmpty)
     }
 
-    @Test("A cancelled archive writes nothing")
+    @Test("An archive into a new or replaced folder lists that folder and drops the old selection")
+    func libraryArchiveAdoptsFolder() async throws {
+        let root = try makeLibraryRoot()
+        let moved = root.deletingLastPathComponent().appendingPathComponent("moved-\(UUID().uuidString)")
+        defer { for url in [root, moved] { try? FileManager.default.removeItem(at: url) } }
+        try Data([1]).write(to: root.appendingPathComponent("old.png"))
+        let model = LibraryModel()
+        let png = try libraryPNG()
+        func archive(_ name: String) async -> Bool {
+            let snapshot = ShareSnapshot(
+                documentID: DocumentID(), revision: 1, privacyEpoch: 1, format: .png,
+                pixelSize: PixelSize(width: 32, height: 24), bytes: png, filename: ExportName(literal: name))
+            return await model.archive(snapshot, in: root, appName: nil, organizeByApp: false)
+        }
+        #expect(await archive("one.png"))
+        #expect(Set(model.items.map(\.filename)) == ["old.png", "one.png"])
+
+        let hostile = LibraryItem(
+            relativePath: "../x.png", filename: "x.png", folderName: nil, createdAt: Date(), byteCount: 1)
+        model.selection = Set(model.items.map(\.id))
+        model.trashItems([hostile], in: root)
+        #expect(model.lastError == .trashFailed)
+        try FileManager.default.moveItem(at: root, to: moved)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        #expect(await archive("two.png"))
+        #expect(model.items.map(\.filename) == ["two.png"])
+        #expect(model.selection.isEmpty && model.lastError == nil)
+    }
+
+    @Test("A cancelled archive writes nothing and still lists the folder")
     func libraryArchiveCancelled() async throws {
         let root = try makeLibraryRoot()
         defer { try? FileManager.default.removeItem(at: root) }
+        try Data([1]).write(to: root.appendingPathComponent("old.png"))
         let model = LibraryModel()
-        model.reload(root: root)
         let snapshot = ShareSnapshot(
             documentID: DocumentID(), revision: 1, privacyEpoch: 1, format: .png,
             pixelSize: PixelSize(width: 32, height: 24), bytes: try libraryPNG(), filename: ExportName(literal: "a.png")
@@ -320,7 +351,8 @@ struct VignetteCraftFeaturesTests {
         let archive = Task { await model.archive(snapshot, in: root, appName: nil, organizeByApp: false) }
         archive.cancel()
         #expect(await !archive.value)
-        #expect(try LibraryStore().scan(root: root).isEmpty)
+        #expect(try LibraryStore().scan(root: root).map(\.filename) == ["old.png"])
+        #expect(model.items.map(\.filename) == ["old.png"])
     }
 
     @Test("Library thumbnails share one decode and retire with their scan identity")

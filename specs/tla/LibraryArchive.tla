@@ -42,6 +42,15 @@ FinishScan(w) ==
             /\ UNCHANGED <<listed, revision>>
     /\ UNCHANGED <<disk, unused, reloads>>
 
+\* The scan found another folder at the same path: forget the old rows, then scan again.
+Adopt(w) ==
+    /\ writers[w].phase = "read" /\ writers[w].started = revision
+    /\ reloads < MaxReloads
+    /\ reloads' = reloads + 1
+    /\ listed' = {} /\ revision' = revision + 1
+    /\ writers' = [writers EXCEPT ![w].phase = "saved"]
+    /\ UNCHANGED <<disk, unused>>
+
 \* Refresh removes nothing; Trash removes rows it can see. Both list the folder in one main-actor turn.
 Reload(removed) ==
     /\ reloads < MaxReloads
@@ -54,7 +63,7 @@ Reload(removed) ==
 Next ==
     \/ \E w \in Writers :
         \/ \E f \in Files : Save(w, f)
-        \/ StartScan(w) \/ ReadFolder(w) \/ FinishScan(w)
+        \/ StartScan(w) \/ ReadFolder(w) \/ FinishScan(w) \/ Adopt(w)
     \/ \E removed \in SUBSET listed : Reload(removed)
     \/ UNCHANGED vars
 
