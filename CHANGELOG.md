@@ -17,8 +17,10 @@ On 2026-10-16 the repository history was squashed into one commit and the releas
 
 ## [0.28.0] - 2026-12-22
 
-Source candidate, build 46.
+Build 46.
 
+- Keep global shortcuts working after a menu closes or a registration fails. A failed shortcut is
+  now tried again until it registers, and checking its state no longer releases the keys.
 - Save captures to the Library and list them off the main thread. With 1,000 files and a 4 MB
   capture, the longest pause went from about 1 s to 0.1–0.2 s on a loaded Mac.
 - Keep a capture in the Library when its follow-up is the thumbnail or a pin. Only captures that

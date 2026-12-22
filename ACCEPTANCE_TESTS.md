@@ -487,6 +487,8 @@ captures separately before extrapolating to total traffic or interactive latency
 - **Captures shown as a thumbnail or pinned** are saved to the Library when it is on (`library`).
 - **After a frozen capture,** a new panel is ready before the next capture. The panel that showed
   the frozen frame is never used again (`latency-prebuilt`, `capture-precision`).
+- **Global shortcuts:** a registration that fails is tried again without another app activation, and
+  six presses in a row each capture once (`ShortcutStatusModelTests`, `shortcuts`).
 - **Package tests** run optimized and fail when any of the four bundles reports no test
   (`scripts/test-packages.sh`).
 - **Unrun:** the full bilingual E2E suite, because the console was in use. `quick-actions` needs its

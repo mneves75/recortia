@@ -817,3 +817,8 @@ Branch `t3/liquid-glass-redesign` from `origin/main` `5d5afb6`. Spec and evidenc
 - A local gate run failed at a load average above 900, only on a 1 s and a 2 s wall-clock limit
   (`pathologicalLinesAreBounded` took 1.02 s, `fifoIsRefusedWithoutBlocking` got no result in 2 s).
   The same build passed both suites three times when they ran alone.
+- Brought in the global shortcut fix (`ae14f98`), which had its own branch and no pull request.
+  KeyboardShortcuts drops a hot key it cannot take back after a menu closes. Recortia now notices
+  and tries again.
+- Marcus waived the open release controls on 2026-12-22, including the stable-OS rule in ADR-001,
+  for 0.28.0 only.
