@@ -48,39 +48,32 @@ class E2EToolchainTests(unittest.TestCase):
         self.bin = self.root / "bin"
         self.bin.mkdir()
         (self.bin / "python3").symlink_to(sys.executable)
-        self.tool("xcrun", f"#!{sys.executable}\n" + '''import pathlib, sys
-args = sys.argv[1:]
-if args == ['--sdk', 'macosx', '--show-sdk-version']:
-    print(pathlib.Path('.fixture-sdk-version').read_text().strip())
-elif args == ['--sdk', 'macosx', '--show-sdk-build-version']:
-    print(pathlib.Path('.fixture-sdk-build').read_text().strip())
-elif args == ['swift', '--version']:
-    print(pathlib.Path('.fixture-swift').read_text().strip())
-else:
-    sys.exit(f'unexpected xcrun arguments: {args}')
+        # One run of e2e.sh calls these two about 15 times. They are plain sh: a Python start per call
+        # used up the 15 s limit on a busy Mac.
+        self.tool("xcrun", '''#!/bin/sh
+case "$*" in
+  "--sdk macosx --show-sdk-version") cat .fixture-sdk-version ;;
+  "--sdk macosx --show-sdk-build-version") cat .fixture-sdk-build ;;
+  "swift --version") cat .fixture-swift ;;
+  *) echo "unexpected xcrun arguments: $*" >&2; exit 1 ;;
+esac
 ''')
         (self.root / ".fixture-swift").write_text(SWIFT_BANNER + "\n")
         (self.root / ".fixture-sdk-version").write_text("27.0\n")
         (self.root / ".fixture-sdk-build").write_text("27A123\n")
-        (self.root / ".fixture-untracked.json").write_text("[]")
-        self.tool("git", f"#!{sys.executable}\n" + '''import difflib, json, os, pathlib, sys
-args = sys.argv[1:]
-if args == ['rev-parse', 'HEAD']:
-    print(pathlib.Path('.fixture-sha').read_text().strip())
-elif args == ['status', '--porcelain=v1', '--untracked-files=all']:
-    if pathlib.Path('Tracked.swift').read_bytes() != pathlib.Path('.fixture-original').read_bytes():
-        print(' M Tracked.swift')
-    for name in json.loads(pathlib.Path('.fixture-untracked.json').read_text()):
-        print('?? ' + name)
-elif args == ['diff', 'HEAD', '--binary']:
-    before = pathlib.Path('.fixture-original').read_text().splitlines(keepends=True)
-    after = pathlib.Path('Tracked.swift').read_text().splitlines(keepends=True)
-    sys.stdout.writelines(difflib.unified_diff(before, after, fromfile='a/Tracked.swift', tofile='b/Tracked.swift'))
-elif args == ['ls-files', '--others', '--exclude-standard', '-z']:
-    for name in json.loads(pathlib.Path('.fixture-untracked.json').read_text()):
-        sys.stdout.buffer.write(os.fsencode(name) + bytes([0]))
-else:
-    sys.exit(f'unexpected git arguments: {args}')
+        self.set_untracked()
+        self.tool("git", '''#!/bin/sh
+case "$*" in
+  "rev-parse HEAD") cat .fixture-sha ;;
+  "status --porcelain=v1 --untracked-files=all")
+    cmp -s Tracked.swift .fixture-original || echo " M Tracked.swift"
+    cat .fixture-untracked-status ;;
+  "diff HEAD --binary")
+    diff -u -L a/Tracked.swift -L b/Tracked.swift .fixture-original Tracked.swift
+    [ $? -lt 2 ] ;;
+  "ls-files --others --exclude-standard -z") cat .fixture-untracked ;;
+  *) echo "unexpected git arguments: $*" >&2; exit 1 ;;
+esac
 ''')
         (self.root / ".fixture-sha").write_text("a" * 40 + "\n")
         for name in ("Tracked.swift", ".fixture-original"):
@@ -93,6 +86,10 @@ else:
         helper.parent.mkdir(parents=True)
         helper.write_text("#!/bin/sh\n# foreground helper fixture\n")
         helper.chmod(0o755)
+
+    def set_untracked(self, *names: str) -> None:
+        (self.root / ".fixture-untracked").write_text("".join(f"{name}\0" for name in names))
+        (self.root / ".fixture-untracked-status").write_text("".join(f"?? {name}\n" for name in names))
 
     def tool(self, name: str, source: str) -> None:
         executable = self.bin / name
@@ -196,7 +193,7 @@ else:
         path = self.root / name
         path.parent.mkdir()
         path.write_text("let value = 1\n")
-        (self.root / ".fixture-untracked.json").write_text(json.dumps([name]))
+        self.set_untracked(name)
         built = self.run_e2e()
         self.assertEqual(0, built.returncode, built.stdout + built.stderr)
         provenance = self.root / ".build/dd-e2e-provenance.json"
@@ -222,7 +219,7 @@ else:
         name = "Untracked.swift"
         path = self.root / name
         path.symlink_to("first-missing-target.swift")
-        (self.root / ".fixture-untracked.json").write_text(json.dumps([name]))
+        self.set_untracked(name)
         built = self.run_e2e()
         self.assertEqual(0, built.returncode, built.stdout + built.stderr)
         for marker in ("build-reached", "launch-reached"):
