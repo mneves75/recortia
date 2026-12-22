@@ -15,9 +15,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [tests-O, tests-Onone, release]
+        variant: [tests-O, tests-Owmo, release]
     env:
-      RECORTIA_VISION_UNAVAILABLE: "1"
+      TEST_RUNNER_RECORTIA_VISION_UNAVAILABLE: "1"
       CAS: ${{ github.workspace }}/.build/cas
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -38,14 +38,14 @@ jobs:
         run: |
           set -o pipefail
           du -sh .build/cas 2>/dev/null || echo "cold cache"
-          opt=-O; [[ "${{ matrix.variant }}" == tests-Onone ]] && opt=-Onone
+          mode=singlefile; [[ "${{ matrix.variant }}" == tests-Owmo ]] && mode=wholemodule
           cd Packages/RecortiaKit
           time xcodebuild build-for-testing -scheme RecortiaKit-Package -destination 'platform=macOS,arch=arm64' \
             -derivedDataPath ../../.build/dd-tests -onlyUsePackageVersionsFromResolvedFile -showBuildTimingSummary \
             COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_CAS_PATH="$CAS" \
             COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES COMPILER_INDEX_STORE_ENABLE=NO DEBUG_INFORMATION_FORMAT= \
-            SWIFT_OPTIMIZATION_LEVEL=$opt CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/build.log" 2>&1 || { tail -40 "$RUNNER_TEMP/build.log"; exit 1; }
-          grep -ciE "cache hit" "$RUNNER_TEMP/build.log" || true
+            SWIFT_OPTIMIZATION_LEVEL=-O SWIFT_COMPILATION_MODE=$mode CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/build.log" 2>&1 || { tail -40 "$RUNNER_TEMP/build.log"; exit 1; }
+          grep -ciE "hit" "$RUNNER_TEMP/build.log" || true
           grep -ciE "cache miss" "$RUNNER_TEMP/build.log" || true
           grep -A25 "Build Timing Summary" "$RUNNER_TEMP/build.log" || true
           du -sh "$CAS"
@@ -55,7 +55,7 @@ jobs:
         run: |
           cd Packages/RecortiaKit
           time xcodebuild test-without-building -scheme RecortiaKit-Package -destination 'platform=macOS,arch=arm64' \
-            -derivedDataPath ../../.build/dd-tests -parallel-testing-enabled YES > "$RUNNER_TEMP/test.log" 2>&1 || { grep -E "✘|error:" "$RUNNER_TEMP/test.log" | head -40; tail -20 "$RUNNER_TEMP/test.log"; exit 1; }
+            -derivedDataPath ../../.build/dd-tests -parallel-testing-enabled YES > "$RUNNER_TEMP/test.log" 2>&1 || { grep -E "failed on|recorded an issue" "$RUNNER_TEMP/test.log" | head -40; tail -20 "$RUNNER_TEMP/test.log"; exit 1; }
           grep -E "Test run with|TEST EXECUTE" "$RUNNER_TEMP/test.log"
       - name: Release build
         if: matrix.variant == 'release'
@@ -69,13 +69,13 @@ jobs:
               -showBuildTimingSummary COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_CAS_PATH="$CAS" \
               COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES COMPILER_INDEX_STORE_ENABLE=NO \
               CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY=- build > "$RUNNER_TEMP/$scheme.log" 2>&1 || { tail -40 "$RUNNER_TEMP/$scheme.log"; exit 1; }
-            grep -ciE "cache hit" "$RUNNER_TEMP/$scheme.log" || true
+            grep -ciE "hit" "$RUNNER_TEMP/$scheme.log" || true
             grep -ciE "cache miss" "$RUNNER_TEMP/$scheme.log" || true
             grep -A25 "Build Timing Summary" "$RUNNER_TEMP/$scheme.log" || true
           done
           du -sh "$CAS"
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: success()
+        if: always()
         with:
           path: .build/cas
           key: lab-${{ matrix.variant }}-${{ github.run_id }}
