@@ -478,3 +478,16 @@ captures separately before extrapolating to total traffic or interactive latency
   unsigned Release builds, and targeted bilingual E2E (`other-spaces`, `screen-choice`,
   `capture-precision` in `en` and `pt-BR`) pass. Full 74-scenario foreground-focus fixture E2E
   remains `unrun` while macOS console is locked (`IOConsoleLocked = Yes`, `unoccluded: false`).
+
+## Library saves off the main thread and capture speed (0.28.0)
+
+- **Library archive (`LibraryModel.archive`):** a save and its listing run off the main actor. A
+  capture trashed while a save is listing the folder never comes back, and a cancelled save adds
+  nothing (`LibraryArchive.tla`, `libraryArchiveInterleavings`, `libraryArchiveCancelled`).
+- **Captures shown as a thumbnail or pinned** are saved to the Library when it is on (`library`).
+- **After a frozen capture,** a new panel is ready before the next capture. The panel that showed
+  the frozen frame is never used again (`latency-prebuilt`, `capture-precision`).
+- **Package tests** run optimized and fail when any of the four bundles reports no test
+  (`scripts/test-packages.sh`).
+- **Unrun:** the full bilingual E2E suite, because the console was in use. `quick-actions` needs its
+  own app in front; it passed in English and failed in Portuguese when another app took the front.

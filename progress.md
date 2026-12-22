@@ -793,3 +793,17 @@ Branch `t3/liquid-glass-redesign` from `origin/main` `5d5afb6`. Spec and evidenc
   `0.27.0` (`45`), and ran final validation (`./init.sh check`, `scripts/check-release-build.sh`,
   `verify-tla.py` + `--conform`, targeted bilingual E2E `other-spaces,screen-choice,capture-precision`;
   foreground-focus E2E unrun under locked console `IOConsoleLocked = Yes`).
+
+## 2026-12-22 — 0.28.0 (Library saves, capture speed, CI)
+
+- Every attempt, kept or rejected, with its numbers: `docs/specs/hillclimb-2026-12-21/decision.tsv`.
+- Moved Library saves off the main actor, kept thumbnail and pin captures in the Library, and
+  rebuilt the spare overlay after a frozen capture. Removed two state machines that only tests ran.
+- `LibraryArchive.tla`: 24,530 distinct states pass. Without the stale-scan check, TLC finds a
+  trashed capture coming back in 7 steps, and `libraryArchiveInterleavings` fails 3 times out of 3.
+- Hosted CI on `0c63989` passed: 1,320 package tests, both Debug targets, Release build and scans.
+- Native E2E, `en` and `pt-BR`: `library`, `latency-prebuilt` and `capture-precision` pass.
+  `quick-actions` passes in `en`; in `pt-BR` another app held the foreground.
+- A local gate run failed at a load average above 900, only on a 1 s and a 2 s wall-clock limit
+  (`pathologicalLinesAreBounded` took 1.02 s, `fifoIsRefusedWithoutBlocking` got no result in 2 s).
+  The same build passed both suites three times when they ran alone.

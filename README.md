@@ -19,7 +19,8 @@ Library cards inspired by `petekp/vignette` (MIT), and **0.22.0**'s WCAG-contras
 auto-straightening curved arrows, Draw-then-Type notes, multi-capture stitching, and `Report a
 Problem…`. The physical checks listed under [Known limitations](#known-limitations) have not run.
 What changed in each version is in [CHANGELOG.md](CHANGELOG.md). Qualification and local
-installation records are in [BACKLOG.json](BACKLOG.json).
+installation records are in [BACKLOG.json](BACKLOG.json). Version 0.28.0 is a source candidate:
+it is in this repository, with no signed download yet.
 
 Recortia is an independent open-source project and is not affiliated with any other screenshot
 app.
