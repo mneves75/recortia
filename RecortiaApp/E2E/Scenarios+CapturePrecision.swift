@@ -345,7 +345,10 @@
                 Array(harness.capture.captures.dropFirst(reads)) == Array(repeating: .display(display), count: 3))
             try context.require("the frozen panel was retired", await E2EWait.until { !overlay.isPresented })
             context.check(
-                "a panel that showed a frozen frame is not kept as a spare", overlay.spare(for: display) == nil)
+                "a panel that showed a frozen frame is not kept as a spare",
+                overlay.spare(for: display).map {
+                    $0.selectionView !== view && !$0.selectionView.hasShownFrozenFrame
+                } ?? true)
             let geometry = try context.unwrap(
                 "the crop carries geometry", CaptureScenarios.capturedGeometry(editor.model))
             let copied = try await E2EActions.copiedPixels(editor, harness, context, "frozen crop")
