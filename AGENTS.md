@@ -11,7 +11,7 @@ Read order for tasks: `AGENTS.md` → `SPEC.md` → `IMPLEMENTATION_PLAN.md` →
 
 ## Commands & Gates
 
-`./init.sh` resolves Xcode against `TOOLCHAIN.json` (`stable_xcode_baseline` `27.2 (27B52)`, or `owner_approved_release_toolchains` e.g. `27.3 (27C47)`).
+`./init.sh` resolves Xcode against `TOOLCHAIN.json` (`stable_xcode_baseline`, `27.3 (27C47)`, for local gates, releases and hosted CI).
 
 ```sh
 ./init.sh check --unsigned                       # doctor, E2E-isolation/entitlement regressions, swift format lint, xcodegen freshness, package tests, Debug build, pt-BR parity, E2E target

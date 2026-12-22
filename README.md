@@ -141,7 +141,7 @@ does not delete remote copies or Git history. Keep the repository private
 
 ## Build from source
 
-You need stable Xcode 27.2 (27B52, `stable_xcode_baseline` in `TOOLCHAIN.json`) and
+You need stable Xcode 27.3 (27C47, `stable_xcode_baseline` in `TOOLCHAIN.json`) and
 [XcodeGen](https://github.com/yonaskolb/XcodeGen). Select the Xcode installation for each command
 with `DEVELOPER_DIR`; an app named `Xcode.app` may still be a prerelease build, and
 by default `scripts/doctor.sh` rejects any build other than the stable baseline.

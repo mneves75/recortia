@@ -435,7 +435,7 @@ notes; describe the capability instead. Credit adopted open-source work by name.
 ## Verification commands and evidence
 
 The repository gates default to the exact reviewed `stable_xcode_baseline` in `TOOLCHAIN.json`
-(Xcode 27.2, 27B52). Select the installed stable toolchain with `DEVELOPER_DIR`; the path name
+(Xcode 27.3, 27C47). Select the installed stable toolchain with `DEVELOPER_DIR`; the path name
 `Xcode.app` does not prove its release channel:
 
 ```sh
@@ -448,9 +448,7 @@ scripts/release.sh --dry-run  # untagged local build of the same pipeline withou
 swift test --package-path Packages/RecortiaKit --filter <Test>   # one test or suite
 ```
 
-On 2026-12-09 the recorded RC is Xcode 27.3 (27C47), installed in place of the stable baseline 27.2
-(27B52), so local stable qualification and `scripts/release.sh` are blocked until a stable Xcode is
-installed. When a recorded RC exists, run its gate explicitly with
+When a recorded RC exists, run its gate explicitly with
 `DEVELOPER_DIR=<that Xcode>/Contents/Developer RECORTIA_TOOLCHAIN_MODE=development scripts/check.sh --unsigned`.
 Doctor labels that evidence as development, rejects beta/unknown builds, and never treats it as
 stable qualification. `scripts/release.sh` calls `doctor.sh --release` before creating artifacts,
@@ -516,10 +514,8 @@ and `BACKLOG.json`, and the matching requirements and cases in `SPEC.md` and `AC
 
 `./init.sh` resolves the installed toolchain against `TOOLCHAIN.json` and then runs an existing
 suite, so no gate can run under an unreviewed Xcode by accident. It validates the installed Xcode
-against `stable_xcode_baseline` (`27.2 (27B52)`, used by hosted CI) or any entry explicitly listed
-under `owner_approved_release_toolchains` (updated on `2026-12-10` to authorize installed
-`/Applications/Xcode.app` `27.3 (27C47)` for local releases), falling back to `development` mode
-when appropriate.
+against `stable_xcode_baseline` (`27.3 (27C47)`, also used by hosted CI), falling back to
+`development` mode when a release candidate is recorded.
 
 - Full gate: `./init.sh check --unsigned` (doctor, E2E-isolation and parsed Release-entitlement regression controls, deployment-target agreement (ADR-008) among the script regressions, gate inventory, strict `swift format lint`, generated-project freshness,
   all package tests, Debug build, pt-BR coverage of every extracted string, E2E target build); drop `--unsigned` when the signing identity is available.
