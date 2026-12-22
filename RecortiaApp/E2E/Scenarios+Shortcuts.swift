@@ -95,6 +95,37 @@
                 status.state(of: "captureRegion") == .active && displayed.contains(region)
                     && !displayed.contains(alternate))
 
+            let recorders = EditorWindowController.all(KeyboardShortcuts.RecorderCocoa.self, in: root)
+            func accepts(_ recorder: KeyboardShortcuts.RecorderCocoa) -> Bool {
+                recorder.validateShortcut?(region) ?? .allow == .allow
+            }
+            context.check(
+                "only Capture Region accepts ⇧⌘4 while it uses it",
+                recorders.count > 1 && recorders.allSatisfy { accepts($0) == ($0.shortcut == region) })
+
+            // KeyboardShortcuts drops a key another app took while it had released its own.
+            app.observeShortcutReleases()
+            let recorder = try context.unwrap("Capture Region's recorder", recorders.first { $0.shortcut == region })
+            for release in ["a menu closes", "a recording ends"] {
+                harness.systemShortcuts.refused = []
+                status.refreshAll()
+                context.check("⇧⌘4 works before \(release)", status.state(of: "captureRegion") == .active)
+                if release == "a menu closes" {
+                    harness.systemShortcuts.refused = [.captureRegion]
+                    NotificationCenter.default.post(name: NSMenu.didEndTrackingNotification, object: nil)
+                } else {
+                    try context.require("the recorder starts recording", window.makeFirstResponder(recorder))
+                    await E2ESnapshot.settle(root)
+                    harness.systemShortcuts.refused = [.captureRegion]
+                    window.makeFirstResponder(nil)
+                }
+                context.check(
+                    "a key lost by the time \(release) is noticed",
+                    await E2EWait.until(timeout: .seconds(3)) { status.state(of: "captureRegion") == .failed })
+            }
+            harness.systemShortcuts.refused = []
+            status.refreshAll()
+
             // A shortcut the user clears stays cleared; Restore Defaults brings the table back.
             KeyboardShortcuts.setShortcut(nil, for: .captureRegion)
             ShortcutDefaults.seedIfNeeded(isNewInstall: true)

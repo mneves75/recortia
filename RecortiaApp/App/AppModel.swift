@@ -102,7 +102,7 @@ final class AppModel: AppActions {
     @ObservationIgnored private lazy var captureMenu = CaptureMenuPresenter(actions: self)
     /// Retries failed registrations and checks for keys released by macOS (ADR-005).
     @ObservationIgnored private var heldShortcutWatch: Task<Void, Never>?
-    @ObservationIgnored private var menuEndObserver: (any NSObjectProtocol)?
+    @ObservationIgnored private var shortcutReleaseObservers: [any NSObjectProtocol] = []
     @ObservationIgnored private var activationObserver: (any NSObjectProtocol)?
     @ObservationIgnored private var resignObserver: (any NSObjectProtocol)?
     /// Adopts framework-made windows (About, alerts) that lack a Space policy before the app
@@ -241,16 +241,18 @@ final class AppModel: AppActions {
     }
 
     /// Saves a sanitized `ShareSnapshot` of `session` into the opt-in local library (ADR-015).
-    /// Only runs when `keepsLocalLibrary` is enabled, a valid folder bookmark is resolved, and
-    /// automatic masking is not pending. Tracked in `pendingAutomaticExports` and counted in
+    /// Only runs when `keepsLocalLibrary` is enabled and a valid folder bookmark is resolved. With
+    /// `masks` it waits for the editor's automatic masks and saves the masked capture, or nothing
+    /// when masking fails. Tracked in `pendingAutomaticExports` and counted in
     /// `automaticExportsInFlight` so `QuitAfterLastWindow` waits for it like every other automatic
     /// export. The lease starts with the capture and is the only permission to write: an edit or a
     /// close in any editor of the capture, the Library turned off or moved, a screen lock and sleep
     /// each revoke it at once (`ExportCoordinator.beginLibraryCopy`).
     private func archiveToLibraryIfEnabled(
-        for session: DocumentSession, masks: Bool, ifAllowedBy permission: (any ScreenPermissionService)? = nil
+        for session: DocumentSession, editor: EditorModel?, masks: Bool,
+        ifAllowedBy permission: (any ScreenPermissionService)? = nil
     ) {
-        guard settings.preferences.keepsLocalLibrary, !masks, let root = resolvedLibraryFolder() else { return }
+        guard settings.preferences.keepsLocalLibrary, let root = resolvedLibraryFolder() else { return }
         let organizeByApp = settings.preferences.libraryOrganizesByApp
         let appName = NSWorkspace.shared.frontmostApplication?.localizedName
         let options = settings.exportOptions
@@ -264,8 +266,9 @@ final class AppModel: AppActions {
                 self?.pendingAutomaticExports.removeValue(forKey: id)
                 self?.automaticExportsInFlight -= 1
             }
-            guard !lease.isRevoked,
-                let snapshot = try? await exporter.makeSanitizedSnapshot(for: session, options: options),
+            let source = masks ? await editor?.autoRedactionSettled() : session
+            guard !lease.isRevoked, let source,
+                let snapshot = try? await exporter.makeSanitizedSnapshot(for: source, options: options),
                 let self, !lease.isRevoked, permission?.isGranted != false
             else { return }
             _ = await self.libraryModel.archive(
@@ -684,7 +687,7 @@ final class AppModel: AppActions {
         _ session: DocumentSession, plan: AutomaticExportPlan,
         pinningIfAllowedBy permission: (any ScreenPermissionService)?
     ) {
-        archiveToLibraryIfEnabled(for: session, masks: false, ifAllowedBy: permission)
+        archiveToLibraryIfEnabled(for: session, editor: nil, masks: false, ifAllowedBy: permission)
         let presentation = features.quickActions.schedulePresentation(
             session, after: plan, pinningIfAllowedBy: permission)
         let id = UUID()
@@ -740,7 +743,7 @@ final class AppModel: AppActions {
     private func runAutomaticExports(
         _ plan: AutomaticExportPlan, for session: DocumentSession, editor: EditorModel?, masks: Bool
     ) {
-        archiveToLibraryIfEnabled(for: session, masks: masks)
+        archiveToLibraryIfEnabled(for: session, editor: editor, masks: masks)
         guard !plan.isEmpty else { return }
         let export = features.export
         let id = UUID()
@@ -870,13 +873,7 @@ final class AppModel: AppActions {
             }
         }
         refreshShortcuts()
-        // KeyboardShortcuts resumes Carbon registrations when tracking ends. Check on the
-        // next turn, after its observer has removed any registrations that failed to resume.
-        menuEndObserver = NotificationCenter.default.addObserver(
-            forName: NSMenu.didEndTrackingNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor in self?.refreshShortcuts() }
-        }
+        observeShortcutReleases()
         activationObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
         ) { [weak self] _ in
@@ -887,6 +884,19 @@ final class AppModel: AppActions {
             forName: NSApplication.didResignActiveNotification, object: nil, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.watchHeldShortcuts(restart: true) }
+        }
+    }
+
+    /// KeyboardShortcuts releases its keys while a menu is open or a shortcut is being recorded, and
+    /// drops any it cannot take back. Check on the next turn, after it has tried (ADR-005). The
+    /// library does not publish its recording notification's name: the `shortcuts` E2E scenario
+    /// fails if an update changes it.
+    func observeShortcutReleases() {
+        let recording = Notification.Name("KeyboardShortcuts_recorderActiveStatusDidChange")
+        shortcutReleaseObservers = [NSMenu.didEndTrackingNotification, recording].map { name in
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.refreshShortcuts() }
+            }
         }
     }
 

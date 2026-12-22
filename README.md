@@ -85,12 +85,11 @@ The Homebrew cask (`brew install --cask mneves75/tap/recortia`) still installs 0
   and social aspect ratios, bleed placement presets, an inner mat, spotlight and magnifier callouts,
   and 2×–4× sanitized Carousel Split export. Auto-Trim removes uniform outer margins in one undoable crop.
 - **Optional sanitized Local Library (`⇧⌘L`):** off by default and HMAC-sealed (`ADR-015`). Saves only
-  flattened, sanitized PNGs to your chosen folder (never unredacted originals or window titles),
-  supports metadata-free multi-page PDF export (`LibraryPDFExporter`) and numbered multi-capture
-  image stitching (`LibraryStitchExporter`), validates every thumbnail via `ImageDecoder`, and
-  deletes strictly to macOS Trash with Undo restore.
-  organized by app name, with Grid/List browsing, `⌘K` search, and Trash-first cleanup (7/30 days)
-  with Undo.
+  flattened, sanitized PNGs to your chosen folder, organized by app name if you want (never
+  unredacted originals or window titles). With automatic redaction on, it saves the masked capture.
+  Browse in a grid or a list, search with `⌘K`, export a metadata-free multi-page PDF
+  (`LibraryPDFExporter`) or stitch numbered captures into one image (`LibraryStitchExporter`). Every
+  thumbnail is validated via `ImageDecoder`, and cleanup (7/30 days) goes to the Trash with Undo.
 - **Works on every desktop**: windows open on the Space you are using, including another app's
   fullscreen Space, and on the display you captured.
 - A skippable first-run tour, one line per feature, which you can replay from **Feature Tour** in

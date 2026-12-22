@@ -820,5 +820,17 @@ Branch `t3/liquid-glass-redesign` from `origin/main` `5d5afb6`. Spec and evidenc
 - Brought in the global shortcut fix (`ae14f98`), which had its own branch and no pull request.
   KeyboardShortcuts drops a hot key it cannot take back after a menu closes. Recortia now notices
   and tries again.
+- A third independent review (`gpt-6.3-astra`) rejected `665e8df`. A redaction made in an editor
+  opened from the thumbnail or a pin, a new folder chosen in Settings, and turning the Library off
+  did not stop the older copy in time, and turning it on again brought the copy back. Each copy now
+  holds one permission from its capture to its write. `LibraryArchive.tla` checks it over 156,891
+  distinct states; the earlier design breaks the new rule in 3 steps.
+- From the same review: a key lost while a shortcut was being recorded went unnoticed, and one
+  combination could run two commands. Both are fixed, each with a check that failed before.
+- Found on the way: with automatic redaction on, the Library never saved anything, although ADR-015
+  says it saves the masked capture. It does now.
+- The scenario app ran in App Nap whenever the screen was locked, and zsh had also lowered its priority.
+  At a load average near 950 it got no CPU time and `library` was stopped as a hang. The app under
+  test now holds the same activity as the shipped app: `library` passes in 11.7 s at the same load.
 - Marcus waived the open release controls on 2026-12-22, including the stable-OS rule in ADR-001,
   for 0.28.0 only.

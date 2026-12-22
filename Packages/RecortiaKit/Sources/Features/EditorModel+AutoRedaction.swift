@@ -62,9 +62,10 @@ extension EditorModel {
         autoRedactionTasks = [detection, timer]
     }
 
-    /// What the capture's automatic batch may export once masking is no longer pending (at once when
-    /// it is not): the frozen baseline, or nil when masking failed or the calling task was cancelled.
-    func autoRedactionSettled() async -> DocumentSession? {
+    /// What the capture's automatic batch and Library copy may export once masking is no longer pending
+    /// (at once when it is not): the frozen baseline, or nil when masking failed or the calling task
+    /// was cancelled.
+    public func autoRedactionSettled() async -> DocumentSession? {
         guard autoRedaction == .pending else { return automaticExportBaseline }
         return await autoRedactionWaiters.wait(cancelledValue: nil)
     }

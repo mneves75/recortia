@@ -20,6 +20,14 @@ struct ShortcutRecorderRow: View {
                     }),
                 label: { Text(binding.title) }
             )
+            // KeyboardShortcuts runs every command that shares a combination, so one press would run both.
+            .shortcutValidation { shortcut in
+                let user = ShortcutBinding.all.first {
+                    $0.name != binding.name && KeyboardShortcuts.getShortcut(for: $0.name) == shortcut
+                }
+                guard let user else { return .allow }
+                return .disallow(reason: String(localized: "“\(user.title)” already uses this shortcut."))
+            }
             .id(status.assignmentRevision)
             switch status.state(of: binding.name.rawValue) {
             case .heldBySystem:

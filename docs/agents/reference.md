@@ -214,8 +214,8 @@ Reference parity & 2026-11-30 security audit invariants (`docs/specs/reference-g
   Quartz `/Info` metadata (`/Producer`, `/CreationDate`, `/ModDate`) via `PDFDocument` (`SEC-44`);
   `LibraryPDFExporter.export` writes exclusively via `POSIXFileSystem.save` (see `FileSink.swift`
   for volume-specific staging, rename, read-back, and `.leftover(name:)` reporting). `AppModel.archiveToLibraryIfEnabled` runs inside
-  `pendingAutomaticExports` and `automaticExportsInFlight` and rechecks `!Task.isCancelled`,
-  `!editor.isClosed`, `!editor.isMaskingPending`, and `editor.session.accepts(snapshot)` after await.
+  `pendingAutomaticExports` and `automaticExportsInFlight`. Since `0.28.0` it writes only while its
+  capture's `ExportLease` is active and waits for automatic masks (ADR-015, decision 5).
   `Presentation.Background.blurredCapture` reads strictly post-mask sanitized pixels (`RED-01`) and
   is excluded from `validSavedFraming`. `SensitiveTextMatcher` keeps `defaultCaptureKinds = [.email, .phone]`
   while exposing opt-in `.paymentCard` (Luhn + issuer prefix) and `.credential`. Ten pure-`Domain`

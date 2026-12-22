@@ -231,6 +231,45 @@
                 harness.settings.update { $0.keepsLocalLibrary = false }
                 harness.settings.update { $0.keepsLocalLibrary = true }
             }
+            try await checkMaskedCapture(harness, context, root: root)
+        }
+
+        /// With automatic masking on, the Library keeps the masked capture and nothing earlier
+        /// (ADR-015): nothing while the masks are pending, and nothing when masking fails.
+        private static func checkMaskedCapture(
+            _ harness: E2EHarness, _ context: ScenarioContext, root: URL
+        ) async throws {
+            func saved() throws -> Set<String> { Set(try LibraryStore().scan(root: root).map(\.relativePath)) }
+            func secretPixels(_ path: String) throws -> Int {
+                AutoRedactionScenarios.secretBackground(
+                    in: try E2EActions.decode(try Data(contentsOf: root.appending(path: path)), path, context))
+            }
+            let known = try saved()
+            let unmasked = try known.map(secretPixels).max() ?? 0
+            context.check("control: a capture saved without masking shows the secret", unmasked > 0, "\(unmasked)")
+            let detection = harness.sensitiveText
+            harness.settings.update { $0.autoRedactsSensitiveText = true }
+            detection.regions = [AutoRedactionScenarios.secretPixels]
+            for fails in [true, false] {
+                detection.holds = true
+                detection.fails = fails
+                harness.app.perform(.captureRegion)
+                try context.require(
+                    "a region is captured with masking on",
+                    harness.features.capture.commitRegion(
+                        E2EActions.desktopRect(SyntheticDesktop.notesWindow), on: harness.capture.display))
+                try context.require("masking is pending", await E2EWait.until { detection.isWaiting })
+                context.check("nothing is saved to the Library while masking is pending", try saved() == known)
+                detection.release()
+                try context.require(
+                    "the exports end after masking", await E2EWait.until { harness.app.automaticExportsInFlight == 0 })
+                if fails {
+                    context.check("a capture whose masking failed is not saved to the Library", try saved() == known)
+                } else {
+                    let secrets = try saved().subtracting(known).map(secretPixels)
+                    context.check("the masked capture is saved to the Library, masked", secrets == [0], "\(secrets)")
+                }
+            }
         }
     }
 #endif

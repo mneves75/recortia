@@ -37,11 +37,13 @@ changes without a relaunch.
   counts as taken (fail closed). Settings and onboarding say so and open System Settings ›
   Keyboard. Holding a shortcut, or failing to register one, starts a check that runs after two
   seconds and backs off to one every ten. It stops when every shortcut is registered. Recortia
-  also re-checks when it becomes active and after a menu closes, because KeyboardShortcuts
-  releases its keys while a menu is open and drops any it cannot take back.
+  also re-checks when it becomes active, after a menu closes and after a shortcut recording ends,
+  because KeyboardShortcuts releases its keys during both and drops any it cannot take back.
 - (Amended 2026-12-22) Recortia reads whether its own handler is registered
   (`KeyboardShortcuts.isEnabled(for:)`). The earlier exclusive probe released the keys to test
   them, which could lose a key-up, and did not show whether the next registration worked.
+- (Amended 2026-12-22) The recorder refuses keys that another Recortia command uses and names that
+  command. KeyboardShortcuts runs every command that shares a combination, so one press ran both.
 - A shortcut that fires while macOS also claims it does nothing, so a macOS shortcut turned back on
   later never makes both apps react.
 - Changing one assignment or restoring defaults first unregisters all Recortia shortcuts, then

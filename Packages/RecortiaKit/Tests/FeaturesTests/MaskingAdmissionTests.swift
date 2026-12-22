@@ -163,6 +163,7 @@ struct MaskingAdmissionTests {
         let rect = Rect<DocumentSpace>(x: 10, y: 10, width: 60, height: 40)
         let plan = h.export.automaticExportPlan()
         var batch: Task<[ExportOutcome], Never>?
+        var libraryCopy: Task<DocumentSession?, Never>?
         let dropped = ImportSource.droppedData(Data([0x89, 0x50, 0x4E, 0x47]))
 
         let steps: [Step] = [
@@ -321,6 +322,9 @@ struct MaskingAdmissionTests {
             Step(name: "runAutomaticExports", expectation: .inert) {
                 batch = Task { await model.runAutomaticExports(plan) }
             },
+            Step(name: "autoRedactionSettled", expectation: .inert) {
+                libraryCopy = Task { await model.autoRedactionSettled() }
+            },
             // No result exists while masks are pending, so nothing can be copied or opened.
             Step(name: "recognizedText", expectation: .inert) { #expect(model.recognizedText(mode: .raw) == nil) },
             Step(name: "copyRecognizedText", expectation: .inert) { #expect(!model.copyRecognizedText(mode: .raw)) },
@@ -411,11 +415,13 @@ struct MaskingAdmissionTests {
         }
         #expect(!model.canStartExport && !model.canArrangeSelection)
 
-        // Closing while pending cancels the masking and the batch that waited for it.
+        // Closing while pending cancels the masking and what waited for it.
         let beforeClose = Observed(model, h)
         model.close()
         let outcomes = await batch?.value
         #expect(outcomes == [.canceled], "\(String(describing: outcomes))")
+        let unmasked = try await #require(libraryCopy).value
+        #expect(unmasked == nil, "closing leaves nothing for the Library")
         #expect(Observed(model, h).sinks == beforeClose.sinks, "closing exported nothing")
 
         let driven = Set(steps.map(\.name)).union(["close"])

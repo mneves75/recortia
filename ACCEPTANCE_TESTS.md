@@ -482,14 +482,24 @@ captures separately before extrapolating to total traffic or interactive latency
 ## Library saves off the main thread and capture speed (0.28.0)
 
 - **Library archive (`LibraryModel.archive`):** a save and its listing run off the main actor. A
-  capture trashed while a save is listing the folder never comes back, and a cancelled save adds
-  nothing (`LibraryArchive.tla`, `libraryArchiveInterleavings`, `libraryArchiveCancelled`).
+  capture trashed while a save is listing the folder never comes back, and a cancelled or revoked
+  save writes nothing (`LibraryArchive.tla`, `libraryArchiveInterleavings`,
+  `libraryArchiveStopped`).
+- **One permission per Library copy:** an edit or a close in any editor of the capture, the
+  Library turned off, moved or reset, a screen lock and sleep each stop a copy not yet written.
+  Turning the Library on again does not bring it back (`NoWithdrawnWrite`,
+  `withdrawalRevokesLibraryCopy`, `library`).
+- **Automatic redaction with the Library on:** nothing is saved while masks are pending or after
+  masking fails. Once the masks land, the masked capture is saved (`masksKeepTheLibraryCopy`,
+  `library`).
 - **Captures shown as a thumbnail or pinned** are saved to the Library when it is on (`library`).
 - **After a frozen capture,** a new panel is ready before the next capture. The panel that showed
   the frozen frame is never used again (`latency-prebuilt`, `capture-precision`).
 - **Global shortcuts:** a registration that fails is tried again without another app activation, and
-  six presses in a row each capture once (`ShortcutStatusModelTests`, `shortcuts`).
+  six presses in a row each capture once. A key lost while a menu was open or a shortcut was being
+  recorded is noticed, and keys another Recortia command uses are refused
+  (`ShortcutStatusModelTests`, `shortcuts`).
 - **Package tests** run optimized and fail when any of the four bundles reports no test
   (`scripts/test-packages.sh`).
-- **Unrun:** the full bilingual E2E suite, because the console was in use. `quick-actions` needs its
-  own app in front; it passed in English and failed in Portuguese when another app took the front.
+- **Results:** what ran on the release commit, and what did not, is listed in
+  [PR #90](https://github.com/mneves75/recortia/pull/90).

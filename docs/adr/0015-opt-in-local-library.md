@@ -36,6 +36,12 @@ A naive library implementation (such as storing `original.png` alongside a remov
    - Every read validates path containment (no `..`, no symlinks via `O_NOFOLLOW | O_NONBLOCK`, regular files only) and decodes images through `ImageDecoder` / `ImportLimits`.
    - Deleting one or more captures (or running "Clean up older than 7 / 30 days") uses `FileManager.default.trashItem(at:resultingItemURL:)`, recording the exact `(originalURL, trashedURL)` pair in a bounded in-memory undo stack so **Undo (`⌘Z`)** restores the exact files cleanly without ever calling permanent `removeItem`.
 
+5. **One permission per copy (Amended 2026-12-22, 0.28.0).**
+   - The write runs off the main actor, so checking a setting or a document just before it can be too late. Each copy holds one `ExportLease` from its capture (`ExportCoordinator.beginLibraryCopy`) until the write claims it. Nothing else permits the write, and nothing renews it.
+   - These withdraw it in the same main-actor turn: an edit or a close in any editor of that capture, including one opened from its thumbnail or pin; the Library turned off, moved or reset; a screen lock; and sleep.
+   - The masks of automatic redaction are part of the copy, which waits for them, so they do not withdraw it.
+   - `LibraryArchive.tla` checks that no withdrawn copy is written (`NoWithdrawnWrite`).
+
 ## Alternatives rejected
 
 - **Store `original.png` + `.meta.json` editable project folders (Scrunny model):** Rejected — violates FR-06 and reproduces ADR-013's F1 defect where redacted pixels survive on disk behind removable masks.
