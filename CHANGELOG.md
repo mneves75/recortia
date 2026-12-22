@@ -15,6 +15,37 @@ On 2026-10-16 the repository history was squashed into one commit and the releas
 
 ## [Unreleased]
 
+## [0.28.0] - 2026-12-22
+
+Build 46.
+
+- Keep global shortcuts working after a menu closes, after a shortcut is recorded and after a
+  registration fails. A failed shortcut is now tried again until it registers, and checking its
+  state no longer releases the keys.
+- Refuse a shortcut that another Recortia command already uses, and name that command. One press
+  used to run both. If two commands already share keys, the first one in Settings keeps them.
+- Save captures to the Library and list them off the main thread. With 1,000 files and a 4 MB
+  capture, the longest pause went from about 1 s to 0.1–0.2 s on a loaded Mac.
+- Keep a capture in the Library when its follow-up is the thumbnail or a pin. Only captures that
+  opened in the editor were saved before.
+- Save the masked capture to the Library when automatic redaction is on. Nothing was saved before.
+  A capture whose masking fails is still not saved.
+- Drop a Library copy that is still being prepared when its capture is edited or closed in any
+  window, when the Library is turned off or moved, and when the Mac locks or sleeps. Turning the
+  Library off and on again no longer brings that copy back.
+- After a frozen region capture, build the next overlay ahead of time. The first capture after a
+  freeze used to wait for a new window.
+- Resolve the Library folder only when the folder setting changes, not on every setting change,
+  and skip overlay redraws when nothing changed.
+- Compress the disk image with LZMA: 3.91 MB to 2.58 MB for the same app.
+- Remove two state machines that no app code used, with their TLA+ specs, and other unused code.
+  Add `LibraryArchive.tla` for saves that race Trash, Refresh and other saves.
+- Run package tests optimized through `scripts/test-packages.sh`, locally and in hosted CI.
+  Hosted CI reuses compile results by content and needs one job fewer.
+- Keep the end-to-end app out of App Nap, which stalled its runs on a locked Mac.
+- Update Sparkle to 2.11.0, which fixes two security advisories. Neither affected Recortia.
+- Build with stable Xcode 27.3 (27C47).
+
 ## [0.27.0] - 2026-12-15
 
 Build 45.

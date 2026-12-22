@@ -32,10 +32,6 @@ public struct EditorViewport: Hashable, Sendable {
         Rect(origin: viewPoint(r.origin), size: Size(width: r.width * zoom, height: r.height * zoom))
     }
 
-    public func documentRect(_ r: Rect<ViewSpace>) -> Rect<DocumentSpace> {
-        Rect(origin: documentPoint(r.origin), size: Size(width: r.width / zoom, height: r.height / zoom))
-    }
-
     /// A length of `viewPoints` on screen, in document units at the current zoom.
     func documentLength(_ viewPoints: Double) -> Double { viewPoints / zoom }
 

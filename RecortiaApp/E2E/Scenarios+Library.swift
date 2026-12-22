@@ -135,6 +135,141 @@
             await E2ESnapshot.settle(frameView)
             context.check("Toolbar frames stable after refresh", try toolbarFrames() == initialFrames)
             context.snapshot(frameView, shot: "long-folders")
+            try await checkThumbnailCapture(harness, context, root: root)
+        }
+
+        /// The Library keeps every capture, also one whose follow-up is the thumbnail (ADR-015).
+        private static func checkThumbnailCapture(
+            _ harness: E2EHarness, _ context: ScenarioContext, root: URL
+        ) async throws {
+            let store = LibraryStore()
+            let before = try store.scan(root: root).count
+            let bookmark = try root.bookmarkData(
+                options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
+            harness.settings.update {
+                $0.libraryFolderBookmark = bookmark
+                $0.keepsLocalLibrary = true
+                $0.libraryOrganizesByApp = false
+                $0.afterCapture = .showQuickActions
+            }
+            defer {
+                harness.settings.update {
+                    $0.keepsLocalLibrary = false
+                    $0.libraryFolderBookmark = nil
+                    $0.afterCapture = .openEditor
+                }
+                harness.features.quickActions.dismiss()
+                harness.permission.isGranted = true
+                harness.exportGate.holdNextSnapshot = false
+                harness.exportGate.release()
+            }
+            let capture = harness.features.capture
+            harness.app.perform(.captureRegion)
+            try context.require(
+                "the region is captured",
+                capture.commitRegion(
+                    E2EActions.desktopRect(SyntheticDesktop.notesWindow), on: harness.capture.display))
+            context.check(
+                "a capture shown as a thumbnail is saved to the Library",
+                await E2EWait.until { (try? store.scan(root: root).count) == before + 1 },
+                "\((try? store.scan(root: root).count) ?? -1) of \(before + 1)")
+
+            // Automatic Pin: access is withdrawn while the Library copy is still being rendered.
+            harness.features.quickActions.dismiss()
+            harness.settings.update { $0.afterCapture = .pin }
+            let gate = harness.exportGate
+            gate.holdNextSnapshot = true
+            harness.app.perform(.captureRegion)
+            try context.require(
+                "the region for the pin is captured",
+                capture.commitRegion(
+                    E2EActions.desktopRect(SyntheticDesktop.notesWindow), on: harness.capture.display))
+            try context.require("the Library copy waits at the render", await E2EWait.until { gate.isWaiting })
+            harness.permission.isGranted = false
+            gate.release()
+            try context.require(
+                "the withdrawn capture's exports end", await E2EWait.until { harness.app.automaticExportsInFlight == 0 }
+            )
+            let after = try store.scan(root: root).count
+            context.check(
+                "a capture whose screen access was withdrawn is not saved to the Library", after == before + 1,
+                "\(after) of \(before + 1)")
+            harness.permission.isGranted = true
+
+            // Both withdrawals happen while the Library copy is still being rendered.
+            harness.settings.update { $0.afterCapture = .showQuickActions }
+            func checkWithdrawn(_ reason: String, by withdraw: () async throws -> Void) async throws {
+                gate.holdNextSnapshot = true
+                harness.app.perform(.captureRegion)
+                try context.require(
+                    "a region is captured (\(reason))",
+                    capture.commitRegion(
+                        E2EActions.desktopRect(SyntheticDesktop.notesWindow), on: harness.capture.display))
+                try context.require(
+                    "the Library copy waits at the render (\(reason))", await E2EWait.until { gate.isWaiting })
+                try await withdraw()
+                gate.release()
+                try context.require(
+                    "the exports end (\(reason))",
+                    await E2EWait.until { harness.app.automaticExportsInFlight == 0 })
+                let count = try store.scan(root: root).count
+                context.check(
+                    "no older copy is saved to the Library (\(reason))", count == before + 1,
+                    "\(count) of \(before + 1)")
+            }
+            try await checkWithdrawn("redacted in an editor opened from the thumbnail") {
+                try context.require(
+                    "the thumbnail shows", await E2EWait.until { harness.features.quickActions.isShown })
+                let editors = harness.editors.controllers.count
+                harness.features.quickActions.openInEditor()
+                let editor = try await E2EActions.waitForNewEditor(harness, after: editors, context)
+                E2EActions.drag(
+                    editor.model, .redact, from: E2EActions.point(20, 20), to: E2EActions.point(80, 60))
+                context.check("the redaction lands", editor.model.document.masks.count == 1)
+            }
+            try await checkWithdrawn("Library turned off and on again") {
+                harness.settings.update { $0.keepsLocalLibrary = false }
+                harness.settings.update { $0.keepsLocalLibrary = true }
+            }
+            try await checkMaskedCapture(harness, context, root: root)
+        }
+
+        /// With automatic masking on, the Library keeps the masked capture and nothing earlier
+        /// (ADR-015): nothing while the masks are pending, and nothing when masking fails.
+        private static func checkMaskedCapture(
+            _ harness: E2EHarness, _ context: ScenarioContext, root: URL
+        ) async throws {
+            func saved() throws -> Set<String> { Set(try LibraryStore().scan(root: root).map(\.relativePath)) }
+            func secretPixels(_ path: String) throws -> Int {
+                AutoRedactionScenarios.secretBackground(
+                    in: try E2EActions.decode(try Data(contentsOf: root.appending(path: path)), path, context))
+            }
+            let known = try saved()
+            let unmasked = try known.map(secretPixels).max() ?? 0
+            context.check("control: a capture saved without masking shows the secret", unmasked > 0, "\(unmasked)")
+            let detection = harness.sensitiveText
+            harness.settings.update { $0.autoRedactsSensitiveText = true }
+            detection.regions = [AutoRedactionScenarios.secretPixels]
+            for fails in [true, false] {
+                detection.holds = true
+                detection.fails = fails
+                harness.app.perform(.captureRegion)
+                try context.require(
+                    "a region is captured with masking on",
+                    harness.features.capture.commitRegion(
+                        E2EActions.desktopRect(SyntheticDesktop.notesWindow), on: harness.capture.display))
+                try context.require("masking is pending", await E2EWait.until { detection.isWaiting })
+                context.check("nothing is saved to the Library while masking is pending", try saved() == known)
+                detection.release()
+                try context.require(
+                    "the exports end after masking", await E2EWait.until { harness.app.automaticExportsInFlight == 0 })
+                if fails {
+                    context.check("a capture whose masking failed is not saved to the Library", try saved() == known)
+                } else {
+                    let secrets = try saved().subtracting(known).map(secretPixels)
+                    context.check("the masked capture is saved to the Library, masked", secrets == [0], "\(secrets)")
+                }
+            }
         }
     }
 #endif

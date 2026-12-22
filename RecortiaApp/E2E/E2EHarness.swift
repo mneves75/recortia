@@ -99,7 +99,7 @@
             app = AppModel(
                 settings: settings, services: services,
                 shortcutRegistry: KeyboardShortcutsRegistry(
-                    takenBySystem: { system.enabled.contains($0) }, probe: { _ in true }),
+                    takenBySystem: { system.enabled.contains($0) }, probe: { !system.refused.contains($0) }),
                 showMessage: { messages.present($0, on: $1) },
                 confirmQuit: { [quit] in quit.answer($0) },
                 confirmUpdate: { messages.confirm($0) },
@@ -363,5 +363,7 @@
             .init(.five, modifiers: [.command, .shift]),
         ]
         var enabled = screenshotDefaults
+        /// Commands whose keys another app took, so registering them fails.
+        var refused: Set<KeyboardShortcuts.Name> = []
     }
 #endif

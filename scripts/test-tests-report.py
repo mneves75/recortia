@@ -78,7 +78,7 @@ class TestsReportTests(unittest.TestCase):
                     "python3 scripts/tests-report.py --run-tests\n"
                     "xcrun swift format lint --strict --recursive Packages/RecortiaKit/Sources\n"
                     "scripts/check-project-fresh.sh\n"
-                    "xcrun swift test --package-path Packages/RecortiaKit --parallel\n"
+                    "scripts/test-packages.sh\n"
                     "scripts/check-localization.py .build/dd Recortia\n"
                     'RECORTIA_E2E_BINARY="$PWD/RecortiaE2E" \\\n'
                     "  python3 scripts/test-e2e-isolation.py E2ELaunchGuardTests\n"
@@ -157,7 +157,7 @@ class TestsReportTests(unittest.TestCase):
             ("scripts/doctor.sh", "scripts/doctor.sh\n"),
             ("swift format lint --strict", "xcrun swift format lint --strict --recursive Packages/RecortiaKit/Sources\n"),
             ("scripts/check-project-fresh.sh", "scripts/check-project-fresh.sh\n"),
-            ("swift test", "xcrun swift test --package-path Packages/RecortiaKit --parallel\n"),
+            ("scripts/test-packages.sh", "scripts/test-packages.sh\n"),
             ("scripts/check-localization.py", "scripts/check-localization.py .build/dd Recortia\n"),
             (
                 "RECORTIA_E2E_BINARY launch guard",
@@ -462,6 +462,7 @@ class CheckGateRunsTheListTests(unittest.TestCase):
         stubs = {
             "doctor.sh": "#!/bin/sh\nexit 0\n",
             "check-project-fresh.sh": "#!/bin/sh\nexit 0\n",
+            "test-packages.sh": "#!/bin/sh\nexit 0\n",
             "check-localization.py": "#!/bin/sh\nexit 0\n",
             "test-e2e-isolation.py": "import sys\nsys.exit(0)\n",
             # The dispatcher: --run-tests prints the completion line for STUB_RAN tests.

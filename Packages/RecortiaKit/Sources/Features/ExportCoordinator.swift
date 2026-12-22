@@ -132,6 +132,10 @@ public final class ExportCoordinator {
     @ObservationIgnored private var snapshotTask: Task<ShareSnapshot, any Error>?
     @ObservationIgnored private var carouselTask: Task<[ShareSnapshot], any Error>?
     @ObservationIgnored private var pendingDragLease: ExportLease?
+    /// Permission for each capture's Library copy (ADR-015), held from the capture until its file
+    /// is written. Every editor reports a change or a close by document, so the editor of a
+    /// thumbnail or a pin withdraws it like the capture's own.
+    @ObservationIgnored private var libraryCopies: [DocumentID: ExportLease] = [:]
     @ObservationIgnored private var dismissDialog: (() -> Void)?
     @ObservationIgnored private var uploadTask: Task<URL, any Error>?
 
@@ -156,6 +160,7 @@ public final class ExportCoordinator {
         self.settings = settings
         self.upload = upload
         self.diagnostics = diagnostics
+        settings.onLibraryWithdrawn = { [weak self] in self?.revokeLibraryCopies() }
     }
 
     public var isBusy: Bool { lifecycle.isOperationActive }
@@ -705,6 +710,33 @@ public final class ExportCoordinator {
         guard lifecycle.invalidatePendingDrag(documentID: documentID) else { return }
         pendingDragLease?.revoke()
         drag.dismiss()
+    }
+
+    /// Permission to write the Library copy of `documentID`. Pass it to `endLibraryCopy` afterwards.
+    public func beginLibraryCopy(of documentID: DocumentID) -> ExportLease {
+        let lease = ExportLease()
+        libraryCopies[documentID]?.revoke()
+        libraryCopies[documentID] = lease
+        return lease
+    }
+
+    public func endLibraryCopy(_ lease: ExportLease) {
+        libraryCopies = libraryCopies.filter { $0.value !== lease }
+    }
+
+    /// A fresh document made from `source`'s pixels withdraws the same copy.
+    func shareLibraryCopy(of source: DocumentID, with documentID: DocumentID) {
+        libraryCopies[documentID] = libraryCopies[source]
+    }
+
+    /// The document changed or its editor closed: its older pixels must not reach the Library.
+    func revokeLibraryCopy(of documentID: DocumentID) {
+        libraryCopies[documentID]?.revoke()
+    }
+
+    /// The Library was turned off or moved, the screen locked, or the Mac is going to sleep.
+    public func revokeLibraryCopies() {
+        libraryCopies.values.forEach { $0.revoke() }
     }
 
     private func revokePendingDrag() {

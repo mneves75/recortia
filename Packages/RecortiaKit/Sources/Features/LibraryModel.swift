@@ -110,33 +110,82 @@ public final class LibraryModel {
 
     public func reload(root: URL?) {
         let identity = root.flatMap { store.rootIdentity(at: $0) }
-        if rootURL != root || (identity != nil && identity != rootIdentity) {
-            rootURL = root
-            rootIdentity = identity
-            identities = .init()
-            undoStack.removeAll()
-            selection.removeAll()
-            selectedFolder = nil
-            searchQuery = ""
-        }
-        guard let root else {
-            items = []
-            selection = []
-            lastError = nil
-            return
-        }
-        do {
-            items = try store.scan(root: root, identities: &identities)
-            if !selection.isEmpty {
-                selection.formIntersection(items.lazy.map(\.id))
+        if rootURL != root || (identity != nil && identity != rootIdentity) { adopt(root, identity) }
+        if let root { apply(Self.scan(root, identities: identities)) }
+    }
+
+    /// Starts over on `root` with nothing listed: rows, selection and Undo belong to the old folder.
+    private func adopt(_ root: URL?, _ identity: LibraryStore.RootIdentity?) {
+        revision += 1
+        rootURL = root
+        rootIdentity = identity
+        identities = .init()
+        undoStack.removeAll()
+        selection.removeAll()
+        selectedFolder = nil
+        searchQuery = ""
+        items = []
+        lastError = nil
+    }
+
+    /// Writes `snapshot` into `root` and lists it, with the file work off the main actor so a
+    /// capture never waits for the disk (ADR-015). Returns whether the capture was written.
+    public func archive(
+        _ snapshot: ShareSnapshot, in root: URL, appName: String?, organizeByApp: Bool,
+        lease: ExportLease = ExportLease()
+    ) async -> Bool {
+        if rootURL != root { adopt(root, store.rootIdentity(at: root)) }
+        let saved = await Self.saveOffMain(
+            snapshot, in: root, appName: appName, organizeByApp: organizeByApp, lease: lease)
+        // A folder chosen during the write lists its own files.
+        while rootURL == root {
+            let started = revision
+            let result = await Self.scanOffMain(root, identities: identities)
+            guard revision == started else { continue }
+            if let result, result.root != rootIdentity {
+                adopt(root, result.root)
+                continue
             }
-            lastError = nil
-        } catch {
-            identities = .init()
-            items = []
-            selection = []
-            lastError = .readFolderFailed
+            apply(result)
+            break
         }
+        return saved
+    }
+
+    /// Counts applied listings. A scan that started before the current one is stale: applying it
+    /// could bring back a trashed row or replace the identity of an unchanged file
+    /// (`LibraryArchive.tla`).
+    @ObservationIgnored private var revision = 0
+
+    private typealias Scan = (root: LibraryStore.RootIdentity?, items: [LibraryItem], next: LibraryStore.ScanIdentities)
+
+    private func apply(_ scan: Scan?) {
+        revision += 1
+        identities = scan?.next ?? .init()
+        items = scan?.items ?? []
+        if !selection.isEmpty { selection.formIntersection(items.lazy.map(\.id)) }
+        lastError = scan == nil ? .readFolderFailed : nil
+    }
+
+    private nonisolated static func scan(_ root: URL, identities: LibraryStore.ScanIdentities) -> Scan? {
+        let store = LibraryStore()
+        let identity = store.rootIdentity(at: root)
+        var next = identities
+        guard let items = try? store.scan(root: root, identities: &next) else { return nil }
+        return (identity, items, next)
+    }
+
+    @concurrent
+    private static func scanOffMain(_ root: URL, identities: LibraryStore.ScanIdentities) async -> Scan? {
+        scan(root, identities: identities)
+    }
+
+    @concurrent
+    private static func saveOffMain(
+        _ snapshot: ShareSnapshot, in root: URL, appName: String?, organizeByApp: Bool, lease: ExportLease
+    ) async -> Bool {
+        (try? LibraryStore().save(
+            snapshot, in: root, appName: appName, organizeByApp: organizeByApp, lease: lease)) != nil
     }
 
     // A row ID survives only consecutive scans of the same unchanged file (ADR-015).

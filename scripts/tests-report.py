@@ -349,7 +349,7 @@ REQUIRED_CHECK_STEPS: tuple[tuple[str, str], ...] = (
     ("scripts/doctor.sh", r"^scripts/doctor\.sh(?:\s|$)"),
     ("swift format lint --strict", r"^(?:xcrun\s+)?swift\s+format\s+lint\b.*--strict\b"),
     ("scripts/check-project-fresh.sh", r"^scripts/check-project-fresh\.sh(?:\s|$)"),
-    ("swift test", r"^(?:xcrun\s+)?swift\s+test\b.*--package-path\s+Packages/RecortiaKit\b"),
+    ("scripts/test-packages.sh", r"^scripts/test-packages\.sh(?:\s|$)"),
     ("scripts/check-localization.py", r"^(?:python3\s+)?scripts/check-localization\.py(?:\s|$)"),
     (
         "RECORTIA_E2E_BINARY launch guard",

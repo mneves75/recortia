@@ -20,7 +20,7 @@ Carbon does not report either kind of clash. Measured on macOS 27.2: `RegisterEv
 `kEventHotKeyExclusive` returns `noErr` for ⇧⌘4 while the macOS shortcut is enabled, and also
 while another app holds the same keys with an ordinary (non-exclusive) registration, which is how
 KeyboardShortcuts and most apps register. Only another app's exclusive registration fails the
-probe. `CopySymbolicHotKeys` is the public way to see the enabled macOS shortcuts; HIToolbox
+exclusive probe used until 0.27.0. `CopySymbolicHotKeys` is the public way to see the enabled macOS shortcuts; HIToolbox
 implements it with the window server's `CGSGetSymbolicHotKeyValuesAndStates`, so it reflects
 changes without a relaunch.
 
@@ -35,9 +35,17 @@ changes without a relaunch.
 - Recortia never changes the macOS shortcuts. A default is **held**, not registered, while an
   enabled macOS shortcut uses the same keys. If macOS cannot list its shortcuts, every shortcut
   counts as taken (fail closed). Settings and onboarding say so and open System Settings ›
-  Keyboard. Holding a shortcut, by any path, starts a check every two seconds that stops when
-  nothing is held, and Recortia also re-checks when it becomes active; once the user turns the
-  macOS shortcut off, Recortia starts using it.
+  Keyboard. Holding a shortcut, or failing to register one, starts a check that runs after two
+  seconds and backs off to one every ten. It stops when every shortcut is registered. Recortia
+  also re-checks when it becomes active, after a menu closes and after a shortcut recording ends,
+  because KeyboardShortcuts releases its keys during both and drops any it cannot take back.
+- (Amended 2026-12-22) Recortia reads whether its own handler is registered
+  (`KeyboardShortcuts.isEnabled(for:)`). The earlier exclusive probe released the keys to test
+  them, which could lose a key-up, and did not show whether the next registration worked.
+- (Amended 2026-12-22) The recorder refuses keys that another Recortia command uses and names that
+  command. KeyboardShortcuts runs every command that shares a combination, so one press ran both.
+  When earlier versions left two commands on the same keys, the first one in Settings keeps them.
+  The other is not registered, and its row names the first.
 - A shortcut that fires while macOS also claims it does nothing, so a macOS shortcut turned back on
   later never makes both apps react.
 - Changing one assignment or restoring defaults first unregisters all Recortia shortcuts, then
@@ -69,8 +77,8 @@ changes without a relaunch.
    unassigned commands, each default once, never keys in use.
 4. Tests write the app's preferences or grab the host's keys → isolated domain, fake macOS list,
    Carbon-free probe, no handlers.
-5. Another app holds the keys → detected only for exclusive registrations; otherwise stated in
-   onboarding and Settings.
+5. Another app holds the keys → detected only when macOS refuses the registration; otherwise
+   stated in onboarding and Settings.
 6. Space during a drag, in Capture Text, or in a scrolling selection → ignored; only a plain region
    selection switches.
 7. The menu shows ⇧⌘4 next to Capture Region while macOS owns it → hints only for active

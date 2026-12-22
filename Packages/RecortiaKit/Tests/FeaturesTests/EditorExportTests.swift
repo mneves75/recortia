@@ -48,6 +48,36 @@ struct EditorExportTests {
         #expect(outcome.didWrite)
     }
 
+    enum LibraryWithdrawal: CaseIterable { case redact, close, turnOff, move, reset, editPin }
+
+    @Test("Every withdrawal stops an unwritten Library copy in the same turn", arguments: LibraryWithdrawal.allCases)
+    func withdrawalRevokesLibraryCopy(_ withdrawal: LibraryWithdrawal) async throws {
+        let h = EditorHarness()
+        h.settings.update {
+            $0.libraryFolderBookmark = Data([1])
+            $0.keepsLocalLibrary = true
+        }
+        let lease = h.export.beginLibraryCopy(of: h.model.session.document.id)
+        h.settings.update { $0.autoCopy.toggle() }
+        #expect(!lease.isRevoked)
+        switch withdrawal {
+        case .redact:
+            h.model.selectTool(.redact)
+            h.drag((10, 10), (40, 30))
+        case .close: h.model.close()
+        case .turnOff: h.settings.update { $0.keepsLocalLibrary = false }
+        case .move: h.settings.update { $0.libraryFolderBookmark = Data([2]) }
+        case .reset: h.settings.resetToDefaults()
+        case .editPin:
+            let session = h.model.session
+            let pin = try await h.pins.pin(session, currentSession: { session })
+            let reopened = try #require(await h.pins.reopenSession(for: pin, assets: h.assets))
+            #expect(!lease.isRevoked)
+            h.export.revokeLibraryCopy(of: reopened.document.id)
+        }
+        #expect(lease.isRevoked)
+    }
+
     @Test("Redacting while a drag is offered revokes it: the pre-redaction pixels are never written (RED-03)")
     func redactionRevokesPendingDrag() async throws {
         let h = EditorHarness()

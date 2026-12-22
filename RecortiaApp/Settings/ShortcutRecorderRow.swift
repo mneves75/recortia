@@ -5,7 +5,7 @@ import SwiftUI
 
 /// A recorder for one global shortcut. KeyboardShortcuts reports detected menu and system
 /// conflicts while recording; this row adds whether the shortcut works: held while macOS uses the
-/// same keys (ADR-005), or refused by the system.
+/// same keys (ADR-005), in use by another Recortia command, or refused by the system.
 struct ShortcutRecorderRow: View {
     let binding: ShortcutBinding
     let status: ShortcutStatusModel
@@ -20,12 +20,23 @@ struct ShortcutRecorderRow: View {
                     }),
                 label: { Text(binding.title) }
             )
+            .shortcutValidation { shortcut in
+                let user = ShortcutBinding.all.first {
+                    $0.name != binding.name && KeyboardShortcuts.getShortcut(for: $0.name) == shortcut
+                }
+                guard let user else { return .allow }
+                return .disallow(reason: Self.inUse(by: user))
+            }
             .id(status.assignmentRevision)
             switch status.state(of: binding.name.rawValue) {
             case .heldBySystem:
                 note(
                     Text("macOS is using this shortcut."),
                     icon: "info.circle")
+            case .usedBy(let name):
+                if let user = ShortcutBinding.all.first(where: { $0.id == name }) {
+                    note(Text(Self.inUse(by: user)), icon: "exclamationmark.triangle")
+                }
             case .failed:
                 note(
                     Text("macOS did not accept this shortcut. Another app may be using it. Choose a different one."),
@@ -34,6 +45,10 @@ struct ShortcutRecorderRow: View {
                 EmptyView()
             }
         }
+    }
+
+    private static func inUse(by user: ShortcutBinding) -> String {
+        String(localized: "“\(user.title)” already uses this shortcut.")
     }
 
     private func note(_ text: Text, icon: String) -> some View {

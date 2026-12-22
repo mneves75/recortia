@@ -11,6 +11,8 @@ root=$PWD
 
 : "${DEVELOPER_DIR:=/Applications/Xcode.app/Contents/Developer}"
 export DEVELOPER_DIR
+# Hosted CI points this at a compile cache; a signed build never reads one.
+unset XCODE_XCCONFIG_FILE
 
 # Anything but no argument or exactly --dry-run is refused: a misspelt dry run must never select
 # the real release path.
@@ -211,7 +213,7 @@ mkdir -p "$staging"
 ditto "$app" "$staging/Recortia.app"
 ln -s /Applications "$staging/Applications"
 dmg="$out/Recortia-$label.dmg"
-hdiutil create -volname "Recortia $label" -srcfolder "$staging" -fs HFS+ -format UDZO -ov "$dmg" >/dev/null
+hdiutil create -volname "Recortia $label" -srcfolder "$staging" -fs HFS+ -format ULMO -ov "$dmg" >/dev/null
 codesign --sign "Developer ID Application: Marcus Neves (Q96FUTC5G8)" --timestamp "$dmg"
 codesign --verify --strict --verbose=2 "$dmg"
 

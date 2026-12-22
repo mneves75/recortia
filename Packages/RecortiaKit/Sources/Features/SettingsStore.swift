@@ -35,7 +35,17 @@ public final class SettingsStore {
         public let revision: UInt64
     }
 
-    public private(set) var preferences: Preferences
+    public private(set) var preferences: Preferences {
+        didSet {
+            guard oldValue.keepsLocalLibrary else { return }
+            if !preferences.keepsLocalLibrary || preferences.libraryFolderBookmark != oldValue.libraryFolderBookmark {
+                onLibraryWithdrawn?()
+            }
+        }
+    }
+    /// Runs in the same turn as a change that turns the Library off or moves it, so a copy waiting
+    /// to be written off the main actor stops at once (ADR-015).
+    @ObservationIgnored var onLibraryWithdrawn: (() -> Void)?
     /// Observable snapshot updated synchronously only when `preferences.showsMenuBarIcon` changes
     /// or preferences reset, so AppKit KVO observers never wake on unrelated settings edits.
     public private(set) var menuBarIconState: MenuBarIconState

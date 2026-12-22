@@ -4,10 +4,11 @@ A native, local-first macOS screenshot utility: capture, annotate, redact for re
 and share from the menu bar. Nothing leaves your Mac unless you turn on the optional GitHub
 upload. The local Library saves sanitized captures only when you enable it.
 
-The latest published version is **0.27.0** (build 45;
-[0.27.0 release](https://github.com/mneves75/recortia/releases/tag/v0.27.0)), fixing
-multi-monitor region selection, overlay focus, secondary-display HUD/Quick Actions anchoring, and
-hardening imaging, scroll partial-limit reporting, canvas snap bounds, and Library Trash Undo
+The latest published version is **0.28.0** (build 46;
+[0.28.0 release](https://github.com/mneves75/recortia/releases/tag/v0.28.0)). It saves to the
+Library in the background, keeps global shortcuts working after a failed registration, and
+is a smaller download. **0.27.0** fixed multi-monitor region selection, overlay focus and
+secondary-display HUD/Quick Actions anchoring, and hardened imaging, scroll partial-limit reporting, canvas snap bounds, and Library Trash Undo
 reliability (building on the **0.25.0**–**0.26.0** source candidates and the **0.24.0**–**0.24.2**
 baseline). **0.24.0**/**0.24.1** deliver vectorized opaque PNG encoding and `DecodePNGDirect`
 decomposition, four new formal `everystate`/TLA+ state machines (`14` verified specs, `51` Swift
@@ -28,12 +29,12 @@ app.
 
 Recortia requires macOS 26 or later on Apple Silicon.
 
-Download `Recortia-0.27.0.dmg` from the
-[0.27.0 release](https://github.com/mneves75/recortia/releases/tag/v0.27.0), open it and drag
+Download `Recortia-0.28.0.dmg` from the
+[0.28.0 release](https://github.com/mneves75/recortia/releases/tag/v0.28.0), open it and drag
 Recortia to Applications. To update, install a newer DMG the same way; there is no in-app updater
 yet.
 
-The Homebrew cask (`brew install --cask mneves75/tap/recortia`) installs 0.27.0.
+The Homebrew cask (`brew install --cask mneves75/tap/recortia`) still installs 0.27.0.
 
 ## What it does
 
@@ -84,12 +85,11 @@ The Homebrew cask (`brew install --cask mneves75/tap/recortia`) installs 0.27.0.
   and social aspect ratios, bleed placement presets, an inner mat, spotlight and magnifier callouts,
   and 2×–4× sanitized Carousel Split export. Auto-Trim removes uniform outer margins in one undoable crop.
 - **Optional sanitized Local Library (`⇧⌘L`):** off by default and HMAC-sealed (`ADR-015`). Saves only
-  flattened, sanitized PNGs to your chosen folder (never unredacted originals or window titles),
-  supports metadata-free multi-page PDF export (`LibraryPDFExporter`) and numbered multi-capture
-  image stitching (`LibraryStitchExporter`), validates every thumbnail via `ImageDecoder`, and
-  deletes strictly to macOS Trash with Undo restore.
-  organized by app name, with Grid/List browsing, `⌘K` search, and Trash-first cleanup (7/30 days)
-  with Undo.
+  flattened, sanitized PNGs to your chosen folder, organized by app name if you want (never
+  unredacted originals or window titles). With automatic redaction on, it saves the masked capture.
+  Browse in a grid or a list, search with `⌘K`, export a metadata-free multi-page PDF
+  (`LibraryPDFExporter`) or stitch numbered captures into one image (`LibraryStitchExporter`). Every
+  thumbnail is validated via `ImageDecoder`, and cleanup (7/30 days) goes to the Trash with Undo.
 - **Works on every desktop**: windows open on the Space you are using, including another app's
   fullscreen Space, and on the display you captured.
 - A skippable first-run tour, one line per feature, which you can replay from **Feature Tour** in
@@ -141,7 +141,7 @@ does not delete remote copies or Git history. Keep the repository private
 
 ## Build from source
 
-You need stable Xcode 27.2 (27B52, `stable_xcode_baseline` in `TOOLCHAIN.json`) and
+You need stable Xcode 27.3 (27C47, `stable_xcode_baseline` in `TOOLCHAIN.json`) and
 [XcodeGen](https://github.com/yonaskolb/XcodeGen). Select the Xcode installation for each command
 with `DEVELOPER_DIR`; an app named `Xcode.app` may still be a prerelease build, and
 by default `scripts/doctor.sh` rejects any build other than the stable baseline.

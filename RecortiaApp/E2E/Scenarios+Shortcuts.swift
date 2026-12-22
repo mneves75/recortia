@@ -59,6 +59,20 @@
                 "\(status.state(of: "captureRegion")) / \(status.state(of: "captureDisplay"))")
             context.check("nothing is held any more", !status.isHoldingAny)
             context.check("a press now runs the command", status.admitPress(named: "captureRegion"))
+            let binding = try context.unwrap(
+                "display shortcut binding", ShortcutBinding.all.first { $0.name == .captureDisplay })
+            let initialCount = harness.capture.captures.count
+            for press in 1...6 {
+                let before = harness.editors.controllers.count
+                app.handleShortcut(binding)
+                _ = try await E2EActions.waitForNewEditor(harness, after: before, context)
+                app.refreshShortcuts()
+                context.check(
+                    "display shortcut press \(press) captures exactly once and stays active",
+                    harness.capture.captures.count == initialCount + press
+                        && harness.capture.captures.last == .display(harness.capture.display)
+                        && status.state(of: binding.id) == .active)
+            }
             await E2ESnapshot.settle(root)
             context.snapshot(root, shot: "active")
             await context.darkHosted(
@@ -80,6 +94,50 @@
                 "Restore Defaults refreshes the hosted recorder while its status remains active",
                 status.state(of: "captureRegion") == .active && displayed.contains(region)
                     && !displayed.contains(alternate))
+
+            let recorders = EditorWindowController.all(KeyboardShortcuts.RecorderCocoa.self, in: root)
+            func accepts(_ recorder: KeyboardShortcuts.RecorderCocoa) -> Bool {
+                recorder.validateShortcut?(region) ?? .allow == .allow
+            }
+            context.check(
+                "only Capture Region accepts ⇧⌘4 while it uses it",
+                recorders.count > 1 && recorders.allSatisfy { accepts($0) == ($0.shortcut == region) })
+
+            // KeyboardShortcuts drops a key another app took while it had released its own.
+            app.observeShortcutReleases()
+            let recorder = try context.unwrap("Capture Region's recorder", recorders.first { $0.shortcut == region })
+            for release in ["a menu closes", "a recording ends"] {
+                harness.systemShortcuts.refused = []
+                status.refreshAll()
+                context.check("⇧⌘4 works before \(release)", status.state(of: "captureRegion") == .active)
+                if release == "a menu closes" {
+                    harness.systemShortcuts.refused = [.captureRegion]
+                    NotificationCenter.default.post(name: NSMenu.didEndTrackingNotification, object: nil)
+                } else {
+                    try context.require("the recorder starts recording", window.makeFirstResponder(recorder))
+                    await E2ESnapshot.settle(root)
+                    harness.systemShortcuts.refused = [.captureRegion]
+                    window.makeFirstResponder(nil)
+                }
+                context.check(
+                    "a key lost by the time \(release) is noticed",
+                    await E2EWait.until(timeout: .seconds(3)) { status.state(of: "captureRegion") == .failed })
+            }
+            harness.systemShortcuts.refused = []
+            status.refreshAll()
+
+            // Recortia before 0.28.0 let two commands use the same keys.
+            status.reassign { KeyboardShortcuts.setShortcut(region, for: .captureWindow) }
+            await E2ESnapshot.settle(root)
+            context.check(
+                "Capture Region keeps the keys it shares with Capture Window",
+                status.state(of: "captureRegion") == .active
+                    && status.state(of: "captureWindow") == .usedBy("captureRegion"),
+                "\(status.state(of: "captureRegion")) / \(status.state(of: "captureWindow"))")
+            context.snapshot(root, shot: "shared-keys")
+            await context.darkHosted(
+                tab.frame(width: 560, height: 760), light: root, shot: "shared-keys", surface: "Shortcuts sharing keys")
+            status.reassign { KeyboardShortcuts.setShortcut(nil, for: .captureWindow) }
 
             // A shortcut the user clears stays cleared; Restore Defaults brings the table back.
             KeyboardShortcuts.setShortcut(nil, for: .captureRegion)

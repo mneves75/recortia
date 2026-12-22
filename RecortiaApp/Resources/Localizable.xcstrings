@@ -5550,6 +5550,22 @@
         }
       }
     },
+    "“%@” already uses this shortcut.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” already uses this shortcut."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” já usa este atalho."
+          }
+        }
+      }
+    },
     "Automatic masking did not finish, so nothing was masked and this capture was not copied, saved or uploaded automatically.": {
       "localizations": {
         "en": {

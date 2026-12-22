@@ -5,14 +5,24 @@
   "status": "beta_implemented_awaiting_manual_validation",
   "policy": "FR-01 through FR-14 implementation was approved on 2026-09-26; FR-15 GitHub upload and local test installation on 2026-10-01. No task is complete without recorded verification; other providers, FR-16, publishing and live-data access require separate authorization.",
   "current_candidate": {
+    "version": "0.28.0",
+    "app_version": "0.28.0",
+    "build": 46,
+    "date": "2026-12-22",
+    "branch": "t3/hillclimb-deps-ci-formal-verification",
+    "scope": "Library saves off the main actor, thumbnail and pin captures kept in the Library, a new overlay after a frozen capture, LZMA disk image, optimized package tests, CI compile cache, Xcode 27.3, global shortcuts that recover after a failed registration and never share keys, one permission per Library copy, and masked captures kept in the Library.",
+    "status": "released",
+    "verification": "See ACCEPTANCE_TESTS.md, progress.md (2026-12-22), PR #90, docs/specs/hillclimb-2026-12-21/decision.tsv and https://github.com/mneves75/recortia/releases/tag/v0.28.0."
+  },
+  "previous_release_0_27_0": {
     "version": "0.27.0",
     "app_version": "0.27.0",
     "build": 45,
     "date": "2026-12-15",
     "branch": "t3/multi-monitor-capture-audit-and-release",
     "scope": "Multi-monitor overlay/display anchoring, precision/snapping/imaging/scroll/Library hardening.",
-    "status": "release_candidate",
-    "verification": "See ACCEPTANCE_TESTS.md and progress.md (2026-12-15). Local installation and GitHub release recorded after release.sh."
+    "status": "released",
+    "verification": "See ACCEPTANCE_TESTS.md, progress.md (2026-12-15) and https://github.com/mneves75/recortia/releases/tag/v0.27.0."
   },
   "previous_candidate_0_26_0": {
     "version": "0.26.0",

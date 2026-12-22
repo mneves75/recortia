@@ -347,7 +347,8 @@ extension PreferenceIntegrityService {
 /// Best-effort check whether a global shortcut can be registered with the system.
 @MainActor
 public protocol ShortcutRegistry: AnyObject {
-    func isAssigned(shortcutNamed name: String) -> Bool
+    /// The keys assigned to the shortcut, nil without any. Equal values are the same combination.
+    func keys(ofShortcutNamed name: String) -> AnyHashable?
     /// True when an enabled macOS shortcut (System Settings › Keyboard) uses the same keys.
     func isTakenBySystem(shortcutNamed name: String) -> Bool
     /// Returns false when registration failed (for example, another app holds the combination).

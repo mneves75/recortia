@@ -189,10 +189,10 @@ Reference parity & 2026-11-30 security audit invariants (`docs/specs/reference-g
   gradients, translucent backgrounds, and `CGContext.draw` fallbacks must use zero-initialized
   `RenderRaster(width:height:)`, and `drawBackground` propagates `CGGradient` failures.
   `ImportSlotStateMachine`, `SettingsPrivacyStateMachine`, `ScrollSessionStateMachine`,
-  `CaptureMaskExportStateMachine`, and `PinSlotStateMachine` live in pure `Domain` with matching
-  TLA+ specs in `specs/tla/` verified by `scripts/verify-tla.py --tlc`; routine `SettingsStore.update`
+  and `PinSlotStateMachine` live in pure `Domain` with matching
+  TLA+ specs in `specs/tla/` verified by `scripts/verify-tla.py`; routine `SettingsStore.update`
   never clears `unverifiedPrivacyChoice`. Deterministic seeded `HistoricalBug*PropertyTests` run
-  in every test gate. Hosted CI runs 5 parallel jobs behind the required `check` aggregator, and
+  in every test gate. Hosted CI runs 4 parallel jobs behind the required `check` aggregator, and
   `scripts/tests-report.py --run-tests` runs script gates in parallel while preserving deterministic
   gate ordering.
 - **2026-12-02 Scrunny parity & opt-in sanitized library (`0.19.0`, `ADR-015`):** Owner-authorized
@@ -200,7 +200,7 @@ Reference parity & 2026-11-30 security audit invariants (`docs/specs/reference-g
   HMAC-sealed in `Preferences.grantsSideEffects`, stores strictly flattened `ShareSnapshot` PNGs
   via `FileSink` (never unredacted originals or window titles), scans/loads thumbnails off-main
   with `O_NOFOLLOW | O_NONBLOCK`, deletes only via `FileManager.trashItem(at:resultingItemURL:)`
-  with reversible Undo, and is formally verified by `LibraryStateMachine` + `specs/tla/LibraryLifecycle.tla`.
+  with reversible Undo, with races between saves, Trash and Refresh checked by `specs/tla/LibraryArchive.tla`.
   `ExportEncoder.opaqueView` enforces tight packing (`bytesPerRow == width * 4 && pixels.count == w * h * 4`)
   so `CGImage.cropping(to:)` subimages never alias byte 0, and `ExportPipeline.carouselSnapshots`
   materializes each slice via `ExportEncoder.redraw`. `RenderEngine.validate` / `checkBudget` gate
@@ -214,8 +214,8 @@ Reference parity & 2026-11-30 security audit invariants (`docs/specs/reference-g
   Quartz `/Info` metadata (`/Producer`, `/CreationDate`, `/ModDate`) via `PDFDocument` (`SEC-44`);
   `LibraryPDFExporter.export` writes exclusively via `POSIXFileSystem.save` (see `FileSink.swift`
   for volume-specific staging, rename, read-back, and `.leftover(name:)` reporting). `AppModel.archiveToLibraryIfEnabled` runs inside
-  `pendingAutomaticExports` and `automaticExportsInFlight` and rechecks `!Task.isCancelled`,
-  `!editor.isClosed`, `!editor.isMaskingPending`, and `editor.session.accepts(snapshot)` after await.
+  `pendingAutomaticExports` and `automaticExportsInFlight`. Since `0.28.0` it writes only while its
+  capture's `ExportLease` is active and waits for automatic masks (ADR-015, decision 5).
   `Presentation.Background.blurredCapture` reads strictly post-mask sanitized pixels (`RED-01`) and
   is excluded from `validSavedFraming`. `SensitiveTextMatcher` keeps `defaultCaptureKinds = [.email, .phone]`
   while exposing opt-in `.paymentCard` (Luhn + issuer prefix) and `.credential`. Ten pure-`Domain`
@@ -435,7 +435,7 @@ notes; describe the capability instead. Credit adopted open-source work by name.
 ## Verification commands and evidence
 
 The repository gates default to the exact reviewed `stable_xcode_baseline` in `TOOLCHAIN.json`
-(Xcode 27.2, 27B52). Select the installed stable toolchain with `DEVELOPER_DIR`; the path name
+(Xcode 27.3, 27C47). Select the installed stable toolchain with `DEVELOPER_DIR`; the path name
 `Xcode.app` does not prove its release channel:
 
 ```sh
@@ -445,12 +445,11 @@ scripts/check-release-build.sh  # hosted CI: doctor --release, unsigned Release 
 scripts/e2e.sh --lang all     # DEBUG scenario runner through the real app: screenshots + report.json
 scripts/release.sh            # owner-only, on a v<version>[-betaN] tag: fresh checkout, gate, Developer ID export, checks, DMG, notarize, manifest
 scripts/release.sh --dry-run  # untagged local build of the same pipeline without gate or notarization
+scripts/test-packages.sh      # every package test, built with -O and assertions on; one implementation for the gate and CI
 swift test --package-path Packages/RecortiaKit --filter <Test>   # one test or suite
 ```
 
-On 2026-12-09 the recorded RC is Xcode 27.3 (27C47), installed in place of the stable baseline 27.2
-(27B52), so local stable qualification and `scripts/release.sh` are blocked until a stable Xcode is
-installed. When a recorded RC exists, run its gate explicitly with
+When a recorded RC exists, run its gate explicitly with
 `DEVELOPER_DIR=<that Xcode>/Contents/Developer RECORTIA_TOOLCHAIN_MODE=development scripts/check.sh --unsigned`.
 Doctor labels that evidence as development, rejects beta/unknown builds, and never treats it as
 stable qualification. `scripts/release.sh` calls `doctor.sh --release` before creating artifacts,
@@ -516,16 +515,14 @@ and `BACKLOG.json`, and the matching requirements and cases in `SPEC.md` and `AC
 
 `./init.sh` resolves the installed toolchain against `TOOLCHAIN.json` and then runs an existing
 suite, so no gate can run under an unreviewed Xcode by accident. It validates the installed Xcode
-against `stable_xcode_baseline` (`27.2 (27B52)`, used by hosted CI) or any entry explicitly listed
-under `owner_approved_release_toolchains` (updated on `2026-12-10` to authorize installed
-`/Applications/Xcode.app` `27.3 (27C47)` for local releases), falling back to `development` mode
-when appropriate.
+against `stable_xcode_baseline` (`27.3 (27C47)`, also used by hosted CI), falling back to
+`development` mode when a release candidate is recorded.
 
 - Full gate: `./init.sh check --unsigned` (doctor, E2E-isolation and parsed Release-entitlement regression controls, deployment-target agreement (ADR-008) among the script regressions, gate inventory, strict `swift format lint`, generated-project freshness,
   all package tests, Debug build, pt-BR coverage of every extracted string, E2E target build); drop `--unsigned` when the signing identity is available.
 - Release check (hosted CI): `scripts/check-release-build.sh` (doctor `--release`, unsigned Release builds of Recortia and RecortiaE2E, scans for test-only code and the E2E runner).
 - One package test: `swift test --package-path Packages/RecortiaKit --filter <TestNameOrSuite>`.
-- Formal TLA+ state-machine check: `python3 scripts/verify-tla.py --tlc` (model-checks all 16 `specs/tla/*.tla` specs with fail-closed state/invariant verification) and `python3 scripts/verify-tla.py --conform` (verifies randomized Swift state-machine execution traces against TLA+ via `everystate conform`).
+- Formal TLA+ state-machine check: `python3 scripts/verify-tla.py` (model-checks all 15 `specs/tla/*.tla` specs with fail-closed state/invariant verification) and `python3 scripts/verify-tla.py --conform` (verifies randomized Swift state-machine execution traces against TLA+ via `everystate conform`).
 - Focused capture and framing acceptance: `./init.sh e2e --lang all --unsigned --only quick-actions,auto-redaction,framing-presets,inspector-context,pins,pin-on-top`
   with the shared native-test lock and an idle, unlocked console. Keep the provenance for each run.
 - End-to-end: `./init.sh e2e --lang all` runs the doctor, then the DEBUG scenario runner

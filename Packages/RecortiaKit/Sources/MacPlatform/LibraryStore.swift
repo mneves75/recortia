@@ -7,6 +7,7 @@ import Imaging
 
 /// Errors reported by the opt-in sanitized local library store (ADR-015).
 public enum LibraryStoreError: Error, Equatable, Sendable {
+    case canceled
     case invalidRoot
     case unsafePath
     case writeFailed(SinkError)
@@ -26,7 +27,6 @@ public enum LibraryStoreError: Error, Equatable, Sendable {
 ///   undo records so deleted items can be restored safely.
 public struct LibraryStore: Sendable {
     public static let maxItems = 10_000
-    private static let maxThumbnailFileBytes: Int64 = 64 * 1024 * 1024
     private static let allowedExtensions: Set<String> = ["png", "jpg", "jpeg", "heic"]
 
     public init() {}
@@ -49,8 +49,11 @@ public struct LibraryStore: Sendable {
     }
 
     /// Saves one sanitized `ShareSnapshot` into `root`, optionally inside a sanitized app subfolder.
+    /// A task cancelled, or a `lease` revoked, before the write starts writes nothing; a write
+    /// that started finishes.
     public func save(
-        _ snapshot: ShareSnapshot, in root: URL, appName: String?, organizeByApp: Bool
+        _ snapshot: ShareSnapshot, in root: URL, appName: String?, organizeByApp: Bool,
+        lease: ExportLease = ExportLease()
     ) throws(LibraryStoreError) -> LibraryItem {
         let canonicalRoot = try validatedDirectory(root)
         let folderName = organizeByApp ? LibraryFolderNameSanitizer.sanitize(appName) : nil
@@ -71,9 +74,16 @@ public struct LibraryStore: Sendable {
             targetDir = canonicalRoot
         }
 
+        // Preparing the folder can take long on a slow volume. A screen lock cancels meanwhile, and
+        // a redaction revokes the lease of the pixels it hides.
+        guard !Task.isCancelled,
+            let written = lease.whileValid({
+                Result { () throws(SinkError) in try FileSink().saveUnique(snapshot, in: targetDir) }
+            })
+        else { throw .canceled }
         let savedURL: URL
         do throws(SinkError) {
-            savedURL = try FileSink().saveUnique(snapshot, in: targetDir)
+            savedURL = try written.get()
         } catch {
             throw .writeFailed(error)
         }
@@ -184,17 +194,7 @@ public struct LibraryStore: Sendable {
 
     /// Reads one regular file relative to an already pinned `rootFD`.
     static func readBoundedLibraryFile(relativePath: String, inRootFD rootFD: Int32) throws(LibraryStoreError) -> Data {
-        let components = relativePath.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
-        guard (1...2).contains(components.count),
-            components.allSatisfy({ !$0.isEmpty && !$0.hasPrefix(".") && $0 != "." && $0 != ".." })
-        else {
-            throw .unsafePath
-        }
-        if components.count == 2 {
-            guard LibraryFolderNameSanitizer.sanitize(components[0]) == components[0] else { throw .unsafePath }
-        }
-        let ext = (components.last! as NSString).pathExtension.lowercased()
-        guard Self.allowedExtensions.contains(ext) else { throw .unsafePath }
+        let components = try validatedRelativeComponents(relativePath)
 
         let dirFD: Int32
         let closesDirFD: Bool
@@ -296,7 +296,7 @@ public struct LibraryStore: Sendable {
         let canonicalRoot = try validatedDirectory(root)
         var restored = 0
         for record in records {
-            let components = try validatedRelativeComponents(record.originalRelativePath)
+            let components = try Self.validatedRelativeComponents(record.originalRelativePath)
             guard record.trashedURL.isFileURL else { throw .unsafePath }
             var srcStat = stat()
             if unsafe lstat(record.trashedURL.path, &srcStat) != 0 {
@@ -362,7 +362,7 @@ public struct LibraryStore: Sendable {
         }
     }
 
-    private func validatedRelativeComponents(_ relativePath: String) throws(LibraryStoreError) -> [String] {
+    private static func validatedRelativeComponents(_ relativePath: String) throws(LibraryStoreError) -> [String] {
         let components = relativePath.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
         guard (1...2).contains(components.count),
             components.allSatisfy({ !$0.isEmpty && !$0.hasPrefix(".") && $0 != "." && $0 != ".." })
@@ -393,7 +393,7 @@ public struct LibraryStore: Sendable {
     }
 
     private func validatedFile(relativePath: String, inside root: URL) throws(LibraryStoreError) -> URL {
-        let components = try validatedRelativeComponents(relativePath)
+        let components = try Self.validatedRelativeComponents(relativePath)
         if components.count == 2 {
             _ = try validatedDirectory(root.appendingPathComponent(components[0], isDirectory: true), inside: root)
         }

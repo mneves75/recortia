@@ -116,6 +116,20 @@ struct EditorAutoRedactionTests {
         #expect(saves.count == 2 && saves[0].bytes == saves[1].bytes)
     }
 
+    @Test("The Library copy waits for the masks and survives them; the next change withdraws it (ADR-015)")
+    func masksKeepTheLibraryCopy() async throws {
+        let capture = try await MaskingCapture()
+        defer { capture.model.close() }
+        let lease = capture.harness.export.beginLibraryCopy(of: capture.model.session.document.id)
+        await capture.waitForDetection()
+        await capture.finishDetection()
+        let masked = await capture.model.autoRedactionSettled()
+        #expect(masked?.document.masks.count == 1)
+        #expect(!lease.isRevoked)
+        capture.model.undo()
+        #expect(lease.isRevoked)
+    }
+
     @Test("While masking is pending every edit, selection, export, pin, preview and recognition is refused")
     func pendingRefusesEverything() async throws {
         let capture = try await MaskingCapture()

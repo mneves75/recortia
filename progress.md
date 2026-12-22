@@ -793,3 +793,44 @@ Branch `t3/liquid-glass-redesign` from `origin/main` `5d5afb6`. Spec and evidenc
   `0.27.0` (`45`), and ran final validation (`./init.sh check`, `scripts/check-release-build.sh`,
   `verify-tla.py` + `--conform`, targeted bilingual E2E `other-spaces,screen-choice,capture-precision`;
   foreground-focus E2E unrun under locked console `IOConsoleLocked = Yes`).
+
+## 2026-12-22 — 0.28.0 (Library saves, capture speed, CI)
+
+- Every attempt, kept or rejected, with its numbers: `docs/specs/hillclimb-2026-12-21/decision.tsv`.
+- Moved Library saves off the main actor, kept thumbnail and pin captures in the Library, and
+  rebuilt the spare overlay after a frozen capture. Removed two state machines that only tests ran.
+- `LibraryArchive.tla`: 26,312 distinct states pass. Without the stale-scan check, TLC finds a
+  trashed capture coming back in 7 steps, and `libraryArchiveInterleavings` fails 3 times out of 3.
+- An independent review (`gpt-6.3-astra`) found eight problems. Fixed: a screen lock during folder
+  work could still let the Library write start; Automatic Pin saved to the Library after screen
+  access was withdrawn; an archive could still list a new or replaced folder on the main actor; a
+  disconnected Library folder was not tried again; preparing overlays could build a second panel
+  for a display already in use; a bundle with only skipped tests counted as run; a test could wait
+  forever; the toolchain fixture used the new stable version.
+- The second review round found one more privacy gap: a redaction made while the Library folder was
+  being prepared did not stop the older copy. The write now claims an `ExportLease`, which an edit,
+  a closed editor, or turning the Library off revokes.
+- `verify-tla.py --conform` builds the tests before its 120 s limit starts. A cold build used it up.
+- Hosted CI on `0c63989` passed: 1,320 package tests, both Debug targets, Release build and scans.
+- Native E2E, `en` and `pt-BR`: `library`, `latency-prebuilt` and `capture-precision` pass.
+  `quick-actions` passes in `en`; in `pt-BR` another app held the foreground.
+- A local gate run failed at a load average above 900, only on a 1 s and a 2 s wall-clock limit
+  (`pathologicalLinesAreBounded` took 1.02 s, `fifoIsRefusedWithoutBlocking` got no result in 2 s).
+  The same build passed both suites three times when they ran alone.
+- Brought in the global shortcut fix (`ae14f98`), which had its own branch and no pull request.
+  KeyboardShortcuts drops a hot key it cannot take back after a menu closes. Recortia now notices
+  and tries again.
+- A third independent review (`gpt-6.3-astra`) rejected `665e8df`. A redaction made in an editor
+  opened from the thumbnail or a pin, a new folder chosen in Settings, and turning the Library off
+  did not stop the older copy in time, and turning it on again brought the copy back. Each copy now
+  holds one permission from its capture to its write. `LibraryArchive.tla` checks it over 156,891
+  distinct states; the earlier design breaks the new rule in 3 steps.
+- From the same review: a key lost while a shortcut was being recorded went unnoticed, and one
+  combination could run two commands. Both are fixed, each with a check that failed before.
+- Found on the way: with automatic redaction on, the Library never saved anything, although ADR-015
+  says it saves the masked capture. It does now.
+- The scenario app ran in App Nap whenever the screen was locked, and zsh had also lowered its priority.
+  At a load average near 950 it got no CPU time and `library` was stopped as a hang. The app under
+  test now holds the same activity as the shipped app: `library` passes in 11.7 s at the same load.
+- Marcus waived the open release controls on 2026-12-22, including the stable-OS rule in ADR-001,
+  for 0.28.0 only.

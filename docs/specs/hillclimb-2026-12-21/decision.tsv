@@ -1,0 +1,19 @@
+area	attempt	before	after	how measured	decision	reason
+release bytes	disk image UDZO to ULMO (LZMA)	3,905,458 B	2,584,616 B	hdiutil create over a copy of the installed app	keep	-34%; LZMA images open on macOS 10.15 and later, the app needs 26
+release bytes	disk image ULFO (LZFSE)	3,905,458 B	3,530,971 B	same	reject	ULMO is smaller
+site bytes	AV1 + Opus video before H.264 (en)	3,421,858 B	1,337,255 B	file size; SSIM Y 0.947 to 0.944	keep	-61%; H.264 stays as the fallback
+site bytes	AV1 + Opus video before H.264 (pt-BR)	3,434,198 B	1,355,159 B	file size	keep	-61%
+site bytes	AV1 at CRF 40	3,421,858 B	7,300,000 B	file size	reject	larger than the live file
+site layout	real height attributes on the six feature images	CLS 0	CLS 0	Playwright, cache off, slow link, 1440 and 400 px	keep	markup was invalid (height="Mark up"); no visible shift was measured before or after
+package tests	-O for every target, assertions on	52.2 s	9.3 s	four test bundles at once, 1,323 tests, same machine	keep	build costs 11 s more, tests 43 s less
+package tests	-O for Imaging, Domain and Fixtures only	52.2 s	32.6 s	same	reject	test loops stay unoptimized and the build is slower
+package tests	whole-module through unsafeFlags	-	build fails	swift build	reject	Swift Build loses the dependency files
+package tests	half the cores' worth of tests at once in each of the four processes	1 of 4 full runs passed	4 of 4 passed	full suite on 18 cores, load average 110 to 175 before and 200 to 290 after; a pipe check with a 2 s limit took 2.1 to 4.3 s when it failed, then 0.02 s at most	keep	72 tests at once left the system's background queues without a thread; the test did not change, and hosted CI (3 cores) keeps the default
+script gates	fake git and xcrun in test-doctor.py as shell scripts instead of Python	8.0 s of processor time, 28.6 s	4.0 s of processor time, 16.4 s	two tests, 8 runs of e2e.sh, load average about 300, old then new	keep	15 of the 20 Python starts per run were the fakes, and runs passed the 15 s limit on a busy Mac; four deliberate breaks of e2e.sh are still caught
+hosted CI	compile cache, Release build	203 s + 59 s	73 s + 12 s	CI lab runs 50956685634 (cold), 50958296533 (warm)	keep	content-addressed; local gates and releases do not use it
+hosted CI	one optimized test job for two debug shards	230 to 378 s per shard	43 s of tests after the build	CI lab run 50958296533	keep	one job fewer
+hosted CI	whole-module instead of single-file -O	305 s build, 43 s tests	323 s build, 56 s tests	CI lab run 50958296533 (cold)	reject	slower, and one edit recompiles a whole module
+Library	save and list off the main actor	0.95 to 1.22 s	0.11 to 0.24 s	longest main-actor gap, 1,000 files, 4 MB capture, loaded machine	keep	a capture no longer freezes the app; LibraryArchive.tla covers the new race
+code size	two state machines no production code used, unused symbols, duplicate path checks	-	about 500 lines fewer	git diff --stat	keep	they verified a model of the app, not the app
+capture	new overlay spare after a frozen capture	26.4 ms / 22.3 ms	11.8 ms / 7.3 ms	E2E latency-prebuilt, warm p50, shortcut to first frame, on-demand panel against spare, en / pt-BR, loaded machine	keep	the capture after a freeze used the on-demand path
+end-to-end	keep the scenario app out of App Nap and at normal priority	priority 4; library silent for 180 s, then stopped	priority 46; library passes in 11.7 s	E2E library on a locked Mac, load average 950 to 1,000, ps every 5 s	keep	the shipped app already opts out of App Nap for its hotkeys, so the scenarios now run under the same conditions

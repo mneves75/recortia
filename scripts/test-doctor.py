@@ -48,39 +48,32 @@ class E2EToolchainTests(unittest.TestCase):
         self.bin = self.root / "bin"
         self.bin.mkdir()
         (self.bin / "python3").symlink_to(sys.executable)
-        self.tool("xcrun", f"#!{sys.executable}\n" + '''import pathlib, sys
-args = sys.argv[1:]
-if args == ['--sdk', 'macosx', '--show-sdk-version']:
-    print(pathlib.Path('.fixture-sdk-version').read_text().strip())
-elif args == ['--sdk', 'macosx', '--show-sdk-build-version']:
-    print(pathlib.Path('.fixture-sdk-build').read_text().strip())
-elif args == ['swift', '--version']:
-    print(pathlib.Path('.fixture-swift').read_text().strip())
-else:
-    sys.exit(f'unexpected xcrun arguments: {args}')
+        # One run of e2e.sh calls these two about 15 times. They are plain sh: a Python start per call
+        # used up the 15 s limit on a busy Mac.
+        self.tool("xcrun", '''#!/bin/sh
+case "$*" in
+  "--sdk macosx --show-sdk-version") cat .fixture-sdk-version ;;
+  "--sdk macosx --show-sdk-build-version") cat .fixture-sdk-build ;;
+  "swift --version") cat .fixture-swift ;;
+  *) echo "unexpected xcrun arguments: $*" >&2; exit 1 ;;
+esac
 ''')
         (self.root / ".fixture-swift").write_text(SWIFT_BANNER + "\n")
         (self.root / ".fixture-sdk-version").write_text("27.0\n")
         (self.root / ".fixture-sdk-build").write_text("27A123\n")
-        (self.root / ".fixture-untracked.json").write_text("[]")
-        self.tool("git", f"#!{sys.executable}\n" + '''import difflib, json, os, pathlib, sys
-args = sys.argv[1:]
-if args == ['rev-parse', 'HEAD']:
-    print(pathlib.Path('.fixture-sha').read_text().strip())
-elif args == ['status', '--porcelain=v1', '--untracked-files=all']:
-    if pathlib.Path('Tracked.swift').read_bytes() != pathlib.Path('.fixture-original').read_bytes():
-        print(' M Tracked.swift')
-    for name in json.loads(pathlib.Path('.fixture-untracked.json').read_text()):
-        print('?? ' + name)
-elif args == ['diff', 'HEAD', '--binary']:
-    before = pathlib.Path('.fixture-original').read_text().splitlines(keepends=True)
-    after = pathlib.Path('Tracked.swift').read_text().splitlines(keepends=True)
-    sys.stdout.writelines(difflib.unified_diff(before, after, fromfile='a/Tracked.swift', tofile='b/Tracked.swift'))
-elif args == ['ls-files', '--others', '--exclude-standard', '-z']:
-    for name in json.loads(pathlib.Path('.fixture-untracked.json').read_text()):
-        sys.stdout.buffer.write(os.fsencode(name) + bytes([0]))
-else:
-    sys.exit(f'unexpected git arguments: {args}')
+        self.set_untracked()
+        self.tool("git", '''#!/bin/sh
+case "$*" in
+  "rev-parse HEAD") cat .fixture-sha ;;
+  "status --porcelain=v1 --untracked-files=all")
+    cmp -s Tracked.swift .fixture-original || echo " M Tracked.swift"
+    cat .fixture-untracked-status ;;
+  "diff HEAD --binary")
+    diff -u -L a/Tracked.swift -L b/Tracked.swift .fixture-original Tracked.swift
+    [ $? -lt 2 ] ;;
+  "ls-files --others --exclude-standard -z") cat .fixture-untracked ;;
+  *) echo "unexpected git arguments: $*" >&2; exit 1 ;;
+esac
 ''')
         (self.root / ".fixture-sha").write_text("a" * 40 + "\n")
         for name in ("Tracked.swift", ".fixture-original"):
@@ -93,6 +86,10 @@ else:
         helper.parent.mkdir(parents=True)
         helper.write_text("#!/bin/sh\n# foreground helper fixture\n")
         helper.chmod(0o755)
+
+    def set_untracked(self, *names: str) -> None:
+        (self.root / ".fixture-untracked").write_text("".join(f"{name}\0" for name in names))
+        (self.root / ".fixture-untracked-status").write_text("".join(f"?? {name}\n" for name in names))
 
     def tool(self, name: str, source: str) -> None:
         executable = self.bin / name
@@ -196,7 +193,7 @@ else:
         path = self.root / name
         path.parent.mkdir()
         path.write_text("let value = 1\n")
-        (self.root / ".fixture-untracked.json").write_text(json.dumps([name]))
+        self.set_untracked(name)
         built = self.run_e2e()
         self.assertEqual(0, built.returncode, built.stdout + built.stderr)
         provenance = self.root / ".build/dd-e2e-provenance.json"
@@ -222,7 +219,7 @@ else:
         name = "Untracked.swift"
         path = self.root / name
         path.symlink_to("first-missing-target.swift")
-        (self.root / ".fixture-untracked.json").write_text(json.dumps([name]))
+        self.set_untracked(name)
         built = self.run_e2e()
         self.assertEqual(0, built.returncode, built.stdout + built.stderr)
         for marker in ("build-reached", "launch-reached"):
@@ -542,30 +539,30 @@ class DoctorTests(unittest.TestCase):
                 self.assertIn(f"!= expected {SWIFT_MAJOR_MINOR}", result.stderr)
 
     def test_owner_approved_release_toolchain_passes_stable_and_release(self) -> None:
-        approved = [{"version": "27.3", "build": "27C47", "release_channel": "release_candidate", "approved_by": "owner"}]
+        approved = [{"version": "27.4", "build": "27E47", "release_channel": "release_candidate", "approved_by": "owner"}]
         for args in ((), ("--release",)):
             with self.subTest(args=args):
                 result = self.run_doctor(
-                    version="27.3", build="27C47", mode=None, arguments=args, owner_approved=approved
+                    version="27.4", build="27E47", mode=None, arguments=args, owner_approved=approved
                 )
                 self.assertEqual(0, result.returncode, result.stdout + result.stderr)
                 self.assertIn("owner-approved release toolchain", result.stdout)
 
     def test_owner_approved_release_toolchain_rejects_beta_and_unapproved(self) -> None:
         for entry in (
-            [{"version": "27.3", "build": "27C5000", "release_channel": "beta", "approved_by": "owner"}],
-            [{"version": "27.3", "build": "27C47", "release_channel": "release_candidate", "approved_by": "ci"}],
+            [{"version": "27.4", "build": "27C5000", "release_channel": "beta", "approved_by": "owner"}],
+            [{"version": "27.4", "build": "27E47", "release_channel": "release_candidate", "approved_by": "ci"}],
         ):
             with self.subTest(entry=entry):
                 result = self.run_doctor(
-                    version="27.3", build=entry[0]["build"], arguments=("--release",), owner_approved=entry
+                    version="27.4", build=entry[0]["build"], arguments=("--release",), owner_approved=entry
                 )
                 self.assertNotEqual(0, result.returncode, result.stdout)
 
     def test_owner_approved_release_toolchain_still_rejects_unlisted_builds(self) -> None:
-        approved = [{"version": "27.3", "build": "27C47", "release_channel": "release_candidate", "approved_by": "owner"}]
+        approved = [{"version": "27.4", "build": "27E47", "release_channel": "release_candidate", "approved_by": "owner"}]
         result = self.run_doctor(
-            version="27.3", build="27C999", arguments=("--release",), owner_approved=approved
+            version="27.4", build="27E999", arguments=("--release",), owner_approved=approved
         )
         self.assertNotEqual(0, result.returncode, result.stdout)
 

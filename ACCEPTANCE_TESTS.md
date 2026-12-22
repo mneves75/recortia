@@ -478,3 +478,29 @@ captures separately before extrapolating to total traffic or interactive latency
   unsigned Release builds, and targeted bilingual E2E (`other-spaces`, `screen-choice`,
   `capture-precision` in `en` and `pt-BR`) pass. Full 74-scenario foreground-focus fixture E2E
   remains `unrun` while macOS console is locked (`IOConsoleLocked = Yes`, `unoccluded: false`).
+
+## Library saves off the main thread and capture speed (0.28.0)
+
+- **Library archive (`LibraryModel.archive`):** a save and its listing run off the main actor. A
+  capture trashed while a save is listing the folder never comes back. A save cancelled or revoked
+  before its write starts writes nothing (`LibraryArchive.tla`, `libraryArchiveInterleavings`,
+  `libraryArchiveStopped`).
+- **One permission per Library copy:** an edit or a close in any editor of the capture, the
+  Library turned off, moved or reset, a screen lock and sleep each stop a copy whose write has not
+  started. A write that has started finishes (ADR-015, decision 5). Turning the Library on again
+  does not bring a stopped copy back (`NoWithdrawnWrite`, `withdrawalRevokesLibraryCopy`,
+  `library`).
+- **Automatic redaction with the Library on:** nothing is saved while masks are pending or after
+  masking fails. Once the masks land, the masked capture is saved (`masksKeepTheLibraryCopy`,
+  `library`).
+- **Captures shown as a thumbnail or pinned** are saved to the Library when it is on (`library`).
+- **After a frozen capture,** a new panel is ready before the next capture. The panel that showed
+  the frozen frame is never used again (`latency-prebuilt`, `capture-precision`).
+- **Global shortcuts:** a registration that fails is tried again without another app activation, and
+  six presses in a row each capture once. A key lost while a menu was open or a shortcut was being
+  recorded is noticed, and keys another Recortia command uses are refused. Of two commands that
+  already share keys, only the first runs (`ShortcutStatusModelTests`, `shortcuts`).
+- **Package tests** run optimized and fail when any of the four bundles reports no test
+  (`scripts/test-packages.sh`).
+- **Results:** what ran on the release commit, and what did not, is listed in
+  [PR #90](https://github.com/mneves75/recortia/pull/90).

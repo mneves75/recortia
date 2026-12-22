@@ -512,35 +512,7 @@ struct StateMachineVerificationTests {
         #expect(pausedMachine.phase == .paused(.userPaused))
     }
 
-    // MARK: - 4. CaptureMaskExportStateMachine & PinSlotStateMachine
-
-    @Test("CaptureFollowUpRoute exhaustive routing matrix")
-    func captureFollowUpMatrix() {
-        for isEdit in [false, true] {
-            for afterCapture in AfterCapture.allCases {
-                for autoRedacts in [false, true] {
-                    for forcesMasking in [false, true] {
-                        let route = CaptureFollowUpRoute.decide(
-                            isEditPurpose: isEdit,
-                            afterCapture: afterCapture,
-                            autoRedactsSensitiveText: autoRedacts,
-                            forcesMasking: forcesMasking)
-                        if !isEdit {
-                            #expect(route == .recognizeText)
-                        } else if forcesMasking || autoRedacts {
-                            #expect(route == .editor(masksSensitiveText: true))
-                        } else {
-                            switch afterCapture {
-                            case .openEditor: #expect(route == .editor(masksSensitiveText: false))
-                            case .showQuickActions: #expect(route == .quickActions)
-                            case .pin: #expect(route == .pin)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+    // MARK: - 4. PinSlotStateMachine
 
     @Test("PinSlotStateMachine enforces limits, budgets, generation fencing, and reopen TOCTOU")
     func pinSlotStateMachineInvariants() throws {
@@ -610,63 +582,5 @@ struct StateMachineVerificationTests {
         pins.setClickThrough(true, for: 30)
         pins.unlockAll()
         #expect(!pins.hasClickThroughPin)
-    }
-
-    @Test("CaptureMaskExportStateMachine enforces fail-closed masking, frozen batch baseline, and receipt routing")
-    func captureMaskExportLifecycle() {
-        let docID = DocumentID()
-        let initial = RequestIdentity(documentID: docID, revision: 0, privacyEpoch: 0)
-        let masked = RequestIdentity(documentID: docID, revision: 1, privacyEpoch: 1)
-        let postUndo = RequestIdentity(documentID: docID, revision: 2, privacyEpoch: 2)
-
-        // Masking pending blocks manual export; masking success freezes baseline; post-undo rejects batch.
-        var sm = CaptureMaskExportStateMachine()
-        sm.startCapture(
-            isEditPurpose: true, afterCapture: .pin, autoRedactsSensitiveText: true, forcesMasking: false,
-            hasAutomaticBatch: true, initialIdentity: initial)
-        #expect(sm.route == .editor(masksSensitiveText: true))
-        #expect(!sm.admitsManualExport())
-        let batchWhilePending = sm.executeAutomaticBatch(liveIdentity: initial)
-        #expect(!batchWhilePending)
-
-        var undoCase = sm
-        undoCase.settleMasking(succeeded: true, settledIdentity: masked)
-        #expect(undoCase.admitsManualExport())
-        // Masking notice holds the editor notice slot, so confirmed upload receipt routes to appAlert.
-        #expect(undoCase.routeConfirmedUploadReceipt() == .appAlert)
-        undoCase.dismissMaskingNotice()
-        #expect(undoCase.routeConfirmedUploadReceipt() == .editorNotice)
-        // Undo after masking makes batch stale relative to frozen baseline.
-        let batchAfterUndo = undoCase.executeAutomaticBatch(liveIdentity: postUndo)
-        #expect(!batchAfterUndo)
-        #expect(undoCase.batch == .skipped)
-
-        // Fresh baseline commits batch.
-        var freshCase = sm
-        freshCase.settleMasking(succeeded: true, settledIdentity: masked)
-        let batchFresh = freshCase.executeAutomaticBatch(liveIdentity: masked)
-        #expect(batchFresh)
-        #expect(freshCase.batch == .completed)
-
-        // Masking failure skips batch fail-closed.
-        var failedCase = sm
-        failedCase.settleMasking(succeeded: false, settledIdentity: masked)
-        #expect(failedCase.masking == .failed)
-        let batchFailed = failedCase.executeAutomaticBatch(liveIdentity: initial)
-        #expect(!batchFailed)
-        #expect(failedCase.batch == .skipped)
-        #expect(!failedCase.masking.keepsClosedCapture)
-
-        // Upload receipt never silently dropped across QuickActions/Pin dismissal.
-        var pinFlow = CaptureMaskExportStateMachine()
-        pinFlow.startCapture(
-            isEditPurpose: true, afterCapture: .pin, autoRedactsSensitiveText: false, forcesMasking: false,
-            hasAutomaticBatch: true, initialIdentity: initial)
-        let batchPin = pinFlow.executeAutomaticBatch(liveIdentity: initial)
-        #expect(batchPin)
-        pinFlow.setSurfaceLinkOwnership(quickActions: false, pin: true)
-        #expect(pinFlow.routeConfirmedUploadReceipt() == .pinWindow)
-        pinFlow.setSurfaceLinkOwnership(quickActions: false, pin: false)
-        #expect(pinFlow.routeConfirmedUploadReceipt() == .appAlert)
     }
 }

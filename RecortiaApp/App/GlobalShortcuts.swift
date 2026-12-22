@@ -94,27 +94,25 @@ enum ShortcutDefaults {
     }
 }
 
-/// Registers, holds, and probes global shortcuts through KeyboardShortcuts. A shortcut an enabled
-/// macOS shortcut also uses is held (disabled) rather than registered, so one key press never
-/// drives both apps. Carbon reports neither macOS's shortcuts nor another app's ordinary hot keys
-/// as a registration failure, so a passing probe is not a guarantee; the Settings copy says so.
+/// Keep macOS-owned combinations disabled. An ordinary registration can coexist with
+/// another app's non-exclusive hot key, so success cannot rule out every conflict.
 final class KeyboardShortcutsRegistry: ShortcutRegistry {
     private let customTakenBySystem: (@MainActor (KeyboardShortcuts.Shortcut) -> Bool)?
-    private let probe: @MainActor (KeyboardShortcuts.Shortcut) -> Bool
+    private let probe: @MainActor (KeyboardShortcuts.Name) -> Bool
     private var cachedSystemSnapshot: SystemShortcuts.Snapshot?
 
     /// The E2E runner passes a fixed macOS list and a probe that never touches Carbon, so its
     /// results do not depend on the host and it never takes the host's keys.
     init(
         takenBySystem: (@MainActor (KeyboardShortcuts.Shortcut) -> Bool)? = nil,
-        probe: @escaping @MainActor (KeyboardShortcuts.Shortcut) -> Bool = SystemShortcuts.canRegisterExclusively
+        probe: @escaping @MainActor (KeyboardShortcuts.Name) -> Bool = { KeyboardShortcuts.isEnabled(for: $0) }
     ) {
         self.customTakenBySystem = takenBySystem
         self.probe = probe
     }
 
-    func isAssigned(shortcutNamed name: String) -> Bool {
-        KeyboardShortcuts.getShortcut(for: KeyboardShortcuts.Name(name)) != nil
+    func keys(ofShortcutNamed name: String) -> AnyHashable? {
+        KeyboardShortcuts.getShortcut(for: KeyboardShortcuts.Name(name)).map(AnyHashable.init)
     }
 
     func isTakenBySystem(shortcutNamed name: String) -> Bool {
@@ -127,7 +125,7 @@ final class KeyboardShortcutsRegistry: ShortcutRegistry {
         if let cachedSystemSnapshot { return cachedSystemSnapshot }
         let snapshot = SystemShortcuts.current()
         cachedSystemSnapshot = snapshot
-        // Expire on the next main-actor turn so one synchronous refreshAll()/refreshHeld() makes
+        // Expire on the next main-actor turn so one synchronous refreshAll()/retryUnavailable() makes
         // one CopySymbolicHotKeys IPC while subsequent refreshes observe fresh macOS state.
         Task { @MainActor [weak self] in
             self?.cachedSystemSnapshot = nil
@@ -143,13 +141,10 @@ final class KeyboardShortcutsRegistry: ShortcutRegistry {
         }
     }
 
-    /// Temporarily releases Recortia's own registration, probes, and restores the registration.
+    /// Read the actual handler registration. Releasing it for an exclusive probe can lose
+    /// a key-up event and says nothing about whether the subsequent registration succeeded.
     func canRegister(shortcutNamed name: String) -> Bool {
-        let shortcutName = KeyboardShortcuts.Name(name)
-        guard let shortcut = KeyboardShortcuts.getShortcut(for: shortcutName) else { return true }
-        KeyboardShortcuts.disable(shortcutName)
-        defer { KeyboardShortcuts.enable(shortcutName) }
-        return probe(shortcut)
+        probe(KeyboardShortcuts.Name(name))
     }
 }
 
@@ -198,17 +193,5 @@ enum SystemShortcuts {
             enabled.insert(Keys(code: code, modifiers: modifiers))
         }
         return Snapshot(enabledKeys: enabled)
-    }
-
-    /// Asks Carbon for an exclusive hot key and releases it at once. It fails only when another app
-    /// registered the keys exclusively.
-    static func canRegisterExclusively(_ shortcut: KeyboardShortcuts.Shortcut) -> Bool {
-        var reference: EventHotKeyRef?
-        let hotKeyID = EventHotKeyID(signature: OSType(0x4650_5042), id: 1)  // 'FPPB'
-        let status = RegisterEventHotKey(
-            UInt32(shortcut.carbonKeyCode), UInt32(shortcut.carbonModifiers), hotKeyID, GetApplicationEventTarget(),
-            OptionBits(kEventHotKeyExclusive), &reference)
-        if let reference { UnregisterEventHotKey(reference) }
-        return status == noErr
     }
 }

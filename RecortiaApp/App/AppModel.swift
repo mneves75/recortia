@@ -90,6 +90,7 @@ final class AppModel: AppActions {
     @ObservationIgnored private let onboardingWindow = OnboardingWindowController()
     @ObservationIgnored private var libraryWindow: LibraryWindowController?
     @ObservationIgnored private let libraryModel = LibraryModel()
+    @ObservationIgnored private var appliedLibraryBookmark: Data?
     @ObservationIgnored private var preferencesLoop: ObservationLoop?
     /// Open requests the system made before launch wired the editors, each kept apart: a cold
     /// launch by Open With, a drop on the Dock icon or `open -a` delivers them before
@@ -99,8 +100,9 @@ final class AppModel: AppActions {
     @ObservationIgnored private var systemEvents: SystemEventMonitor?
     @ObservationIgnored private var didLaunch = false
     @ObservationIgnored private lazy var captureMenu = CaptureMenuPresenter(actions: self)
-    /// Re-checks held shortcuts until macOS lets their keys go (ADR-005).
+    /// Retries failed registrations and checks for keys released by macOS (ADR-005).
     @ObservationIgnored private var heldShortcutWatch: Task<Void, Never>?
+    @ObservationIgnored private var shortcutReleaseObservers: [any NSObjectProtocol] = []
     @ObservationIgnored private var activationObserver: (any NSObjectProtocol)?
     @ObservationIgnored private var resignObserver: (any NSObjectProtocol)?
     /// Adopts framework-made windows (About, alerts) that lack a Space policy before the app
@@ -122,7 +124,7 @@ final class AppModel: AppActions {
     /// Asks the person for the local-library folder; nil when they cancel.
     @ObservationIgnored let chooseLibraryFolderPanel: @MainActor () -> URL?
     /// Automatic exports from scheduling until their results were reported.
-    private var automaticExportsInFlight = 0
+    private(set) var automaticExportsInFlight = 0
     /// Tracked pending automatic-export tasks so screen lock cancels waiting batches (SEC-07).
     @ObservationIgnored private var pendingAutomaticExports: [UUID: Task<Void, Never>] = [:]
     /// Open With requests from their start until their refusals were reported.
@@ -164,8 +166,8 @@ final class AppModel: AppActions {
         preferencesLoop = ObservationLoop { [weak self] in
             self?.applyAppPreferences()
         }
-        // Every path that holds a shortcut starts the watch, including a recording in Settings.
-        shortcutStatus.onHold = { [weak self] in self?.watchHeldShortcuts() }
+        // Every unavailable shortcut starts the watch, including a recording in Settings.
+        shortcutStatus.onRegistrationUnavailable = { [weak self] in self?.watchHeldShortcuts() }
         shortcutStatus.onAttention = { [weak self] in self?.watchHeldShortcuts(restart: true) }
         AppPresence.shared.onLastWindowClosed = { [weak self] in self?.lastWindowClosed() }
     }
@@ -174,7 +176,12 @@ final class AppModel: AppActions {
     func applyAppPreferences() {
         NSApp.appearance = Self.nsAppearance(for: settings.preferences.appAppearance)
         AppPresence.shared.alwaysShowsInDock = settings.preferences.alwaysShowsInDock
+        // Resolving a bookmark asks the file system, so only a new bookmark pays for it.
+        let bookmark = settings.preferences.libraryFolderBookmark
+        guard bookmark != appliedLibraryBookmark else { return }
         let resolved = resolvedLibraryFolder()
+        // A folder on a disconnected volume is tried again on the next change.
+        appliedLibraryBookmark = resolved == nil ? nil : bookmark
         if libraryModel.rootURL != resolved { libraryModel.reload(root: resolved) }
     }
 
@@ -234,48 +241,38 @@ final class AppModel: AppActions {
     }
 
     /// Saves a sanitized `ShareSnapshot` of `session` into the opt-in local library (ADR-015).
-    /// Only runs when `keepsLocalLibrary` is enabled, a valid folder bookmark is resolved, and
-    /// automatic masking is not pending. Tracked in `pendingAutomaticExports` and counted in
-    /// `automaticExportsInFlight` so `.screenLocked`, `.sleeping`, editor close, privacy-epoch
-    /// edits, and `QuitAfterLastWindow` govern it identically to every other automatic export.
+    /// Only runs when `keepsLocalLibrary` is enabled and a valid folder bookmark is resolved. With
+    /// `masks` it waits for the editor's automatic masks and saves the masked capture, or nothing
+    /// when masking fails. Tracked in `pendingAutomaticExports` and counted in
+    /// `automaticExportsInFlight` so `QuitAfterLastWindow` waits for it like every other automatic
+    /// export. The lease starts with the capture and is the only permission to write: an edit or a
+    /// close in any editor of the capture, the Library turned off or moved, a screen lock and sleep
+    /// each revoke it at once (`ExportCoordinator.beginLibraryCopy`).
     private func archiveToLibraryIfEnabled(
-        for session: DocumentSession, editor: EditorModel?, masks: Bool
+        for session: DocumentSession, editor: EditorModel?, masks: Bool,
+        ifAllowedBy permission: (any ScreenPermissionService)? = nil
     ) {
-        guard settings.preferences.keepsLocalLibrary, !masks, let root = resolvedLibraryFolder() else { return }
+        guard settings.preferences.keepsLocalLibrary, let root = resolvedLibraryFolder() else { return }
         let organizeByApp = settings.preferences.libraryOrganizesByApp
         let appName = NSWorkspace.shared.frontmostApplication?.localizedName
         let options = settings.exportOptions
         let exporter = features.export
+        let lease = exporter.beginLibraryCopy(of: session.document.id)
         let id = UUID()
         automaticExportsInFlight += 1
         pendingAutomaticExports[id] = Task { [weak self] in
             defer {
+                exporter.endLibraryCopy(lease)
                 self?.pendingAutomaticExports.removeValue(forKey: id)
                 self?.automaticExportsInFlight -= 1
             }
-            guard let self, !Task.isCancelled else { return }
-            let liveSession: DocumentSession
-            if let editor {
-                guard !editor.isClosed, !editor.isMaskingPending else { return }
-                liveSession = editor.session
-            } else {
-                liveSession = session
-            }
-            guard let snapshot = try? await exporter.makeSanitizedSnapshot(for: liveSession, options: options) else {
-                return
-            }
-            guard !Task.isCancelled else { return }
-            if let editor {
-                guard !editor.isClosed, !editor.isMaskingPending, editor.session.accepts(snapshot) else { return }
-            }
-            guard self.settings.preferences.keepsLocalLibrary,
-                let currentRoot = self.resolvedLibraryFolder(), currentRoot == root
+            let source = masks ? await editor?.autoRedactionSettled() : session
+            guard !lease.isRevoked, let source,
+                let snapshot = try? await exporter.makeSanitizedSnapshot(for: source, options: options),
+                let self, !lease.isRevoked, permission?.isGranted != false
             else { return }
-            if (try? LibraryStore().save(snapshot, in: currentRoot, appName: appName, organizeByApp: organizeByApp))
-                != nil
-            {
-                self.libraryModel.reload(root: currentRoot)
-            }
+            _ = await self.libraryModel.archive(
+                snapshot, in: root, appName: appName, organizeByApp: organizeByApp, lease: lease)
         }
     }
 
@@ -679,6 +676,7 @@ final class AppModel: AppActions {
     /// Cancels every pending automatic-export task (including batches waiting on masking or an
     /// export slot) so screen lock never allows a deferred write to start later (SEC-07).
     private func cancelPendingAutomaticExports() {
+        features.export.revokeLibraryCopies()
         let tasks = pendingAutomaticExports.values
         pendingAutomaticExports.removeAll()
         for task in tasks { task.cancel() }
@@ -689,6 +687,7 @@ final class AppModel: AppActions {
         _ session: DocumentSession, plan: AutomaticExportPlan,
         pinningIfAllowedBy permission: (any ScreenPermissionService)?
     ) {
+        archiveToLibraryIfEnabled(for: session, editor: nil, masks: false, ifAllowedBy: permission)
         let presentation = features.quickActions.schedulePresentation(
             session, after: plan, pinningIfAllowedBy: permission)
         let id = UUID()
@@ -865,22 +864,16 @@ final class AppModel: AppActions {
     }
 
     private func registerShortcutHandlers() {
-        // Hold what macOS claims before any handler exists, so KeyboardShortcuts never registers
-        // those keys, even briefly.
-        refreshShortcuts()
+        // Install handlers while disabled, then check macOS ownership before enabling any.
+        KeyboardShortcuts.disable(ShortcutBinding.all.map(\.name))
         for binding in ShortcutBinding.all {
             let name = binding.name
             KeyboardShortcuts.onKeyUp(for: name) { [weak self] in
-                // A press macOS also claims (its shortcut was turned back on) is left to macOS.
-                guard let self else { return }
-                guard self.shortcutStatus.admitPress(named: name.rawValue) else { return }
-                if let command = binding.command {
-                    self.perform(command)
-                } else if name == .scrollingToggle {
-                    self.toggleScrollingCapture()
-                }
+                self?.handleShortcut(binding)
             }
         }
+        refreshShortcuts()
+        observeShortcutReleases()
         activationObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
         ) { [weak self] _ in
@@ -894,8 +887,29 @@ final class AppModel: AppActions {
         }
     }
 
-    /// Registers or holds every shortcut. Holding one starts a two-second watch (`onHold`), so a
-    /// default starts working soon after the user turns the macOS shortcut off (ADR-005).
+    /// KeyboardShortcuts releases its keys while a menu is open or a shortcut is being recorded, and
+    /// drops any it cannot take back. Check on the next turn, after it has tried (ADR-005). The
+    /// library does not publish its recording notification's name: the `shortcuts` E2E scenario
+    /// fails if an update changes it.
+    func observeShortcutReleases() {
+        let recording = Notification.Name("KeyboardShortcuts_recorderActiveStatusDidChange")
+        shortcutReleaseObservers = [NSMenu.didEndTrackingNotification, recording].map { name in
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.refreshShortcuts() }
+            }
+        }
+    }
+
+    func handleShortcut(_ binding: ShortcutBinding) {
+        guard shortcutStatus.admitPress(named: binding.id) else { return }
+        if let command = binding.command {
+            perform(command)
+        } else if binding.name == .scrollingToggle {
+            toggleScrollingCapture()
+        }
+    }
+
+    /// Retry unavailable keys until registration succeeds (ADR-005).
     func refreshShortcuts() {
         shortcutStatus.refreshAll()
         watchHeldShortcuts(restart: true)
@@ -914,7 +928,7 @@ final class AppModel: AppActions {
     }
 
     private func watchHeldShortcuts(restart: Bool = false) {
-        guard shortcutStatus.isHoldingAny else {
+        guard shortcutStatus.needsRegistrationRetry else {
             heldShortcutWatch?.cancel()
             heldShortcutWatch = nil
             return
@@ -930,8 +944,8 @@ final class AppModel: AppActions {
                 try? await Task.sleep(for: Self.heldShortcutPollDelay(afterChecks: checks))
                 checks += 1
                 guard let self, !Task.isCancelled else { return }
-                self.shortcutStatus.refreshHeld()
-                if !self.shortcutStatus.isHoldingAny {
+                self.shortcutStatus.retryUnavailable()
+                if !self.shortcutStatus.needsRegistrationRetry {
                     self.heldShortcutWatch = nil
                     return
                 }

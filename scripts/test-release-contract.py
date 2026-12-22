@@ -424,10 +424,9 @@ class ReleaseContractTests(unittest.TestCase):
         self.assertLess(dmg_verify, notarize_dmg)
 
     def test_check_and_e2e_lock_swiftpm_package_versions(self) -> None:
-        check_script = (ROOT / "scripts/check.sh").read_text()
-        self.assertIn("--force-resolved-versions", check_script)
-        e2e_script = (ROOT / "scripts/e2e.sh").read_text()
-        self.assertIn("-onlyUsePackageVersionsFromResolvedFile", e2e_script)
+        for name in ("check.sh", "test-packages.sh", "e2e.sh"):
+            script = (ROOT / "scripts" / name).read_text()
+            self.assertIn("-onlyUsePackageVersionsFromResolvedFile", script, name)
 
     def test_bundled_notice_matches_pinned_dependency(self) -> None:
         if not hasattr(self, "app"):

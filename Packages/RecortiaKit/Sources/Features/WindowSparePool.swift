@@ -16,12 +16,13 @@ public final class WindowSparePool<Key: Hashable, Window: AnyObject> {
     }
 
     /// Builds a spare for each of `keys` that lacks one and drops the spares of every other key,
-    /// such as a display that went away or changed.
-    public func prepare(_ keys: some Sequence<Key>) {
+    /// such as a display that went away or changed. A key in `taken` gets none: its window is in
+    /// use and can be given back.
+    public func prepare(_ keys: some Sequence<Key>, taken: Set<Key> = []) {
         guard isEnabled else { return }
         wanted = Set(keys)
         spares = spares.filter { wanted.contains($0.key) }
-        for key in wanted where spares[key] == nil {
+        for key in wanted.subtracting(taken) where spares[key] == nil {
             spares[key] = build(key)
         }
     }

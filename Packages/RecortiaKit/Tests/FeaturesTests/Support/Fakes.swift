@@ -737,6 +737,8 @@ final class MemoryPreferenceStorage: PreferenceStorage {
 @MainActor
 final class FakeShortcutRegistry: ShortcutRegistry {
     var assigned: Set<String>
+    /// Commands that use another command's keys. Every other assigned command has its own.
+    var sharing: [String: String] = [:]
     var failing: Set<String> = []
     var takenBySystem: Set<String> = []
     private(set) var registered: [String: Bool] = [:]
@@ -744,7 +746,7 @@ final class FakeShortcutRegistry: ShortcutRegistry {
 
     init(assigned: Set<String>) { self.assigned = assigned }
 
-    func isAssigned(shortcutNamed name: String) -> Bool { assigned.contains(name) }
+    func keys(ofShortcutNamed name: String) -> AnyHashable? { assigned.contains(name) ? sharing[name] ?? name : nil }
     func isTakenBySystem(shortcutNamed name: String) -> Bool { assigned.contains(name) && takenBySystem.contains(name) }
     func canRegister(shortcutNamed name: String) -> Bool {
         probed.append(name)

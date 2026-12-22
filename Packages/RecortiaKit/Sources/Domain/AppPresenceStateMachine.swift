@@ -63,21 +63,9 @@ public struct AppPresenceStateMachine: Sendable, Equatable {
     }
 
     @discardableResult
-    public mutating func setHasSwitchableWindows(_ value: Bool) -> RefreshEffects {
-        hasSwitchableWindows = value
-        return refresh()
-    }
-
-    @discardableResult
     public mutating func recordPreviousApp(present: Bool) -> Bool {
         hasPreviousApp = present
         return hasPreviousApp
-    }
-
-    @discardableResult
-    public mutating func clearPreviousApp() -> Bool {
-        hasPreviousApp = false
-        return false
     }
 
     @discardableResult

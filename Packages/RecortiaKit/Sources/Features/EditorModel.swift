@@ -381,6 +381,8 @@ public final class EditorModel {
         releaseUnreachableAssets()
         // A drag offered for the previous state must not deliver it (RED-03, EXP-02).
         environment.export.invalidatePendingDrag(documentID: session.document.id)
+        // Only the automatic masks land while they are pending, and the Library copy waits for them.
+        if autoRedaction != .pending { environment.export.revokeLibraryCopy(of: session.document.id) }
         let existing = Set(allItemIDs)
         selection = selection.filter(existing.contains)
         loadSelectedTextAppearance()

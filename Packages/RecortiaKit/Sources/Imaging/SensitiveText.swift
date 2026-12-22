@@ -42,8 +42,6 @@ public enum SensitiveTextKind: String, Sendable, CaseIterable, Hashable {
 
     /// Default FR-06 automatic-redaction kinds (e-mail addresses and phone numbers).
     public static let defaultCaptureKinds: Set<SensitiveTextKind> = [.email, .phone]
-    /// Full on-device detection set including Luhn-validated payment cards and API credentials/JWTs.
-    public static let extendedKinds: Set<SensitiveTextKind> = Set(allCases)
 }
 
 public struct SensitiveTextMatch: Sendable, Equatable {
