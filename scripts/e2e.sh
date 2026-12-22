@@ -7,6 +7,8 @@
 # Exit: 0 when every scenario passed in every language; 1 on a failed scenario, crash, missing
 # report, or timeout; 2 on bad arguments or a failed build.
 set -euo pipefail
+# zsh lowers the priority of background jobs, which starves the app on a busy Mac.
+setopt no_bg_nice
 cd "${0:A:h}/.."
 
 : "${DEVELOPER_DIR:=/Applications/Xcode.app/Contents/Developer}"

@@ -40,7 +40,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let model: AppModel
     private var statusBar: StatusBarController?
     /// Keeps global hotkeys responsive while idle with zero windows open without preventing idle
-    /// system sleep.
+    /// system sleep. The scenario runner holds it too: App Nap stalled its runs behind a locked screen.
     private var hotkeyActivity: (any NSObjectProtocol)?
     #if RECORTIA_E2E
         private let e2eRequest: E2ELaunchRequest
@@ -68,6 +68,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        hotkeyActivity = ProcessInfo.processInfo.beginActivity(
+            options: [.userInitiatedAllowingIdleSystemSleep],
+            reason: "Global hotkey responsiveness")
         #if RECORTIA_E2E
             // Only in the RecortiaE2E target: the admitted request (the scenario runner in
             // RecortiaApp/E2E, or one of its probes) replaces the normal launch.
@@ -76,9 +79,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             integrity.prepare()
             ShortcutDefaults.seedIfNeeded(isNewInstall: !model.settings.preferences.hasCompletedOnboarding)
             statusBar = StatusBarController(model: model)
-            hotkeyActivity = ProcessInfo.processInfo.beginActivity(
-                options: [.userInitiatedAllowingIdleSystemSleep],
-                reason: "Global hotkey responsiveness")
             let kind = LaunchKind(openEvent: NSAppleEventManager.shared().currentAppleEvent)
             // Content-free: lets a real login confirm whether macOS marks Open at login (ADR-007).
             Logger(subsystem: "dev.mvneves.Recortia", category: "launch").notice(
