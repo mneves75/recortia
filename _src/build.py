@@ -116,7 +116,7 @@ def page(lang, t):
     r = t['root']
     url = ORIGIN + t['dir']
     feats = '\n'.join(f'''        <article class="cell cell-{k}" data-reveal>
-          <div class="shot"><img src="{r}assets/img/{t['img']}/{img}.webp" alt="{e(alt)}" width="{w}" height="{h}" loading="lazy" decoding="async"></div>
+          <div class="shot"><img src="{r}assets/img/{t['img']}/{img}.webp" alt="{e(alt)}" width="{w}" height="{h}" style="--ratio: {w}/{h}" loading="lazy" decoding="async"></div>
           <h3>{e(title)}</h3>
           <p>{e(p)}</p>
         </article>''' for k, img, w, h, title, p, alt in t['feats'])

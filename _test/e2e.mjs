@@ -67,7 +67,7 @@ const q = (page, sel, fn) => page.evaluate(([sel, fn]) => { const e = document.q
 const attr = (page, sel, a) => q(page, sel, 'e.getAttribute(' + JSON.stringify(a) + ')');
 // walk the page so lazy images load; returns the images that failed to decode, then scrolls back up
 async function walk(page) {
-  for (let y = 0; y < await page.evaluate(() => document.body.scrollHeight); y += 600) { await page.evaluate(y => window.scrollTo(0, y), y); await page.waitForTimeout(60); }
+  for (let y = 0; y < await page.evaluate(() => document.body.scrollHeight); y += 600) { await page.evaluate(top => window.scrollTo({ top, behavior: 'instant' }), y); await page.waitForTimeout(60); }
   await page.waitForFunction(() => [...document.images].every(i => i.complete), null, { timeout: 8000 }).catch(() => {});
   const broken = await page.evaluate(() => [...document.images].filter(i => !i.complete || i.naturalWidth === 0).map(i => i.getAttribute('src')));
   await page.evaluate(() => window.scrollTo(0, 0));
@@ -108,6 +108,31 @@ const shiftTotal = shifts => shifts.reduce((n, [v]) => n + v, 0);
   await page.evaluate(() => { document.querySelector('#a').style.height = '300px'; }); await page.waitForTimeout(300);
   const shifts = await page.evaluate(() => window.shifts);
   check('control: a planted layout shift is recorded', shiftTotal(shifts) > 0.0005, JSON.stringify(shifts));
+  await ctx.close();
+}
+
+// Read sizes before changing any parent, so nested text is scaled exactly once.
+for (const path of ['', 'en/', '404.html']) {
+  const ctx = await browser.newContext({ viewport: { width: 320, height: 640 }, isMobile: true, hasTouch: true, reducedMotion: 'reduce' });
+  const page = await ctx.newPage();
+  await page.goto(BASE + path);
+  const width = await page.evaluate(() => {
+    const sizes = [...document.querySelectorAll('body, body *')].map(e => [e, parseFloat(getComputedStyle(e).fontSize)]);
+    for (const [element, px] of sizes) element.style.fontSize = px * 2 + 'px';
+    return document.documentElement.scrollWidth;
+  });
+  check(`${path || '/'} at 320px: double-size text fits`, width === 320, width);
+  if (path !== '404.html') {
+    const clear = await page.evaluate(() => {
+      const nav = document.querySelector('.nav')?.getBoundingClientRect();
+      return document.querySelector('.skip')?.getBoundingClientRect().bottom <= 0 &&
+        ['.brand', '.lang-switch', '.gh'].every(selector => {
+          const rect = document.querySelector(selector)?.getBoundingClientRect();
+          return rect && nav && rect.top >= nav.top && rect.bottom <= nav.bottom;
+        });
+    });
+    check(`${path || '/'} at 320px: double-size navigation is unobstructed`, clear);
+  }
   await ctx.close();
 }
 
@@ -208,19 +233,60 @@ for (const [lang, S] of Object.entries(SPEC)) {
   }
   // layout shifts on a slow link with the cache off: load, scroll, then the main controls
   for (const w of [1440, 400]) {
-    const ctx = await browser.newContext({ viewport: { width: w, height: 860 } }); const page = await ctx.newPage();
+    const ctx = await browser.newContext({ viewport: { width: w, height: 860 }, isMobile: w === 400, hasTouch: w === 400, permissions: ['clipboard-write'] });
+    const page = await ctx.newPage();
     const cdp = await ctx.newCDPSession(page); await cdp.send('Network.enable');
     await cdp.send('Network.setCacheDisabled', { cacheDisabled: true });
     await cdp.send('Network.emulateNetworkConditions', { offline: false, latency: 150, downloadThroughput: 200_000, uploadThroughput: 90_000 });
-    await page.route('**/*.mp4', r => r.abort());   // the player reserves its own box; do not wait for the video
     await page.addInitScript(observeShifts);
+    const recordShifts = async label => {
+      await page.waitForTimeout(300);
+      const shifts = await page.evaluate(() => window.shifts);
+      check(`${label} ${w}px: no layout shift`, shiftTotal(shifts) < 0.0005, JSON.stringify(shifts));
+    };
+    try {
+      if (lang === 'pt-BR') {
+        await page.goto(BASE + '404.html');
+        await page.locator('.notfound h1').waitFor();
+        await recordShifts('404');
+      }
+      await page.goto(url);
+      await page.locator('video').scrollIntoViewIfNeeded();
+      await page.waitForFunction(() => document.querySelector('video')?.currentTime > 0);
+      await page.click('button.sound');
+      await page.click('button.sound');
+      await page.getByRole('slider', { name: S.slider }).fill('20');
+      await walk(page);
+      await page.waitForFunction(() => [...document.images].every(i => i.complete && i.naturalWidth > 0));
+      await page.click('button.copy');
+      await page.locator('button.copy.done').waitFor();
+      await page.locator('button.copy.done').waitFor({ state: 'detached' });
+      await recordShifts(lang);
+      await page.click('a.lang-switch');
+      await page.waitForURL(BASE + SPEC[S.otherLang].path);
+      await page.locator('h1').waitFor();
+      await recordShifts(`${lang} to ${S.otherLang}`);
+    } catch (e) { check(`${lang} ${w}px: slow connection`, false, e.message.split('\n')[0]); }
+    await ctx.close();
+  }
+  // a phone: text clears a landscape notch, and a tap leaves no hover style behind
+  {
+    const ctx = await browser.newContext({ viewport: { width: 852, height: 393 }, isMobile: true, hasTouch: true, reducedMotion: 'reduce' });
+    const page = await ctx.newPage(); const cdp = await ctx.newCDPSession(page);
+    await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 0, right: 59, bottom: 21, left: 59 } });
     await page.goto(url, { waitUntil: 'load' });
-    for (let y = 0; y < await page.evaluate(() => document.body.scrollHeight); y += 300) { await page.evaluate(y => window.scrollTo(0, y), y); await page.waitForTimeout(150); }
-    const loaded = await page.waitForFunction(() => [...document.images].every(i => i.complete), null, { timeout: 30000 }).then(() => true, () => false);
-    check(`${lang} ${w}px: every image arrives on the slow link`, loaded);
-    await page.click('button.copy'); await page.waitForTimeout(300);
-    const shifts = await page.evaluate(() => window.shifts);
-    check(`${lang} ${w}px: no layout shift on load, scroll or click`, shiftTotal(shifts) < 0.0005, JSON.stringify(shifts));
+    const gaps = await page.evaluate(() => ['.brand', '.gh', 'h1', '.player'].map(s => {
+      const rect = document.querySelector(s)?.getBoundingClientRect();
+      return [s, rect?.left, document.documentElement.clientWidth - rect?.right];
+    }));
+    check(`${lang} landscape phone: content clears the notch`, gaps.every(([, l, r]) => l >= 59 && r >= 59), JSON.stringify(gaps));
+    const copyColor = () => q(page, 'button.copy', 'getComputedStyle(e).backgroundColor');
+    const rest = await copyColor();
+    const tapped = rest && await page.tap('button.copy', { timeout: 3000 }).then(async () => {
+      await page.waitForTimeout(400);
+      return copyColor();
+    }, () => null);
+    check(`${lang} landscape phone: a tap leaves no hover color`, !!rest && tapped === rest, JSON.stringify([rest, tapped]));
     await ctx.close();
   }
   // widths: no horizontal scroll, screenshots
@@ -237,6 +303,13 @@ for (const [lang, S] of Object.entries(SPEC)) {
         check(`${lang} 400px: nav fits`, navH <= 80, navH);
         const vid = await q(page, 'video', '({ paused: e.paused, controls: e.controls })') ?? { paused: null };
         check(`${lang} reduced motion: video does not autoplay`, vid.paused === true, JSON.stringify(vid));
+        check(`${lang} reduced motion: only native controls appear`, vid.controls && !await page.isVisible('button.sound'));
+      }
+      if (w === 1024) {
+        const hovered = await page.hover('.cell-ann', { timeout: 3000 }).then(() => true, () => false);
+        await page.waitForTimeout(400);
+        const zoom = await q(page, '.cell-ann .shot img', 'getComputedStyle(e).transform');
+        check(`${lang} reduced motion: a hovered card stays still`, hovered && zoom === 'none', zoom);
       }
       const broken = await walk(page);
       check(`${lang} ${w}px ${scheme}: every image loads`, broken.length === 0, broken.join(' '));
