@@ -205,6 +205,7 @@ extension EditorModel {
         resumeExportSlotWaiters()
         waitingNotice = nil
         environment.export.cancel(documentID: session.document.id)
+        libraryLease?.revoke()
         invalidateColorPick()
         highlightSnapTask?.cancel()
         highlightSnapTask = nil

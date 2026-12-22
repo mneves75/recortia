@@ -807,6 +807,9 @@ Branch `t3/liquid-glass-redesign` from `origin/main` `5d5afb6`. Spec and evidenc
   disconnected Library folder was not tried again; preparing overlays could build a second panel
   for a display already in use; a bundle with only skipped tests counted as run; a test could wait
   forever; the toolchain fixture used the new stable version.
+- The second review round found one more privacy gap: a redaction made while the Library folder was
+  being prepared did not stop the older copy. The write now claims an `ExportLease`, which an edit,
+  a closed editor, or turning the Library off revokes.
 - `verify-tla.py --conform` builds the tests before its 120 s limit starts. A cold build used it up.
 - Hosted CI on `0c63989` passed: 1,320 package tests, both Debug targets, Release build and scans.
 - Native E2E, `en` and `pt-BR`: `library`, `latency-prebuilt` and `capture-precision` pass.

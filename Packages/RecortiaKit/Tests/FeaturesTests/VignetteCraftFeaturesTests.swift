@@ -285,14 +285,17 @@ struct VignetteCraftFeaturesTests {
                 pixelSize: PixelSize(width: 32, height: 24), bytes: png, filename: ExportName(literal: name))
             return Task { await model.archive(snapshot, in: root, appName: nil, organizeByApp: false) }
         }
+        func written(_ name: String) async throws {
+            let deadline = ContinuousClock.now + .seconds(30)
+            while !FileManager.default.fileExists(atPath: root.appendingPathComponent(name).path) {
+                try #require(ContinuousClock.now < deadline, "\(name) was not written")
+                await Task.yield()
+            }
+        }
         for index in 0..<8 {
             let name = "new-\(index).png"
             let running = archive(name)
-            let deadline = ContinuousClock.now + .seconds(30)
-            while !FileManager.default.fileExists(atPath: root.appendingPathComponent(name).path) {
-                try #require(ContinuousClock.now < deadline, "attempt \(index): the archive wrote no file")
-                await Task.yield()
-            }
+            try await written(name)
             try await Task.sleep(for: .microseconds(300 * index))
             // Removed directly, so the test never fills the person's Trash.
             try FileManager.default.removeItem(at: root.appendingPathComponent("a-\(index).png"))
@@ -303,7 +306,7 @@ struct VignetteCraftFeaturesTests {
             #expect(model.items.contains(kept), "attempt \(index): an unchanged file kept its row")
         }
         let last = archive("last.png")
-        await Task.yield()
+        try await written("last.png")
         model.reload(root: other)
         #expect(await last.value, "a write that started still finishes in the folder it started for")
         #expect(model.rootURL == other && model.items.isEmpty)
@@ -338,8 +341,8 @@ struct VignetteCraftFeaturesTests {
         #expect(model.selection.isEmpty && model.lastError == nil)
     }
 
-    @Test("A cancelled archive writes nothing and still lists the folder")
-    func libraryArchiveCancelled() async throws {
+    @Test("A cancelled or revoked archive writes nothing and still lists the folder", arguments: [true, false])
+    func libraryArchiveStopped(cancels: Bool) async throws {
         let root = try makeLibraryRoot()
         defer { try? FileManager.default.removeItem(at: root) }
         try Data([1]).write(to: root.appendingPathComponent("old.png"))
@@ -348,8 +351,11 @@ struct VignetteCraftFeaturesTests {
             documentID: DocumentID(), revision: 1, privacyEpoch: 1, format: .png,
             pixelSize: PixelSize(width: 32, height: 24), bytes: try libraryPNG(), filename: ExportName(literal: "a.png")
         )
-        let archive = Task { await model.archive(snapshot, in: root, appName: nil, organizeByApp: false) }
-        archive.cancel()
+        let lease = ExportLease()
+        let archive = Task {
+            await model.archive(snapshot, in: root, appName: nil, organizeByApp: false, lease: lease)
+        }
+        if cancels { archive.cancel() } else { lease.revoke() }
         #expect(await !archive.value)
         #expect(try LibraryStore().scan(root: root).map(\.filename) == ["old.png"])
         #expect(model.items.map(\.filename) == ["old.png"])

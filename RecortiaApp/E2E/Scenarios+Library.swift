@@ -187,7 +187,9 @@
             try context.require("the Library copy waits at the render", await E2EWait.until { gate.isWaiting })
             harness.permission.isGranted = false
             gate.release()
-            try? await Task.sleep(for: .milliseconds(700))
+            try context.require(
+                "the withdrawn capture's exports end", await E2EWait.until { harness.app.automaticExportsInFlight == 0 }
+            )
             let after = try store.scan(root: root).count
             context.check(
                 "a capture whose screen access was withdrawn is not saved to the Library", after == before + 1,

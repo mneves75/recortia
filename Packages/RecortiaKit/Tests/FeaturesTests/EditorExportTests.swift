@@ -48,6 +48,21 @@ struct EditorExportTests {
         #expect(outcome.didWrite)
     }
 
+    @Test("Redacting or closing stops a Library copy that is not written yet (RED-03)", arguments: [true, false])
+    func changeRevokesLibraryCopy(redacts: Bool) throws {
+        let h = EditorHarness()
+        let lease = ExportLease()
+        h.model.libraryLease = lease
+        if redacts {
+            h.model.selectTool(.redact)
+            #expect(!lease.isRevoked)
+            h.drag((10, 10), (40, 30))
+        } else {
+            h.model.close()
+        }
+        #expect(lease.isRevoked)
+    }
+
     @Test("Redacting while a drag is offered revokes it: the pre-redaction pixels are never written (RED-03)")
     func redactionRevokesPendingDrag() async throws {
         let h = EditorHarness()

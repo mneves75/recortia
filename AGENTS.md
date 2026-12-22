@@ -44,7 +44,8 @@ replacements separately. A folder switch must invalidate the previous folder’s
 Thumbnail tasks and ready images belong to that same scan identity. Retire stale entries before
 accepting late results. See `LibraryThumbnail.tla` and `libraryThumbnailLifecycle`.
 Captures are written and listed off the main actor. A scan older than the current listing is
-stale and runs again. See `LibraryArchive.tla` and `libraryArchiveInterleavings`.
+stale and runs again. The write claims an `ExportLease`; an edit, a closed editor or a disabled
+Library revokes it first. See `LibraryArchive.tla` and `libraryArchiveInterleavings`.
 
 ## Where to Look
 

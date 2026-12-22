@@ -49,9 +49,11 @@ public struct LibraryStore: Sendable {
     }
 
     /// Saves one sanitized `ShareSnapshot` into `root`, optionally inside a sanitized app subfolder.
-    /// A task cancelled before the write starts writes nothing; a write that started finishes.
+    /// A task cancelled, or a `lease` revoked, before the write starts writes nothing; a write
+    /// that started finishes.
     public func save(
-        _ snapshot: ShareSnapshot, in root: URL, appName: String?, organizeByApp: Bool
+        _ snapshot: ShareSnapshot, in root: URL, appName: String?, organizeByApp: Bool,
+        lease: ExportLease = ExportLease()
     ) throws(LibraryStoreError) -> LibraryItem {
         let canonicalRoot = try validatedDirectory(root)
         let folderName = organizeByApp ? LibraryFolderNameSanitizer.sanitize(appName) : nil
@@ -72,11 +74,16 @@ public struct LibraryStore: Sendable {
             targetDir = canonicalRoot
         }
 
-        // Preparing the folder can take long on a slow volume, and a screen lock cancels meanwhile.
-        guard !Task.isCancelled else { throw .canceled }
+        // Preparing the folder can take long on a slow volume. A screen lock cancels meanwhile, and
+        // a redaction revokes the lease of the pixels it hides.
+        guard !Task.isCancelled,
+            let written = lease.whileValid({
+                Result { () throws(SinkError) in try FileSink().saveUnique(snapshot, in: targetDir) }
+            })
+        else { throw .canceled }
         let savedURL: URL
         do throws(SinkError) {
-            savedURL = try FileSink().saveUnique(snapshot, in: targetDir)
+            savedURL = try written.get()
         } catch {
             throw .writeFailed(error)
         }

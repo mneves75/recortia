@@ -91,6 +91,8 @@ final class AppModel: AppActions {
     @ObservationIgnored private var libraryWindow: LibraryWindowController?
     @ObservationIgnored private let libraryModel = LibraryModel()
     @ObservationIgnored private var appliedLibraryBookmark: Data?
+    /// Library copies not written yet; turning the Library off or moving it revokes them.
+    @ObservationIgnored private var libraryLeases: [UUID: ExportLease] = [:]
     @ObservationIgnored private var preferencesLoop: ObservationLoop?
     /// Open requests the system made before launch wired the editors, each kept apart: a cold
     /// launch by Open With, a drop on the Dock icon or `open -a` delivers them before
@@ -123,7 +125,7 @@ final class AppModel: AppActions {
     /// Asks the person for the local-library folder; nil when they cancel.
     @ObservationIgnored let chooseLibraryFolderPanel: @MainActor () -> URL?
     /// Automatic exports from scheduling until their results were reported.
-    private var automaticExportsInFlight = 0
+    private(set) var automaticExportsInFlight = 0
     /// Tracked pending automatic-export tasks so screen lock cancels waiting batches (SEC-07).
     @ObservationIgnored private var pendingAutomaticExports: [UUID: Task<Void, Never>] = [:]
     /// Open With requests from their start until their refusals were reported.
@@ -175,6 +177,7 @@ final class AppModel: AppActions {
     func applyAppPreferences() {
         NSApp.appearance = Self.nsAppearance(for: settings.preferences.appAppearance)
         AppPresence.shared.alwaysShowsInDock = settings.preferences.alwaysShowsInDock
+        if !settings.preferences.keepsLocalLibrary { libraryLeases.values.forEach { $0.revoke() } }
         // Resolving a bookmark asks the file system, so only a new bookmark pays for it.
         let bookmark = settings.preferences.libraryFolderBookmark
         guard bookmark != appliedLibraryBookmark else { return }
@@ -223,6 +226,7 @@ final class AppModel: AppActions {
             $0.libraryFolderBookmark = bookmark
             $0.keepsLocalLibrary = true
         }
+        libraryLeases.values.forEach { $0.revoke() }
         libraryModel.reload(root: folder)
         libraryWindow?.present(rootURL: folder)
     }
@@ -257,6 +261,7 @@ final class AppModel: AppActions {
         automaticExportsInFlight += 1
         pendingAutomaticExports[id] = Task { [weak self] in
             defer {
+                self?.libraryLeases[id] = nil
                 self?.pendingAutomaticExports.removeValue(forKey: id)
                 self?.automaticExportsInFlight -= 1
             }
@@ -278,8 +283,12 @@ final class AppModel: AppActions {
             guard self.settings.preferences.keepsLocalLibrary, permission?.isGranted != false,
                 let currentRoot = self.resolvedLibraryFolder(), currentRoot == root
             else { return }
+            // Set in the same turn as the checks above, so no later change can slip between.
+            let lease = ExportLease()
+            self.libraryLeases[id] = lease
+            editor?.libraryLease = lease
             _ = await self.libraryModel.archive(
-                snapshot, in: currentRoot, appName: appName, organizeByApp: organizeByApp)
+                snapshot, in: currentRoot, appName: appName, organizeByApp: organizeByApp, lease: lease)
         }
     }
 
