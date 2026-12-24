@@ -234,7 +234,7 @@ private final class ScrollRun {
             exploration.learn(move, from: start, to: place)
             try #require(trace.count < 40_000, "\(exploration.placeCount) places and still more to try")
         }
-        #expect(exploration.untriedCount == 0, "some moves are in places that no known way leads to")
+        #expect(exploration.untried.isEmpty, "no known way leads there")
     }
 
     /// Everything that can happen here. Whatever ends a capture ends it in every place, so each place
@@ -471,9 +471,9 @@ private final class ScrollRun {
         let before = place.sight
         run()
         await settle()
-        let isSame = before == place.sight
         try #require(
-            isSame, "a refused command or a late answer counted, after \(trace.suffix(12).compactMap(\.action))")
+            before == place.sight,
+            "a refused command or a late answer counted, after \(trace.suffix(12).compactMap(\.action))")
     }
 
     /// Lets the model run until it waits again, and records what it did by itself.

@@ -1,120 +1,32 @@
-import Foundation
-
-/// Pure coordinator state machine governing Recortia's Dock/⌘Tab visibility, focus return, and
-/// last-switchable-window cleanup (`AppPresence`).
-///
-/// Proved safety invariants (`specs/tla/AppPresenceLifecycle.tla`):
-/// - Any open switchable window, active temporary hold, or `alwaysShowsInDock` keeps `.regular`
-///   activation policy.
-/// - Cooperative focus return and last-window notifications fire only when `holds == 0`,
-///   `!hasSwitchableWindows`, and `!isAppHidden`.
-public struct AppPresenceStateMachine: Sendable, Equatable {
-    public enum ActivationPolicy: String, Sendable, Equatable {
-        case regular
-        case accessory
+/// Whether Recortia is in the Dock and the app switcher: while it has a window to return to (FR-01).
+/// `specs/tla/AppPresenceLifecycle.tla` describes every step.
+public struct AppPresenceStateMachine: Hashable, Sendable {
+    public enum Refresh: Hashable, Sendable {
+        /// There is a window to return to.
+        case present
+        /// A capture ordered the windows out for a moment, or the person hid the app: nothing changes.
+        case unchanged
+        /// No window is left; `lastClosed` when the person has just closed it.
+        case gone(lastClosed: Bool)
     }
 
-    public struct RefreshEffects: Sendable, Equatable {
-        public let targetPolicy: ActivationPolicy
-        public let shouldReturnFocus: Bool
-        public let shouldNotifyLastWindowClosed: Bool
-    }
-
-    public private(set) var holds: Int = 0
-    public private(set) var alwaysShowsInDock: Bool = false
-    public private(set) var hasSwitchableWindows: Bool = false
-    public private(set) var isAppHidden: Bool = false
-    public private(set) var closedSwitchableWindow: Bool = false
-    public private(set) var policy: ActivationPolicy = .accessory
-    public private(set) var hasPreviousApp: Bool = false
+    private var holds = 0
+    private var hasClosed = false
 
     public init() {}
 
-    @discardableResult
-    public mutating func beginHold() -> ActivationPolicy {
-        holds += 1
-        policy = targetPolicy
-        return policy
-    }
+    public var isHeld: Bool { holds > 0 }
 
-    @discardableResult
-    public mutating func endHold() -> RefreshEffects {
-        if holds > 0 { holds -= 1 }
-        return refresh()
-    }
+    public mutating func beginHold() { holds += 1 }
 
-    /// Decrements holds without consuming `closedSwitchableWindow`, for callers that invoke
-    /// `refresh(hasSwitchableWindows:appHidden:alwaysShowsInDock:previousAppPresent:)` afterward.
-    public mutating func releaseHold() {
-        if holds > 0 { holds -= 1 }
-        policy = targetPolicy
-    }
+    public mutating func endHold() { holds = max(0, holds - 1) }
 
-    @discardableResult
-    public mutating func setAlwaysShowsInDock(_ value: Bool) -> RefreshEffects {
-        alwaysShowsInDock = value
-        return refresh()
-    }
+    public mutating func windowClosed() { hasClosed = true }
 
-    @discardableResult
-    public mutating func setAppHidden(_ value: Bool) -> RefreshEffects {
-        isAppHidden = value
-        return refresh()
-    }
-
-    @discardableResult
-    public mutating func recordPreviousApp(present: Bool) -> Bool {
-        hasPreviousApp = present
-        return hasPreviousApp
-    }
-
-    @discardableResult
-    public mutating func noteSwitchableWindowPresented(hasSwitchableWindows: Bool = true) -> RefreshEffects {
-        self.hasSwitchableWindows = hasSwitchableWindows
-        closedSwitchableWindow = false
-        return refresh()
-    }
-
-    public mutating func noteSwitchableWindowClosed(hasRemainingSwitchableWindows: Bool) {
-        self.hasSwitchableWindows = hasRemainingSwitchableWindows
-        closedSwitchableWindow = true
-    }
-
-    /// Synchronizes all external AppKit flags before running a single `refresh()` evaluation so
-    /// intermediate flag updates never prematurely consume `closedSwitchableWindow`.
-    public mutating func refresh(
-        hasSwitchableWindows: Bool,
-        appHidden: Bool,
-        alwaysShowsInDock: Bool,
-        previousAppPresent: Bool
-    ) -> RefreshEffects {
-        self.hasSwitchableWindows = hasSwitchableWindows
-        self.isAppHidden = appHidden
-        self.alwaysShowsInDock = alwaysShowsInDock
-        self.hasPreviousApp = previousAppPresent
-        return refresh()
-    }
-
-    public mutating func refresh() -> RefreshEffects {
-        // A close is reported in the turn that sees it or never: holds, hidden state, or open
-        // windows clear it without notifying or returning focus later.
-        let closed = closedSwitchableWindow
-        closedSwitchableWindow = false
-        let nextPolicy = targetPolicy
-        policy = nextPolicy
-        guard !hasSwitchableWindows, holds == 0, !isAppHidden else {
-            return RefreshEffects(
-                targetPolicy: nextPolicy, shouldReturnFocus: false, shouldNotifyLastWindowClosed: false)
-        }
-        let returnFocus = closed && hasPreviousApp
-        if returnFocus {
-            hasPreviousApp = false
-        }
-        return RefreshEffects(
-            targetPolicy: nextPolicy, shouldReturnFocus: returnFocus, shouldNotifyLastWindowClosed: closed)
-    }
-
-    private var targetPolicy: ActivationPolicy {
-        (alwaysShowsInDock || hasSwitchableWindows || holds > 0) ? .regular : .accessory
+    /// A close counts for the first refresh after it only: later the person has moved on.
+    public mutating func refresh(hasWindow: Bool, isHidden: Bool) -> Refresh {
+        defer { hasClosed = false }
+        if hasWindow { return .present }
+        return isHeld || isHidden ? .unchanged : .gone(lastClosed: hasClosed)
     }
 }

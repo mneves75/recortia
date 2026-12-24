@@ -49,7 +49,7 @@ public struct Pin: Identifiable, Sendable {
 }
 
 /// Reference pins (FR-09, PIN-01): at most `PinLimits.maxPins`, invalidated on privacy changes,
-/// released on close, never restored after quit.
+/// released on close, never restored after quit. `specs/tla/PinSlotLifecycle.tla` describes every step.
 @MainActor
 @Observable
 public final class PinsModel {
@@ -63,7 +63,9 @@ public final class PinsModel {
     @ObservationIgnored private let renderer: any RenderService
     @ObservationIgnored private let settings: SettingsStore
     @ObservationIgnored private let exports: ExportCoordinator
-    @ObservationIgnored private var slotMachine = PinSlotStateMachine<PinID, DocumentID>()
+    @ObservationIgnored private var rendering = 0
+    /// How often Close All ran: it also drops the pins that are still rendering.
+    @ObservationIgnored private var closings = 0
 
     public init(renderer: any RenderService, settings: SettingsStore, export: ExportCoordinator) {
         self.renderer = renderer
@@ -72,9 +74,9 @@ public final class PinsModel {
     }
 
     /// True while a new pin has a free slot, counting renders already admitted.
-    var canAddPin: Bool { slotMachine.canAddPin }
+    var canAddPin: Bool { pins.count + rendering < PinLimits.maxPins }
 
-    var retainedPixelCount: Int { slotMachine.retainedPixelCount }
+    var retainedPixelCount: Int { pins.reduce(0) { $0 + $1.image.width * $1.image.height } }
 
     /// Renders `session` through the sanitizing renderer and pins the result, unless the live
     /// session moved on while rendering.
@@ -83,10 +85,12 @@ public final class PinsModel {
         _ session: DocumentSession, takesFocus: Bool = true, uploadedURL: URL? = nil,
         currentSession: () -> DocumentSession?
     ) async throws(PinError) -> PinID {
+        guard canAddPin else { throw .limitReached }
         // The slot stays reserved until the renderer returns, even if the caller is canceled or
         // Close All runs meanwhile: the image is still allocated until then.
-        guard let generation = slotMachine.beginRenderReservation() else { throw .limitReached }
-        defer { slotMachine.endRenderReservation() }
+        rendering += 1
+        defer { rendering -= 1 }
+        let closings = closings
         let identity = session.requestIdentity()
         let image: CGImage
         do {
@@ -94,8 +98,9 @@ public final class PinsModel {
         } catch {
             throw .renderFailed
         }
-        guard slotMachine.isRenderGenerationCurrent(generation) else { throw .staleDocument }
-        guard let current = currentSession(), current.accepts(identity) else { throw .staleDocument }
+        guard closings == self.closings, let current = currentSession(), current.accepts(identity) else {
+            throw .staleDocument
+        }
         let scale = session.document.assets.count == 1 ? session.document.assets.values.first?.pointPixelScale : nil
         return try insert(
             image, source: identity, displayScale: scale ?? 1, exportable: true, takesFocus: takesFocus,
@@ -116,9 +121,8 @@ public final class PinsModel {
     /// Reopens a pin's already sanitized pixels in a fresh editor document (G-10). Never exposes
     /// any pre-redaction source asset and refuses if the pin was closed or invalidated while suspended.
     public func reopenSession(for id: PinID, assets: any ImageAssetService) async -> DocumentSession? {
-        guard let pin = pin(for: id), let ticket = slotMachine.beginReopen(for: id) else { return nil }
-        guard let info = try? await assets.registerSanitized(pin.image) else { return nil }
-        guard !Task.isCancelled, slotMachine.acceptsReopen(ticket), self.pin(for: id) != nil else {
+        guard let pin = pin(for: id), let info = try? await assets.registerSanitized(pin.image) else { return nil }
+        guard !Task.isCancelled, self.pin(for: id) != nil else {
             assets.release(info.id)
             return nil
         }
@@ -127,32 +131,20 @@ public final class PinsModel {
         return DocumentSession(document: document)
     }
 
-    /// Appends a pin into a free slot. A rendering request calls this while still holding its own
-    /// reservation, so it checks the committed pins only.
     private func insert(
         _ image: CGImage, source: RequestIdentity?, displayScale: Double, exportable: Bool, takesFocus: Bool,
         uploadedURL: URL?
     ) throws(PinError) -> PinID {
-        let pinID = PinID()
-        let exportID = exportable ? DocumentID() : nil
-        let privacyEpoch = source?.privacyEpoch ?? 0
-        let validatedURL = uploadedURL.flatMap { ExternalLinkPolicy.canOpen($0) ? $0 : nil }
-        do {
-            try slotMachine.insert(
-                id: pinID, sourceDocumentID: source?.documentID, privacyEpoch: privacyEpoch, exportID: exportID,
-                pixelWidth: image.width, pixelHeight: image.height, hasUploadedURL: validatedURL != nil)
-        } catch {
-            switch error {
-            case .limitReached: throw .limitReached
-            case .memoryBudgetExceeded: throw .memoryBudgetExceeded
-            }
+        guard retainedPixelCount + image.width * image.height <= PinLimits.maxTotalPixels else {
+            throw .memoryBudgetExceeded
         }
         let pin = Pin(
-            id: pinID, image: image, sourceDocumentID: source?.documentID, privacyEpoch: privacyEpoch,
-            exportID: exportID,
+            id: PinID(), image: image, sourceDocumentID: source?.documentID,
+            privacyEpoch: source?.privacyEpoch ?? 0,
+            exportID: exportable ? DocumentID() : nil,
             displayScale: displayScale.isFinite && displayScale > 0 ? displayScale : 1,
             takesFocus: takesFocus,
-            uploadedURL: validatedURL,
+            uploadedURL: uploadedURL.flatMap { ExternalLinkPolicy.canOpen($0) ? $0 : nil },
             opacity: settings.preferences.pinDefaultOpacity, zoom: 1)
         pins.append(pin)
         return pin.id
@@ -160,23 +152,21 @@ public final class PinsModel {
 
     /// Drops every pin of `documentID` rendered before privacy epoch `epoch` (RED-03).
     public func invalidate(documentID: DocumentID, epoch: UInt64) {
-        let removedExportIDs = slotMachine.invalidate(documentID: documentID, epoch: epoch)
-        syncRemovedPins(exportIDs: removedExportIDs)
+        remove { $0.sourceDocumentID == documentID && $0.privacyEpoch < epoch }
     }
 
     public func close(_ id: PinID) {
-        let removedExportIDs = slotMachine.close(id)
-        syncRemovedPins(exportIDs: removedExportIDs)
+        remove { $0.id == id }
     }
 
     public func closeAll() {
-        let removedExportIDs = slotMachine.closeAll()
-        syncRemovedPins(exportIDs: removedExportIDs)
+        closings += 1
+        remove { _ in true }
     }
 
     /// Whether an open pin currently holds a validated uploaded link for `documentID` (G-10).
     public func holdsUploadedLink(for documentID: DocumentID) -> Bool {
-        slotMachine.holdsUploadedLink(for: documentID)
+        pins.contains { $0.sourceDocumentID == documentID && $0.uploadedURL != nil }
     }
 
     /// Copies or drags out the pin's sanitized raster through the export pipeline (PIN-02). A pin
@@ -188,12 +178,12 @@ public final class PinsModel {
             isCurrent: { [weak self] in self?.pins.contains { $0.exportID == exportID } == true })
     }
 
-    /// Removes pins whose slot records were dropped and revokes any drag offer made from them.
-    private func syncRemovedPins(exportIDs: [DocumentID]) {
-        pins.removeAll { slotMachine.record(for: $0.id) == nil }
-        for exportID in exportIDs {
-            exports.invalidatePendingDrag(documentID: exportID)
-        }
+    /// Removes pins and revokes any drag offer made from them.
+    private func remove(where isGone: (Pin) -> Bool) {
+        let gone = pins.filter(isGone)
+        guard !gone.isEmpty else { return }
+        pins.removeAll(where: isGone)
+        for exportID in gone.compactMap(\.exportID) { exports.invalidatePendingDrag(documentID: exportID) }
     }
 
     public func bringForward() {
@@ -213,14 +203,15 @@ public final class PinsModel {
     /// Turning Keep on Top off also ends click-through: clicks would bring the window below in
     /// front of the pin, which could then not be reached at all.
     public func setKeepsOnTop(_ keepsOnTop: Bool, for id: PinID) {
-        slotMachine.setKeepsOnTop(keepsOnTop, for: id)
-        syncAppearanceFlags(for: id)
+        update(id) {
+            $0.keepsOnTop = keepsOnTop
+            if !keepsOnTop { $0.isClickThrough = false }
+        }
     }
 
     /// Refused for a pin that is not on top.
     public func setClickThrough(_ isClickThrough: Bool, for id: PinID) {
-        slotMachine.setClickThrough(isClickThrough, for: id)
-        syncAppearanceFlags(for: id)
+        update(id) { $0.isClickThrough = isClickThrough && $0.keepsOnTop }
     }
 
     /// True while a pin ignores the mouse: Unlock All Pins is enabled exactly then.
@@ -229,24 +220,11 @@ public final class PinsModel {
 
     /// Unlock All Pins: every pin takes clicks again and keeps its level.
     public func unlockAll() {
-        slotMachine.unlockAll()
-        for index in pins.indices {
-            if let rec = slotMachine.record(for: pins[index].id) {
-                pins[index].isClickThrough = rec.isClickThrough
-            }
-        }
+        for index in pins.indices where pins[index].isClickThrough { pins[index].isClickThrough = false }
     }
 
     public func pin(for id: PinID) -> Pin? {
         pins.first { $0.id == id }
-    }
-
-    private func syncAppearanceFlags(for id: PinID) {
-        guard let rec = slotMachine.record(for: id) else { return }
-        update(id) {
-            $0.keepsOnTop = rec.keepsOnTop
-            $0.isClickThrough = rec.isClickThrough
-        }
     }
 
     private func update(_ id: PinID, _ change: (inout Pin) -> Void) {

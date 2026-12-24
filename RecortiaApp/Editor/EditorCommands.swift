@@ -12,16 +12,18 @@ enum EditorPane {
 /// status bar reads it to carry the cosmetic-effect warning (FR-06) while the inspector is hidden.
 @Observable
 final class EditorPanes {
-    var focusMachine = EditorFocusModeStateMachine()
-    var sidebarCollapsed: Bool { focusMachine.sidebarCollapsed }
-    var inspectorCollapsed: Bool { focusMachine.inspectorCollapsed }
+    var sidebarCollapsed = false
+    var inspectorCollapsed = false
+    /// What Focus Mode collapsed and brings back. Showing or hiding one column with its command
+    /// replaces that; dragging a divider does not.
+    @ObservationIgnored var collapsedByFocusMode: Set<EditorPane>?
     /// Per-editor opt-in Keep Window on Top (off by default, G-10).
     var keepsOnTop = false
     /// The person's own choice (the tab control or View › Inspector), cleared whenever the
     /// selection or the tool changes.
     var chosenInspectorTab: EditorInspectorTab?
 
-    var isFocusMode: Bool { focusMachine.isFocusModeActive }
+    var isFocusMode: Bool { sidebarCollapsed && inspectorCollapsed }
 }
 
 /// The inspector's two tabs. Without the person's choice the shown tab follows the selection and

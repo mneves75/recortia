@@ -50,10 +50,12 @@ final class PinPanel: NSPanel, SwitchableAtAnyLevel {
     private let targetScreen = ScreenChoice.screen()
     /// Follows the pin's Keep on Top and click-through state.
     private var layering: ObservationLoop?
-    /// Fades a locked click-through pin while the pointer hovers over it so underlying content
-    /// stays readable without unlocking (cancelled immediately when click-through ends or closed).
-    private var clickThroughHoverTask: Task<Void, Never>?
-    private var hoverFadeMachine = PinHoverFadeStateMachine()
+    /// Polls the pointer while the pin lets clicks through: such a panel gets no mouse events.
+    private var hoverFade: Task<Void, Never>?
+    /// The pointer is over a click-through pin, so the person sees what a click will reach.
+    private var isFaded = false {
+        didSet { if isFaded != oldValue { animator().alphaValue = isFaded ? 0.08 : 1 } }
+    }
     private var fittedImageSize: CGSize?
 
     init(
@@ -102,57 +104,27 @@ final class PinPanel: NSPanel, SwitchableAtAnyLevel {
         let target: NSWindow.Level = pin.keepsOnTop ? .floating : .normal
         if level != target { level = target }
         if ignoresMouseEvents != pin.isClickThrough { ignoresMouseEvents = pin.isClickThrough }
-        updateClickThroughHoverMonitor(active: pin.isClickThrough)
+        updateHoverFade(isClickThrough: pin.isClickThrough)
     }
 
     override func close() {
-        let wasFaded = hoverFadeMachine.isFaded
-        hoverFadeMachine.close()
-        stopHoverMonitor(wasFaded: wasFaded)
+        layering = nil
+        updateHoverFade(isClickThrough: false)
         super.close()
     }
 
-    private func stopHoverMonitor(wasFaded: Bool) {
-        clickThroughHoverTask?.cancel()
-        clickThroughHoverTask = nil
-        if wasFaded {
-            animator().alphaValue = 1
+    private func updateHoverFade(isClickThrough: Bool) {
+        guard isClickThrough else {
+            hoverFade?.cancel()
+            hoverFade = nil
+            isFaded = false
+            return
         }
-    }
-
-    private func updateClickThroughHoverMonitor(active: Bool) {
-        let wasFaded = hoverFadeMachine.isFaded
-        let pointerInside = frame.contains(NSEvent.mouseLocation)
-        switch hoverFadeMachine.reconfigure(isClickThrough: active, pointerInside: pointerInside) {
-        case .stopMonitor:
-            stopHoverMonitor(wasFaded: wasFaded)
-        case .keepMonitor:
-            break
-        case .startMonitor(let generation, let initiallyFaded):
-            if initiallyFaded != wasFaded {
-                animator().alphaValue = initiallyFaded ? 0.08 : 1
-            }
-            clickThroughHoverTask?.cancel()
-            clickThroughHoverTask = Task { @MainActor [weak self] in
-                defer {
-                    if let self, self.hoverFadeMachine.generation == generation {
-                        self.clickThroughHoverTask = nil
-                        if self.hoverFadeMachine.isFaded {
-                            _ = self.hoverFadeMachine.reconfigure(isClickThrough: false, pointerInside: false)
-                            self.alphaValue = 1
-                        }
-                    }
-                }
-                while !Task.isCancelled {
-                    guard let self, self.hoverFadeMachine.generation == generation, self.ignoresMouseEvents else {
-                        break
-                    }
-                    let hovered = self.isVisible && self.frame.contains(NSEvent.mouseLocation)
-                    if self.hoverFadeMachine.pointerMoved(inside: hovered, generation: generation) {
-                        self.animator().alphaValue = hovered ? 0.08 : 1
-                    }
-                    try? await Task.sleep(for: .milliseconds(self.isVisible ? 80 : 200))
-                }
+        guard hoverFade == nil else { return }
+        hoverFade = Task.immediate { [weak self] in
+            while let self, !Task.isCancelled {
+                self.isFaded = self.isVisible && self.frame.contains(NSEvent.mouseLocation)
+                try? await Task.sleep(for: .milliseconds(self.isVisible ? 80 : 200))
             }
         }
     }

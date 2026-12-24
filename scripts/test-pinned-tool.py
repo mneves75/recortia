@@ -146,10 +146,11 @@ class PinnedToolTests(unittest.TestCase):
         self.assertEqual(1, self.run_script("verify-tla.py", "Missing").returncode)
 
     def test_a_spec_passes_only_when_each_planted_defect_breaks_the_property_it_names(self) -> None:
-        defect, none = "\\* BUG twoRows breaks NeverTwoRows\n", "CONSTANT Bugs = {}\n"
+        defect, none = "\\* BUG twoRows breaks NeverTwoRows\n", "CONSTANT Bugs = {}\nINVARIANT NeverTwoRows\n"
         for name, text, settings, expected in (
             ("Planted", defect, none, "PASS Planted: 125 states, depth 3, catches 1 planted bugs"),
             ("Planted", defect.replace("NeverTwoRows", "RowsFit"), none, "twoRows does not break RowsFit"),
+            ("Planted", defect, "CONSTANT Bugs = {}\n", "twoRows does not break NeverTwoRows"),
             ("Clean", defect, none, "twoRows does not break NeverTwoRows"),
             ("Clean", defect, "", "do not match"),
             ("Clean", "", none, "do not match"),

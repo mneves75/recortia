@@ -14,6 +14,10 @@ import Testing
 
 // MARK: - Helpers
 
+/// Answers the test gave that have not reached whoever waits for them. They go through another
+/// thread, so on a busy Mac any number of main-actor turns can pass before they arrive.
+@MainActor private var answersOnTheirWay = 0
+
 /// A value the test resolves later; each `wait()` suspends until `resolve` is called.
 @MainActor
 final class Pending<Value: Sendable> {
@@ -22,14 +26,16 @@ final class Pending<Value: Sendable> {
     var waiterCount: Int { waiters.count }
 
     func wait() async -> Value {
-        await withCheckedContinuation { waiters.append($0) }
+        defer { answersOnTheirWay -= 1 }
+        return await withCheckedContinuation { waiters.append($0) }
     }
 
-    /// Resumes the oldest waiter; returns false when nobody is waiting.
+    /// Resumes one waiter, the oldest unless told otherwise; returns false when nobody is waiting.
     @discardableResult
-    func resolve(_ value: Value) -> Bool {
-        guard !waiters.isEmpty else { return false }
-        waiters.removeFirst().resume(returning: value)
+    func resolve(_ value: Value, at index: Int = 0) -> Bool {
+        guard waiters.indices.contains(index) else { return false }
+        answersOnTheirWay += 1
+        waiters.remove(at: index).resume(returning: value)
         return true
     }
 }
@@ -46,10 +52,14 @@ func waitFor(
     Issue.record("Timed out waiting for: \(description)", sourceLocation: sourceLocation)
 }
 
-/// Lets queued main-actor work run without asserting anything.
+/// Lets queued main-actor work run, and what the test answered arrive, without asserting anything.
 @MainActor
 func drain(_ turns: Int = 100) async {
-    for _ in 0..<turns { await Task.yield() }
+    var hasArrived = false
+    while !hasArrived {
+        hasArrived = answersOnTheirWay == 0
+        for _ in 0..<turns { await Task.yield() }
+    }
 }
 
 func makeImage(width: Int = 8, height: Int = 8) -> CGImage? {
@@ -168,6 +178,58 @@ final class ManualClock: FeatureClock {
     }
 }
 
+/// A clock whose sleepers wake only when told, early or late. One whose task was canceled can still
+/// wake as if its time had come: a real sleep can end just before the cancel.
+@MainActor
+final class HandClock: FeatureClock {
+    private struct Sleeper {
+        let id: Int
+        let duration: Duration
+        let continuation: CheckedContinuation<Void, Never>
+        var isCanceled = false
+    }
+
+    private var sleepers: [Sleeper] = []
+    private var elapsed: Duration = .zero
+    private var lastID = 0
+
+    var hasTimer: Bool { sleepers.contains { !$0.isCanceled } }
+    var hasCanceledTimer: Bool { sleepers.contains(where: \.isCanceled) }
+
+    func now() -> Date { Date(timeIntervalSince1970: 0) }
+    func uptime() -> Duration { elapsed }
+
+    /// Time passes and nobody wakes yet.
+    func pass(_ duration: Duration) { elapsed += duration }
+
+    func sleep(for duration: Duration) async throws {
+        try Task.checkCancellation()
+        lastID += 1
+        let id = lastID
+        await withTaskCancellationHandler {
+            await withCheckedContinuation {
+                sleepers.append(Sleeper(id: id, duration: duration, continuation: $0))
+            }
+        } onCancel: {
+            Task { @MainActor in self.markCanceled(id) }
+        }
+        answersOnTheirWay -= 1
+    }
+
+    private func markCanceled(_ id: Int) {
+        guard let index = sleepers.firstIndex(where: { $0.id == id }) else { return }
+        sleepers[index].isCanceled = true
+    }
+
+    /// Wakes the timers that still count, or the canceled ones.
+    func wake(canceled: Bool = false, where isChosen: (Duration) -> Bool = { _ in true }) {
+        let woken = sleepers.filter { $0.isCanceled == canceled && isChosen($0.duration) }
+        sleepers.removeAll { sleeper in woken.contains { $0.id == sleeper.id } }
+        answersOnTheirWay += woken.count
+        woken.forEach { $0.continuation.resume() }
+    }
+}
+
 // MARK: - Capture and permissions
 
 @MainActor
@@ -184,7 +246,13 @@ final class FakeCaptureService: CaptureService {
     private(set) var maxConcurrentCaptures = 0
     private(set) var windowCalls = 0
 
-    func displays() -> [DisplayInfo] { displayList }
+    /// Runs before the displays are listed: a slow system, or a display that just changed.
+    var onDisplays: () -> Void = {}
+
+    func displays() -> [DisplayInfo] {
+        onDisplays()
+        return displayList
+    }
 
     func windows() async throws(CaptureError) -> [WindowInfo] {
         windowCalls += 1

@@ -5,46 +5,68 @@
 struct Exploration<Place: Hashable, Move: Hashable> {
     private struct Way: Hashable {
         let move: Move
+        let place: Int
+    }
+    private struct Visit {
         let place: Place
+        /// Nil until the system was there.
+        var untried: [Move]?
+        var ways: [Way] = []
     }
 
-    private var untried: [Place: [Move]] = [:]
-    private var ways: [Place: [Way]] = [:]
+    /// Places are compared once per move. The search for a way uses their numbers.
+    private var numbers: [Place: Int] = [:]
+    private var visits: [Visit] = []
     /// The next move comes last, with the place it was planned for.
     private var plan: [Way] = []
 
-    var placeCount: Int { untried.count }
+    var placeCount: Int { visits.count }
     /// Moves in places that no known way leads to any more.
-    var untriedCount: Int { untried.values.reduce(0) { $0 + $1.count } }
+    var untried: [(place: Place, moves: [Move])] {
+        visits.compactMap { visit in
+            guard let moves = visit.untried, !moves.isEmpty else { return nil }
+            return (visit.place, moves)
+        }
+    }
 
     /// The next move from `place`, where `moves` are possible; nil once everything was tried.
     mutating func next(from place: Place, moves: [Move]) -> Move? {
-        if untried[place] == nil { untried[place] = moves.reversed() }
-        if let move = untried[place]?.popLast() {
+        let here = number(of: place)
+        if visits[here].untried == nil { visits[here].untried = moves.reversed() }
+        if let move = visits[here].untried?.popLast() {
             plan = []
             return move
         }
-        if plan.last?.place != place { plan = wayToUntried(from: place) }
+        if plan.last?.place != here { plan = wayToUntried(from: here) }
         return plan.popLast()?.move
     }
 
     mutating func learn(_ move: Move, from place: Place, to next: Place) {
-        let way = Way(move: move, place: next)
-        if ways[place]?.contains(way) != true { ways[place, default: []].append(way) }
+        let (from, to) = (number(of: place), number(of: next))
+        let way = Way(move: move, place: to)
+        if !visits[from].ways.contains(way) { visits[from].ways.append(way) }
         // A plan that expected something else: do not count on that way again.
-        if let expected = plan.last?.place, expected != next {
-            ways[place]?.removeAll { $0 == Way(move: move, place: expected) }
+        if let expected = plan.last?.place, expected != to {
+            visits[from].ways.removeAll { $0 == Way(move: move, place: expected) }
         }
     }
 
-    private func wayToUntried(from start: Place) -> [Way] {
-        var arrival: [Place: Way] = [:]  // the last move on the way there, and where it was made
+    private mutating func number(of place: Place) -> Int {
+        if let number = numbers[place] { return number }
+        numbers[place] = visits.count
+        visits.append(Visit(place: place))
+        return visits.count - 1
+    }
+
+    private func wayToUntried(from start: Int) -> [Way] {
+        // The last move on the way to each place, and where it was made.
+        var arrival = [Way?](repeating: nil, count: visits.count)
         var queue = [start]
         var index = 0
         while index < queue.count {
             var place = queue[index]
             index += 1
-            if untried[place]?.isEmpty == false {
+            if visits[place].untried?.isEmpty == false {
                 var steps: [Way] = []
                 while place != start, let last = arrival[place] {
                     steps.append(last)
@@ -52,7 +74,7 @@ struct Exploration<Place: Hashable, Move: Hashable> {
                 }
                 return steps
             }
-            for way in ways[place] ?? [] where way.place != start && arrival[way.place] == nil {
+            for way in visits[place].ways where way.place != start && arrival[way.place] == nil {
                 arrival[way.place] = Way(move: way.move, place: place)
                 queue.append(way.place)
             }

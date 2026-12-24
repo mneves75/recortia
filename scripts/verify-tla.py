@@ -29,6 +29,13 @@ BUG = re.compile(r"^\\\* BUG (\w+) breaks (\w+)$", re.MULTILINE)
 NO_BUGS = "CONSTANT Bugs = {}\n"
 
 
+def checking(settings: str, name: str) -> str:
+    """`settings` with only `name` to check. With more, whichever fails first would be reported."""
+    start = re.search(r"^(INVARIANT|PROPERT)|\Z", settings, re.MULTILINE).start()
+    invariants = settings[start:].split("PROPERT")[0].split()
+    return f"{settings[:start]}{'INVARIANT' if name in invariants else 'PROPERTY'} {name}\n"
+
+
 def run(everystate: str, spec: Path, config: Path) -> tuple[dict, str]:
     """The checker's report, and everything it printed."""
     result = subprocess.run(
@@ -55,9 +62,9 @@ def check(everystate: str, spec: Path, directory: Path) -> tuple[bool, str]:
         return False, f"FAIL {spec.stem}: BUG lines and `{NO_BUGS.strip()}` do not match"
     for bug, broken in bugs:
         planted = directory / f"{spec.stem}-{bug}.cfg"
-        planted.write_text(settings.replace(NO_BUGS, f'CONSTANT Bugs = {{"{bug}"}}\n'))
+        planted.write_text(checking(settings, broken).replace(NO_BUGS, f'CONSTANT Bugs = {{"{bug}"}}\n'))
         found, output = run(everystate, spec, planted)
-        if found.get("name") != broken:
+        if found.get("name") != broken or broken not in settings.split():
             return False, f"FAIL {spec.stem}: {bug} does not break {broken}: {output}"
     caught = f", catches {len(bugs)} planted bugs" if bugs else ""
     return True, f"PASS {spec.stem}: {report['distinct']} states, depth {report.get('depth')}{caught}"
