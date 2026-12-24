@@ -3,6 +3,7 @@
 
 import json
 import pathlib
+import plistlib
 import re
 import shutil
 import subprocess
@@ -383,26 +384,21 @@ class SelectXcodeTests(unittest.TestCase):
         (root / "TOOLCHAIN.json").write_text(json.dumps(RECORD))
         applications = root / "Applications"
         for name, version, build in candidates:
-            developer = applications / name / "Contents/Developer"
-            developer.mkdir(parents=True)
-            (developer / "fixture-version").write_text(f"Xcode {version}\nBuild version {build}\n")
-        binaries = root / "bin"
-        binaries.mkdir()
-        (binaries / "python3").symlink_to(sys.executable)
-        xcodebuild = binaries / "xcodebuild"
-        xcodebuild.write_text('#!/bin/sh\n[ "$1" = -version ] || exit 64\ncat "$DEVELOPER_DIR/fixture-version"\n')
-        xcodebuild.chmod(0o755)
+            contents = applications / name / "Contents"
+            contents.mkdir(parents=True)
+            (contents / "version.plist").write_bytes(plistlib.dumps(
+                {"CFBundleShortVersionString": version, "ProductBuildVersion": build} if build else {}))
         self.applications = applications
         return subprocess.run(
             ["/bin/zsh", str(root / "scripts/select-xcode.sh"), str(applications)],
-            cwd=root, capture_output=True, text=True, timeout=15,
-            env={"PATH": f"{binaries}:/usr/bin:/bin"},
+            cwd=root, capture_output=True, text=True, timeout=15, env={"PATH": "/usr/bin:/bin"},
         )
 
     def test_a_same_version_wrong_build_listed_first_is_not_selected(self) -> None:
         result = self.run_selector([
             ("Xcode-a.app", STABLE_VERSION, DEVELOPMENT_BUILD),
             ("Xcode-b.app", STABLE_VERSION, STABLE_BUILD),
+            ("Xcode-unreadable.app", "", ""),
         ])
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertEqual(f"{self.applications}/Xcode-b.app/Contents/Developer", result.stdout.strip())

@@ -1,7 +1,8 @@
 #!/bin/zsh
 # Prints the DEVELOPER_DIR of the installed Xcode whose version AND build equal
 # stable_xcode_baseline in TOOLCHAIN.json. Runner images move Xcode paths, so CI selects by
-# version and build, never by path. Every candidate is listed on stderr.
+# version and build, never by path. Every candidate is listed on stderr. They are read from each
+# app's version.plist: starting every installed xcodebuild takes about 10 s on a hosted Mac.
 # Usage: scripts/select-xcode.sh [applications-directory]   (default /Applications)
 # Exit codes: 0 selected, 1 no candidate matches, 2 bad usage.
 set -euo pipefail
@@ -13,21 +14,19 @@ if (( $# > 1 )); then
 fi
 applications="${1:-/Applications}"
 
-baseline=$(python3 -c 'import json; b = json.load(open("TOOLCHAIN.json"))["stable_xcode_baseline"]; print(b["version"]); print(b["build"])')
-want=("${(@f)baseline}")
-want_version="${want[1]}"
-want_build="${want[2]}"
+want_version=$(plutil -extract stable_xcode_baseline.version raw -expect string -o - TOOLCHAIN.json)
+want_build=$(plutil -extract stable_xcode_baseline.build raw -expect string -o - TOOLCHAIN.json)
 
 selected=""
 available=()
 for app in "$applications"/Xcode*.app(N/); do
-  if ! output=$(DEVELOPER_DIR="$app/Contents/Developer" xcodebuild -version 2>&1); then
-    print -u2 -r -- "$app: xcodebuild -version failed: $output"
+  plist="$app/Contents/version.plist"
+  if ! version=$(plutil -extract CFBundleShortVersionString raw -o - "$plist" 2>/dev/null) ||
+    ! build=$(plutil -extract ProductBuildVersion raw -o - "$plist" 2>/dev/null); then
+    print -u2 -r -- "$app: no version and build in $plist"
     continue
   fi
-  print -u2 -r -- "$app:"$'\n'"$output"
-  version=$(awk '/^Xcode/ {print $2}' <<< "$output")
-  build=$(awk '/Build version/ {print $3}' <<< "$output")
+  print -u2 -r -- "$app: $version ($build)"
   available+=("$version ($build)")
   if [[ -z "$selected" && "$version" == "$want_version" && "$build" == "$want_build" ]]; then
     selected="$app"

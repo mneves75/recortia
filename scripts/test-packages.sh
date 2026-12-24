@@ -10,6 +10,11 @@ cd "${0:A:h}/.."
 export DEVELOPER_DIR
 # xcodebuild hands the test process only TEST_RUNNER_ variables, without the prefix.
 export TEST_RUNNER_RECORTIA_VISION_UNAVAILABLE=${RECORTIA_VISION_UNAVAILABLE:-}
+# StateMachineConformanceTests checks the Swift state machines against specs/tla with this.
+tools=$(mktemp -d "${TMPDIR:-/tmp}/recortia-tests.XXXXXX")
+trap 'rm -rf -- "$tools"' EXIT
+everystate=$(scripts/pinned-tool.sh everystate "$tools")
+export TEST_RUNNER_EVERYSTATE_BIN=$everystate
 # Each of the four test processes runs as many tests at once as the Mac has cores. With many cores
 # that starves the system's background queues: a 1 ms read waited 2 to 4 s for a thread. Half the
 # cores per process leaves room. Small machines, hosted CI included, keep the default.
@@ -38,6 +43,8 @@ if ! xcodebuild build-for-testing "${common[@]}" -onlyUsePackageVersionsFromReso
   echo "test-packages: build failed (full log: $log)" >&2
   exit 1
 fi
+echo "test-packages: built in $SECONDS s"
+SECONDS=0
 
 if ! xcodebuild test-without-building "${common[@]}" -parallel-testing-enabled YES \
   -resultBundlePath "$result" >"$log" 2>&1; then
@@ -46,6 +53,7 @@ if ! xcodebuild test-without-building "${common[@]}" -parallel-testing-enabled Y
   echo "test-packages: tests failed (full log: $log)" >&2
   exit 1
 fi
+echo "test-packages: tested in $SECONDS s"
 
 # xcodebuild also succeeds when tests are missing or skipped, so every bundle must pass some.
 xcrun xcresulttool get test-results tests --path "$result" | python3 -c '

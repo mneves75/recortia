@@ -4,7 +4,7 @@
 The gate generates into a temporary copy whose generator outputs start empty, then compares every
 generator-owned file (the project and each target's info and entitlements plist) with the
 worktree. Generating in the worktree overwrote an unstaged project edit and then passed. The
-wrapper it runs has its own suite (test-xcodegen-wrapper.py).
+wrapper it runs has its own suite (test-pinned-tool.py).
 """
 
 import json

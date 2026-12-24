@@ -17,6 +17,10 @@ On 2026-10-16 the repository history was squashed into one commit and the releas
 
 - Update Sparkle to 2.11.1, which hardens how it applies delta updates and decodes signatures
   (GHSA-gp69-q8j4-86h7).
+- Check every TLA+ spec, and the Swift state machines against them, in the local gate and in hosted
+  CI, with a pinned Everystate. Both ran only by hand before.
+- Check each published release on hosted Macs with macOS 26 and macOS 27: signature, notarization,
+  opening and quitting (`.github/workflows/published-app.yml`).
 
 ## [0.28.0] - 2026-12-22
 

@@ -33,6 +33,9 @@ xcrun swift format lint --strict --recursive --parallel Packages/RecortiaKit/Sou
 echo "== generated project is current (compared with git)"
 scripts/check-project-fresh.sh
 
+echo "== TLA+ specs"
+python3 scripts/verify-tla.py
+
 echo "== package tests"
 scripts/test-packages.sh
 

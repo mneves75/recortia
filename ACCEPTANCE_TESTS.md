@@ -17,7 +17,7 @@ candidate on an Apple M5, Xcode 27.3 (27C47), macOS 27.3. Use synthetic inputs o
   For 64/256/257 colors use index `(x / 24 + y * 17) % colors` encoded as
   `[(index * 71) % 256, index / 256, 27, 255]`. Exclude image construction.
   The opt-in package test instead prints a nine-run median for the current build.
-- Run `python3 scripts/verify-tla.py` and `python3 scripts/verify-tla.py --conform`.
+- Run `python3 scripts/verify-tla.py` and `scripts/test-packages.sh`.
   The thumbnail model checks three identities and two slots, with nondeterministic
   eviction. It covers late completion after retirement, single ownership and capacity.
   The Swift lifecycle tests separately check the real cache. The 51 conformance traces
