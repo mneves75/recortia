@@ -14,6 +14,10 @@ import Testing
 
 // MARK: - Helpers
 
+/// Answers the test gave that have not reached whoever waits for them. They go through another
+/// thread, so on a busy Mac any number of main-actor turns can pass before they arrive.
+@MainActor private var answersOnTheirWay = 0
+
 /// A value the test resolves later; each `wait()` suspends until `resolve` is called.
 @MainActor
 final class Pending<Value: Sendable> {
@@ -22,13 +26,15 @@ final class Pending<Value: Sendable> {
     var waiterCount: Int { waiters.count }
 
     func wait() async -> Value {
-        await withCheckedContinuation { waiters.append($0) }
+        defer { answersOnTheirWay -= 1 }
+        return await withCheckedContinuation { waiters.append($0) }
     }
 
     /// Resumes one waiter, the oldest unless told otherwise; returns false when nobody is waiting.
     @discardableResult
     func resolve(_ value: Value, at index: Int = 0) -> Bool {
         guard waiters.indices.contains(index) else { return false }
+        answersOnTheirWay += 1
         waiters.remove(at: index).resume(returning: value)
         return true
     }
@@ -46,10 +52,14 @@ func waitFor(
     Issue.record("Timed out waiting for: \(description)", sourceLocation: sourceLocation)
 }
 
-/// Lets queued main-actor work run without asserting anything.
+/// Lets queued main-actor work run, and what the test answered arrive, without asserting anything.
 @MainActor
 func drain(_ turns: Int = 100) async {
-    for _ in 0..<turns { await Task.yield() }
+    var hasArrived = false
+    while !hasArrived {
+        hasArrived = answersOnTheirWay == 0
+        for _ in 0..<turns { await Task.yield() }
+    }
 }
 
 func makeImage(width: Int = 8, height: Int = 8) -> CGImage? {
@@ -203,6 +213,7 @@ final class HandClock: FeatureClock {
         } onCancel: {
             Task { @MainActor in self.markCanceled(id) }
         }
+        answersOnTheirWay -= 1
     }
 
     private func markCanceled(_ id: Int) {
@@ -214,6 +225,7 @@ final class HandClock: FeatureClock {
     func wake(canceled: Bool = false, where isChosen: (Duration) -> Bool = { _ in true }) {
         let woken = sleepers.filter { $0.isCanceled == canceled && isChosen($0.duration) }
         sleepers.removeAll { sleeper in woken.contains { $0.id == sleeper.id } }
+        answersOnTheirWay += woken.count
         woken.forEach { $0.continuation.resume() }
     }
 }

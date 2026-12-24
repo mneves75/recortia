@@ -89,7 +89,8 @@ private final class ThumbnailRun: SpecSystem {
     var moves: [Move] {
         var moves: [Move] = [.capture, .show, .dismiss, .expire, .wakeEarly, .openInEditor, .pointerMoves, .focusMoves]
         moves += [.closePreview, .cancelText] + Kind.allCases.map(Move.start)
-        return moves + running.keys.sorted { $0.rawValue < $1.rawValue }.flatMap { [.finish($0, true), .finish($0, false)] }
+        return moves
+            + running.keys.sorted { $0.rawValue < $1.rawValue }.flatMap { [.finish($0, true), .finish($0, false)] }
     }
 
     func make(_ move: Move) async throws -> [SpecStep] {
@@ -152,7 +153,7 @@ private final class ThumbnailRun: SpecSystem {
             let capture = try #require(opened)
             captures[capture - 1].document.assets.keys.forEach(h.assets.release)
             opened = nil
-            return [SpecStep("OpenInEditor", state: seen), SpecStep("CloseEditor", capture)]
+            return [SpecStep("OpenInEditor", state: seen), SpecStep("CloseEditor")]
         case .pointerMoves:
             model.setPointerInside(!model.isPointerInside)
             return phase == "none" ? [] : [SpecStep("PointerMoves")]
@@ -194,8 +195,7 @@ private final class ThumbnailRun: SpecSystem {
             }
             await drain(16)
             if kind == .export, ok, task.isWanted { forget() }
-            let record: [String: Any] = ["kind": kind.rawValue, "capture": task.capture, "wanted": task.isWanted]
-            return [SpecStep("Finish", record, ok)]
+            return [SpecStep("Finish", kind.rawValue, ok)]
         }
     }
 

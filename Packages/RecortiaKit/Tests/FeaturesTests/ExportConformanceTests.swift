@@ -80,7 +80,7 @@ private final class ExportRun: SpecSystem {
     }
 
     var state: [String: AnyHashable] { ["phase": phase, "asleep": asleep.sorted()] }
-    var place: AnyHashable { [state, job, isCanceled] as [AnyHashable?] }
+    var place: AnyHashable { [state, job, isCanceled, consents.waiterCount > 0] as [AnyHashable?] }
 
     var moves: [Move] {
         guard let job else { return [.save, .batch, .cancel] }
@@ -160,7 +160,8 @@ private final class ExportRun: SpecSystem {
         // The copy is over and the save has begun, so whoever woke up in between sleeps again.
         job = .batch(isSaving: true)
         let isCopied = h.clipboard.writes.count > copies
-        let copy = ok ? [SpecStep("Commit"), SpecStep("Finish", true, state: ["written": isCopied])] : [SpecStep("Fail")]
+        let copy =
+            ok ? [SpecStep("Commit"), SpecStep("Finish", true, state: ["written": isCopied])] : [SpecStep("Fail")]
         return copy + [SpecStep("Leave"), SpecStep("Request")] + asleep.sorted().map { SpecStep("Wait", $0) }
     }
 

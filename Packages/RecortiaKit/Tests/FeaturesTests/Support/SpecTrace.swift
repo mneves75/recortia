@@ -82,7 +82,7 @@ enum SpecTrace {
             exploration.learn(move, from: start, to: system.place)
             try #require(lines.count < 100_000, "\(exploration.placeCount) places and still more to try")
         }
-        #expect(exploration.untriedCount == 0, "some moves are in places that no known way leads to")
+        #expect(exploration.untried.isEmpty, "no known way leads there")
         #expect(Set(lines.compactMap(\.action)) == actions)
         try await check(lines, against: spec)
         return exploration.placeCount

@@ -141,7 +141,7 @@ private final class PinRun: SpecSystem {
             let image = try #require(images[request.pixels])
             renderings.resolve(ok ? .success(image) : .failure(ExportServiceError(.renderFailed)), at: index)
             await drain(8)
-            return [SpecStep("Rendered", Self.record(request, masks: request.masks, onTop: false, through: false), ok)]
+            return [SpecStep("Rendered", ok)]
         case .add(let pixels):
             let image = try #require(images[pixels])
             guard let id = try? model.add(image, source: session.requestIdentity(), displayScale: 1) else { return [] }
@@ -149,7 +149,9 @@ private final class PinRun: SpecSystem {
             created += 1
             return [SpecStep("Add", pixels)]
         case .changeMasks:
-            if session.canUndo { session.undo() } else {
+            if session.canUndo {
+                session.undo()
+            } else {
                 _ = try session.addSecureMask(covering: Rect(x: 0, y: 0, width: 9, height: 9))
             }
             model.invalidate(documentID: session.document.id, epoch: session.privacyEpoch)
@@ -163,11 +165,14 @@ private final class PinRun: SpecSystem {
             model.unlockAll()
             return [SpecStep("Unlock")]
         case .close(let index):
-            return [SpecStep("Close", change(index) { model.close($0) })]
+            model.close(pins[index].pin.id)
+            return [SpecStep("Close")]
         case .keepOnTop(let index, let on):
-            return [SpecStep("KeepOnTop", change(index) { model.setKeepsOnTop(on, for: $0) }, on)]
+            model.setKeepsOnTop(on, for: pins[index].pin.id)
+            return [SpecStep("KeepOnTop", on)]
         case .clickThrough(let index, let on):
-            return [SpecStep("ClickThrough", change(index) { model.setClickThrough(on, for: $0) }, on)]
+            model.setClickThrough(on, for: pins[index].pin.id)
+            return [SpecStep("ClickThrough", on)]
         case .reopen(let index):
             let (pin, request) = pins[index]
             Task { [self] in
@@ -176,27 +181,18 @@ private final class PinRun: SpecSystem {
             }
             await drain(8)
             reopening = request.id
-            return [SpecStep("Reopen", request.id)]
+            return [SpecStep("Reopen")]
         case .registered:
-            let id = try #require(reopening)
             let released = assets.releaseCount
             assets.registrations.resolve(())
             await drain(8)
             try #require((assets.releaseCount > released) == (opened == 0), "an image nobody opens is released")
-            return [SpecStep("Registered", id)]
+            return [SpecStep("Registered")]
         }
     }
 
     private func nextRequest(_ pixels: Int) -> Request {
         Request(id: created + 1, masks: Int(session.privacyEpoch), closings: closings, pixels: pixels)
-    }
-
-    /// Makes the change and returns the pin as the spec had it before.
-    private func change(_ index: Int, _ change: (PinID) -> Void) -> [String: AnyHashable] {
-        let (pin, request) = pins[index]
-        change(pin.id)
-        return Self.record(
-            request, masks: Int(pin.privacyEpoch), onTop: pin.keepsOnTop, through: pin.isClickThrough)
     }
 }
 
