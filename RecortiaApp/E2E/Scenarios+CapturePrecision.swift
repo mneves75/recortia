@@ -171,7 +171,87 @@
                 "the capture ends at the window's right edge", snappedCapture.desktopBounds.maxX == notes.frame.maxX,
                 "\(snappedCapture.desktopBounds)")
 
+            selection.snapFrames = harness.capture.windowList.map(\.frame)
+            try checkPartialRedraws(of: selection, "live", context)
             try await checkReusedPanel(harness, context)
+        }
+
+        /// A moving pointer redraws only `MovingParts.changes`. Painting just those areas over the
+        /// previous picture must give what a complete redraw gives, or old pixels stay on the screen.
+        private static func checkPartialRedraws(
+            of view: RegionSelectionView, _ label: String, _ context: ScenarioContext
+        ) throws {
+            let size = view.bounds.size, scale = E2ESnapshot.scale
+            func canvas() throws -> CGContext {
+                let canvas = try context.unwrap(
+                    "\(label): a canvas for the overlay",
+                    CGContext(
+                        data: nil, width: Int(size.width * scale), height: Int(size.height * scale),
+                        bitsPerComponent: 8,
+                        bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+                canvas.translateBy(x: 0, y: size.height * scale)
+                canvas.scaleBy(x: scale, y: -scale)
+                return canvas
+            }
+            func paint(_ areas: [CGRect], on canvas: CGContext) -> Duration {
+                ContinuousClock().measure {
+                    canvas.saveGState()
+                    canvas.clip(to: areas)
+                    NSGraphicsContext.saveGraphicsState()
+                    NSGraphicsContext.current = NSGraphicsContext(cgContext: canvas, flipped: true)
+                    view.draw(areas.reduce(.null) { $0.union($1) })
+                    NSGraphicsContext.restoreGraphicsState()
+                    canvas.restoreGState()
+                }
+            }
+
+            var random = SeededGenerator(seed: 0x2026_1224)
+            /// Edges and corners come up often: labels, the size chip and the magnifier stop there.
+            func anywhere(_ length: CGFloat) -> CGFloat {
+                switch Int.random(in: 0..<4, using: &random) {
+                case 0: 0
+                case 1: length
+                default: CGFloat(Int.random(in: 0...Int(length), using: &random))
+                }
+            }
+            func near(_ value: CGFloat, _ length: CGFloat) -> CGFloat {
+                min(max(value + CGFloat(Int.random(in: -3...3, using: &random)), 0), length)
+            }
+            let screen = try canvas(), complete = try canvas()
+            var pointer = CGPoint(x: size.width / 2, y: size.height / 2)
+            var whole = Duration.zero, partial = Duration.zero
+            var wrong: [Int] = []
+            view.clearSelection()
+            _ = paint([view.bounds], on: screen)
+            let steps = 72
+            for step in 0..<steps {
+                pointer =
+                    step % 4 == 3
+                    ? CGPoint(x: anywhere(size.width), y: anywhere(size.height))
+                    : CGPoint(x: near(pointer.x, size.width), y: near(pointer.y, size.height))
+                let before = view.shownParts
+                let modifiers: NSEvent.ModifierFlags = step % 5 == 0 ? .command : step % 7 == 0 ? .shift : []
+                switch step % 12 {
+                case 0: view.clearSelection()
+                case 1...3: view.mouseMoved(with: try E2EActions.mouseEvent(.mouseMoved, at: pointer, in: view))
+                case 4: view.mouseDown(with: try E2EActions.mouseEvent(.leftMouseDown, at: pointer, in: view))
+                default:
+                    view.mouseDragged(
+                        with: try E2EActions.mouseEvent(
+                            .leftMouseDragged, at: pointer, in: view, modifiers: modifiers))
+                }
+                let areas = view.shownParts.changes(from: before)
+                if !areas.isEmpty { partial += paint(areas, on: screen) }
+                whole += paint([view.bounds], on: complete)
+                guard let shown = screen.data, let wanted = complete.data else { continue }
+                if memcmp(shown, wanted, complete.bytesPerRow * complete.height) != 0 { wrong.append(step) }
+            }
+            view.clearSelection()
+            context.check(
+                "\(label): redrawing only what moved gives the same picture as redrawing everything", wrong.isEmpty,
+                "\(steps) moves, \(whole / steps) each for everything, \(partial / steps) for what moved; "
+                    + "wrong after moves \(wrong)")
         }
 
         /// A pre-built panel that a capture hides and the next one reuses (A-13 step 2) never
@@ -308,6 +388,7 @@
                     }
                 }
             }
+            try checkPartialRedraws(of: view, "frozen", context)
             try await toggle(liveInstruction)
             try context.require("unfreezing releases the original preview", coordinator.regionFreeze == nil)
 
