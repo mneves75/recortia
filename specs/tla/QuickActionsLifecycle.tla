@@ -1,427 +1,119 @@
 ---- MODULE QuickActionsLifecycle ----
+\* The thumbnail after a capture (QuickActionsModel, ADR-009). It holds one capture: its automatic
+\* exports run first, then it shows until an action ends it or nobody uses it for a while.
+\*
+\* An export, the text recognition and the large preview each run in a task. Ending or replacing the
+\* thumbnail only asks them to stop: each can still answer, when its capture is long gone.
 EXTENDS Naturals
 
-CONSTANTS MaxCapId, MaxGen, MaxTime, Timeout
+\* Defects that shipped or nearly did. The configuration plants none; verify-tla.py plants each one.
+\* BUG replacedCaptureLeaks breaks PixelsHaveOneOwner
+\* BUG editorLosesPixels breaks PixelsHaveOneOwner
+\* BUG useKeepsTimer breaks NeverExpiresInUse
+\* BUG closingForgetsTimer breaks UnusedThumbnailLeaves
+\* BUG lateAnswerCounts breaks LateAnswersAreDropped
+\* BUG secondTaskStarts breaks OneTaskOfAKind
+CONSTANT Bugs
 
 VARIABLES
-    phase,
-    captureId,
-    preparingPin,
-    isActing,
-    isPointerInside,
-    isPointerInsidePreview,
-    isPreviewKey,
-    previewInFlight,
-    previewReqCap,
-    hasExpandedPreview,
-    textCopyInFlight,
-    textCopyReqCap,
-    timerGen,
-    timerArmed,
-    timerDeadline,
-    now,
-    timeoutEnabled,
-    assetState,
-    clipboardFromStale
+    capture,   \* the newest capture, by number
+    s,         \* the thumbnail
+    tasks,     \* what still runs, for which capture, and whether anybody still wants the answer
+    kept,      \* captures whose pixels the image store keeps
+    editors,   \* captures that an editor took over
+    clipboard  \* the capture whose text was copied last
+vars == <<capture, s, tasks, kept, editors, clipboard>>
 
-vars == <<
-    phase,
-    captureId,
-    preparingPin,
-    isActing,
-    isPointerInside,
-    isPointerInsidePreview,
-    isPreviewKey,
-    previewInFlight,
-    previewReqCap,
-    hasExpandedPreview,
-    textCopyInFlight,
-    textCopyReqCap,
-    timerGen,
-    timerArmed,
-    timerDeadline,
-    now,
-    timeoutEnabled,
-    assetState,
-    clipboardFromStale
->>
+None == [phase |-> "none", pointer |-> FALSE, preview |-> FALSE, focus |-> FALSE, timer |-> FALSE]
+Init == capture = 0 /\ s = None /\ tasks = {} /\ kept = {} /\ editors = {} /\ clipboard = 0
 
-Captures == 1..MaxCapId
+Wanted(kind, ts) == \E t \in ts : t.kind = kind /\ t.wanted
+Acting(ts) == Wanted("export", ts) \/ Wanted("text", ts)
+InUse(r, ts) == r.pointer \/ r.focus \/ Acting(ts) \/ Wanted("preview", ts)
+\* The time to leave starts over whenever a use ends.
+Timed(r, ts) == [r EXCEPT !.timer = (r.phase = "shown" /\ ~InUse(r, ts))]
+Unwanted(kinds) == {IF t.kind \in kinds THEN [t EXCEPT !.wanted = FALSE] ELSE t : t \in tasks}
+Gone == s' = None /\ tasks' = Unwanted({"export", "text", "preview"})
 
-CanExpire ==
-    /\ phase = "shown"
-    /\ ~isActing
-    /\ ~isPointerInside
-    /\ ~isPointerInsidePreview
-    /\ ~isPreviewKey
-    /\ previewReqCap = 0
-
-CanOpenPreview ==
-    /\ phase = "shown"
-    /\ ~isActing
-    /\ ~previewInFlight
-    /\ ~hasExpandedPreview
-
-CanCopyText ==
-    /\ phase = "shown"
-    /\ ~isActing
-    /\ ~textCopyInFlight
-
-Init ==
-    /\ phase = "empty"
-    /\ captureId = 0
-    /\ preparingPin = FALSE
-    /\ isActing = FALSE
-    /\ isPointerInside = FALSE
-    /\ isPointerInsidePreview = FALSE
-    /\ isPreviewKey = FALSE
-    /\ previewInFlight = FALSE
-    /\ previewReqCap = 0
-    /\ hasExpandedPreview = FALSE
-    /\ textCopyInFlight = FALSE
-    /\ textCopyReqCap = 0
-    /\ timerGen = 0
-    /\ timerArmed = FALSE
-    /\ timerDeadline = 0
-    /\ now = 0
-    /\ timeoutEnabled = TRUE
-    /\ assetState = [c \in Captures |-> "new"]
-    /\ clipboardFromStale = FALSE
-
-TypeOK ==
-    /\ phase \in {"empty", "holding", "shown"}
-    /\ captureId \in 0..MaxCapId
-    /\ preparingPin \in BOOLEAN
-    /\ isActing \in BOOLEAN
-    /\ isPointerInside \in BOOLEAN
-    /\ isPointerInsidePreview \in BOOLEAN
-    /\ isPreviewKey \in BOOLEAN
-    /\ previewInFlight \in BOOLEAN
-    /\ previewReqCap \in 0..MaxCapId
-    /\ hasExpandedPreview \in BOOLEAN
-    /\ textCopyInFlight \in BOOLEAN
-    /\ textCopyReqCap \in 0..MaxCapId
-    /\ timerGen \in 0..MaxGen
-    /\ timerArmed \in BOOLEAN
-    /\ timerDeadline \in 0..(MaxTime + Timeout)
-    /\ now \in 0..MaxTime
-    /\ timeoutEnabled \in BOOLEAN
-    /\ assetState \in [Captures -> {"new", "held", "editor", "released"}]
-    /\ clipboardFromStale \in BOOLEAN
-
-RearmTimerVars ==
-    /\ timerGen' = IF timerGen < MaxGen THEN timerGen + 1 ELSE timerGen
-    /\ IF timeoutEnabled /\ CanExpire
-       THEN /\ timerArmed' = TRUE
-            /\ timerDeadline' = now + Timeout
-       ELSE /\ timerArmed' = FALSE
-            /\ timerDeadline' = 0
-
-\* Hold a new capture, discarding & releasing any previous capture.
-Hold(c, pinPrep) ==
-    /\ c \in Captures
-    /\ assetState[c] = "new"
-    /\ pinPrep \in BOOLEAN
-    /\ (phase = "empty" \/ timerGen < MaxGen)
-    /\ phase' = "holding"
-    /\ captureId' = c
-    /\ preparingPin' = pinPrep
-    /\ isActing' = FALSE
-    /\ isPointerInside' = FALSE
-    /\ isPointerInsidePreview' = FALSE
-    /\ isPreviewKey' = FALSE
-    /\ previewReqCap' = 0
-    /\ hasExpandedPreview' = FALSE
-    /\ textCopyReqCap' = 0
-    /\ timerGen' = IF phase /= "empty" THEN timerGen + 1 ELSE timerGen
-    /\ timerArmed' = FALSE
-    /\ timerDeadline' = 0
-    /\ assetState' = [x \in Captures |->
-        IF x = c THEN "held"
-        ELSE IF captureId /= 0 /\ x = captureId THEN "released"
-        ELSE assetState[x]]
-    /\ UNCHANGED <<previewInFlight, textCopyInFlight, now, timeoutEnabled, clipboardFromStale>>
-
-\* Automatic batch settles and thumbnail is shown.
-MarkShown ==
-    /\ phase = "holding"
-    /\ captureId \in Captures
-    /\ timerGen < MaxGen
-    /\ phase' = "shown"
-    /\ preparingPin' = FALSE
-    /\ timerGen' = timerGen + 1
-    /\ IF timeoutEnabled /\ ~isPointerInside /\ ~isActing /\ ~isPointerInsidePreview /\ ~isPreviewKey /\ previewReqCap = 0
-       THEN /\ timerArmed' = TRUE
-            /\ timerDeadline' = now + Timeout
-       ELSE /\ timerArmed' = FALSE
-            /\ timerDeadline' = 0
-    /\ UNCHANGED <<captureId, isActing, isPointerInside, isPointerInsidePreview, isPreviewKey, previewInFlight, previewReqCap, hasExpandedPreview, textCopyInFlight, textCopyReqCap, now, timeoutEnabled, assetState, clipboardFromStale>>
-
-\* Dismiss / sleep / lock / cancel / finish-export discard: releases pixels.
-Discard ==
-    /\ phase \in {"holding", "shown"}
-    /\ captureId \in Captures
-    /\ timerGen < MaxGen
-    /\ phase' = "empty"
-    /\ captureId' = 0
-    /\ preparingPin' = FALSE
-    /\ isActing' = FALSE
-    /\ isPointerInside' = FALSE
-    /\ isPointerInsidePreview' = FALSE
-    /\ isPreviewKey' = FALSE
-    /\ previewReqCap' = 0
-    /\ hasExpandedPreview' = FALSE
-    /\ textCopyReqCap' = 0
-    /\ timerGen' = timerGen + 1
-    /\ timerArmed' = FALSE
-    /\ timerDeadline' = 0
-    /\ assetState' = [assetState EXCEPT ![captureId] = "released"]
-    /\ UNCHANGED <<previewInFlight, textCopyInFlight, now, timeoutEnabled, clipboardFromStale>>
-
-\* Open in Editor: hands pixels to editor without releasing.
+Capture ==
+    /\ capture' = capture + 1
+    /\ tasks' = Unwanted({"export", "text", "preview"})
+    /\ s' = [None EXCEPT !.phase = "holding"]
+    /\ kept' = (IF s.phase = "none" \/ "replacedCaptureLeaks" \in Bugs THEN kept ELSE kept \ {capture})
+               \cup {capture + 1}
+    /\ UNCHANGED <<editors, clipboard>>
+Show ==
+    /\ s.phase = "holding"
+    /\ s' = Timed([s EXCEPT !.phase = "shown"], tasks)
+    /\ UNCHANGED <<capture, tasks, kept, editors, clipboard>>
+Dismiss ==
+    /\ s.phase # "none" /\ Gone
+    /\ kept' = kept \ {capture}
+    /\ UNCHANGED <<capture, editors, clipboard>>
+Expire ==
+    /\ s.timer /\ Gone
+    /\ kept' = kept \ {capture}
+    /\ UNCHANGED <<capture, editors, clipboard>>
 OpenInEditor ==
-    /\ phase = "shown"
-    /\ captureId \in Captures
-    /\ timerGen < MaxGen
-    /\ phase' = "empty"
-    /\ captureId' = 0
-    /\ preparingPin' = FALSE
-    /\ isActing' = FALSE
-    /\ isPointerInside' = FALSE
-    /\ isPointerInsidePreview' = FALSE
-    /\ isPreviewKey' = FALSE
-    /\ previewReqCap' = 0
-    /\ hasExpandedPreview' = FALSE
-    /\ textCopyReqCap' = 0
-    /\ timerGen' = timerGen + 1
-    /\ timerArmed' = FALSE
-    /\ timerDeadline' = 0
-    /\ assetState' = [assetState EXCEPT ![captureId] = "editor"]
-    /\ UNCHANGED <<previewInFlight, textCopyInFlight, now, timeoutEnabled, clipboardFromStale>>
+    /\ s.phase = "shown" /\ Gone
+    /\ editors' = editors \cup {capture}
+    /\ kept' = IF "editorLosesPixels" \in Bugs THEN kept \ {capture} ELSE kept
+    /\ UNCHANGED <<capture, clipboard>>
 
-\* Hover state transitions.
-SetPointerInside(inside) ==
-    /\ captureId /= 0
-    /\ inside \in BOOLEAN
-    /\ isPointerInside /= inside
-    /\ timerGen < MaxGen
-    /\ isPointerInside' = inside
-    /\ timerGen' = timerGen + 1
-    /\ IF timeoutEnabled /\ phase = "shown" /\ ~isActing /\ ~inside /\ ~isPointerInsidePreview /\ ~isPreviewKey /\ previewReqCap = 0
-       THEN /\ timerArmed' = TRUE
-            /\ timerDeadline' = now + Timeout
-       ELSE /\ timerArmed' = FALSE
-            /\ timerDeadline' = 0
-    /\ UNCHANGED <<phase, captureId, preparingPin, isActing, isPointerInsidePreview, isPreviewKey, previewInFlight, previewReqCap, hasExpandedPreview, textCopyInFlight, textCopyReqCap, now, timeoutEnabled, assetState, clipboardFromStale>>
+\* The pointer comes or goes; the preview also counts as used while it has the keyboard.
+PointerMoves ==
+    /\ s.phase # "none"
+    /\ s' = Timed([s EXCEPT !.pointer = ~@], tasks)
+    /\ UNCHANGED <<capture, tasks, kept, editors, clipboard>>
+FocusMoves ==
+    /\ s.preview
+    /\ s' = Timed([s EXCEPT !.focus = ~@], tasks)
+    /\ UNCHANGED <<capture, tasks, kept, editors, clipboard>>
 
-\* Begin/End export/pin action.
-BeginAction ==
-    /\ phase = "shown"
-    /\ ~isActing
-    /\ timerGen < MaxGen
-    /\ isActing' = TRUE
-    /\ timerGen' = timerGen + 1
-    /\ timerArmed' = FALSE
-    /\ timerDeadline' = 0
-    /\ UNCHANGED <<phase, captureId, preparingPin, isPointerInside, isPointerInsidePreview, isPreviewKey, previewInFlight, previewReqCap, hasExpandedPreview, textCopyInFlight, textCopyReqCap, now, timeoutEnabled, assetState, clipboardFromStale>>
-
-EndAction(wrote) ==
-    /\ phase = "shown"
-    /\ isActing
-    /\ textCopyReqCap = 0
-    /\ wrote \in BOOLEAN
-    /\ timerGen < MaxGen
-    /\ IF wrote
-       THEN /\ phase' = "empty"
-            /\ captureId' = 0
-            /\ preparingPin' = FALSE
-            /\ isActing' = FALSE
-            /\ isPointerInside' = FALSE
-            /\ isPointerInsidePreview' = FALSE
-            /\ isPreviewKey' = FALSE
-            /\ previewReqCap' = 0
-            /\ hasExpandedPreview' = FALSE
-            /\ timerGen' = timerGen + 1
-            /\ timerArmed' = FALSE
-            /\ timerDeadline' = 0
-            /\ assetState' = [assetState EXCEPT ![captureId] = "released"]
-       ELSE /\ isActing' = FALSE
-            /\ timerGen' = timerGen + 1
-            /\ IF timeoutEnabled /\ ~isPointerInside /\ ~isPointerInsidePreview /\ ~isPreviewKey /\ previewReqCap = 0
-               THEN /\ timerArmed' = TRUE
-                    /\ timerDeadline' = now + Timeout
-               ELSE /\ timerArmed' = FALSE
-                    /\ timerDeadline' = 0
-            /\ UNCHANGED <<phase, captureId, preparingPin, isPointerInside, isPointerInsidePreview, isPreviewKey, previewReqCap, hasExpandedPreview, assetState>>
-    /\ UNCHANGED <<previewInFlight, textCopyInFlight, textCopyReqCap, now, timeoutEnabled, clipboardFromStale>>
-
-\* Copy Text (OCR) lifecycle with unwind slot protection.
-BeginTextCopy ==
-    /\ CanCopyText
-    /\ timerGen < MaxGen
-    /\ isActing' = TRUE
-    /\ textCopyInFlight' = TRUE
-    /\ textCopyReqCap' = captureId
-    /\ timerGen' = timerGen + 1
-    /\ timerArmed' = FALSE
-    /\ timerDeadline' = 0
-    /\ UNCHANGED <<phase, captureId, preparingPin, isPointerInside, isPointerInsidePreview, isPreviewKey, previewInFlight, previewReqCap, hasExpandedPreview, now, timeoutEnabled, assetState, clipboardFromStale>>
-
-CancelTextCopy ==
-    /\ textCopyReqCap /= 0
-    /\ timerGen < MaxGen
-    /\ textCopyReqCap' = 0
-    /\ isActing' = FALSE
-    /\ timerGen' = timerGen + 1
-    /\ IF timeoutEnabled /\ phase = "shown" /\ ~isPointerInside /\ ~isPointerInsidePreview /\ ~isPreviewKey /\ previewReqCap = 0
-       THEN /\ timerArmed' = TRUE
-            /\ timerDeadline' = now + Timeout
-       ELSE /\ timerArmed' = FALSE
-            /\ timerDeadline' = 0
-    /\ UNCHANGED <<phase, captureId, preparingPin, isPointerInside, isPointerInsidePreview, isPreviewKey, previewInFlight, previewReqCap, hasExpandedPreview, textCopyInFlight, now, timeoutEnabled, assetState, clipboardFromStale>>
-
-FinishTextCopy ==
-    /\ textCopyInFlight
-    /\ textCopyInFlight' = FALSE
-    /\ IF textCopyReqCap /= 0 /\ textCopyReqCap = captureId
-       THEN /\ clipboardFromStale' = clipboardFromStale \/ (phase /= "shown" \/ assetState[captureId] /= "held")
-            /\ textCopyReqCap' = 0
-            /\ isActing' = FALSE
-            /\ timerGen' = IF timerGen < MaxGen THEN timerGen + 1 ELSE timerGen
-            /\ IF timeoutEnabled /\ phase = "shown" /\ ~isPointerInside /\ ~isPointerInsidePreview /\ ~isPreviewKey /\ previewReqCap = 0
-               THEN /\ timerArmed' = TRUE
-                    /\ timerDeadline' = now + Timeout
-               ELSE /\ timerArmed' = FALSE
-                    /\ timerDeadline' = 0
-       ELSE /\ textCopyReqCap' = 0
-            /\ UNCHANGED <<isActing, timerGen, timerArmed, timerDeadline, clipboardFromStale>>
-    /\ UNCHANGED <<phase, captureId, preparingPin, isPointerInside, isPointerInsidePreview, isPreviewKey, previewInFlight, previewReqCap, hasExpandedPreview, now, timeoutEnabled, assetState>>
-
-\* Expanded preview lifecycle with unwind slot protection.
-BeginPreview ==
-    /\ CanOpenPreview
-    /\ timerGen < MaxGen
-    /\ previewInFlight' = TRUE
-    /\ previewReqCap' = captureId
-    /\ timerGen' = timerGen + 1
-    /\ timerArmed' = FALSE
-    /\ timerDeadline' = 0
-    /\ UNCHANGED <<phase, captureId, preparingPin, isActing, isPointerInside, isPointerInsidePreview, isPreviewKey, hasExpandedPreview, textCopyInFlight, textCopyReqCap, now, timeoutEnabled, assetState, clipboardFromStale>>
-
-FinishPreview(ok) ==
-    /\ previewInFlight
-    /\ ok \in BOOLEAN
-    /\ previewInFlight' = FALSE
-    /\ IF previewReqCap /= 0 /\ previewReqCap = captureId
-       THEN /\ previewReqCap' = 0
-            /\ hasExpandedPreview' = ok
-            /\ timerGen' = IF timerGen < MaxGen THEN timerGen + 1 ELSE timerGen
-            /\ IF timeoutEnabled /\ phase = "shown" /\ ~isActing /\ ~isPointerInside /\ ~isPointerInsidePreview /\ ~isPreviewKey
-               THEN /\ timerArmed' = TRUE
-                    /\ timerDeadline' = now + Timeout
-               ELSE /\ timerArmed' = FALSE
-                    /\ timerDeadline' = 0
-       ELSE /\ previewReqCap' = 0
-            /\ UNCHANGED <<hasExpandedPreview, timerGen, timerArmed, timerDeadline>>
-    /\ UNCHANGED <<phase, captureId, preparingPin, isActing, isPointerInside, isPointerInsidePreview, isPreviewKey, textCopyInFlight, textCopyReqCap, now, timeoutEnabled, assetState, clipboardFromStale>>
-
+Start(kind) ==
+    /\ s.phase = "shown" /\ ~Acting(tasks) /\ (kind = "preview" => ~s.preview)
+    /\ (\A t \in tasks : t.kind # kind) \/ "secondTaskStarts" \in Bugs
+    /\ tasks' = tasks \cup {[kind |-> kind, capture |-> capture, wanted |-> TRUE]}
+    /\ s' = IF "useKeepsTimer" \in Bugs THEN s ELSE Timed(s, tasks')
+    /\ UNCHANGED <<capture, kept, editors, clipboard>>
 ClosePreview ==
-    /\ (previewReqCap /= 0 \/ hasExpandedPreview)
-    /\ previewReqCap' = 0
-    /\ hasExpandedPreview' = FALSE
-    /\ isPointerInsidePreview' = FALSE
-    /\ isPreviewKey' = FALSE
-    /\ timerGen' = IF timerGen < MaxGen THEN timerGen + 1 ELSE timerGen
-    /\ IF timeoutEnabled /\ phase = "shown" /\ ~isActing /\ ~isPointerInside
-       THEN /\ timerArmed' = TRUE
-            /\ timerDeadline' = now + Timeout
-       ELSE /\ timerArmed' = FALSE
-            /\ timerDeadline' = 0
-    /\ UNCHANGED <<phase, captureId, preparingPin, isActing, isPointerInside, previewInFlight, textCopyInFlight, textCopyReqCap, now, timeoutEnabled, assetState, clipboardFromStale>>
-
-\* Timer expiry (gated by monotonic deadline and CanExpire).
-TimerExpire ==
-    /\ timerArmed
-    /\ CanExpire
-    /\ now >= timerDeadline
-    /\ captureId \in Captures
-    /\ phase' = "empty"
-    /\ captureId' = 0
-    /\ preparingPin' = FALSE
-    /\ isActing' = FALSE
-    /\ isPointerInside' = FALSE
-    /\ isPointerInsidePreview' = FALSE
-    /\ isPreviewKey' = FALSE
-    /\ previewReqCap' = 0
-    /\ hasExpandedPreview' = FALSE
-    /\ textCopyReqCap' = 0
-    /\ timerGen' = IF timerGen < MaxGen THEN timerGen + 1 ELSE timerGen
-    /\ timerArmed' = FALSE
-    /\ timerDeadline' = 0
-    /\ assetState' = [assetState EXCEPT ![captureId] = "released"]
-    /\ UNCHANGED <<previewInFlight, textCopyInFlight, now, timeoutEnabled, clipboardFromStale>>
-
-ToggleTimeoutSetting(en) ==
-    /\ en \in BOOLEAN
-    /\ timeoutEnabled /= en
-    /\ timeoutEnabled' = en
-    /\ UNCHANGED <<phase, captureId, preparingPin, isActing, isPointerInside, isPointerInsidePreview, isPreviewKey, previewInFlight, previewReqCap, hasExpandedPreview, textCopyInFlight, textCopyReqCap, timerGen, timerArmed, timerDeadline, now, assetState, clipboardFromStale>>
-
-AdvanceClock ==
-    /\ now < MaxTime
-    /\ now' = now + 1
-    /\ UNCHANGED <<phase, captureId, preparingPin, isActing, isPointerInside, isPointerInsidePreview, isPreviewKey, previewInFlight, previewReqCap, hasExpandedPreview, textCopyInFlight, textCopyReqCap, timerGen, timerArmed, timerDeadline, timeoutEnabled, assetState, clipboardFromStale>>
-
-TerminalQuiescence ==
-    /\ phase = "empty"
-    /\ ~previewInFlight
-    /\ ~textCopyInFlight
-    /\ (now = MaxTime \/ timerGen = MaxGen \/ (\A c \in Captures : assetState[c] /= "new"))
-    /\ UNCHANGED vars
+    /\ s.preview \/ Wanted("preview", tasks)
+    /\ tasks' = Unwanted({"preview"})
+    /\ LET r == [s EXCEPT !.preview = FALSE, !.focus = FALSE]
+       IN s' = IF "closingForgetsTimer" \in Bugs THEN r ELSE Timed(r, tasks')
+    /\ UNCHANGED <<capture, kept, editors, clipboard>>
+\* Copying the link, or the next capture, takes precedence over text that is still being read.
+CancelText ==
+    /\ Wanted("text", tasks)
+    /\ tasks' = Unwanted({"text"})
+    /\ s' = Timed(s, tasks')
+    /\ UNCHANGED <<capture, kept, editors, clipboard>>
+\* An export that wrote something ends the thumbnail. One that did not leaves it for another try.
+Finish(t, ok) ==
+    /\ t \in tasks
+    /\ IF ~t.wanted /\ "lateAnswerCounts" \notin Bugs
+       THEN tasks' = tasks \ {t} /\ UNCHANGED <<s, kept, clipboard>>
+       ELSE IF t.kind = "export" /\ ok
+       THEN /\ s' = None /\ tasks' = Unwanted({"text", "preview"}) \ {t}
+            /\ kept' = kept \ {capture} /\ UNCHANGED clipboard
+       ELSE /\ tasks' = tasks \ {t}
+            /\ s' = Timed([s EXCEPT !.preview = @ \/ (t.kind = "preview" /\ ok)], tasks')
+            /\ clipboard' = IF t.kind = "text" /\ ok THEN t.capture ELSE clipboard
+            /\ UNCHANGED kept
+    /\ UNCHANGED <<capture, editors>>
 
 Next ==
-    \/ \E c \in Captures, p \in BOOLEAN : Hold(c, p)
-    \/ MarkShown
-    \/ Discard
-    \/ OpenInEditor
-    \/ \E ins \in BOOLEAN : SetPointerInside(ins)
-    \/ BeginAction
-    \/ \E w \in BOOLEAN : EndAction(w)
-    \/ BeginTextCopy
-    \/ CancelTextCopy
-    \/ FinishTextCopy
-    \/ BeginPreview
-    \/ \E ok \in BOOLEAN : FinishPreview(ok)
-    \/ ClosePreview
-    \/ TimerExpire
-    \/ \E en \in BOOLEAN : ToggleTimeoutSetting(en)
-    \/ AdvanceClock
-    \/ TerminalQuiescence
+    \/ Capture \/ Show \/ Dismiss \/ Expire \/ OpenInEditor
+    \/ PointerMoves \/ FocusMoves \/ ClosePreview \/ CancelText
+    \/ \E kind \in {"export", "text", "preview"} : Start(kind)
+    \/ \E t \in tasks, ok \in BOOLEAN : Finish(t, ok)
+Spec == Init /\ [][Next]_vars
+Bounds == capture <= 2
 
-\* Safety Invariants
-EmptyHasNoCapture ==
-    (phase = "empty") => (captureId = 0 /\ ~isActing /\ ~preparingPin /\ ~timerArmed)
-
-HeldAssetExclusive ==
-    /\ (phase /= "empty" => (captureId \in Captures /\ assetState[captureId] = "held"))
-    /\ (phase = "empty" => \A c \in Captures : assetState[c] /= "held")
-    /\ (\A c1, c2 \in Captures : (assetState[c1] = "held" /\ assetState[c2] = "held") => c1 = c2)
-
-HoverOrActingDisarmsTimer ==
-    (isPointerInside \/ isActing \/ previewReqCap /= 0) => ~timerArmed
-
-NoStaleClipboardWrite ==
-    ~clipboardFromStale
-
-Fairness ==
-    /\ WF_vars(FinishTextCopy)
-    /\ WF_vars(FinishPreview(TRUE) \/ FinishPreview(FALSE))
-    /\ WF_vars(TimerExpire)
-
-Spec == Init /\ [][Next]_vars /\ Fairness
-
-InFlightTasksEventuallyUnwind ==
-    /\ textCopyInFlight ~> ~textCopyInFlight
-    /\ previewInFlight ~> ~previewInFlight
-
+PixelsHaveOneOwner == kept = editors \cup (IF s.phase = "none" THEN {} ELSE {capture})
+NeverExpiresInUse == [][Expire => ~InUse(s, tasks)]_vars
+UnusedThumbnailLeaves == s.phase = "shown" /\ ~InUse(s, tasks) => s.timer
+LateAnswersAreDropped ==
+    [][(\E t \in tasks : ~t.wanted /\ tasks' = tasks \ {t}) => UNCHANGED <<s, kept, clipboard>>]_vars
+OneTaskOfAKind == \A t, u \in tasks : t.kind = u.kind => t = u
 ====

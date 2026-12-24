@@ -1,271 +1,97 @@
 ---- MODULE CaptureFreeze ----
+\* Freezing the screen during a region selection (CaptureCoordinator, FR-02, SEC-11): the selection
+\* shows a still of one display for a short time, and the capture is cut from that still.
 EXTENDS Naturals
 
-CONSTANTS MaxReqId, MaxGen, MaxDispId, MaxTime, Lifetime
+\* BUG lateReadFreezes breaks StillIsCurrent
+\* BUG movedDisplayFreezes breaks StillIsCurrent
+\* BUG replacementKeepsStill breaks CaptureIsCurrent
+\* BUG expiredStillCaptures breaks CaptureIsCurrent
+\* BUG secondReadStarts breaks OneReadAtATime
+CONSTANTS Bugs, Displays, Lifetime
 
 VARIABLES
-    selecting,
-    canFreeze,
-    activeReq,
-    phase,
-    activeGen,
-    nextGen,
-    freezeReq,
-    freezeDisp,
-    deadline,
-    readInFlight,
-    committed,
-    now,
-    permissionGranted,
-    liveDisplay,
-    notice,
-    staleFrameAccepted,
-    expiredFrameCommitted
+    selecting,  \* a region selection is on screen
+    request,    \* its number
+    still,      \* what it shows instead of the live screen, or Live
+    reads,      \* display reads in flight: "wanted", or "late" once their still was dropped
+    display,    \* the display under the selection
+    allowed,    \* the Screen Recording permission
+    now
+vars == <<selecting, request, still, reads, display, allowed, now>>
 
-vars == <<
-    selecting,
-    canFreeze,
-    activeReq,
-    phase,
-    activeGen,
-    nextGen,
-    freezeReq,
-    freezeDisp,
-    deadline,
-    readInFlight,
-    committed,
-    now,
-    permissionGranted,
-    liveDisplay,
-    notice,
-    staleFrameAccepted,
-    expiredFrameCommitted
->>
-
-Reqs == 1..MaxReqId
-Disps == 1..MaxDispId
+Live == [phase |-> "live", request |-> 0, display |-> 0, deadline |-> 0]
+IsDue == still # Live /\ now >= still.deadline
+IsValid == allowed /\ (still.display = display \/ "movedDisplayFreezes" \in Bugs)
+Drop == still' = Live /\ reads' = IF "wanted" \in reads THEN {"late"} ELSE reads
 
 Init ==
-    /\ selecting = TRUE
-    /\ canFreeze = TRUE
-    /\ activeReq = 1
-    /\ phase = "live"
-    /\ activeGen = 0
-    /\ nextGen = 0
-    /\ freezeReq = 0
-    /\ freezeDisp = 0
-    /\ deadline = 0
-    /\ readInFlight = FALSE
-    /\ committed = FALSE
-    /\ now = 0
-    /\ permissionGranted = TRUE
-    /\ liveDisplay = 1
-    /\ notice = "none"
-    /\ staleFrameAccepted = FALSE
-    /\ expiredFrameCommitted = FALSE
+    /\ selecting = FALSE /\ request = 0 /\ still = Live /\ reads = {}
+    /\ display \in Displays /\ allowed = TRUE /\ now = 0
 
-TypeOK ==
-    /\ selecting \in BOOLEAN
-    /\ canFreeze \in BOOLEAN
-    /\ activeReq \in 0..MaxReqId
-    /\ phase \in {"live", "preparing", "frozen"}
-    /\ activeGen \in 0..MaxGen
-    /\ nextGen \in 0..MaxGen
-    /\ freezeReq \in 0..MaxReqId
-    /\ freezeDisp \in 0..MaxDispId
-    /\ deadline \in 0..(MaxTime + Lifetime)
-    /\ readInFlight \in BOOLEAN
-    /\ committed \in BOOLEAN
-    /\ now \in 0..MaxTime
-    /\ permissionGranted \in BOOLEAN
-    /\ liveDisplay \in Disps
-    /\ notice \in {"none", "freezeBusy", "freezeExpired", "freezeUnavailable"}
-    /\ staleFrameAccepted \in BOOLEAN
-    /\ expiredFrameCommitted \in BOOLEAN
-
-DiscardActiveVars ==
-    /\ phase' = "live"
-    /\ activeGen' = 0
-    /\ freezeReq' = 0
-    /\ freezeDisp' = 0
-    /\ deadline' = 0
-
-\* Toggle region freeze on/off.
-ToggleFreeze(d) ==
+\* A capture command, which replaces a selection that is still open.
+Select ==
+    /\ selecting' = TRUE /\ request' = request + 1
+    /\ IF "replacementKeepsStill" \in Bugs THEN UNCHANGED <<still, reads>> ELSE Drop
+    /\ UNCHANGED <<display, allowed, now>>
+\* Freeze, or show the live screen again. A read still in flight makes the person wait.
+Toggle ==
     /\ selecting
-    /\ canFreeze
-    /\ d \in Disps
-    /\ IF phase /= "live"
-       THEN /\ DiscardActiveVars
-            /\ UNCHANGED <<selecting, canFreeze, activeReq, nextGen, readInFlight, committed, now, permissionGranted, liveDisplay, notice, staleFrameAccepted, expiredFrameCommitted>>
-       ELSE IF readInFlight
-       THEN /\ notice' = "freezeBusy"
-            /\ UNCHANGED <<selecting, canFreeze, activeReq, phase, activeGen, nextGen, freezeReq, freezeDisp, deadline, readInFlight, committed, now, permissionGranted, liveDisplay, staleFrameAccepted, expiredFrameCommitted>>
-       ELSE IF d /= liveDisplay
-       THEN UNCHANGED vars
-       ELSE IF ~permissionGranted
-       THEN /\ selecting' = FALSE
-            /\ canFreeze' = FALSE
-            /\ DiscardActiveVars
-            /\ committed' = FALSE
-            /\ UNCHANGED <<activeReq, nextGen, readInFlight, now, permissionGranted, liveDisplay, notice, staleFrameAccepted, expiredFrameCommitted>>
-       ELSE /\ nextGen < MaxGen
-            /\ nextGen' = nextGen + 1
-            /\ activeGen' = nextGen + 1
-            /\ phase' = "preparing"
-            /\ freezeReq' = activeReq
-            /\ freezeDisp' = d
-            /\ deadline' = now + Lifetime
-            /\ readInFlight' = TRUE
-            /\ notice' = "none"
-            /\ UNCHANGED <<selecting, canFreeze, activeReq, committed, now, permissionGranted, liveDisplay, staleFrameAccepted, expiredFrameCommitted>>
-
-\* Async display capture returns (either matching current preparing generation or stale/unwound).
-AcquireFrameFinish(ok) ==
-    /\ readInFlight
-    /\ ok \in BOOLEAN
-    /\ readInFlight' = FALSE
-    /\ IF phase = "preparing" /\ freezeReq = activeReq /\ activeGen /= 0
-       THEN IF ~ok
-            THEN /\ DiscardActiveVars
-                 /\ notice' = "freezeUnavailable"
-                 /\ UNCHANGED <<selecting, canFreeze, activeReq, nextGen, committed, now, permissionGranted, liveDisplay, staleFrameAccepted, expiredFrameCommitted>>
-            ELSE IF now >= deadline
-            THEN /\ DiscardActiveVars
-                 /\ IF permissionGranted /\ freezeDisp = liveDisplay
-                    THEN /\ notice' = "freezeExpired"
-                         /\ UNCHANGED <<selecting, canFreeze>>
-                    ELSE /\ selecting' = FALSE
-                         /\ canFreeze' = FALSE
-                         /\ UNCHANGED notice
-                 /\ UNCHANGED <<activeReq, nextGen, committed, now, permissionGranted, liveDisplay, staleFrameAccepted, expiredFrameCommitted>>
-            ELSE IF ~permissionGranted \/ freezeDisp /= liveDisplay
-            THEN /\ selecting' = FALSE
-                 /\ canFreeze' = FALSE
-                 /\ DiscardActiveVars
-                 /\ UNCHANGED <<activeReq, nextGen, committed, now, permissionGranted, liveDisplay, notice, staleFrameAccepted, expiredFrameCommitted>>
-            ELSE /\ phase' = "frozen"
-                 /\ staleFrameAccepted' = staleFrameAccepted \/ (freezeReq /= activeReq \/ now >= deadline)
-                 /\ UNCHANGED <<selecting, canFreeze, activeReq, activeGen, nextGen, freezeReq, freezeDisp, deadline, committed, now, permissionGranted, liveDisplay, notice, expiredFrameCommitted>>
-       ELSE \* Stale read ignored on unwind.
-            UNCHANGED <<selecting, canFreeze, activeReq, phase, activeGen, nextGen, freezeReq, freezeDisp, deadline, committed, now, permissionGranted, liveDisplay, notice, staleFrameAccepted, expiredFrameCommitted>>
-
-\* Expiry check / timer wakeup.
-ExpireFreeze ==
-    /\ phase /= "live"
-    /\ now >= deadline
-    /\ DiscardActiveVars
-    /\ IF permissionGranted /\ freezeDisp = liveDisplay
-       THEN /\ notice' = "freezeExpired"
-            /\ UNCHANGED <<selecting, canFreeze>>
-       ELSE /\ selecting' = FALSE
-            /\ canFreeze' = FALSE
-            /\ UNCHANGED notice
-    /\ UNCHANGED <<activeReq, nextGen, readInFlight, committed, now, permissionGranted, liveDisplay, staleFrameAccepted, expiredFrameCommitted>>
-
-\* Commit region selection (live or frozen).
-CommitRegion(d) ==
+    /\ IF still # Live THEN Drop /\ UNCHANGED selecting
+       ELSE IF reads # {} /\ "secondReadStarts" \notin Bugs THEN UNCHANGED <<selecting, still, reads>>
+       ELSE IF ~allowed THEN selecting' = FALSE /\ UNCHANGED <<still, reads>>
+       ELSE /\ still' = [phase |-> "preparing", request |-> request, display |-> display,
+                         deadline |-> now + Lifetime]
+            /\ reads' = reads \cup {"wanted"}
+            /\ UNCHANGED selecting
+    /\ UNCHANGED <<request, display, allowed, now>>
+ReadFails ==
+    /\ "wanted" \in reads
+    /\ still' = Live /\ reads' = reads \ {"wanted"}
+    /\ UNCHANGED <<selecting, request, display, allowed, now>>
+ReadSucceeds ==
+    /\ "wanted" \in reads
+    /\ still' = IF IsDue \/ ~IsValid THEN Live ELSE [still EXCEPT !.phase = "frozen"]
+    /\ reads' = reads \ {"wanted"}
+    /\ selecting' = IsValid
+    /\ UNCHANGED <<request, display, allowed, now>>
+LateRead ==
+    /\ "late" \in reads
+    /\ still' = IF "lateReadFreezes" \in Bugs THEN [still EXCEPT !.phase = "frozen"] ELSE still
+    /\ reads' = reads \ {"late"}
+    /\ UNCHANGED <<selecting, request, display, allowed, now>>
+Expire ==
+    /\ IsDue /\ Drop
+    /\ UNCHANGED <<selecting, request, display, allowed, now>>
+\* The person lets go of the mouse: the capture is cut from the still, or taken live.
+Capture ==
     /\ selecting
-    /\ d \in Disps
-    /\ IF phase /= "live" /\ now >= deadline
-       THEN /\ DiscardActiveVars
-            /\ notice' = "freezeExpired"
-            /\ UNCHANGED <<selecting, canFreeze, activeReq, nextGen, readInFlight, committed, now, permissionGranted, liveDisplay, staleFrameAccepted, expiredFrameCommitted>>
-       ELSE IF phase = "preparing"
-       THEN UNCHANGED vars
-       ELSE IF phase = "frozen"
-       THEN IF d /= freezeDisp
-            THEN UNCHANGED vars
-            ELSE IF ~permissionGranted \/ freezeDisp /= liveDisplay
-            THEN /\ selecting' = FALSE
-                 /\ canFreeze' = FALSE
-                 /\ DiscardActiveVars
-                 /\ committed' = FALSE
-                 /\ UNCHANGED <<activeReq, nextGen, readInFlight, now, permissionGranted, liveDisplay, notice, staleFrameAccepted, expiredFrameCommitted>>
-            ELSE /\ expiredFrameCommitted' = expiredFrameCommitted \/ (now >= deadline)
-                 /\ selecting' = FALSE
-                 /\ canFreeze' = FALSE
-                 /\ DiscardActiveVars
-                 /\ committed' = TRUE
-                 /\ UNCHANGED <<activeReq, nextGen, readInFlight, now, permissionGranted, liveDisplay, notice, staleFrameAccepted>>
-       ELSE /\ selecting' = FALSE
-            /\ canFreeze' = FALSE
-            /\ committed' = FALSE
-            /\ UNCHANGED <<activeReq, phase, activeGen, nextGen, freezeReq, freezeDisp, deadline, readInFlight, now, permissionGranted, liveDisplay, notice, staleFrameAccepted, expiredFrameCommitted>>
-
-\* Replace / start a new capture request while selecting.
-ReplaceCapture ==
-    /\ activeReq < MaxReqId
-    /\ selecting' = TRUE
-    /\ canFreeze' = TRUE
-    /\ activeReq' = activeReq + 1
-    /\ DiscardActiveVars
-    /\ committed' = FALSE
-    /\ notice' = "none"
-    /\ UNCHANGED <<nextGen, readInFlight, now, permissionGranted, liveDisplay, staleFrameAccepted, expiredFrameCommitted>>
-
-\* External display change or permission revocation.
-ChangeDisplay(d) ==
-    /\ d \in Disps
-    /\ d /= liveDisplay
-    /\ liveDisplay' = d
-    /\ selecting' = FALSE
-    /\ canFreeze' = FALSE
-    /\ DiscardActiveVars
-    /\ committed' = FALSE
-    /\ UNCHANGED <<activeReq, nextGen, readInFlight, now, permissionGranted, notice, staleFrameAccepted, expiredFrameCommitted>>
-
-RevokePermission ==
-    /\ permissionGranted
-    /\ permissionGranted' = FALSE
-    /\ selecting' = FALSE
-    /\ canFreeze' = FALSE
-    /\ DiscardActiveVars
-    /\ committed' = FALSE
-    /\ UNCHANGED <<activeReq, nextGen, readInFlight, now, liveDisplay, notice, staleFrameAccepted, expiredFrameCommitted>>
-
-AdvanceClock ==
-    /\ now < MaxTime
-    /\ now' = now + 1
-    /\ UNCHANGED <<selecting, canFreeze, activeReq, phase, activeGen, nextGen, freezeReq, freezeDisp, deadline, readInFlight, committed, permissionGranted, liveDisplay, notice, staleFrameAccepted, expiredFrameCommitted>>
-
-TerminalQuiescence ==
-    /\ ~readInFlight
-    /\ phase = "live"
-    /\ (~selecting \/ now = MaxTime)
-    /\ UNCHANGED vars
+    /\ IF IsDue /\ "expiredStillCaptures" \notin Bugs THEN Drop /\ UNCHANGED selecting
+       ELSE IF still.phase = "preparing" THEN UNCHANGED <<selecting, still, reads>>
+       ELSE selecting' = FALSE /\ still' = Live /\ UNCHANGED reads
+    /\ UNCHANGED <<request, display, allowed, now>>
+\* Escape, a lock, or the app hearing that the display or the permission changed.
+End ==
+    /\ selecting /\ selecting' = FALSE /\ Drop
+    /\ UNCHANGED <<request, display, allowed, now>>
+Moved(d) == display' = d /\ UNCHANGED <<selecting, request, still, reads, allowed, now>>
+Allow(yes) == allowed' = yes /\ UNCHANGED <<selecting, request, still, reads, display, now>>
+Tick == now' = now + 1 /\ UNCHANGED <<selecting, request, still, reads, display, allowed>>
 
 Next ==
-    \/ \E d \in Disps : ToggleFreeze(d)
-    \/ \E ok \in BOOLEAN : AcquireFrameFinish(ok)
-    \/ ExpireFreeze
-    \/ \E d \in Disps : CommitRegion(d)
-    \/ ReplaceCapture
-    \/ \E d \in Disps : ChangeDisplay(d)
-    \/ RevokePermission
-    \/ AdvanceClock
-    \/ TerminalQuiescence
+    \/ Select \/ Toggle \/ ReadFails \/ ReadSucceeds \/ LateRead \/ Expire \/ Capture \/ End \/ Tick
+    \/ \E d \in Displays : Moved(d)
+    \/ \E yes \in BOOLEAN : Allow(yes)
+Spec == Init /\ [][Next]_vars
+Bounds == request <= 2 /\ now <= 3
 
-\* Safety Invariants
-NoStaleFrameAccepted == ~staleFrameAccepted
-NoExpiredFrameCommitted == ~expiredFrameCommitted
-
-LiveMeansClearedState ==
-    (phase = "live") => (activeGen = 0 /\ freezeReq = 0 /\ freezeDisp = 0 /\ deadline = 0)
-
-FrozenRequiresValidRequestAndDisplay ==
-    (phase = "frozen") => (freezeDisp = liveDisplay /\ permissionGranted /\ freezeReq = activeReq)
-
-Fairness ==
-    /\ WF_vars(AcquireFrameFinish(TRUE) \/ AcquireFrameFinish(FALSE))
-    /\ WF_vars(ExpireFreeze)
-
-Spec == Init /\ [][Next]_vars /\ Fairness
-
-ReadEventuallyUnwinds ==
-    readInFlight ~> ~readInFlight
-
-ExpiredFreezeEventuallyClears ==
-    (phase /= "live" /\ now >= deadline) ~> (phase = "live")
-
+\* What freezes is the display under this selection, read with permission.
+StillIsCurrent ==
+    [][still'.phase = "frozen" /\ still.phase # "frozen"
+        => selecting /\ still'.request = request /\ still'.display = display /\ allowed]_vars
+\* What is cut from a still belongs to this selection and is recent.
+CaptureIsCurrent ==
+    [][Capture /\ still.phase = "frozen" /\ ~selecting'
+        => still.request = request /\ now < still.deadline]_vars
+OneReadAtATime == reads # {"wanted", "late"}
 ====

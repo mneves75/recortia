@@ -1,75 +1,33 @@
 ---- MODULE EditorFocusMode ----
+\* Focus Mode hides both side panes of the editor, then brings back the ones it hid (FR-02). The person
+\* can also show or hide one pane with its command or its divider.
+
+\* BUG nothingToBringBack breaks FocusAlwaysChanges
+CONSTANT Bugs
+
+Panes == [sidebar : BOOLEAN, inspector : BOOLEAN]
+Hidden == [sidebar |-> FALSE, inspector |-> FALSE]
+Shown == [sidebar |-> TRUE, inspector |-> TRUE]
 
 VARIABLES
-    sidebarCollapsed,
-    inspectorCollapsed,
-    hasPreFocusSaved,
-    savedSidebar,
-    savedInspector
+    panes,
+    saved   \* the panes Focus Mode hid, or Hidden for none
+vars == <<panes, saved>>
 
-vars == <<sidebarCollapsed, inspectorCollapsed, hasPreFocusSaved, savedSidebar, savedInspector>>
+Init == panes \in Panes /\ saved = Hidden
 
-FocusActive == sidebarCollapsed /\ inspectorCollapsed
+Focus ==
+    IF panes = Hidden
+    THEN /\ panes' = IF saved = Hidden /\ "nothingToBringBack" \notin Bugs THEN Shown ELSE saved
+         /\ saved' = Hidden
+    ELSE panes' = Hidden /\ saved' = panes
+\* A choice made with a command replaces what Focus Mode would bring back.
+Toggle(next) == panes' = next /\ saved' = Hidden
+DragDivider(next) == panes' = next /\ UNCHANGED saved
 
-Init ==
-    /\ sidebarCollapsed = FALSE
-    /\ inspectorCollapsed = FALSE
-    /\ hasPreFocusSaved = FALSE
-    /\ savedSidebar = FALSE
-    /\ savedInspector = FALSE
+Next == Focus \/ \E next \in Panes : Toggle(next) \/ DragDivider(next)
+Spec == Init /\ [][Next]_vars
 
-ToggleFocusMode ==
-    IF FocusActive THEN
-       /\ sidebarCollapsed' = IF hasPreFocusSaved THEN savedSidebar ELSE FALSE
-       /\ inspectorCollapsed' = IF hasPreFocusSaved THEN savedInspector ELSE FALSE
-       /\ hasPreFocusSaved' = FALSE
-       /\ savedSidebar' = FALSE
-       /\ savedInspector' = FALSE
-    ELSE
-       /\ savedSidebar' = sidebarCollapsed
-       /\ savedInspector' = inspectorCollapsed
-       /\ hasPreFocusSaved' = TRUE
-       /\ sidebarCollapsed' = TRUE
-       /\ inspectorCollapsed' = TRUE
-
-ToggleSidebar ==
-    /\ sidebarCollapsed' = ~sidebarCollapsed
-    /\ hasPreFocusSaved' = FALSE
-    /\ savedSidebar' = FALSE
-    /\ savedInspector' = FALSE
-    /\ UNCHANGED <<inspectorCollapsed>>
-
-ToggleInspector ==
-    /\ inspectorCollapsed' = ~inspectorCollapsed
-    /\ hasPreFocusSaved' = FALSE
-    /\ savedSidebar' = FALSE
-    /\ savedInspector' = FALSE
-    /\ UNCHANGED <<sidebarCollapsed>>
-
-Next ==
-    \/ ToggleFocusMode
-    \/ ToggleSidebar
-    \/ ToggleInspector
-
-Spec ==
-    /\ Init
-    /\ [][Next]_vars
-    /\ WF_vars(ToggleFocusMode)
-
-TypeOK ==
-    /\ sidebarCollapsed \in BOOLEAN
-    /\ inspectorCollapsed \in BOOLEAN
-    /\ hasPreFocusSaved \in BOOLEAN
-    /\ savedSidebar \in BOOLEAN
-    /\ savedInspector \in BOOLEAN
-
-SavedSnapshotImpliesFocusActive ==
-    hasPreFocusSaved => (sidebarCollapsed /\ inspectorCollapsed)
-
-NoSavedMeansClearedSnapshot ==
-    ~hasPreFocusSaved => (~savedSidebar /\ ~savedInspector)
-
-FocusModeCanAlwaysExit ==
-    FocusActive ~> ~FocusActive
-
+\* The command always does something, even when both panes were hidden by hand.
+FocusAlwaysChanges == ENABLED <<Focus>>_vars
 ====

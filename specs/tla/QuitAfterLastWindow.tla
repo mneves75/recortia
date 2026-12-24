@@ -1,228 +1,57 @@
 ---- MODULE QuitAfterLastWindow ----
+\* Recortia quits after its last window closes, unless it stays in the menu bar (FR-01). An export or
+\* a file being opened finishes first, so the decision waits and is made again when things change.
 EXTENDS Naturals
 
-CONSTANTS MaxToken
+\* BUG quitsDuringWork breaks QuitsOnlyWhenDone
+\* BUG oldDecisionQuits breaks QuitsOnlyWhenAsked
+CONSTANT Bugs
 
 VARIABLES
-    keepsRunningInMenuBar,
-    isExporting,
-    isOpeningFiles,
-    windowState,
-    isCapturing,
-    decisionToken,
-    waitingToken,
-    didRequestQuit,
-    lastTrigger,
-    illegalQuit
-
-vars == <<
-    keepsRunningInMenuBar,
-    isExporting,
-    isOpeningFiles,
-    windowState,
-    isCapturing,
-    decisionToken,
-    waitingToken,
-    didRequestQuit,
-    lastTrigger,
-    illegalQuit
->>
-
-HasUserWindow ==
-    windowState /= "none"
-
-CanQuitNow ==
-    /\ ~keepsRunningInMenuBar
-    /\ ~isExporting
-    /\ ~isOpeningFiles
-    /\ ~HasUserWindow
-    /\ ~isCapturing
+    stays,      \* the setting: keep running in the menu bar
+    busy,       \* an export runs, or files are being opened
+    capturing,
+    window,     \* a window is open, perhaps minimized or hidden
+    decision,   \* number of the newest decision
+    observed,   \* closes whose decision may still be made again, even an outdated one
+    asked,      \* the person closed the last window, and nothing since then was a reason to stay
+    quits       \* termination was requested; an unexported edit may still decline it
+world == <<stays, busy, capturing, window>>
+vars == <<world, decision, observed, asked, quits>>
 
 Init ==
-    /\ keepsRunningInMenuBar \in BOOLEAN
-    /\ isExporting = FALSE
-    /\ isOpeningFiles = FALSE
-    /\ windowState = "none"
-    /\ isCapturing = FALSE
-    /\ decisionToken = 0
-    /\ waitingToken = 0
-    /\ didRequestQuit = FALSE
-    /\ lastTrigger = "launch"
-    /\ illegalQuit = FALSE
+    /\ stays \in BOOLEAN /\ busy = FALSE /\ capturing = FALSE /\ window = FALSE
+    /\ decision = 0 /\ observed = {} /\ asked = FALSE /\ quits = FALSE
 
-TypeOK ==
-    /\ keepsRunningInMenuBar \in BOOLEAN
-    /\ isExporting \in BOOLEAN
-    /\ isOpeningFiles \in BOOLEAN
-    /\ windowState \in {"none", "visible", "minimized", "hidden"}
-    /\ isCapturing \in BOOLEAN
-    /\ decisionToken \in 0..MaxToken
-    /\ waitingToken \in 0..MaxToken
-    /\ didRequestQuit \in BOOLEAN
-    /\ lastTrigger \in {"launch", "realClose", "minimize", "hide", "captureStart", "reevaluate", "cancelQuit"}
-    /\ illegalQuit \in BOOLEAN
-
-EvaluateQuit(tok, trigger) ==
-    /\ decisionToken < MaxToken
-    /\ IF keepsRunningInMenuBar \/ isCapturing
-       THEN \* .stay
-            /\ decisionToken' = decisionToken + 1
-            /\ waitingToken' = 0
-            /\ UNCHANGED <<didRequestQuit, illegalQuit>>
-       ELSE IF isExporting \/ isOpeningFiles
-       THEN \* .wait
-            /\ waitingToken' = tok
-            /\ UNCHANGED <<decisionToken, didRequestQuit, illegalQuit>>
-       ELSE IF HasUserWindow
-       THEN \* .stay
-            /\ decisionToken' = decisionToken + 1
-            /\ waitingToken' = 0
-            /\ UNCHANGED <<didRequestQuit, illegalQuit>>
-       ELSE \* .quit
-            /\ decisionToken' = decisionToken + 1
-            /\ waitingToken' = 0
-            /\ didRequestQuit' = TRUE
-            /\ illegalQuit' = illegalQuit \/ (~CanQuitNow) \/ (trigger \notin {"realClose", "reevaluate"})
-    /\ lastTrigger' = trigger
-
-ToggleMenuBar ==
-    /\ ~didRequestQuit
-    /\ keepsRunningInMenuBar' = ~keepsRunningInMenuBar
-    /\ UNCHANGED <<isExporting, isOpeningFiles, windowState, isCapturing, decisionToken, waitingToken, didRequestQuit, lastTrigger, illegalQuit>>
-
-SetExporting(b) ==
-    /\ ~didRequestQuit
-    /\ b \in BOOLEAN
-    /\ isExporting /= b
-    /\ isExporting' = b
-    /\ UNCHANGED <<keepsRunningInMenuBar, isOpeningFiles, windowState, isCapturing, decisionToken, waitingToken, didRequestQuit, lastTrigger, illegalQuit>>
-
-SetOpeningFiles(b) ==
-    /\ ~didRequestQuit
-    /\ b \in BOOLEAN
-    /\ isOpeningFiles /= b
-    /\ isOpeningFiles' = b
-    /\ UNCHANGED <<keepsRunningInMenuBar, isExporting, windowState, isCapturing, decisionToken, waitingToken, didRequestQuit, lastTrigger, illegalQuit>>
-
-OpenWindow ==
-    /\ ~didRequestQuit
-    /\ windowState = "none"
-    /\ windowState' = "visible"
-    /\ UNCHANGED <<keepsRunningInMenuBar, isExporting, isOpeningFiles, isCapturing, decisionToken, waitingToken, didRequestQuit, lastTrigger, illegalQuit>>
-
-\* Only a real close of the last switchable window calls onLastWindowClosed() -> evaluate.
-RealCloseLastWindow ==
-    /\ ~didRequestQuit
-    /\ windowState = "visible"
-    /\ decisionToken + 1 < MaxToken
-    /\ windowState' = "none"
-    /\ IF keepsRunningInMenuBar \/ isCapturing
-       THEN /\ decisionToken' = decisionToken + 2
-            /\ waitingToken' = 0
-            /\ UNCHANGED <<didRequestQuit, illegalQuit>>
-       ELSE IF isExporting \/ isOpeningFiles
-       THEN /\ decisionToken' = decisionToken + 1
-            /\ waitingToken' = decisionToken + 1
-            /\ UNCHANGED <<didRequestQuit, illegalQuit>>
-       ELSE /\ decisionToken' = decisionToken + 2
-            /\ waitingToken' = 0
-            /\ didRequestQuit' = TRUE
-            /\ illegalQuit' = illegalQuit \/ (~keepsRunningInMenuBar /\ ~isExporting /\ ~isOpeningFiles /\ ~isCapturing) = FALSE
-    /\ lastTrigger' = "realClose"
-    /\ UNCHANGED <<keepsRunningInMenuBar, isExporting, isOpeningFiles, isCapturing>>
-
-MinimizeWindow ==
-    /\ ~didRequestQuit
-    /\ windowState = "visible"
-    /\ windowState' = "minimized"
-    /\ lastTrigger' = "minimize"
-    /\ UNCHANGED <<keepsRunningInMenuBar, isExporting, isOpeningFiles, isCapturing, decisionToken, waitingToken, didRequestQuit, illegalQuit>>
-
-HideWindow ==
-    /\ ~didRequestQuit
-    /\ windowState = "visible"
-    /\ windowState' = "hidden"
-    /\ lastTrigger' = "hide"
-    /\ UNCHANGED <<keepsRunningInMenuBar, isExporting, isOpeningFiles, isCapturing, decisionToken, waitingToken, didRequestQuit, illegalQuit>>
-
-RestoreWindow ==
-    /\ ~didRequestQuit
-    /\ windowState \in {"minimized", "hidden"}
-    /\ windowState' = "visible"
-    /\ UNCHANGED <<keepsRunningInMenuBar, isExporting, isOpeningFiles, isCapturing, decisionToken, waitingToken, didRequestQuit, lastTrigger, illegalQuit>>
-
-\* Accepted capture startup invalidates any pending quit decision synchronously.
+Changes ==
+    /\ \/ stays' \in BOOLEAN /\ UNCHANGED <<busy, capturing, window>>
+       \/ busy' \in BOOLEAN /\ UNCHANGED <<stays, capturing, window>>
+       \/ window' = TRUE /\ UNCHANGED <<stays, busy, capturing>>
+       \/ capturing' = FALSE /\ UNCHANGED <<stays, busy, window>>
+    /\ UNCHANGED <<decision, observed, asked, quits>>
+CloseLast ==
+    /\ window /\ window' = FALSE
+    /\ decision' = decision + 1 /\ observed' = observed \cup {decision + 1}
+    /\ asked' = TRUE /\ quits' = FALSE
+    /\ UNCHANGED <<stays, busy, capturing>>
 StartCapture ==
-    /\ ~didRequestQuit
-    /\ ~isCapturing
-    /\ decisionToken < MaxToken
-    /\ isCapturing' = TRUE
-    /\ decisionToken' = decisionToken + 1
-    /\ waitingToken' = 0
-    /\ lastTrigger' = "captureStart"
-    /\ UNCHANGED <<keepsRunningInMenuBar, isExporting, isOpeningFiles, windowState, didRequestQuit, illegalQuit>>
+    /\ capturing' = TRUE
+    /\ decision' = decision + 1 /\ asked' = FALSE /\ quits' = FALSE
+    /\ UNCHANGED <<stays, busy, window, observed>>
+Decide(n) ==
+    /\ n \in observed
+    /\ IF n # decision /\ "oldDecisionQuits" \notin Bugs THEN UNCHANGED <<decision, asked, quits>>
+       ELSE IF ~stays /\ ~capturing /\ busy /\ "quitsDuringWork" \notin Bugs
+       THEN quits' = FALSE /\ UNCHANGED <<decision, asked>>
+       ELSE /\ decision' = decision + 1
+            /\ quits' = ~(stays \/ capturing \/ window)
+            /\ asked' = (asked /\ quits')
+    /\ UNCHANGED <<world, observed>>
 
-FinishCapture ==
-    /\ ~didRequestQuit
-    /\ isCapturing
-    /\ isCapturing' = FALSE
-    /\ UNCHANGED <<keepsRunningInMenuBar, isExporting, isOpeningFiles, windowState, decisionToken, waitingToken, didRequestQuit, lastTrigger, illegalQuit>>
+Next == Changes \/ CloseLast \/ StartCapture \/ \E n \in observed : Decide(n)
+Spec == Init /\ [][Next]_vars
+Bounds == decision <= 4
 
-\* Re-evaluation of an active waiting token when observed dependencies change out of .wait.
-ReevaluateWaiting ==
-    /\ ~didRequestQuit
-    /\ waitingToken /= 0
-    /\ waitingToken = decisionToken
-    /\ (keepsRunningInMenuBar \/ isCapturing \/ HasUserWindow \/ (~isExporting /\ ~isOpeningFiles))
-    /\ EvaluateQuit(waitingToken, "reevaluate")
-    /\ UNCHANGED <<keepsRunningInMenuBar, isExporting, isOpeningFiles, windowState, isCapturing>>
-
-\* AppKit termination declined (e.g. "Keep Editing" in shouldTerminate): process stays alive
-\* and later genuine last-window closes can request quit again.
-CancelTermination ==
-    /\ didRequestQuit
-    /\ didRequestQuit' = FALSE
-    /\ lastTrigger' = "cancelQuit"
-    /\ UNCHANGED <<keepsRunningInMenuBar, isExporting, isOpeningFiles, windowState, isCapturing, decisionToken, waitingToken, illegalQuit>>
-
-TerminalQuiescence ==
-    /\ (didRequestQuit \/ (waitingToken = 0 /\ decisionToken >= MaxToken - 1))
-    /\ UNCHANGED vars
-
-Next ==
-    \/ ToggleMenuBar
-    \/ \E b \in BOOLEAN : SetExporting(b)
-    \/ \E b \in BOOLEAN : SetOpeningFiles(b)
-    \/ OpenWindow
-    \/ RealCloseLastWindow
-    \/ MinimizeWindow
-    \/ HideWindow
-    \/ RestoreWindow
-    \/ StartCapture
-    \/ FinishCapture
-    \/ ReevaluateWaiting
-    \/ CancelTermination
-    \/ TerminalQuiescence
-
-\* Safety Invariants
-NoIllegalQuit ==
-    ~illegalQuit
-
-QuitImpliesCleanState ==
-    didRequestQuit => (CanQuitNow /\ waitingToken = 0 /\ lastTrigger \in {"realClose", "reevaluate"})
-
-NonCloseEventsNeverQuit ==
-    (lastTrigger \in {"launch", "minimize", "hide", "captureStart"}) => ~didRequestQuit
-
-WaitingRequiresCurrentToken ==
-    (waitingToken /= 0) => (waitingToken = decisionToken /\ ~didRequestQuit)
-
-Fairness ==
-    /\ SF_vars(ReevaluateWaiting)
-
-Spec == Init /\ [][Next]_vars /\ Fairness
-
-WaitingEventuallyResolves ==
-    (waitingToken /= 0 /\ [](~isExporting /\ ~isOpeningFiles)) ~> (waitingToken = 0)
-
+QuitsOnlyWhenDone == [][~quits /\ quits' => ~stays /\ ~busy /\ ~capturing /\ ~window]_vars
+QuitsOnlyWhenAsked == [][~quits /\ quits' => asked]_vars
 ====

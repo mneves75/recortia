@@ -1,81 +1,40 @@
 ---- MODULE PinHoverFade ----
-EXTENDS Integers
+\* A click-through pin fades while the pointer is over it, so the person sees what a click will reach
+\* (PIN-02). The pin gets no mouse events then, so a task polls the pointer. A task that was stopped
+\* can still poll once more.
 
-CONSTANT MaxGen
+\* BUG stoppedTaskCounts breaks FadeNeedsClickThrough
+\* BUG taskIsNotRestarted breaks PointerIsWatched
+CONSTANT Bugs
 
 VARIABLES
-    isClosed,
-    isClickThrough,
-    pointerInside,
-    isFaded,
-    monitorActive,
-    generation
+    through,  \* the pin lets clicks through; it no longer does once it closes
+    faded,
+    watched,  \* a task polls the pointer
+    late      \* a stopped task can still poll
+vars == <<through, faded, watched, late>>
 
-vars == <<isClosed, isClickThrough, pointerInside, isFaded, monitorActive, generation>>
+Init == through = FALSE /\ faded = FALSE /\ watched = FALSE /\ late = FALSE
 
-Init ==
-    /\ isClosed = FALSE
-    /\ isClickThrough = FALSE
-    /\ pointerInside = FALSE
-    /\ isFaded = FALSE
-    /\ monitorActive = FALSE
-    /\ generation = 0
+ClickThrough(inside) ==
+    /\ ~through /\ through' = TRUE /\ faded' = inside
+    /\ watched' = (~late \/ "taskIsNotRestarted" \notin Bugs)
+    /\ UNCHANGED late
+\* The person turns it off, or closes the pin.
+Stop ==
+    /\ through /\ through' = FALSE /\ faded' = FALSE
+    /\ watched' = FALSE /\ late' = TRUE
+Poll(inside) ==
+    /\ watched /\ faded' = inside
+    /\ UNCHANGED <<through, watched, late>>
+LatePoll(inside) ==
+    /\ late /\ late' = FALSE
+    /\ faded' = IF "stoppedTaskCounts" \in Bugs THEN inside ELSE faded
+    /\ UNCHANGED <<through, watched>>
 
-Reconfigure(clickThrough, inside) ==
-    /\ generation < MaxGen
-    /\ isClickThrough' = clickThrough
-    /\ IF isClosed \/ ~clickThrough THEN
-          /\ generation' = generation + 1
-          /\ pointerInside' = inside
-          /\ monitorActive' = FALSE
-          /\ isFaded' = FALSE
-       ELSE IF monitorActive THEN
-          /\ UNCHANGED <<generation, pointerInside, monitorActive, isFaded>>
-       ELSE
-          /\ generation' = generation + 1
-          /\ pointerInside' = inside
-          /\ monitorActive' = TRUE
-          /\ isFaded' = inside
-    /\ UNCHANGED <<isClosed>>
+Next == Stop \/ \E inside \in BOOLEAN : ClickThrough(inside) \/ Poll(inside) \/ LatePoll(inside)
+Spec == Init /\ [][Next]_vars
 
-PointerMoved(inside, gen) ==
-    /\ pointerInside' = IF ~isClosed /\ isClickThrough /\ monitorActive /\ gen = generation THEN inside ELSE pointerInside
-    /\ isFaded' = IF ~isClosed /\ isClickThrough /\ monitorActive /\ gen = generation THEN inside ELSE isFaded
-    /\ UNCHANGED <<isClosed, isClickThrough, monitorActive, generation>>
-
-ClosePin ==
-    /\ ~isClosed
-    /\ generation < MaxGen
-    /\ isClosed' = TRUE
-    /\ generation' = generation + 1
-    /\ monitorActive' = FALSE
-    /\ isFaded' = FALSE
-    /\ UNCHANGED <<isClickThrough, pointerInside>>
-
-Next ==
-    \/ \E ct, inside \in {TRUE, FALSE}: Reconfigure(ct, inside)
-    \/ \E inside \in {TRUE, FALSE}, gen \in 0..MaxGen: PointerMoved(inside, gen)
-    \/ ClosePin
-
-Spec ==
-    /\ Init
-    /\ [][Next]_vars
-
-TypeOK ==
-    /\ isClosed \in BOOLEAN
-    /\ isClickThrough \in BOOLEAN
-    /\ pointerInside \in BOOLEAN
-    /\ isFaded \in BOOLEAN
-    /\ monitorActive \in BOOLEAN
-    /\ generation \in 0..MaxGen
-
-ClosedNeverActiveOrFaded ==
-    isClosed => (~monitorActive /\ ~isFaded)
-
-NonClickThroughNeverActiveOrFaded ==
-    ~isClickThrough => (~monitorActive /\ ~isFaded)
-
-FadedRequiresMonitorActive ==
-    isFaded => (monitorActive /\ isClickThrough /\ ~isClosed)
-
+FadeNeedsClickThrough == faded => through
+PointerIsWatched == through => watched
 ====

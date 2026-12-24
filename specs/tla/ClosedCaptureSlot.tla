@@ -1,199 +1,79 @@
 ---- MODULE ClosedCaptureSlot ----
+\* Reopen Closed Capture (ClosedCaptureSlot): the last closed editor stays in memory for a few
+\* minutes. Nothing is on disk, and the pixels must leave memory in time.
 EXTENDS Naturals
 
-CONSTANTS MaxDocId, MaxGen, MaxTime, Lifetime
+\* BUG expiredReopens breaks NothingExpiredReopens
+\* BUG earlyTimerReleases breaks OnlyDueCapturesExpire
+\* BUG replacedTimerReleases breaks OnlyDueCapturesExpire
+\* BUG earlyTimerGivesUp breaks EveryKeptCaptureExpires
+\* BUG replacedCaptureLeaks breaks SlotOwnsItsPixels
+\* BUG unkeptCloseKeepsPrevious breaks NewestCloseDecides
+CONSTANTS Bugs, Captures, Lifetime
+
+None == 0
 
 VARIABLES
-    slotOccupied,
-    slotDoc,
-    slotGen,
-    slotDeadline,
-    nextGen,
-    now,
-    timerArmed,
-    timerGen,
-    assetState,
-    reopenedExpired,
-    reopenedUnkept
+    slot,    \* the kept capture, or None
+    left,    \* how long it can still be reopened
+    timer,   \* its expiry timer runs
+    late,    \* the timer of an earlier capture was stopped, but can still wake up
+    pixels   \* where each capture is: in an editor, kept, or released
+vars == <<slot, left, timer, late, pixels>>
 
-vars == <<
-    slotOccupied,
-    slotDoc,
-    slotGen,
-    slotDeadline,
-    nextGen,
-    now,
-    timerArmed,
-    timerGen,
-    assetState,
-    reopenedExpired,
-    reopenedUnkept
->>
-
-Docs == 1..MaxDocId
+Moved(place) == IF slot = None THEN pixels ELSE [pixels EXCEPT ![slot] = place]
+Emptied == slot' = None /\ left' = 0 /\ timer' = FALSE /\ late' = (late \/ timer)
 
 Init ==
-    /\ slotOccupied = FALSE
-    /\ slotDoc = 0
-    /\ slotGen = 0
-    /\ slotDeadline = 0
-    /\ nextGen = 0
-    /\ now = 0
-    /\ timerArmed = FALSE
-    /\ timerGen = 0
-    /\ assetState = [d \in Docs |-> "editor"]
-    /\ reopenedExpired = FALSE
-    /\ reopenedUnkept = FALSE
+    /\ slot = None /\ left = 0 /\ timer = FALSE /\ late = FALSE
+    /\ pixels = [c \in Captures |-> "released"]
 
-TypeOK ==
-    /\ slotOccupied \in BOOLEAN
-    /\ slotDoc \in 0..MaxDocId
-    /\ slotGen \in 0..MaxGen
-    /\ slotDeadline \in 0..(MaxTime + Lifetime)
-    /\ nextGen \in 0..MaxGen
-    /\ now \in 0..MaxTime
-    /\ timerArmed \in BOOLEAN
-    /\ timerGen \in 0..MaxGen
-    /\ assetState \in [Docs -> {"editor", "slot", "reopened", "released"}]
-    /\ reopenedExpired \in BOOLEAN
-    /\ reopenedUnkept \in BOOLEAN
+Open(c) ==
+    /\ pixels[c] = "released"
+    /\ pixels' = [pixels EXCEPT ![c] = "editor"]
+    /\ UNCHANGED <<slot, left, timer, late>>
+Close(c) ==
+    /\ pixels[c] = "editor"
+    /\ slot' = c /\ left' = Lifetime /\ timer' = TRUE /\ late' = (late \/ timer)
+    /\ pixels' = [(IF "replacedCaptureLeaks" \in Bugs THEN pixels ELSE Moved("released"))
+                     EXCEPT ![c] = "kept"]
+\* An editor whose masks are pending or failed is not kept, and the capture before it goes too.
+CloseUnkept(c) ==
+    /\ pixels[c] = "editor"
+    /\ IF "unkeptCloseKeepsPrevious" \in Bugs
+       THEN UNCHANGED <<slot, left, timer, late>> /\ pixels' = [pixels EXCEPT ![c] = "released"]
+       ELSE Emptied /\ pixels' = [Moved("released") EXCEPT ![c] = "released"]
+Reopen ==
+    /\ slot # None /\ Emptied
+    /\ pixels' = Moved(IF left = 0 /\ "expiredReopens" \notin Bugs THEN "released" ELSE "editor")
+\* Recortia quits.
+Clear == slot # None /\ Emptied /\ pixels' = Moved("released")
 
-\* Close an editor with document `doc`. If `keeps` is FALSE (masking pending/failed), the
-\* previous kept document is still cleared & released and the slot remains empty.
-Close(doc, keeps) ==
-    /\ doc \in Docs
-    /\ assetState[doc] = "editor"
-    /\ keeps \in BOOLEAN
-    /\ IF keeps
-       THEN /\ nextGen < MaxGen
-            /\ nextGen' = nextGen + 1
-            /\ slotOccupied' = TRUE
-            /\ slotDoc' = doc
-            /\ slotGen' = nextGen + 1
-            /\ slotDeadline' = now + Lifetime
-            /\ timerArmed' = TRUE
-            /\ timerGen' = nextGen + 1
-            /\ assetState' = [d \in Docs |->
-                IF d = doc THEN "slot"
-                ELSE IF slotOccupied /\ d = slotDoc THEN "released"
-                ELSE assetState[d]]
-       ELSE /\ slotOccupied' = FALSE
-            /\ slotDoc' = 0
-            /\ slotGen' = 0
-            /\ slotDeadline' = 0
-            /\ timerArmed' = FALSE
-            /\ timerGen' = 0
-            /\ nextGen' = nextGen
-            /\ assetState' = [d \in Docs |->
-                IF d = doc \/ (slotOccupied /\ d = slotDoc) THEN "released"
-                ELSE assetState[d]]
-    /\ UNCHANGED <<now, reopenedExpired, reopenedUnkept>>
-
-\* Take the kept document for Reopen Closed Capture; checks monotonic deadline even if timer ran late.
-Take ==
-    /\ slotOccupied
-    /\ IF now >= slotDeadline
-       THEN /\ slotOccupied' = FALSE
-            /\ slotDoc' = 0
-            /\ slotGen' = 0
-            /\ slotDeadline' = 0
-            /\ timerArmed' = FALSE
-            /\ timerGen' = 0
-            /\ assetState' = [assetState EXCEPT ![slotDoc] = "released"]
-            /\ UNCHANGED reopenedExpired
-       ELSE /\ slotOccupied' = FALSE
-            /\ slotDoc' = 0
-            /\ slotGen' = 0
-            /\ slotDeadline' = 0
-            /\ timerArmed' = FALSE
-            /\ timerGen' = 0
-            /\ assetState' = [assetState EXCEPT ![slotDoc] = "reopened"]
-            /\ reopenedExpired' = reopenedExpired \/ (now >= slotDeadline)
-    /\ UNCHANGED <<nextGen, now, reopenedUnkept>>
-
-\* Expiry task wakes up on or after deadline, or after replacement (stale generation).
-TimerWakeup ==
-    /\ timerArmed
-    /\ IF slotOccupied /\ slotGen = timerGen
-       THEN /\ now >= slotDeadline
-            /\ slotOccupied' = FALSE
-            /\ slotDoc' = 0
-            /\ slotGen' = 0
-            /\ slotDeadline' = 0
-            /\ timerArmed' = FALSE
-            /\ timerGen' = 0
-            /\ assetState' = [assetState EXCEPT ![slotDoc] = "released"]
-       ELSE \* Stale generation or already empty: disarm without touching current slot.
-            /\ timerArmed' = FALSE
-            /\ timerGen' = 0
-            /\ UNCHANGED <<slotOccupied, slotDoc, slotGen, slotDeadline, assetState>>
-    /\ UNCHANGED <<nextGen, now, reopenedExpired, reopenedUnkept>>
-
-\* Spurious early timer wakeup before deadline: re-sleeps without releasing anything.
-EarlyTimerWakeup ==
-    /\ timerArmed
-    /\ slotOccupied
-    /\ slotGen = timerGen
-    /\ now < slotDeadline
-    /\ UNCHANGED vars
-
-\* Explicit clear (e.g., applicationWillTerminate).
-Clear ==
-    /\ slotOccupied
-    /\ slotOccupied' = FALSE
-    /\ slotDoc' = 0
-    /\ slotGen' = 0
-    /\ slotDeadline' = 0
-    /\ timerArmed' = FALSE
-    /\ timerGen' = 0
-    /\ assetState' = [assetState EXCEPT ![slotDoc] = "released"]
-    /\ UNCHANGED <<nextGen, now, reopenedExpired, reopenedUnkept>>
-
-\* Monotonic clock ticks forward.
-AdvanceClock ==
-    /\ now < MaxTime
-    /\ now' = now + 1
-    /\ UNCHANGED <<slotOccupied, slotDoc, slotGen, slotDeadline, nextGen, timerArmed, timerGen, assetState, reopenedExpired, reopenedUnkept>>
-
-\* Clean terminal quiescence at the bounded model horizon once slot & timer are idle.
-TerminalQuiescence ==
-    /\ ~slotOccupied
-    /\ ~timerArmed
-    /\ (\A d \in Docs : assetState[d] \in {"released", "reopened"}) \/ now = MaxTime
-    /\ UNCHANGED vars
+Tick ==
+    /\ slot # None /\ left' = (IF left = 0 THEN 0 ELSE left - 1)
+    /\ UNCHANGED <<slot, timer, late, pixels>>
+\* The timer can wake up early, and then sleeps again.
+TimerWakes ==
+    /\ timer
+    /\ IF left = 0 \/ "earlyTimerReleases" \in Bugs
+       THEN slot' = None /\ left' = 0 /\ timer' = FALSE /\ pixels' = Moved("released")
+       ELSE timer' = ("earlyTimerGivesUp" \notin Bugs) /\ UNCHANGED <<slot, left, pixels>>
+    /\ UNCHANGED late
+LateTimerWakes ==
+    /\ late /\ late' = FALSE
+    /\ IF "replacedTimerReleases" \in Bugs /\ slot # None
+       THEN slot' = None /\ left' = 0 /\ timer' = FALSE /\ pixels' = Moved("released")
+       ELSE UNCHANGED <<slot, left, timer, pixels>>
 
 Next ==
-    \/ \E d \in Docs, k \in BOOLEAN : Close(d, k)
-    \/ Take
-    \/ TimerWakeup
-    \/ EarlyTimerWakeup
-    \/ Clear
-    \/ AdvanceClock
-    \/ TerminalQuiescence
+    \/ \E c \in Captures : Open(c) \/ Close(c) \/ CloseUnkept(c)
+    \/ Reopen \/ Clear \/ Tick \/ TimerWakes \/ LateTimerWakes
+Spec == Init /\ [][Next]_vars
 
-\* Safety Invariants
-NoExpiredReopen ==
-    ~reopenedExpired
-
-NoUnkeptReopen ==
-    ~reopenedUnkept
-
-SingleSlotAssetOwnership ==
-    /\ (slotOccupied => (slotDoc \in Docs /\ assetState[slotDoc] = "slot"))
-    /\ (~slotOccupied => (slotDoc = 0 /\ \A d \in Docs : assetState[d] /= "slot"))
-    /\ (\A d1, d2 \in Docs : (assetState[d1] = "slot" /\ assetState[d2] = "slot") => d1 = d2)
-
-EarlyWakeupNeverExpiresBeforeDeadline ==
-    (slotOccupied /\ now < slotDeadline) => (assetState[slotDoc] = "slot")
-
-\* Liveness: once past deadline with armed timer, that slot generation eventually clears or is replaced.
-Fairness ==
-    /\ WF_vars(TimerWakeup)
-
-Spec == Init /\ [][Next]_vars /\ Fairness
-
-ExpiredSlotEventuallyCleared ==
-    \A g \in 1..MaxGen :
-        (slotOccupied /\ slotGen = g /\ now >= slotDeadline /\ timerArmed) ~> (~slotOccupied \/ slotGen /= g)
-
+SlotOwnsItsPixels == \A c \in Captures : pixels[c] = "kept" <=> slot = c
+EveryKeptCaptureExpires == slot # None => timer
+NothingExpiredReopens == [][Reopen /\ left = 0 => pixels'[slot] # "editor"]_vars
+OnlyDueCapturesExpire == [][(TimerWakes \/ LateTimerWakes) /\ slot' # slot => left = 0]_vars
+\* Reopen never brings back a capture older than the last one closed.
+NewestCloseDecides == [][(\E c \in Captures : CloseUnkept(c)) => slot' = None]_vars
 ====

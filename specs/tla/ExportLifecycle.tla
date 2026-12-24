@@ -1,209 +1,94 @@
 ---- MODULE ExportLifecycle ----
+\* ExportCoordinator: one export at a time, from the request to what Recortia reports about it, and
+\* whoever waits for its turn. A drag-out has its own spec (DragOffer.tla).
+
+\* Defects that shipped or nearly did. The configuration plants none; verify-tla.py plants each one.
+\* BUG canceledStillCommits breaks CanceledWritesNothing
+\* BUG cancelDuringCommitReadsCanceled breaks ReportIsTrue
+\* BUG canceledBatchGoesOn breaks CanceledBatchStartsNothing
+\* BUG wakesOnlyOne breaks NobodySleepsBesideAFreeSlot
+CONSTANTS Waiters, Bugs
 
 VARIABLES
-    opActive,
-    phase,
-    canceledAfterCommit,
-    opCancelRequested,
-    awaitingDrag,
-    hasPendingDrag,
-    hasDialog,
-    batchActive
+    phase,    \* free, preparing, asking (a dialog is open), committing or ended
+    cancel,   \* the person canceled, or the editor closed
+    written,  \* the file, the clipboard or the upload has the image
+    outcome,  \* what the person reads
+    batch,    \* a capture's automatic exports, one after another: none, running or canceled
+    asleep    \* jobs that wait for the slot: another batch, a Quick Action
+op == <<phase, cancel, written, outcome>>
+vars == <<op, batch, asleep>>
 
-vars == <<opActive, phase, canceledAfterCommit, opCancelRequested,
-          awaitingDrag, hasPendingDrag, hasDialog, batchActive>>
+Free == phase = "free" /\ cancel = FALSE /\ written = FALSE /\ outcome = "none"
+Init == Free /\ batch = "none" /\ asleep = {}
 
-PreCommitPhases == {"requested", "snapshotting", "sanitizing", "rendering", "encoding"}
-TerminalPhases == {"succeeded", "canceled", "failed"}
-AllPhases == {"none"} \cup PreCommitPhases \cup {"committing"} \cup TerminalPhases
-
-Init ==
-    /\ opActive = FALSE
-    /\ phase = "none"
-    /\ canceledAfterCommit = FALSE
-    /\ opCancelRequested = FALSE
-    /\ awaitingDrag = FALSE
-    /\ hasPendingDrag = FALSE
-    /\ hasDialog = FALSE
-    /\ batchActive = FALSE
+Request ==
+    /\ phase = "free"
+    /\ batch # "canceled" \/ "canceledBatchGoesOn" \in Bugs
+    /\ phase' = "preparing"
+    /\ UNCHANGED <<cancel, written, outcome, batch, asleep>>
+\* Where to save, or whether to replace the file that is already there.
+Ask ==
+    /\ phase = "preparing" /\ ~cancel
+    /\ phase' = "asking"
+    /\ UNCHANGED <<cancel, written, outcome, batch, asleep>>
+Answer(yes) ==
+    /\ phase = "asking"
+    /\ phase' = "preparing" /\ cancel' = (cancel \/ ~yes)
+    /\ UNCHANGED <<written, outcome, batch, asleep>>
+Commit ==
+    /\ phase = "preparing" /\ (~cancel \/ "canceledStillCommits" \in Bugs)
+    /\ phase' = "committing"
+    /\ UNCHANGED <<cancel, written, outcome, batch, asleep>>
+\* The name is taken: nothing was written, so ask.
+Collide ==
+    /\ phase = "committing"
+    /\ phase' = "preparing"
+    /\ UNCHANGED <<cancel, written, outcome, batch, asleep>>
+\* A commit cannot be taken back. A cancel that comes too late reads as "already done".
+Finish(ok) ==
+    /\ phase = "committing"
+    /\ phase' = "ended" /\ written' = ok
+    /\ outcome' = IF cancel /\ "cancelDuringCommitReadsCanceled" \in Bugs THEN "canceled"
+                  ELSE IF ~ok THEN "failed" ELSE IF cancel THEN "already done" ELSE "done"
+    /\ UNCHANGED <<cancel, batch, asleep>>
+Fail ==
+    /\ phase = "preparing"
+    /\ phase' = "ended" /\ outcome' = IF cancel THEN "canceled" ELSE "failed"
+    /\ UNCHANGED <<cancel, written, batch, asleep>>
+Cancel ==
+    /\ phase \notin {"free", "ended"} /\ ~cancel
+    /\ cancel' = TRUE
+    /\ batch' = IF batch = "running" THEN "canceled" ELSE batch
+    /\ UNCHANGED <<phase, written, outcome, asleep>>
+\* The slot is free: whoever waits for it looks again.
+Leave ==
+    /\ phase = "ended"
+    /\ phase' = "free" /\ cancel' = FALSE /\ written' = FALSE /\ outcome' = "none"
+    /\ IF "wakesOnlyOne" \in Bugs /\ asleep # {}
+       THEN \E job \in asleep : asleep' = asleep \ {job}
+       ELSE asleep' = {}
+    /\ UNCHANGED batch
 
 BeginBatch ==
-    /\ ~batchActive
-    /\ ~opActive
-    /\ batchActive' = TRUE
-    /\ UNCHANGED <<opActive, phase, canceledAfterCommit, opCancelRequested,
-                   awaitingDrag, hasPendingDrag, hasDialog>>
-
+    /\ phase = "free" /\ batch = "none"
+    /\ batch' = "running" /\ UNCHANGED <<op, asleep>>
 EndBatch ==
-    /\ batchActive
-    /\ ~opActive
-    /\ batchActive' = FALSE
-    /\ UNCHANGED <<opActive, phase, canceledAfterCommit, opCancelRequested,
-                   awaitingDrag, hasPendingDrag, hasDialog>>
-
-BeginOperation ==
-    /\ ~opActive
-    /\ opActive' = TRUE
-    /\ phase' = "requested"
-    /\ canceledAfterCommit' = FALSE
-    /\ opCancelRequested' = FALSE
-    /\ awaitingDrag' = FALSE
-    /\ hasDialog' = FALSE
-    /\ UNCHANGED <<hasPendingDrag, batchActive>>
-
-AdvanceSnapshot ==
-    /\ opActive /\ phase = "requested" /\ ~opCancelRequested
-    /\ phase' = "snapshotting"
-    /\ UNCHANGED <<opActive, canceledAfterCommit, opCancelRequested,
-                   awaitingDrag, hasPendingDrag, hasDialog, batchActive>>
-
-AdvanceSanitize ==
-    /\ opActive /\ phase = "snapshotting" /\ ~opCancelRequested
-    /\ phase' = "sanitizing"
-    /\ UNCHANGED <<opActive, canceledAfterCommit, opCancelRequested,
-                   awaitingDrag, hasPendingDrag, hasDialog, batchActive>>
-
-AdvanceRender ==
-    /\ opActive /\ phase = "sanitizing" /\ ~opCancelRequested
-    /\ phase' = "rendering"
-    /\ UNCHANGED <<opActive, canceledAfterCommit, opCancelRequested,
-                   awaitingDrag, hasPendingDrag, hasDialog, batchActive>>
-
-AdvanceEncode ==
-    /\ opActive /\ phase = "rendering" /\ ~opCancelRequested
-    /\ phase' = "encoding"
-    /\ UNCHANGED <<opActive, canceledAfterCommit, opCancelRequested,
-                   awaitingDrag, hasPendingDrag, hasDialog, batchActive>>
-
-OpenDialog ==
-    /\ opActive /\ phase = "encoding" /\ ~hasDialog /\ ~awaitingDrag /\ ~opCancelRequested
-    /\ hasDialog' = TRUE
-    /\ UNCHANGED <<opActive, phase, canceledAfterCommit, opCancelRequested,
-                   awaitingDrag, hasPendingDrag, batchActive>>
-
-CloseDialog ==
-    /\ opActive /\ hasDialog
-    /\ hasDialog' = FALSE
-    /\ UNCHANGED <<opActive, phase, canceledAfterCommit, opCancelRequested,
-                   awaitingDrag, hasPendingDrag, batchActive>>
-
-BeginDragOffer ==
-    /\ opActive /\ phase = "encoding" /\ ~awaitingDrag /\ ~hasDialog /\ ~opCancelRequested
-    /\ awaitingDrag' = TRUE
-    /\ hasPendingDrag' = TRUE
-    /\ UNCHANGED <<opActive, phase, canceledAfterCommit, opCancelRequested,
-                   hasDialog, batchActive>>
-
-ClaimDragAndCommit ==
-    /\ opActive /\ phase = "encoding" /\ awaitingDrag
-    /\ awaitingDrag' = FALSE
-    /\ hasPendingDrag' = FALSE
-    /\ phase' = "committing"
-    /\ UNCHANGED <<opActive, canceledAfterCommit, opCancelRequested, hasDialog, batchActive>>
-
-ResolveDragCanceledOrStale ==
-    /\ opActive /\ phase = "encoding" /\ awaitingDrag
-    /\ awaitingDrag' = FALSE
-    /\ hasPendingDrag' = FALSE
-    /\ phase' = IF opCancelRequested THEN "canceled" ELSE "failed"
-    /\ UNCHANGED <<opActive, canceledAfterCommit, opCancelRequested, hasDialog, batchActive>>
-
-RevokeIdlePendingDrag ==
-    /\ ~awaitingDrag /\ hasPendingDrag
-    /\ hasPendingDrag' = FALSE
-    /\ UNCHANGED <<opActive, phase, canceledAfterCommit, opCancelRequested,
-                   awaitingDrag, hasDialog, batchActive>>
-
-BeginCommit ==
-    /\ opActive /\ phase = "encoding" /\ ~hasDialog /\ ~awaitingDrag /\ ~opCancelRequested
-    /\ phase' = "committing"
-    /\ UNCHANGED <<opActive, canceledAfterCommit, opCancelRequested,
-                   awaitingDrag, hasPendingDrag, hasDialog, batchActive>>
-
-DestinationCollision ==
-    /\ opActive /\ phase = "committing" /\ ~awaitingDrag
-    /\ phase' = "encoding"
-    /\ UNCHANGED <<opActive, canceledAfterCommit, opCancelRequested,
-                   awaitingDrag, hasPendingDrag, hasDialog, batchActive>>
-
-CompleteCommit ==
-    /\ opActive /\ phase = "committing" /\ ~awaitingDrag
-    /\ phase' = "succeeded"
-    /\ canceledAfterCommit' = opCancelRequested
-    /\ UNCHANGED <<opActive, opCancelRequested, awaitingDrag, hasPendingDrag, hasDialog, batchActive>>
-
-RequestCancel ==
-    /\ opActive
-    /\ opCancelRequested' = TRUE
-    /\ IF phase \in PreCommitPhases /\ ~awaitingDrag THEN
-          /\ phase' = "canceled"
-          /\ hasDialog' = FALSE
-       ELSE
-          /\ UNCHANGED <<phase, hasDialog>>
-    /\ UNCHANGED <<opActive, canceledAfterCommit, awaitingDrag, hasPendingDrag, batchActive>>
-
-FailOperation ==
-    /\ opActive
-    /\ phase \in (PreCommitPhases \cup {"committing"})
-    /\ ~awaitingDrag
-    /\ phase' = "failed"
-    /\ hasDialog' = FALSE
-    /\ UNCHANGED <<opActive, canceledAfterCommit, opCancelRequested, awaitingDrag, hasPendingDrag, batchActive>>
-
-FinishOperation ==
-    /\ opActive
-    /\ phase \in TerminalPhases
-    /\ ~awaitingDrag
-    /\ ~hasDialog
-    /\ opActive' = FALSE
-    /\ opCancelRequested' = FALSE
-    /\ UNCHANGED <<phase, canceledAfterCommit, awaitingDrag, hasPendingDrag, hasDialog, batchActive>>
+    /\ phase = "free" /\ batch # "none"
+    /\ batch' = "none" /\ UNCHANGED <<op, asleep>>
+Wait(job) ==
+    /\ phase # "free" /\ job \notin asleep
+    /\ asleep' = asleep \cup {job} /\ UNCHANGED <<op, batch>>
 
 Next ==
-    \/ BeginBatch
-    \/ EndBatch
-    \/ BeginOperation
-    \/ AdvanceSnapshot
-    \/ AdvanceSanitize
-    \/ AdvanceRender
-    \/ AdvanceEncode
-    \/ OpenDialog
-    \/ CloseDialog
-    \/ BeginDragOffer
-    \/ ClaimDragAndCommit
-    \/ ResolveDragCanceledOrStale
-    \/ RevokeIdlePendingDrag
-    \/ BeginCommit
-    \/ DestinationCollision
-    \/ CompleteCommit
-    \/ RequestCancel
-    \/ FailOperation
-    \/ FinishOperation
+    \/ Request \/ Ask \/ Commit \/ Collide \/ Fail \/ Cancel \/ Leave \/ BeginBatch \/ EndBatch
+    \/ \E yes \in BOOLEAN : Answer(yes) \/ Finish(yes)
+    \/ \E job \in Waiters : Wait(job)
+Spec == Init /\ [][Next]_vars
 
-Spec ==
-    /\ Init
-    /\ [][Next]_vars
-
-TypeOK ==
-    /\ opActive \in BOOLEAN
-    /\ phase \in AllPhases
-    /\ canceledAfterCommit \in BOOLEAN
-    /\ opCancelRequested \in BOOLEAN
-    /\ awaitingDrag \in BOOLEAN
-    /\ hasPendingDrag \in BOOLEAN
-    /\ hasDialog \in BOOLEAN
-    /\ batchActive \in BOOLEAN
-
-IdleOperationClean ==
-    ~opActive => (~opCancelRequested /\ ~awaitingDrag /\ ~hasDialog)
-
-DialogRequiresEncoding ==
-    hasDialog => (opActive /\ phase = "encoding")
-
-DragReceiverRequiresEncoding ==
-    awaitingDrag => (opActive /\ phase = "encoding" /\ hasPendingDrag)
-
-CanceledAfterCommitOnlyInSucceeded ==
-    canceledAfterCommit => phase = "succeeded"
-
+\* Nothing is written once it was canceled, unless the write had already begun.
+CanceledWritesNothing == [][cancel /\ phase # "committing" => phase' # "committing"]_vars
+ReportIsTrue == phase = "ended" => written = (outcome \in {"done", "already done"})
+CanceledBatchStartsNothing == [][batch = "canceled" => ~Request]_vars
+NobodySleepsBesideAFreeSlot == phase = "free" => asleep = {}
 ====

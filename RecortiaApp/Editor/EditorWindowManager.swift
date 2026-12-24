@@ -239,25 +239,20 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Editor
     /// Collapses or restores a column (View menu). Keyboard focus inside a column that collapses
     /// returns to the canvas.
     func toggle(_ pane: EditorPane) {
-        guard let sidebar = splitItem(.sidebar), let inspector = splitItem(.inspector) else { return }
-        panes.focusMachine.syncCollapsed(sidebar: sidebar.isCollapsed, inspector: inspector.isCollapsed)
-        let targetCollapsed =
-            switch pane {
-            case .sidebar: panes.focusMachine.toggleSidebar()
-            case .inspector: panes.focusMachine.toggleInspector()
-            }
-        setPaneCollapsed(pane, collapsed: targetCollapsed)
+        guard let item = splitItem(pane) else { return }
+        panes.collapsedByFocusMode = nil
+        setPaneCollapsed(pane, collapsed: !item.isCollapsed)
         syncAndAnnouncePaneChange()
     }
 
     /// Collapses both sidebar and inspector together (`⌥⌘F`) or restores their prior state.
     func toggleFocusMode() {
         // The split items, not the panes mirror, which updates only once an animation reports.
-        guard let sidebar = splitItem(.sidebar), let inspector = splitItem(.inspector) else { return }
-        panes.focusMachine.syncCollapsed(sidebar: sidebar.isCollapsed, inspector: inspector.isCollapsed)
-        let next = panes.focusMachine.toggleFocusMode()
-        setPaneCollapsed(.sidebar, collapsed: next.sidebarCollapsed)
-        setPaneCollapsed(.inspector, collapsed: next.inspectorCollapsed)
+        let shown = Set([EditorPane.sidebar, .inspector].filter { splitItem($0)?.isCollapsed == false })
+        // With both columns hidden by hand there is nothing to bring back, so show both.
+        let collapses = shown.isEmpty ? panes.collapsedByFocusMode ?? [.sidebar, .inspector] : shown
+        panes.collapsedByFocusMode = shown.isEmpty ? nil : shown
+        for pane in collapses { setPaneCollapsed(pane, collapsed: !shown.isEmpty) }
         syncAndAnnouncePaneChange()
     }
 
@@ -515,7 +510,8 @@ final class EditorSplitViewController: NSSplitViewController {
         let sidebar = splitViewItems[0].isCollapsed
         let inspector = splitViewItems[2].isCollapsed
         guard panes.sidebarCollapsed != sidebar || panes.inspectorCollapsed != inspector else { return }
-        panes.focusMachine.syncCollapsed(sidebar: sidebar, inspector: inspector)
+        panes.sidebarCollapsed = sidebar
+        panes.inspectorCollapsed = inspector
         if let editor = view.window?.windowController as? EditorWindowController {
             EditorCommands.shared.panesChanged(editor)
         }
