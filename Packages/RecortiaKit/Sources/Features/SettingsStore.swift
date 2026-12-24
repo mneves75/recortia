@@ -67,7 +67,7 @@ public final class SettingsStore {
     @ObservationIgnored private let storage: any PreferenceStorage
     @ObservationIgnored private let integrity: any PreferenceIntegrityService
     /// The stored masking choice cannot be trusted: masking counts as on until the person decides.
-    private var doubtsMasking: Bool
+    private(set) var doubtsMasking: Bool
 
     public var autoRedactsSensitiveTextEffective: Bool { preferences.autoRedactsSensitiveText || doubtsMasking }
 

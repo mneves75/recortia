@@ -1,1 +1,7 @@
 area	attempt	before	after	how measured	decision	reason
+ci	read version.plist instead of starting each Xcode; doctor only where the compiler is checked; compile cache keyed on the Xcode build	debug job setup 20 s; scripts job 103 s	11 s; 83 s with every spec added to it	step times, runs 51117668514 and 51509244667	keep	#92. Compile steps vary from 38 to 79 s with the same cache, so no claim about them
+ci	check every spec and the recorded Swift traces in every gate, with a pinned Everystate	ran only by hand; trace tests passed without the tool	15 of 15 specs in 3.8 s of CPU	a spec with a violated invariant fails with exit 12	keep	#92
+release	download, verify, open and quit each published build on hosted macOS 26 and 27	by hand on two Macs	one workflow	published-app.yml	keep	#92
+races	write the nine schedules found by reading as tests first	7 tests fail (run 51510190322); 2 need the running app	all pass, 1,317 package tests (run 51542775329)	package tests; E2E run 51542765274, both languages	keep	#93
+races	drive the real ScrollSessionModel through every move in every place	a copy of the machine was tested	214 places, 9,626 moves, 2 more races found	each of the 2 tests fails without its fix; 12 planted defects caught	keep	#93. Reading had missed both
+site	AV1 video, sized images, stable feature grid	11,391,178 bytes; grid grew 795 px on a phone	1,743,525 bytes; no shift in ten traces	Chromium, cache off, 150 ms and 1.6 Mbps, 400 and 1440 px	keep	#72, #89, #91, already live

@@ -16,14 +16,16 @@ struct TraceLine {
     }
 }
 
-/// A step of a spec, by its name there.
+/// A step of a spec, by its name there, and what the test saw right after it when more steps follow.
 struct SpecStep {
     let action: String
     let params: [Any]
+    let state: [String: Any]
 
-    init(_ action: String, _ params: Any...) {
+    init(_ action: String, _ params: Any..., state: [String: Any] = [:]) {
         self.action = action
         self.params = params
+        self.state = state
     }
 }
 
@@ -75,8 +77,8 @@ enum SpecTrace {
             let steps = try await system.make(move)
             let after = system.state
             if steps.isEmpty { try #require(before == after, "\(move) must change nothing") }
-            lines += steps.map { TraceLine(action: $0.action, params: $0.params, state: [:]) }
-            if !steps.isEmpty { lines[lines.count - 1].state = after }
+            lines += steps.map { TraceLine(action: $0.action, params: $0.params, state: $0.state) }
+            if !steps.isEmpty { lines[lines.count - 1].state.merge(after) { $1 } }
             exploration.learn(move, from: start, to: system.place)
             try #require(lines.count < 100_000, "\(exploration.placeCount) places and still more to try")
         }

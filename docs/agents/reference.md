@@ -188,9 +188,8 @@ Reference parity & 2026-11-30 security audit invariants (`docs/specs/reference-g
   is allowed only when every byte is deterministically overwritten (opaque `.solid` fill); all
   gradients, translucent backgrounds, and `CGContext.draw` fallbacks must use zero-initialized
   `RenderRaster(width:height:)`, and `drawBackground` propagates `CGGradient` failures.
-  `ImportSlotStateMachine`, `SettingsPrivacyStateMachine`, `ScrollSessionStateMachine`,
-  and `PinSlotStateMachine` live in pure `Domain` with matching
-  TLA+ specs in `specs/tla/` verified by `scripts/verify-tla.py`; routine `SettingsStore.update`
+  Imports, settings, scrolling and pins have TLA+ specs in `specs/tla/`, checked by
+  `scripts/verify-tla.py`; routine `SettingsStore.update`
   never clears `unverifiedPrivacyChoice`. Deterministic seeded `HistoricalBug*PropertyTests` run
   in every test gate. Hosted CI runs 4 parallel jobs behind the required `check` aggregator, and
   `scripts/tests-report.py --run-tests` runs script gates in parallel while preserving deterministic
@@ -218,9 +217,14 @@ Reference parity & 2026-11-30 security audit invariants (`docs/specs/reference-g
   capture's `ExportLease` is active and waits for automatic masks (ADR-015, decision 5).
   `Presentation.Background.blurredCapture` reads strictly post-mask sanitized pixels (`RED-01`) and
   is excluded from `validSavedFraming`. `SensitiveTextMatcher` keeps `defaultCaptureKinds = [.email, .phone]`
-  while exposing opt-in `.paymentCard` (Luhn + issuer prefix) and `.credential`. Ten pure-`Domain`
-  state machines are formally verified by `specs/tla/*.tla` (`1,956,589` states, `0` errors) and
-  `StateMachineConformanceTests` (`27/27` Swift traces).
+  while exposing opt-in `.paymentCard` (Luhn + issuer prefix) and `.credential`. See
+  "State machines and their specs" below for how `specs/tla/*.tla` is checked against the code.
+- **State machines and their specs (`0.29.0`):** a state lives in the class that owns it. Do not add a
+  copy of it in `Domain` that the class has to keep in step: the copies were removed because their tests
+  passed while the class did something else. Each `*ConformanceTests` file in `FeaturesTests` drives the
+  real class through every move in every state it reaches (`SpecTrace.explore`), and Everystate checks the
+  recorded run against the spec. A new move needs both: an action in the spec and one in the test. Keep
+  one `\* BUG name breaks Property` line per property, so that a property that catches nothing is noticed.
 - **State machine audit (2026-12-24, after `0.28.0`):** a scroll step runs in a task of its own
   (`ScrollSessionModel.startStep`), so the frame that cancels the settle timer never cancels the step.
   Nothing scrolls before the first view is kept. The page counts as still only when neither a frame
@@ -258,9 +262,7 @@ Reference parity & 2026-11-30 security audit invariants (`docs/specs/reference-g
   `NSGlassEffectView.effectIsInteractive` while the deployment target is 26.0; the canvas shadow
   stays clipped outside the document (`.evenOdd`).
 - **2026-12-10 Distinguished overhaul (`0.24.0`):**
-  Fourteen `Domain` state machines + TLA+ specs (`specs/tla/*.tla`, adding `ExportLifecycle`,
-  `AppPresenceLifecycle`, `PinHoverFade`, and `EditorFocusMode`) verify `ExportCoordinator`,
-  `AppPresence`, `PinPanels`, and `EditorCommands`/`EditorWindowManager`. `ExternalLinkPolicy.canOpen`
+  `ExternalLinkPolicy.canOpen`
   and `SparkleUpdateService.feed` enforce userinfo/ASCII-host/scheme checks with literal `\`
   rejection as defense-in-depth alongside Foundation `%5C` encoding (`SEC-45`, `SEC-46`);
   `ExportContainerFilter.heic` enforces `maxISOBoxes = 4_096`, overflow-checked `dimg`, and rejects
@@ -528,7 +530,7 @@ against `stable_xcode_baseline` (`27.3 (27C47)`, also used by hosted CI), fallin
   TLA+ specs, all package tests, Debug build, pt-BR coverage of every extracted string, E2E target build); drop `--unsigned` when the signing identity is available.
 - Release check (hosted CI): `scripts/check-release-build.sh` (doctor `--release`, unsigned Release builds of Recortia and RecortiaE2E, scans for test-only code and the E2E runner).
 - One package test: `swift test --package-path Packages/RecortiaKit --filter <TestNameOrSuite>`.
-- Formal TLA+ state-machine check: `python3 scripts/verify-tla.py` checks every `specs/tla/*.tla` spec with the Everystate pinned in `TOOLCHAIN.json`. A `\* BUG name breaks Property` line plants a defect that the named property must catch. `scripts/test-packages.sh` passes the same checker to the tests that call `SpecTrace`, which check recorded runs of the Swift code against the specs. `ScrollSessionConformanceTests` tries every move in every state it reaches (`Exploration`); a trace that does not conform means that the code or the spec is wrong, so find out which before you change either. Both run in the gate and in hosted CI.
+- Formal TLA+ state-machine check: `python3 scripts/verify-tla.py` checks every `specs/tla/*.tla` spec with the Everystate pinned in `TOOLCHAIN.json`. A `\* BUG name breaks Property` line plants a defect that the named property must catch. `scripts/test-packages.sh` passes the same checker to the tests that call `SpecTrace`, which check recorded runs of the Swift code against the specs. The `*ConformanceTests` try every move in every state they reach (`Exploration`); a trace that does not conform means that the code or the spec is wrong, so find out which before you change either. Both run in the gate and in hosted CI.
 - Focused capture and framing acceptance: `./init.sh e2e --lang all --unsigned --only quick-actions,auto-redaction,framing-presets,inspector-context,pins,pin-on-top`
   with the shared native-test lock and an idle, unlocked console. Keep the provenance for each run.
 - End-to-end: `./init.sh e2e --lang all` runs the doctor, then the DEBUG scenario runner

@@ -25,11 +25,11 @@ final class Pending<Value: Sendable> {
         await withCheckedContinuation { waiters.append($0) }
     }
 
-    /// Resumes the oldest waiter; returns false when nobody is waiting.
+    /// Resumes one waiter, the oldest unless told otherwise; returns false when nobody is waiting.
     @discardableResult
-    func resolve(_ value: Value) -> Bool {
-        guard !waiters.isEmpty else { return false }
-        waiters.removeFirst().resume(returning: value)
+    func resolve(_ value: Value, at index: Int = 0) -> Bool {
+        guard waiters.indices.contains(index) else { return false }
+        waiters.remove(at: index).resume(returning: value)
         return true
     }
 }
@@ -165,6 +165,56 @@ final class ManualClock: FeatureClock {
     private func cancelSleeper(_ id: UUID) {
         guard let index = sleepers.firstIndex(where: { $0.id == id }) else { return }
         sleepers.remove(at: index).continuation.resume(throwing: CancellationError())
+    }
+}
+
+/// A clock whose sleepers wake only when told, early or late. One whose task was canceled can still
+/// wake as if its time had come: a real sleep can end just before the cancel.
+@MainActor
+final class HandClock: FeatureClock {
+    private struct Sleeper {
+        let id: Int
+        let duration: Duration
+        let continuation: CheckedContinuation<Void, Never>
+        var isCanceled = false
+    }
+
+    private var sleepers: [Sleeper] = []
+    private var elapsed: Duration = .zero
+    private var lastID = 0
+
+    var hasTimer: Bool { sleepers.contains { !$0.isCanceled } }
+    var hasCanceledTimer: Bool { sleepers.contains(where: \.isCanceled) }
+
+    func now() -> Date { Date(timeIntervalSince1970: 0) }
+    func uptime() -> Duration { elapsed }
+
+    /// Time passes and nobody wakes yet.
+    func pass(_ duration: Duration) { elapsed += duration }
+
+    func sleep(for duration: Duration) async throws {
+        try Task.checkCancellation()
+        lastID += 1
+        let id = lastID
+        await withTaskCancellationHandler {
+            await withCheckedContinuation {
+                sleepers.append(Sleeper(id: id, duration: duration, continuation: $0))
+            }
+        } onCancel: {
+            Task { @MainActor in self.markCanceled(id) }
+        }
+    }
+
+    private func markCanceled(_ id: Int) {
+        guard let index = sleepers.firstIndex(where: { $0.id == id }) else { return }
+        sleepers[index].isCanceled = true
+    }
+
+    /// Wakes the timers that still count, or the canceled ones.
+    func wake(canceled: Bool = false, where isChosen: (Duration) -> Bool = { _ in true }) {
+        let woken = sleepers.filter { $0.isCanceled == canceled && isChosen($0.duration) }
+        sleepers.removeAll { sleeper in woken.contains { $0.id == sleeper.id } }
+        woken.forEach { $0.continuation.resume() }
     }
 }
 

@@ -5,7 +5,7 @@ Read order for tasks: `AGENTS.md` → `SPEC.md` → `IMPLEMENTATION_PLAN.md` →
 
 ## Architecture Map (1-line)
 
-`RecortiaApp/` (MainActor root: `App/AppServices.live()`, `AppModel`, `AppPresence`, `SpacePolicy`, `StatusBarController`, `Editor/`, `Capture/`, `Pins/`, `Scroll/`, `Settings/`, `Onboarding/`, DEBUG `E2E/`) → `Packages/RecortiaKit` (`Domain` pure geometry/state machines/15 TLA+ specs → `Imaging` `ImageStore`/`PrivacyRenderer`/`ExportPipeline` → `MacPlatform` ScreenCaptureKit/Sparkle/POSIX sinks → `Features`).
+`RecortiaApp/` (MainActor root: `App/AppServices.live()`, `AppModel`, `AppPresence`, `SpacePolicy`, `StatusBarController`, `Editor/`, `Capture/`, `Pins/`, `Scroll/`, `Settings/`, `Onboarding/`, DEBUG `E2E/`) → `Packages/RecortiaKit` (`specs/tla/` checks its state machines; `Domain` pure geometry/state machines → `Imaging` `ImageStore`/`PrivacyRenderer`/`ExportPipeline` → `MacPlatform` ScreenCaptureKit/Sparkle/POSIX sinks → `Features`).
 
 > Full invariants (2026-10/11/12 security & performance audits, Space/window qualification, Liquid Glass, TLA+ state machines, appearance controls, and report template) live in `docs/agents/reference.md`.
 
@@ -18,7 +18,7 @@ Read order for tasks: `AGENTS.md` → `SPEC.md` → `IMPLEMENTATION_PLAN.md` →
 scripts/check-release-build.sh                   # hosted CI: doctor --release, unsigned Release builds, test-only/E2E scans
 scripts/test-packages.sh                         # every package test, optimized build (local gate and hosted CI)
 swift test --package-path Packages/RecortiaKit --filter <TestNameOrSuite>
-python3 scripts/verify-tla.py [Spec...]          # check specs/tla/*.tla with the pinned Everystate; test-packages.sh checks the Swift machines against them
+python3 scripts/verify-tla.py [Spec...]          # check specs/tla/*.tla with the pinned Everystate; test-packages.sh checks the Swift classes against them
 python3 scripts/test-e2e-isolation.py            # E2E sandbox/API isolation guard
 ./init.sh e2e --lang all [--unsigned]            # real app DEBUG runner (-RecortiaE2E <dir>) -> .scratch/e2e/ (take .scratch/e2e.lock; redirect output to file, no pipe)
 gh workflow run e2e.yml --ref <branch>            # the same scenarios on hosted Macs, for when the local console is locked or in use
@@ -39,7 +39,7 @@ scripts/release.sh [--dry-run]                   # owner-only on v<version>[-bet
 ## Library refresh (ADR-015)
 
 Keep Library action targets in visible row order after every filter, selection and scan change.
-See `LibrarySelection.tla` and `librarySelectionTransitions`. Keep row identity local to consecutive scans of one folder. Test unchanged files and same-name
+See `librarySelectionTransitions`. Keep row identity local to consecutive scans of one folder. Test unchanged files and same-name
 replacements separately. A folder switch must invalidate the previous folder’s Undo records.
 Thumbnail tasks and ready images belong to that same scan identity. Retire stale entries before
 accepting late results. See `LibraryThumbnail.tla` and `libraryThumbnailLifecycle`.
