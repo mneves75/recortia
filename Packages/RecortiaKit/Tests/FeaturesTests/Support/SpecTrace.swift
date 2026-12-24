@@ -72,7 +72,9 @@ enum SpecTrace {
         var system = system
         var exploration = Exploration<AnyHashable, System.Move>()
         var lines = [TraceLine(action: nil, params: [], state: system.state)]
-        while let move = exploration.next(from: system.place, moves: system.moves) {
+        // Far more than any class needs. A defect can open places without end, and the check of what
+        // was recorded so far names its first wrong step.
+        while lines.count < 15_000, let move = exploration.next(from: system.place, moves: system.moves) {
             let (start, before) = (system.place, system.state)
             let steps = try await system.make(move)
             let after = system.state
@@ -80,9 +82,8 @@ enum SpecTrace {
             lines += steps.map { TraceLine(action: $0.action, params: $0.params, state: $0.state) }
             if !steps.isEmpty { lines[lines.count - 1].state.merge(after) { $1 } }
             exploration.learn(move, from: start, to: system.place)
-            try #require(lines.count < 100_000, "\(exploration.placeCount) places and still more to try")
         }
-        #expect(exploration.untried.isEmpty, "no known way leads there")
+        #expect(exploration.untried.isEmpty, "no known way leads there, or \(lines.count) steps were not enough")
         #expect(Set(lines.compactMap(\.action)) == actions)
         try await check(lines, against: spec)
         return exploration.placeCount

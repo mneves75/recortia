@@ -69,10 +69,14 @@ private final class SettingsRun: SpecSystem {
             for on in [true, false] { moves += [.edit(grants: on), .chooseMasking(on)] }
         }
         for isSealed in [true, false] {
-            moves += ["missing", "damaged", "newer"].map {
-                .tamper($0, masks: false, grants: false, isSealed: isSealed)
+            // An open app does not read the file, so two that it would act on are enough then.
+            if store == nil {
+                moves += ["missing", "damaged", "newer"].map {
+                    .tamper($0, masks: false, grants: false, isSealed: isSealed)
+                }
             }
-            for (masks, grants) in [(true, true), (true, false), (false, true), (false, false)] {
+            for (masks, grants) in [(true, true), (true, false), (false, true), (false, false)]
+            where store == nil || (!masks && grants) {
                 moves.append(.tamper("ours", masks: masks, grants: grants, isSealed: isSealed))
             }
         }

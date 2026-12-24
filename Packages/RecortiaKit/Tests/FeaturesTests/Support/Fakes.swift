@@ -246,7 +246,13 @@ final class FakeCaptureService: CaptureService {
     private(set) var maxConcurrentCaptures = 0
     private(set) var windowCalls = 0
 
-    func displays() -> [DisplayInfo] { displayList }
+    /// Runs before the displays are listed: a slow system, or a display that just changed.
+    var onDisplays: () -> Void = {}
+
+    func displays() -> [DisplayInfo] {
+        onDisplays()
+        return displayList
+    }
 
     func windows() async throws(CaptureError) -> [WindowInfo] {
         windowCalls += 1
