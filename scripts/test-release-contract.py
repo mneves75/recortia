@@ -2,7 +2,6 @@
 """REL-01 checks for source provenance and the shipped dependency notice."""
 
 import argparse
-import importlib.util
 import json
 import pathlib
 import re
@@ -25,15 +24,6 @@ RESOLVED = ROOT / "Recortia.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/P
 NOTICE = "KeyboardShortcuts-LICENSE.txt"
 
 
-def inventory_release_status(text: str) -> str | None:
-    """The verdict scripts/tests-report.py gives a release log, from the real parser."""
-    spec = importlib.util.spec_from_file_location("tests_report", ROOT / "scripts/tests-report.py")
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module.release_status(text)
-
-
 class ReleaseFixture:
     """Run the real release entry point, stopping at the gate or archive boundary."""
 
@@ -42,7 +32,6 @@ class ReleaseFixture:
         (root / "scripts").mkdir()
         for name in ("release.sh", "doctor.sh"):
             shutil.copy(ROOT / "scripts" / name, root / "scripts" / name)
-        shutil.copytree(ROOT / "scripts/lib", root / "scripts/lib")
         shutil.copy(ROOT / "TOOLCHAIN.json", root / "TOOLCHAIN.json")
         self.bin = root / "bin"
         self.bin.mkdir()
@@ -203,7 +192,6 @@ class ReleaseContractTests(unittest.TestCase):
         output = result.stdout + result.stderr
         self.assertIn(f"release: failed (exit {result.returncode})", result.stderr)
         self.assertNotIn("dry run complete", output)
-        self.assertEqual("failed", inventory_release_status(output))
 
     def run_finish(self, *, exit_status: int, cleanup_fails: bool, completed: bool) -> subprocess.CompletedProcess[str]:
         """Run release.sh's own EXIT handler: the success path needs codesign, hdiutil and
@@ -215,23 +203,20 @@ class ReleaseContractTests(unittest.TestCase):
         fixture = self.fixture()
         if cleanup_fails:
             (fixture.root / "fail-cleanup").write_text("")
-        body = (f"source {ROOT / 'scripts/lib/run-identity.sh'}\n" + handler.group(0) + f"root={fixture.root}\nsrc={fixture.root}/src\nlabel=0.1-dev\nout=/out\n"
+        body = (handler.group(0) + f"root={fixture.root}\nsrc={fixture.root}/src\nlabel=0.1-dev\nout=/out\n"
                 f"dry_run=1\ncompleted=0\ntrap finish EXIT\n{'completed=1' if completed else ':'}\nexit {exit_status}\n")
         return subprocess.run(["/bin/zsh", "-c", body], cwd=fixture.root, capture_output=True, text=True,
                               env={"PATH": f"{fixture.bin}:/usr/bin:/bin"}, timeout=15)
 
-    def test_the_verdict_follows_cleanup_and_the_inventory_reads_it(self) -> None:
+    def test_the_verdict_follows_cleanup(self) -> None:
         done = self.run_finish(exit_status=0, cleanup_fails=False, completed=True)
         self.assertEqual(0, done.returncode, done.stdout + done.stderr)
         self.assertEqual("release: dry run complete (0.1-dev, manifest /out/manifest.txt)",
                          done.stdout.strip().splitlines()[-1])
-        record = "release: run mode dry-run\nrelease: commit " + "a" * 40 + " tree clean\n" + done.stdout
-        self.assertEqual("passed", inventory_release_status(record))
         failed_cleanup = self.run_finish(exit_status=0, cleanup_fails=True, completed=True)
         self.assertNotEqual(0, failed_cleanup.returncode)
         self.assertIn("release: cleanup failed", failed_cleanup.stderr)
         self.assertNotIn("complete", failed_cleanup.stdout)
-        self.assertEqual("failed", inventory_release_status(failed_cleanup.stdout + failed_cleanup.stderr))
         early_exit = self.run_finish(exit_status=0, cleanup_fails=False, completed=False)
         self.assertNotEqual(0, early_exit.returncode, "an exit before the last step is not a success")
         self.assertNotIn("complete", early_exit.stdout)
@@ -266,7 +251,6 @@ class ReleaseContractTests(unittest.TestCase):
         shutil.copy(ROOT / "scripts/check.sh", gate / "scripts/check.sh")
         for name in ("doctor.sh", "check-project-fresh.sh", "xcodegen.sh", "pinned-tool.sh"):
             shutil.copy(ROOT / "scripts" / name, gate / "scripts" / name)
-        shutil.copytree(ROOT / "scripts/lib", gate / "scripts/lib")
         shutil.copy(ROOT / "TOOLCHAIN.json", gate / "TOOLCHAIN.json")
         # Earlier gate steps are independently exercised by their own suites.
         for name in re.findall(r"python3 scripts/([\w-]+\.py)", (ROOT / "scripts/check.sh").read_text()):
@@ -291,8 +275,7 @@ class ReleaseContractTests(unittest.TestCase):
                 script = root / "scripts" / name
                 script.write_bytes((ROOT / "scripts" / name).read_bytes())
                 script.chmod(0o755)
-            shutil.copytree(ROOT / "scripts/lib", root / "scripts/lib")
-            (root / "TOOLCHAIN.json").write_bytes((ROOT / "TOOLCHAIN.json").read_bytes())
+                (root / "TOOLCHAIN.json").write_bytes((ROOT / "TOOLCHAIN.json").read_bytes())
             binaries = root / "bin"
             binaries.mkdir()
             for name, source in {

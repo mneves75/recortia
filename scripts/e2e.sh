@@ -36,9 +36,7 @@ case "$lang" in
   *) echo "e2e: --lang must be en, pt-BR, or all" >&2; exit 2 ;;
 esac
 
-# scripts/tests-report.py reads this header: a run of one language or of --only ids is partial.
-source scripts/lib/run-identity.sh
-echo "e2e: $(run_identity) lang $lang only ${only:--}"
+echo "e2e: commit $(git rev-parse HEAD) lang $lang only ${only:--}"
 scripts/doctor.sh
 toolchain_mode="${RECORTIA_TOOLCHAIN_MODE:-stable}"
 xcode_version=$(xcodebuild -version)
@@ -234,6 +232,5 @@ PY
   echo "e2e[$language]: $summary (exit $exit_code)"
   (( exit_code == 0 )) || rc=1
 done
-echo "e2e: end $(run_identity)"
 echo "e2e: output in $run_root"
 exit $rc
