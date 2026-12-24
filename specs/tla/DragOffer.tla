@@ -60,16 +60,22 @@ Report ==
                   ELSE "canceled"
     /\ UNCHANGED <<lease, revoked, cancel, file>>
 
+\* The next drag is a new offer, with a lease of its own.
+Again ==
+    /\ offer = "reported"
+    /\ lease' = "active" /\ offer' = "shown"
+    /\ revoked' = FALSE /\ cancel' = FALSE /\ file' = FALSE /\ outcome' = "none"
+
 Next ==
     \/ Claim \/ DocumentChanges \/ Cancel \/ Report
     \/ \E ok \in BOOLEAN : Write(ok)
     \/ \E how \in {"dropped", "abandoned"} : End(how)
-    \/ offer = "reported" /\ UNCHANGED vars  \* done
+    \/ Again
 Spec == Init /\ [][Next]_vars
 
 \* What the person reads is what happened on disk, then and later.
 ReportIsTrue == outcome # "none" => file = (outcome = "dragged")
-RevokedStaysUnwritten == [][lease = "revoked" => lease' = "revoked"]_vars
+RevokedStaysUnwritten == [][lease = "revoked" => lease' = "revoked" \/ Again]_vars
 \* Whoever cancels hears that it was canceled, not that something went wrong.
 CancelIsNoFailure == outcome = "stale" => ~cancel
 ====

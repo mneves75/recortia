@@ -14,65 +14,63 @@ CONSTANTS Bugs, Captures, Lifetime
 None == 0
 
 VARIABLES
-    slot,    \* the kept capture, or None
-    left,    \* how long it can still be reopened
-    timer,   \* its expiry timer runs
-    late,    \* the timer of an earlier capture was stopped, but can still wake up
-    pixels   \* where each capture is: in an editor, kept, or released
-vars == <<slot, left, timer, late, pixels>>
+    slot,     \* the kept capture, or None
+    left,     \* how long it can still be reopened
+    timer,    \* its expiry timer runs
+    late,     \* the timer of an earlier capture was stopped, but can still wake up
+    editors,  \* captures that are open in an editor
+    kept      \* closed captures whose pixels are still in memory
+vars == <<slot, left, timer, late, editors, kept>>
 
-Moved(place) == IF slot = None THEN pixels ELSE [pixels EXCEPT ![slot] = place]
 Emptied == slot' = None /\ left' = 0 /\ timer' = FALSE /\ late' = (late \/ timer)
+Expired == slot' = None /\ left' = 0 /\ timer' = FALSE /\ kept' = kept \ {slot}
 
 Init ==
     /\ slot = None /\ left = 0 /\ timer = FALSE /\ late = FALSE
-    /\ pixels = [c \in Captures |-> "released"]
+    /\ editors = {} /\ kept = {}
 
 Open(c) ==
-    /\ pixels[c] = "released"
-    /\ pixels' = [pixels EXCEPT ![c] = "editor"]
-    /\ UNCHANGED <<slot, left, timer, late>>
+    /\ c \notin editors \cup kept
+    /\ editors' = editors \cup {c}
+    /\ UNCHANGED <<slot, left, timer, late, kept>>
 Close(c) ==
-    /\ pixels[c] = "editor"
+    /\ c \in editors /\ editors' = editors \ {c}
     /\ slot' = c /\ left' = Lifetime /\ timer' = TRUE /\ late' = (late \/ timer)
-    /\ pixels' = [(IF "replacedCaptureLeaks" \in Bugs THEN pixels ELSE Moved("released"))
-                     EXCEPT ![c] = "kept"]
+    /\ kept' = (IF "replacedCaptureLeaks" \in Bugs THEN kept ELSE kept \ {slot}) \cup {c}
 \* An editor whose masks are pending or failed is not kept, and the capture before it goes too.
 CloseUnkept(c) ==
-    /\ pixels[c] = "editor"
-    /\ IF "unkeptCloseKeepsPrevious" \in Bugs
-       THEN UNCHANGED <<slot, left, timer, late>> /\ pixels' = [pixels EXCEPT ![c] = "released"]
-       ELSE Emptied /\ pixels' = [Moved("released") EXCEPT ![c] = "released"]
+    /\ c \in editors /\ editors' = editors \ {c}
+    /\ IF "unkeptCloseKeepsPrevious" \in Bugs THEN UNCHANGED <<slot, left, timer, late, kept>>
+       ELSE Emptied /\ kept' = kept \ {slot}
 Reopen ==
-    /\ slot # None /\ Emptied
-    /\ pixels' = Moved(IF left = 0 /\ "expiredReopens" \notin Bugs THEN "released" ELSE "editor")
+    /\ slot # None /\ Emptied /\ kept' = kept \ {slot}
+    /\ editors' = IF left = 0 /\ "expiredReopens" \notin Bugs THEN editors ELSE editors \cup {slot}
 \* Recortia quits.
-Clear == slot # None /\ Emptied /\ pixels' = Moved("released")
+Clear == slot # None /\ Emptied /\ kept' = kept \ {slot} /\ UNCHANGED editors
 
 Tick ==
     /\ slot # None /\ left' = (IF left = 0 THEN 0 ELSE left - 1)
-    /\ UNCHANGED <<slot, timer, late, pixels>>
+    /\ UNCHANGED <<slot, timer, late, editors, kept>>
 \* The timer can wake up early, and then sleeps again.
 TimerWakes ==
     /\ timer
-    /\ IF left = 0 \/ "earlyTimerReleases" \in Bugs
-       THEN slot' = None /\ left' = 0 /\ timer' = FALSE /\ pixels' = Moved("released")
-       ELSE timer' = ("earlyTimerGivesUp" \notin Bugs) /\ UNCHANGED <<slot, left, pixels>>
-    /\ UNCHANGED late
+    /\ IF left = 0 \/ "earlyTimerReleases" \in Bugs THEN Expired
+       ELSE timer' = ("earlyTimerGivesUp" \notin Bugs) /\ UNCHANGED <<slot, left, kept>>
+    /\ UNCHANGED <<late, editors>>
 LateTimerWakes ==
     /\ late /\ late' = FALSE
-    /\ IF "replacedTimerReleases" \in Bugs /\ slot # None
-       THEN slot' = None /\ left' = 0 /\ timer' = FALSE /\ pixels' = Moved("released")
-       ELSE UNCHANGED <<slot, left, timer, pixels>>
+    /\ IF "replacedTimerReleases" \in Bugs /\ slot # None THEN Expired
+       ELSE UNCHANGED <<slot, left, timer, kept>>
+    /\ UNCHANGED editors
 
 Next ==
     \/ \E c \in Captures : Open(c) \/ Close(c) \/ CloseUnkept(c)
     \/ Reopen \/ Clear \/ Tick \/ TimerWakes \/ LateTimerWakes
 Spec == Init /\ [][Next]_vars
 
-SlotOwnsItsPixels == \A c \in Captures : pixels[c] = "kept" <=> slot = c
+SlotOwnsItsPixels == kept = IF slot = None THEN {} ELSE {slot}
 EveryKeptCaptureExpires == slot # None => timer
-NothingExpiredReopens == [][Reopen /\ left = 0 => pixels'[slot] # "editor"]_vars
+NothingExpiredReopens == [][Reopen /\ left = 0 => editors' = editors]_vars
 OnlyDueCapturesExpire == [][(TimerWakes \/ LateTimerWakes) /\ slot' # slot => left = 0]_vars
 \* Reopen never brings back a capture older than the last one closed.
 NewestCloseDecides == [][(\E c \in Captures : CloseUnkept(c)) => slot' = None]_vars

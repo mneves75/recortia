@@ -60,6 +60,11 @@ OpenInEditor ==
     /\ kept' = IF "editorLosesPixels" \in Bugs THEN kept \ {capture} ELSE kept
     /\ UNCHANGED <<capture, clipboard>>
 
+\* That editor closes later, and the pixels go with it.
+CloseEditor(c) ==
+    /\ c \in editors /\ editors' = editors \ {c} /\ kept' = kept \ {c}
+    /\ UNCHANGED <<capture, s, tasks, clipboard>>
+
 \* The pointer comes or goes; the preview also counts as used while it has the keyboard.
 PointerMoves ==
     /\ s.phase # "none"
@@ -107,6 +112,7 @@ Next ==
     \/ PointerMoves \/ FocusMoves \/ ClosePreview \/ CancelText
     \/ \E kind \in {"export", "text", "preview"} : Start(kind)
     \/ \E t \in tasks, ok \in BOOLEAN : Finish(t, ok)
+    \/ \E c \in editors : CloseEditor(c)
 Spec == Init /\ [][Next]_vars
 Bounds == capture <= 2
 

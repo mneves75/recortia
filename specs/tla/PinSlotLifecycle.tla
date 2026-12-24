@@ -17,16 +17,16 @@ VARIABLES
     pins,
     renders,     \* pins that are being rendered
     reopening,   \* pins whose image is being registered again
-    reopened,    \* pins an editor opened
+    opened,      \* the pin whose image an editor opened last, or 0 when it was closed meanwhile
     created
-vars == <<masks, closings, pins, renders, reopening, reopened, created>>
+vars == <<masks, closings, pins, renders, reopening, opened, created>>
 
 RECURSIVE Pixels(_)
 Pixels(set) == IF set = {} THEN 0 ELSE LET one == CHOOSE p \in set : TRUE IN one.pixels + Pixels(set \ {one})
 
 Init ==
     /\ masks = 0 /\ closings = 0 /\ created = 0
-    /\ pins = {} /\ renders = {} /\ reopening = {} /\ reopened = {}
+    /\ pins = {} /\ renders = {} /\ reopening = {} /\ opened = 0
 
 \* The render keeps its place until it is done, whatever happens meanwhile: its image is in memory.
 HasPlace == Cardinality(pins) + (IF "rendersNotCounted" \in Bugs THEN 0 ELSE Cardinality(renders)) < MaxPins
@@ -36,44 +36,43 @@ New(pixels) ==
 
 Render(pixels) ==
     /\ HasPlace /\ renders' = renders \cup {New(pixels)} /\ created' = created + 1
-    /\ UNCHANGED <<masks, closings, pins, reopening, reopened>>
+    /\ UNCHANGED <<masks, closings, pins, reopening, opened>>
 Rendered(pin, ok) ==
     /\ renders' = renders \ {pin}
     /\ pins' = IF /\ ok /\ Fits(pin.pixels)
                   /\ pin.masks = masks \/ "lateRenderKeepsOldMasks" \in Bugs
                   /\ pin.closings = closings \/ "lateRenderSurvivesCloseAll" \in Bugs
                THEN pins \cup {pin} ELSE pins
-    /\ UNCHANGED <<masks, closings, reopening, reopened, created>>
+    /\ UNCHANGED <<masks, closings, reopening, opened, created>>
 \* An image that is already rendered, such as recognized text.
 Add(pixels) ==
     /\ HasPlace /\ Fits(pixels) /\ pins' = pins \cup {New(pixels)} /\ created' = created + 1
-    /\ UNCHANGED <<masks, closings, renders, reopening, reopened>>
+    /\ UNCHANGED <<masks, closings, renders, reopening, opened>>
 ChangeMasks ==
     /\ masks' = masks + 1 /\ pins' = {}
-    /\ UNCHANGED <<closings, renders, reopening, reopened, created>>
+    /\ UNCHANGED <<closings, renders, reopening, opened, created>>
 Close(pin) ==
     /\ pins' = pins \ {pin}
-    /\ UNCHANGED <<masks, closings, renders, reopening, reopened, created>>
+    /\ UNCHANGED <<masks, closings, renders, reopening, opened, created>>
 CloseAll ==
     /\ closings' = closings + 1 /\ pins' = {}
-    /\ UNCHANGED <<masks, renders, reopening, reopened, created>>
+    /\ UNCHANGED <<masks, renders, reopening, opened, created>>
 KeepOnTop(pin, on) ==
     /\ pins' = (pins \ {pin}) \cup
          {[pin EXCEPT !.onTop = on, !.through = @ /\ (on \/ "loweredPinStaysThrough" \in Bugs)]}
-    /\ UNCHANGED <<masks, closings, renders, reopening, reopened, created>>
+    /\ UNCHANGED <<masks, closings, renders, reopening, opened, created>>
 ClickThrough(pin, on) ==
     /\ pins' = (pins \ {pin}) \cup {[pin EXCEPT !.through = on /\ pin.onTop]}
-    /\ UNCHANGED <<masks, closings, renders, reopening, reopened, created>>
+    /\ UNCHANGED <<masks, closings, renders, reopening, opened, created>>
 Unlock ==
     /\ pins' = {[pin EXCEPT !.through = FALSE] : pin \in pins}
-    /\ UNCHANGED <<masks, closings, renders, reopening, reopened, created>>
+    /\ UNCHANGED <<masks, closings, renders, reopening, opened, created>>
 Reopen(id) ==
     /\ reopening' = reopening \cup {id}
-    /\ UNCHANGED <<masks, closings, pins, renders, reopened, created>>
+    /\ UNCHANGED <<masks, closings, pins, renders, opened, created>>
 Registered(id) ==
     /\ reopening' = reopening \ {id}
-    /\ reopened' = IF (\E pin \in pins : pin.id = id) \/ "closedPinReopens" \in Bugs
-                   THEN reopened \cup {id} ELSE reopened
+    /\ opened' = IF (\E pin \in pins : pin.id = id) \/ "closedPinReopens" \in Bugs THEN id ELSE 0
     /\ UNCHANGED <<masks, closings, pins, renders, created>>
 
 Next ==
@@ -91,5 +90,6 @@ PixelsBounded == Pixels(pins) <= MaxPixels
 ThroughNeedsOnTop == \A pin \in pins : pin.through => pin.onTop
 MasksAreCurrent == \A pin \in pins : pin.masks = masks
 CloseAllIsFinal == \A pin \in pins : pin.closings = closings
-OnlyPinsReopen == [][\A id \in reopened' \ reopened : \E pin \in pins : pin.id = id]_vars
+OnlyPinsReopen ==
+    [][\A id \in reopening : Registered(id) /\ opened' = id => \E pin \in pins : pin.id = id]_vars
 ====
