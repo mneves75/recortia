@@ -203,10 +203,20 @@
             context.check("the capture shows the pre-built panel", shown === spare)
             context.check("a shown panel is no longer held as a spare", overlay.spare(for: display) == nil)
             let view = shown.selectionView
-            view.mouseDown(with: try E2EActions.mouseEvent(.leftMouseDown, at: CGPoint(x: 40, y: 40), in: view))
-            view.mouseDragged(
-                with: try E2EActions.mouseEvent(.leftMouseDragged, at: CGPoint(x: 200, y: 160), in: view))
+            func drag() throws {
+                view.mouseDown(with: try E2EActions.mouseEvent(.leftMouseDown, at: CGPoint(x: 40, y: 40), in: view))
+                view.mouseDragged(
+                    with: try E2EActions.mouseEvent(.leftMouseDragged, at: CGPoint(x: 200, y: 160), in: view))
+            }
+            try drag()
             try context.require("the drag started a selection", view.hasSelection)
+            harness.app.perform(.captureText)  // replaces the running selection, on the same panel
+            let selectionLeft = await E2EWait.until { !view.hasSelection }
+            context.check(
+                "a capture started over another begins without its selection",
+                selectionLeft && overlay.presentedWindows.first === shown)
+            try drag()
+            try context.require("the new capture can be selected", view.hasSelection)
             harness.features.capture.cancel()  // what Escape does mid-drag
             try await waitFor("the region overlay hides") { !overlay.isPresented }
             context.check(

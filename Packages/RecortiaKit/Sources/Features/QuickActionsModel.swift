@@ -489,7 +489,9 @@ public final class QuickActionsModel {
         clearUIState()
         // An export or drag offer still running for this capture ends here; it finds no session.
         export.cancel(documentID: held.session.document.id)
-        for id in held.session.document.assets.keys { assets.release(id) }
+        export.afterLibraryCopy(of: held.session.document.id) { [assets] in
+            for id in held.session.document.assets.keys { assets.release(id) }
+        }
     }
 
     private func clearUIState() {

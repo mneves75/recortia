@@ -118,10 +118,11 @@ public final class ScrollSessionModel {
 
     // MARK: Commands
 
-    /// Checks screen permission just in time and moves to target selection.
+    /// Checks screen permission just in time and moves to target selection. Cancel the calling task
+    /// to withdraw a start whose selection is not up yet, such as when the screen locks.
     @discardableResult
     public func begin() async -> Bool {
-        guard machine.prepareBeginReset() else { return false }
+        guard !Task.isCancelled, machine.prepareBeginReset() else { return false }
         // A step in flight when the last session ended may have left a scroller for its target.
         autoScroller?.stop()
         resetProgress()
@@ -135,7 +136,7 @@ public final class ScrollSessionModel {
                 notice = .screenPermissionDenied
                 return false
             }
-            guard state == .idle else { return false }
+            guard !Task.isCancelled, state == .idle else { return false }
         }
         return machine.beginSession(id: UUID())
     }
@@ -183,7 +184,8 @@ public final class ScrollSessionModel {
         }
     }
 
-    /// Pauses appending. The stream keeps running; frames that arrive while paused are dropped.
+    /// Pauses appending. The stream keeps running; frames that arrive while paused are dropped, but
+    /// for the first: the page is still where the session started, and no later frame shows it.
     public func pause() {
         guard machine.pause() else { return }
         settleTask?.cancel()
@@ -191,13 +193,14 @@ public final class ScrollSessionModel {
     }
 
     /// Resumes appending; in automatic mode Recortia scrolls again rather than waiting for the
-    /// page to change by itself.
+    /// page to change by itself. Before the first frame there is nothing to scroll away from: that
+    /// frame starts the scrolling.
     public func resume() {
         guard machine.resume() else { return }
-        guard mode == .automatic, let target, let id = machine.sessionID else { return }
+        guard mode == .automatic, acceptedFrames > 0, let target, let id = machine.sessionID else { return }
         unansweredSteps = 0
         settleTask?.cancel()
-        settleTask = Task { [weak self] in await self?.autoStep(target, id: id) }
+        startStep(target, id: id)
     }
 
     /// Ends collection and opens the review. Stopping while paused on an ambiguous match keeps
@@ -355,7 +358,8 @@ public final class ScrollSessionModel {
 
     private func processCollectedFrame(_ frame: CGImage, target: CaptureTarget, id: UUID) async -> Bool {
         guard isCurrent(id) else { return false }
-        guard state == .collecting else { return true }  // paused: drop the frame, keep the stream
+        // Paused: drop the frame, keep the stream (`pause`).
+        guard state == .collecting || stitcher.acceptedFrameCount == 0 else { return true }
         settleTask?.cancel()  // a frame answered the last scroll step
 
         let elapsed = elapsedSinceStart()
@@ -458,8 +462,14 @@ public final class ScrollSessionModel {
         return .finished
     }
 
+    /// Starts a step outside the settle timer's task. A frame cancels that timer, and a step it
+    /// canceled along with it would leave nothing to scroll the page again.
+    private func startStep(_ target: CaptureTarget, id: UUID) {
+        Task { [weak self] in await self?.autoStep(target, id: id) }
+    }
+
     /// Sends one scroll step and, once it was sent, waits `automaticSettleInterval` for a frame.
-    /// Runs from the collection loop, the settle timer, or Resume; one step at a time.
+    /// Runs from the collection loop or `startStep`; one step at a time.
     private func autoStep(_ target: CaptureTarget, id: UUID) async {
         guard isCurrent(id), state == .collecting, machine.pendingFinish == nil, mode == .automatic,
             machine.autoStepOwner != id
@@ -490,15 +500,12 @@ public final class ScrollSessionModel {
             return
         case .rescheduleAfterPauseResume:
             // A Pause/Resume ran while the pre-pause step was unwinding: ignore its result
-            // (stopping the scroller on Pause can report `.targetLost`) and schedule a fresh step.
-            // Checked before `!Task.isCancelled` because `pause()` cancels a Resume-spawned `settleTask`.
-            settleTask?.cancel()
-            settleTask = Task { [weak self] in await self?.autoStep(target, id: id) }
+            // (stopping the scroller on Pause can report `.targetLost`) and take a fresh step.
+            startStep(target, id: id)
             return
         case .applyOutcome:
             break
         }
-        guard !Task.isCancelled else { return }
         switch step {
         case .scrolled:
             settleTask?.cancel()
@@ -533,7 +540,7 @@ public final class ScrollSessionModel {
             finishCollecting(partial: atEnd == true ? nil : .stoppedMoving)
             return
         }
-        await autoStep(target, id: id)
+        startStep(target, id: id)
     }
 
     /// The 2-minute limit, independent of frame arrival; paused time counts.

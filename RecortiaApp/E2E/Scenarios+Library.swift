@@ -174,10 +174,26 @@
                 await E2EWait.until { (try? store.scan(root: root).count) == before + 1 },
                 "\((try? store.scan(root: root).count) ?? -1) of \(before + 1)")
 
-            // Automatic Pin: access is withdrawn while the Library copy is still being rendered.
+            // The person closes the thumbnail while its Library copy is still being rendered.
             harness.features.quickActions.dismiss()
-            harness.settings.update { $0.afterCapture = .pin }
             let gate = harness.exportGate
+            gate.holdNextSnapshot = true
+            harness.app.perform(.captureRegion)
+            try context.require(
+                "a second region is captured",
+                capture.commitRegion(
+                    E2EActions.desktopRect(SyntheticDesktop.notesWindow), on: harness.capture.display))
+            try context.require("its Library copy waits at the render", await E2EWait.until { gate.isWaiting })
+            harness.features.quickActions.dismiss()
+            gate.release()
+            context.check(
+                "a capture is saved to the Library although its thumbnail closed first",
+                await E2EWait.until { (try? store.scan(root: root).count) == before + 2 },
+                "\((try? store.scan(root: root).count) ?? -1) of \(before + 2)")
+            let kept = before + 2
+
+            // Automatic Pin: access is withdrawn while the Library copy is still being rendered.
+            harness.settings.update { $0.afterCapture = .pin }
             gate.holdNextSnapshot = true
             harness.app.perform(.captureRegion)
             try context.require(
@@ -192,8 +208,8 @@
             )
             let after = try store.scan(root: root).count
             context.check(
-                "a capture whose screen access was withdrawn is not saved to the Library", after == before + 1,
-                "\(after) of \(before + 1)")
+                "a capture whose screen access was withdrawn is not saved to the Library", after == kept,
+                "\(after) of \(kept)")
             harness.permission.isGranted = true
 
             // Both withdrawals happen while the Library copy is still being rendered.
@@ -214,8 +230,7 @@
                     await E2EWait.until { harness.app.automaticExportsInFlight == 0 })
                 let count = try store.scan(root: root).count
                 context.check(
-                    "no older copy is saved to the Library (\(reason))", count == before + 1,
-                    "\(count) of \(before + 1)")
+                    "no older copy is saved to the Library (\(reason))", count == kept, "\(count) of \(kept)")
             }
             try await checkWithdrawn("redacted in an editor opened from the thumbnail") {
                 try context.require(

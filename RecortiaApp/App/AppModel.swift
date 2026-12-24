@@ -75,7 +75,8 @@ final class AppModel: AppActions {
     @ObservationIgnored let pinMenu: PinMenuState
     /// File › Reopen Closed Capture in the app's menu bar.
     @ObservationIgnored let reopenMenu: ReopenMenuState
-    private var isStartingScrollingCapture = false
+    /// Checking permission for a scrolling capture, until its selection opens or it gives up.
+    private var scrollingCaptureStart: Task<Void, Never>?
     private var isChoosingImageFile = false
 
     var openDocument: ((DocumentSession, EditorInitialAction, _ importedFileName: String?) -> EditorModel?)?
@@ -158,7 +159,7 @@ final class AppModel: AppActions {
         pinMenu = PinMenuState(pins: features.pins)
         reopenMenu = ReopenMenuState(slot: features.closedCapture)
         captureWindowVisibility = CaptureWindowVisibility(capture: features.capture, scroll: features.scroll) {
-            [weak self] in self?.isStartingScrollingCapture == true
+            [weak self] in self?.scrollingCaptureStart != nil
         }
         spacePolicy.start()
         AppPresence.shared.start()
@@ -303,7 +304,7 @@ final class AppModel: AppActions {
     // MARK: AppActions
 
     func isEnabled(_ command: AppCommand) -> Bool {
-        if AppCommand.captureModes.contains(command), isStartingScrollingCapture { return false }
+        if AppCommand.captureModes.contains(command), scrollingCaptureStart != nil { return false }
         switch command {
         case .captureRegion, .captureDisplay, .captureWindow, .captureWithDelay:
             return openDocument != nil && !features.scroll.state.isActive
@@ -449,7 +450,7 @@ final class AppModel: AppActions {
                 isOpeningFiles: openRequestsInFlight > 0,
                 hasUserWindow: AppPresence.shared.hasUserWindow,
                 isCapturing: features.capture.state.isActive || features.scroll.state.isActive
-                    || isStartingScrollingCapture)
+                    || scrollingCaptureStart != nil)
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in self?.decideQuit(decision) }
         }
@@ -604,38 +605,44 @@ final class AppModel: AppActions {
         editors.closedCapture = features.closedCapture
         unexportedEditCount = { [editors] in editors.unexportedEditCount }
         editorWindow = { [editors] in editors.window(for: $0) }
-        let monitor = SystemEventMonitor { [weak self] event in
-            features.quickActions.cancelAutomaticPin()
-            switch event {
-            case .displaysChanged:
-                features.services.capture.invalidateContentCache()
-                features.capture.displayConfigurationChanged()
-                features.scroll.interrupt(because: .displayChanged)
-                self?.prepareCaptureWindows()
-            case .screenLocked:
-                features.services.capture.invalidateContentCache()
-                features.capture.interrupt(because: .screenLocked)
-                features.scroll.interrupt(because: .screenLocked)
-                features.quickActions.cancelTextCopy()
-                self?.quickActionsUI?.dismiss()
-                self?.cancelPendingAutomaticExports()
-                features.export.cancel()
-            case .sleeping:
-                features.services.capture.invalidateContentCache()
-                features.capture.cancel()
-                features.scroll.cancelForSleep()
-                features.quickActions.cancelTextCopy()
-                self?.quickActionsUI?.dismiss()
-                self?.cancelPendingAutomaticExports()
-                features.export.cancel()
-            }
-        }
+        let monitor = SystemEventMonitor { [weak self] in self?.handle($0) }
         monitor.start()
         systemEvents = monitor
         recognizeText = { [editors] session in
             editors.open(session, environment: environment, initialAction: .recognizeText)
         }
         prepareCaptureWindows()
+    }
+
+    func handle(_ event: SystemEventMonitor.Event) {
+        features.quickActions.cancelAutomaticPin()
+        switch event {
+        case .displaysChanged:
+            features.services.capture.invalidateContentCache()
+            features.capture.displayConfigurationChanged()
+            features.scroll.interrupt(because: .displayChanged)
+            prepareCaptureWindows()
+        case .screenLocked:
+            features.capture.interrupt(because: .screenLocked)
+            features.scroll.interrupt(because: .screenLocked)
+            stopUnattendedWork()
+        case .sleeping:
+            features.capture.cancel()
+            features.scroll.cancelForSleep()
+            stopUnattendedWork()
+        }
+    }
+
+    /// What a lock and sleep both end besides the capture: nothing starts, reads or exports while
+    /// nobody can see it (PERM-02).
+    private func stopUnattendedWork() {
+        features.services.capture.invalidateContentCache()
+        scrollingCaptureStart?.cancel()
+        features.quickActions.cancelTextCopy()
+        quickActionsUI?.dismiss()
+        editors.cancelRecognition()
+        cancelPendingAutomaticExports()
+        features.export.cancel()
     }
 
     /// Pre-builds the windows a capture shows (A-13 step 2) on a later main-actor turn, so launch
@@ -825,14 +832,13 @@ final class AppModel: AppActions {
 
     private func startScrollingCapture() {
         let scroll = features.scroll
-        isStartingScrollingCapture = true
-        Task {
+        scrollingCaptureStart = Task {
             // Permission denial can leave the scroll model idle without an observed transition.
             defer {
-                isStartingScrollingCapture = false
+                scrollingCaptureStart = nil
                 captureWindowVisibility?.restoreIfFinished()
             }
-            if !(await scroll.begin()), scroll.notice == .screenPermissionDenied {
+            if !(await scroll.begin()), !Task.isCancelled, scroll.notice == .screenPermissionDenied {
                 showMessage(.capture(.permissionDenied), .app)
             }
         }

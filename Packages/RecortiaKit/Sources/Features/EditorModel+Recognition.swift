@@ -235,6 +235,12 @@ extension EditorModel {
         qr = .idle
     }
 
+    /// Stops reading that is still running, such as when the screen locks. Finished results stay.
+    public func cancelRecognition() {
+        if recognition == .running { clearRecognition() }
+        if qr == .running { clearQR() }
+    }
+
     /// Completed results belong to one revision; in-flight requests reject edits on arrival.
     func invalidateCompletedRecognition() -> Bool {
         var cleared = false

@@ -403,6 +403,17 @@
             harness.features.scroll.cancel()
             await Task.yield()
 
+            // The lock lands after the command and before the queued start runs.
+            let messages = harness.messages.values.count
+            harness.app.perform(.scrollingCapture)
+            harness.app.handle(.screenLocked)
+            try context.require(
+                "a lock ends the queued scrolling start",
+                await E2EWait.until { harness.app.isEnabled(.scrollingCapture) })
+            context.check(
+                "a scrolling start withdrawn by a lock opens no selection and says nothing",
+                !harness.features.scroll.state.isActive && harness.messages.values.count == messages)
+
             harness.permission.isGranted = false
             harness.permission.holdRequest = true
             let requests = harness.permission.requestCount
@@ -477,7 +488,7 @@
 
             harness.app.perform(.captureWithDelay)
             context.check("delayed selection hides the editor", !window.isVisible)
-            harness.features.capture.interrupt(because: .screenLocked)
+            harness.app.handle(.screenLocked)
             try context.require(
                 "screen-lock interruption restores the existing editor", await E2EWait.until { window.isVisible })
 

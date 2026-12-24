@@ -56,6 +56,7 @@ public struct LibraryStore: Sendable {
         lease: ExportLease = ExportLease()
     ) throws(LibraryStoreError) -> LibraryItem {
         let canonicalRoot = try validatedDirectory(root)
+        guard !Task.isCancelled, !lease.isRevoked else { throw .canceled }  // before a folder names the app
         let folderName = organizeByApp ? LibraryFolderNameSanitizer.sanitize(appName) : nil
         let targetDir: URL
         if let folderName {

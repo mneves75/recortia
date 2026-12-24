@@ -136,6 +136,8 @@ public final class ExportCoordinator {
     /// is written. Every editor reports a change or a close by document, so the editor of a
     /// thumbnail or a pin withdraws it like the capture's own.
     @ObservationIgnored private var libraryCopies: [DocumentID: ExportLease] = [:]
+    /// What `afterLibraryCopy` holds back until that document's copy ends.
+    @ObservationIgnored private var heldForLibraryCopy: [DocumentID: [() -> Void]] = [:]
     @ObservationIgnored private var dismissDialog: (() -> Void)?
     @ObservationIgnored private var uploadTask: Task<URL, any Error>?
 
@@ -583,18 +585,15 @@ public final class ExportCoordinator {
             lifecycle.finishDragOffer()
         }
         let delivery = try await drag.deliver(snapshot, lease: lease)
-        if lease.isCommitted {
+        let wasRevoked = lease.isRevoked
+        // The offer is over, but a receiver may still be writing the file: report what it did.
+        if await lease.revokeAndWait() {
             apply(.commit)
             return complete(.dragged)
-        } else if lifecycle.cancelRequested {
-            apply(.cancel)
-            return .canceled
-        } else if lease.isRevoked || delivery == .delivered {
-            return fail(.staleDocument)
-        } else {
-            apply(.cancel)
-            return .canceled
         }
+        if !lifecycle.cancelRequested, wasRevoked || delivery == .delivered { return fail(.staleDocument) }
+        apply(.cancel)
+        return .canceled
     }
 
     private func deliverOptimizedSave(
@@ -721,7 +720,16 @@ public final class ExportCoordinator {
     }
 
     public func endLibraryCopy(_ lease: ExportLease) {
-        libraryCopies = libraryCopies.filter { $0.value !== lease }
+        for (documentID, copy) in libraryCopies where copy === lease {
+            libraryCopies[documentID] = nil
+            heldForLibraryCopy.removeValue(forKey: documentID)?.forEach { $0() }
+        }
+    }
+
+    /// Runs `release` as soon as no Library copy of `documentID` can still read its pixels.
+    func afterLibraryCopy(of documentID: DocumentID, _ release: @escaping () -> Void) {
+        guard libraryCopies[documentID] != nil else { return release() }
+        heldForLibraryCopy[documentID, default: []].append(release)
     }
 
     /// A fresh document made from `source`'s pixels withdraws the same copy.

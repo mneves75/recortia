@@ -49,6 +49,33 @@ struct ExportLeaseTests {
         #expect(lease.whileValid { 1 } == nil)
     }
 
+    // Failure mode: a drag reported "canceled" while its receiver was still writing the file.
+    @Test("Waiting out a revoked lease reports whether the commit happened, and nothing happens later")
+    func revokeAndWaitReportsTheCommit() async {
+        struct WriteFailed: Error {}
+        for round in 0..<200 {
+            let lease = ExportLease()
+            let written = Mutex(false)
+            let fails = round % 5 == 0
+            let (claims, claimed) = AsyncStream.makeStream(of: Void.self)
+            let receiver = Task.detached {
+                _ = try? lease.whileValid {
+                    claimed.finish()
+                    usleep(.random(in: 0...50))
+                    if fails { throw WriteFailed() }
+                    written.withLock { $0 = true }
+                }
+            }
+            let waitsForClaim = round.isMultiple(of: 2)
+            if waitsForClaim { for await _ in claims {} }
+            let reported = await lease.revokeAndWait()
+            if waitsForClaim { #expect(reported == !fails) }
+            #expect(reported == written.withLock { $0 })
+            await receiver.value
+            #expect(reported == written.withLock { $0 }, "nothing is written after the answer")
+        }
+    }
+
     @Test("A committed lease accepts no second commit")
     func singleCommit() {
         let lease = ExportLease()
