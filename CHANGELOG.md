@@ -30,6 +30,8 @@ On 2026-10-16 the repository history was squashed into one commit and the releas
 - Finish the Library copy when the thumbnail closes before that copy is written. It was lost.
 - Create no Library folder for an app when the save it was meant for was withdrawn.
 - Start a region capture without the selection of the capture it replaces.
+- Redraw only what changes when the pointer moves during a region capture, not the whole display.
+  Drawing one move takes about 3 ms instead of 15, and about 4 ms instead of 20 on a frozen display.
 - Update Sparkle to 2.11.1, which hardens how it applies delta updates and decodes signatures
   (GHSA-gp69-q8j4-86h7).
 - Check every TLA+ spec, and the Swift state machines against them, in the local gate and in hosted
