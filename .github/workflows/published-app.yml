@@ -1,0 +1,72 @@
+name: Published app
+
+# Downloads a published release as a user would, checks its signature and notarization, opens it and
+# quits it on the oldest supported macOS and on the current one. scripts/release.sh builds on the
+# owner's Mac; this is the evidence from Macs that never saw the project.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag, for example v0.28.0
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  open:
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [macos-26, xcode-27]
+    steps:
+      - name: Download, verify, install, open and quit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag || github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          fail() { echo "$1" >&2; exit 1; }
+          sw_vers
+          cd "$RUNNER_TEMP"
+          version=${TAG#v}
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "Recortia-$version.dmg" --output Recortia.dmg
+          expected=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets \
+            --jq ".assets[] | select(.name == \"Recortia-$version.dmg\") | .digest")
+          actual="sha256:$(shasum -a 256 Recortia.dmg | cut -d' ' -f1)"
+          echo "$actual"
+          [ "$actual" = "$expected" ] || fail "GitHub lists $expected"
+
+          # As a browser would mark it, so Gatekeeper assesses a downloaded file.
+          xattr -w com.apple.quarantine "0083;$(printf %x "$(date +%s)");Safari;" Recortia.dmg
+          xcrun stapler validate Recortia.dmg
+          spctl --assess --type open --context context:primary-signature --verbose=2 Recortia.dmg
+          hdiutil attach Recortia.dmg -nobrowse -readonly -mountpoint mount >/dev/null
+          app=/Applications/Recortia.app
+          ditto mount/Recortia.app "$app"
+          hdiutil detach mount >/dev/null
+          codesign --verify --deep --strict --verbose=2 "$app"
+          xcrun stapler validate "$app"
+          spctl --assess --type execute --verbose=2 "$app"
+          installed=$(defaults read "$app/Contents/Info" CFBundleShortVersionString)
+          [ "$installed" = "${version%%-*}" ] || fail "the app says $installed"
+
+          # Opening a quarantined app asks a person to confirm; the assessment above already ran.
+          xattr -dr com.apple.quarantine "$app"
+          open "$app"
+          for _ in {1..30}; do pgrep -x Recortia >/dev/null && break; sleep 1; done
+          pid=$(pgrep -x Recortia) || fail "the app did not start"
+          sleep 20
+          kill -0 "$pid" || fail "the app did not stay open for 20 s"
+          ps -o pid,etime,rss,stat -p "$pid"
+          osascript -e 'tell application id "dev.mvneves.Recortia" to quit'
+          for _ in {1..20}; do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+          kill -0 "$pid" 2>/dev/null && fail "still running after Quit"
+          reports=$(find ~/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports -name 'Recortia*' 2>/dev/null || true)
+          [ -z "$reports" ] || fail "crash reports: $reports"
+          echo "Recortia $installed opened, ran for 20 s and quit without a crash report"

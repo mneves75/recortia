@@ -277,8 +277,13 @@ class ReleaseBuildGateTests(unittest.TestCase):
         if release_name != "check":
             self.assertIn("check", jobs, "required 'check' aggregator job must exist")
             check_body = jobs["check"]
-            self.assertRegex(check_body, rf"(?m)^\s*-\s+{re.escape(release_name)}$")
-            self.assertIn(f"needs.{release_name}.result", check_body)
+            needs = re.search(r"(?m)^    needs: \[(.+)\]$", check_body)
+            self.assertIsNotNone(needs, "check must name the jobs it waits for")
+            needed = needs[1].split(", ")
+            self.assertIn(release_name, needed)
+            # One comparison covers every needed job, so none can fail or be skipped unnoticed.
+            self.assertIn("RESULTS: ${{ join(needs.*.result, ' ') }}", check_body)
+            self.assertIn(f'[ "$RESULTS" = "{" ".join(["success"] * len(needed))}" ]', check_body)
             self.assertNotRegex(check_body, r"(?m)^\s*continue-on-error:")
 
 

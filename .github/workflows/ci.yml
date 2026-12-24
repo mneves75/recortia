@@ -30,22 +30,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Select the stable Xcode named in TOOLCHAIN.json
-        shell: bash
-        run: |
-          sw_vers
-          developer_dir=$(scripts/select-xcode.sh)
-          echo "DEVELOPER_DIR=$developer_dir" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/setup
       - name: Toolchain check
         run: scripts/doctor.sh
-      - name: Cache pinned XcodeGen
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .build/tools
-          key: xcodegen-${{ runner.os }}-${{ hashFiles('TOOLCHAIN.json') }}
-      - name: Fetch the pinned XcodeGen
-        # scripts/xcodegen.sh downloads the version in TOOLCHAIN.json and verifies its sha256.
-        run: scripts/xcodegen.sh --version
+      - name: TLA+ specs
+        run: python3 scripts/verify-tla.py
       - name: Script regressions
         run: python3 scripts/tests-report.py --run-tests
       - name: Gate inventory
@@ -62,20 +51,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Select the stable Xcode named in TOOLCHAIN.json
-        shell: bash
-        run: |
-          sw_vers
-          developer_dir=$(scripts/select-xcode.sh)
-          echo "DEVELOPER_DIR=$developer_dir" >> "$GITHUB_ENV"
-      - name: Toolchain check
-        run: scripts/doctor.sh
-      - name: Restore compile cache (tests)
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: ./.github/actions/setup
         with:
-          path: .build/cas
-          key: cas-tests-${{ hashFiles('TOOLCHAIN.json', '.github/ci.xcconfig') }}-${{ hashFiles('Packages/RecortiaKit/**') }}
-          restore-keys: cas-tests-${{ hashFiles('TOOLCHAIN.json', '.github/ci.xcconfig') }}-
+          cache: tests
+          sources: ${{ hashFiles('Packages/RecortiaKit/**') }}
       - name: Package tests
         run: scripts/test-packages.sh
 
@@ -86,22 +65,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Select the stable Xcode named in TOOLCHAIN.json
-        shell: bash
-        run: |
-          sw_vers
-          developer_dir=$(scripts/select-xcode.sh)
-          echo "DEVELOPER_DIR=$developer_dir" >> "$GITHUB_ENV"
-      - name: Toolchain check
-        run: scripts/doctor.sh
-      - name: Restore packages and compile cache (debug)
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: ./.github/actions/setup
         with:
-          path: |
-            .build/dd/SourcePackages
-            .build/cas
-          key: cas-debug-${{ hashFiles('TOOLCHAIN.json', '.github/ci.xcconfig') }}-${{ hashFiles('Packages/RecortiaKit/Sources/**', 'Packages/RecortiaKit/Package.*', 'RecortiaApp/**', 'Recortia.xcodeproj/**') }}
-          restore-keys: cas-debug-${{ hashFiles('TOOLCHAIN.json', '.github/ci.xcconfig') }}-
+          cache: debug
+          sources: ${{ hashFiles('Packages/RecortiaKit/Sources/**', 'Packages/RecortiaKit/Package.*', 'RecortiaApp/**', 'Recortia.xcodeproj/**') }}
+          packages: .build/dd/SourcePackages
       - name: Debug app build
         shell: bash
         run: |
@@ -131,20 +99,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Select the stable Xcode named in TOOLCHAIN.json
-        shell: bash
-        run: |
-          sw_vers
-          developer_dir=$(scripts/select-xcode.sh)
-          echo "DEVELOPER_DIR=$developer_dir" >> "$GITHUB_ENV"
-      - name: Restore packages and compile cache (release)
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: ./.github/actions/setup
         with:
-          path: |
-            .build/dd-release/SourcePackages
-            .build/cas
-          key: cas-release-${{ hashFiles('TOOLCHAIN.json', '.github/ci.xcconfig') }}-${{ hashFiles('Packages/RecortiaKit/Sources/**', 'Packages/RecortiaKit/Package.*', 'RecortiaApp/**', 'Recortia.xcodeproj/**') }}
-          restore-keys: cas-release-${{ hashFiles('TOOLCHAIN.json', '.github/ci.xcconfig') }}-
+          cache: release
+          sources: ${{ hashFiles('Packages/RecortiaKit/Sources/**', 'Packages/RecortiaKit/Package.*', 'RecortiaApp/**', 'Recortia.xcodeproj/**') }}
+          packages: .build/dd-release/SourcePackages
       - name: Release build and test-only code scan
         # The Debug gate above never compiles Release; release.sh was the first Release check.
         run: scripts/check-release-build.sh
@@ -153,23 +112,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     if: always()
-    needs:
-      - scripts-and-lint
-      - package-tests
-      - app-debug
-      - app-release
+    needs: [scripts-and-lint, package-tests, app-debug, app-release]
     steps:
       - name: Verify all required CI gates passed
-        shell: bash
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
-          for result in \
-            "${{ needs.scripts-and-lint.result }}" \
-            "${{ needs.package-tests.result }}" \
-            "${{ needs.app-debug.result }}" \
-            "${{ needs.app-release.result }}"; do
-            if [[ "$result" != "success" ]]; then
-              echo "check: one or more upstream jobs did not succeed" >&2
-              exit 1
-            fi
-          done
-          echo "check: all CI gates passed"
+          echo "$RESULTS"
+          [ "$RESULTS" = "success success success success" ]

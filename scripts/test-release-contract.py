@@ -264,7 +264,7 @@ class ReleaseContractTests(unittest.TestCase):
         fixture.write_tool("xcodegen", f"#!/bin/sh\ntouch '{global_called}'\nexit 0\n")
         gate = fixture.root / "gate"
         shutil.copy(ROOT / "scripts/check.sh", gate / "scripts/check.sh")
-        for name in ("doctor.sh", "check-project-fresh.sh", "xcodegen.sh"):
+        for name in ("doctor.sh", "check-project-fresh.sh", "xcodegen.sh", "pinned-tool.sh"):
             shutil.copy(ROOT / "scripts" / name, gate / "scripts" / name)
         shutil.copytree(ROOT / "scripts/lib", gate / "scripts/lib")
         shutil.copy(ROOT / "TOOLCHAIN.json", gate / "TOOLCHAIN.json")
@@ -276,7 +276,8 @@ class ReleaseContractTests(unittest.TestCase):
         self.assertNotEqual(0, result.returncode)
         self.assertIn("the gate failed", result.stderr)
         gate_log = next((fixture.root / ".build/release").rglob("gate.log")).read_text()
-        self.assertIn("xcodegen: download of", gate_log, "the gate must fail at the pinned XcodeGen")
+        pinned = json.loads((ROOT / "TOOLCHAIN.json").read_text())["xcodegen"]["url"]
+        self.assertIn(f"pinned-tool: fetching {pinned}", gate_log, "the gate must fail at the pinned XcodeGen")
         self.assertFalse((fixture.root / "archive-reached").exists(), "no archive after a failed freshness gate")
         self.assertFalse(list((fixture.root / ".build/release").rglob("archive-reached")))
 

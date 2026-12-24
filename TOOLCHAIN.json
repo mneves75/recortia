@@ -14,7 +14,14 @@
   "xcodegen": {
     "version": "2.49.1",
     "sha256": "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b",
-    "url": "https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip"
+    "url": "https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip",
+    "binary": "xcodegen/bin/xcodegen"
+  },
+  "everystate": {
+    "version": "0.4.14",
+    "sha256": "add05a1632a573fd7b93a1b1e070fc1b9599831146fa3ee2b0ab0a573329d9ff",
+    "url": "https://github.com/mattzcarey/everystate/releases/download/v0.4.14/everystate-darwin-arm64.tar.gz",
+    "binary": "everystate"
   },
   "stable_xcode_baseline": {
     "version": "27.3",

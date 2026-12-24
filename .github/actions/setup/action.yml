@@ -1,0 +1,34 @@
+name: Set up the job
+description: Selects the Xcode pinned in TOOLCHAIN.json and restores the job's compile cache.
+inputs:
+  cache:
+    description: Name of the job's compile cache. Empty for a job that compiles nothing.
+    default: ""
+  sources:
+    description: Hash of everything the job compiles.
+    default: ""
+  packages:
+    description: SourcePackages folder to cache with it.
+    default: ""
+runs:
+  using: composite
+  steps:
+    - name: Select the Xcode named in TOOLCHAIN.json
+      id: xcode
+      shell: bash
+      # Matches version and build, so only jobs that also check the compiler need scripts/doctor.sh.
+      run: |
+        sw_vers
+        developer_dir=$(scripts/select-xcode.sh)
+        echo "DEVELOPER_DIR=$developer_dir" >> "$GITHUB_ENV"
+        echo "build=$(plutil -extract stable_xcode_baseline.build raw -o - TOOLCHAIN.json)" >> "$GITHUB_OUTPUT"
+    - name: Restore the compile cache
+      if: inputs.cache != ''
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          .build/cas
+          ${{ inputs.packages }}
+        # The Xcode build and the compile settings, not all of TOOLCHAIN.json: its notes change often.
+        key: ${{ inputs.cache }}-${{ steps.xcode.outputs.build }}-${{ hashFiles('.github/ci.xcconfig') }}-${{ inputs.sources }}
+        restore-keys: ${{ inputs.cache }}-${{ steps.xcode.outputs.build }}-${{ hashFiles('.github/ci.xcconfig') }}-

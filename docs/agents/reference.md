@@ -178,9 +178,9 @@ Reference parity & 2026-11-30 security audit invariants (`docs/specs/reference-g
   bytes never reach ImageIO; pasteboard reads reject TIFF-only payloads without materializing TIFF
   bytes and enforce `ImportLimits`; automatic scrolling rechecks its preference around each step;
   `.sleeping` cancels pending automatic exports; AX children and scrollbars verify
-  `AXUIElementGetPid`; `scripts/xcodegen.sh` re-verifies its cached zip and files; `scripts/release.sh`
-  requires an annotated tag on the exact advertised `origin/main`, TeamIdentifier/Authority and a
-  valid DMG signature.
+  `AXUIElementGetPid`; `scripts/pinned-tool.sh` runs only what the pinned archive unpacks
+  to; `scripts/release.sh` requires an annotated tag on the exact advertised `origin/main`,
+  TeamIdentifier/Authority and a valid DMG signature.
 - **2026-12 overhaul invariants (`0.18.0`, `docs/specs/overhaul-2026-12/REPORT.md`):**
   `DecodePNGDirect` decodes standard non-interlaced 8-bit sRGB PNGs (color types 2, 3 without
   `tRNS`, 6) in one validated zlib pass; `DecodeContainerHeaders.layout` rejects duplicate,
@@ -220,7 +220,7 @@ Reference parity & 2026-11-30 security audit invariants (`docs/specs/reference-g
   is excluded from `validSavedFraming`. `SensitiveTextMatcher` keeps `defaultCaptureKinds = [.email, .phone]`
   while exposing opt-in `.paymentCard` (Luhn + issuer prefix) and `.credential`. Ten pure-`Domain`
   state machines are formally verified by `specs/tla/*.tla` (`1,956,589` states, `0` errors) and
-  `scripts/verify-tla.py --conform` (`27/27` Swift traces).
+  `StateMachineConformanceTests` (`27/27` Swift traces).
 - **2026-12-07 AppKit menu-bar & window management (`0.21.0`):** `StatusBarController` owns the
   menu-bar icon in AppKit (`NSStatusBar.system.statusItem`, `.removalAllowed`, KVO synced with
   `showsMenuBarIcon`, screen-space `RunLoop.main` pop-up for fullscreen Spaces) rather than SwiftUI
@@ -519,16 +519,17 @@ against `stable_xcode_baseline` (`27.3 (27C47)`, also used by hosted CI), fallin
 `development` mode when a release candidate is recorded.
 
 - Full gate: `./init.sh check --unsigned` (doctor, E2E-isolation and parsed Release-entitlement regression controls, deployment-target agreement (ADR-008) among the script regressions, gate inventory, strict `swift format lint`, generated-project freshness,
-  all package tests, Debug build, pt-BR coverage of every extracted string, E2E target build); drop `--unsigned` when the signing identity is available.
+  TLA+ specs, all package tests, Debug build, pt-BR coverage of every extracted string, E2E target build); drop `--unsigned` when the signing identity is available.
 - Release check (hosted CI): `scripts/check-release-build.sh` (doctor `--release`, unsigned Release builds of Recortia and RecortiaE2E, scans for test-only code and the E2E runner).
 - One package test: `swift test --package-path Packages/RecortiaKit --filter <TestNameOrSuite>`.
-- Formal TLA+ state-machine check: `python3 scripts/verify-tla.py` (model-checks all 15 `specs/tla/*.tla` specs with fail-closed state/invariant verification) and `python3 scripts/verify-tla.py --conform` (verifies randomized Swift state-machine execution traces against TLA+ via `everystate conform`).
+- Formal TLA+ state-machine check: `python3 scripts/verify-tla.py` checks every `specs/tla/*.tla` spec with the Everystate pinned in `TOOLCHAIN.json`. `scripts/test-packages.sh` passes the same checker to `StateMachineConformanceTests`, which replays random runs of the Swift machines against the specs. Both run in the gate and in hosted CI.
 - Focused capture and framing acceptance: `./init.sh e2e --lang all --unsigned --only quick-actions,auto-redaction,framing-presets,inspector-context,pins,pin-on-top`
   with the shared native-test lock and an idle, unlocked console. Keep the provenance for each run.
 - End-to-end: `./init.sh e2e --lang all` runs the doctor, then the DEBUG scenario runner
   (`-RecortiaE2E <dir>`) through the real app, and writes screenshots, `report.json` and
   `provenance.json` under `.scratch/e2e/<time>-<pid>/`; `--no-build` requires matching
-  provenance. The runner
+  provenance. `gh workflow run e2e.yml --ref <branch>` runs the same scenarios on hosted Macs, which
+  need no local console but cannot recognize text (`RECORTIA_VISION_UNAVAILABLE`). The runner
   never touches the real screen, general pasteboard, the app's user defaults, or keychain (in-memory
   settings and integrity key; shortcut assignments only in its own `dev.mvneves.Recortia.E2E` domain,
   cleared at start, with a fake list of macOS shortcuts and a Carbon-free probe) and installs no
@@ -627,8 +628,8 @@ against `stable_xcode_baseline` (`27.3 (27C47)`, also used by hosted CI), fallin
   `ImageInput.readPasteboard` rejects TIFF-only clipboards without materializing TIFF bytes;
   `LiveAutoScroll` rechecks `automaticScrollingEnabled` before posting and `AppModel` cancels
   pending automatic exports on both `.screenLocked` and `.sleeping`; AX walks verify
-  `AXUIElementGetPid` on children and scrollbars; `scripts/xcodegen.sh` re-verifies cached zip and
-  unpacked files against `TOOLCHAIN.json`; and `scripts/release.sh` enforces annotated tag on exact
+  `AXUIElementGetPid` on children and scrollbars; `scripts/pinned-tool.sh` checks each cached
+  archive against `TOOLCHAIN.json` on every use and runs only what it unpacks to; and `scripts/release.sh` enforces annotated tag on exact
   advertised `origin/main`, TeamIdentifier/Authority, and DMG `codesign --verify --strict`.
 
 ## Repository facts

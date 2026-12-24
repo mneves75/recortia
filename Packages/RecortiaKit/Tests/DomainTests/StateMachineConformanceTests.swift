@@ -54,29 +54,20 @@ struct StateMachineConformanceTests {
         }
     }
 
+    /// scripts/test-packages.sh always passes the pinned checker, so the gate never skips the check
+    /// and fails when that file cannot run. Only a plain `swift test` may go without one.
     private static func everystatePath() -> String? {
-        if let env = ProcessInfo.processInfo.environment["EVERYSTATE_BIN"],
-            FileManager.default.isExecutableFile(atPath: env)
-        {
-            return env
-        }
+        if let pinned = ProcessInfo.processInfo.environment["EVERYSTATE_BIN"], !pinned.isEmpty { return pinned }
         let homebrew = "/opt/homebrew/bin/everystate"
         return FileManager.default.isExecutableFile(atPath: homebrew) ? homebrew : nil
     }
 
     private static func verifyTrace(spec: String, variant: String? = nil, lines: [TraceLine]) throws {
         #expect(lines.count >= 2, "trace for \(spec) must contain initial + step observations")
-        let jsonl = try lines.map { try $0.jsonLine() }.joined(separator: "\n") + "\n"
-        let filename = variant.map { "\(spec)__\($0).jsonl" } ?? "\(spec).jsonl"
-
-        if let outDir = ProcessInfo.processInfo.environment["RECORTIA_TLA_TRACE_DIR"], !outDir.isEmpty {
-            let dirURL = URL(fileURLWithPath: outDir, isDirectory: true)
-            try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
-            try Data(jsonl.utf8).write(to: dirURL.appending(path: filename))
-        }
-
         guard let binary = everystatePath() else { return }
 
+        let jsonl = try lines.map { try $0.jsonLine() }.joined(separator: "\n") + "\n"
+        let filename = variant.map { "\(spec)__\($0).jsonl" } ?? "\(spec).jsonl"
         let tempDir = FileManager.default.temporaryDirectory.appending(path: "recortia-conform-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
