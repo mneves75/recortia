@@ -30,8 +30,11 @@ shutil.copy(served, sys.argv[sys.argv.index("-o") + 1])
 """
 FAKE_XCODEGEN = '#!/bin/sh\necho "{name} [$*] in $(pwd -P)"\n'
 # What Everystate 0.4.14 prints and returns for a clean search, a violated invariant and a crash.
+# `Planted` breaks its invariant only while its settings switch the defect `twoRows` on.
 FAKE_EVERYSTATE = """#!/bin/sh
-case "$4" in
+spec="$4"
+case "$spec" in */Planted.tla) grep -q '^CONSTANT Bugs = {"twoRows"}$' "$3" && spec=/Broken.tla || spec=/Clean.tla ;; esac
+case "$spec" in
   */Clean.tla) echo '{"status":"ok","generated":5834,"distinct":125,"queue":0,"depth":3}' ;;
   */Broken.tla) echo '{"status":"invariant","name":"NeverTwoRows","generated":15,"distinct":8}'; exit 12 ;;
   */Silent.tla) ;;
@@ -127,9 +130,13 @@ class PinnedToolTests(unittest.TestCase):
                 self.assertNotEqual(0, self.run_script("xcodegen.sh", "generate").returncode)
         self.assertEqual([], self.downloads())
 
+    def add_spec(self, name: str, text: str = "", settings: str = "") -> None:
+        (self.root / f"specs/tla/{name}.tla").write_text(text)
+        (self.root / f"specs/tla/{name}.cfg").write_text(settings)
+
     def test_only_a_complete_search_without_a_violation_passes_a_spec(self) -> None:
         for name in ("Clean", "Broken", "Silent", "Empty"):
-            (self.root / f"specs/tla/{name}.tla").touch()
+            self.add_spec(name)
         self.assertEqual(0, self.run_script("verify-tla.py", "Clean").returncode)
         result = self.run_script("verify-tla.py")
         self.assertEqual(1, result.returncode, result.stdout)
@@ -137,6 +144,22 @@ class PinnedToolTests(unittest.TestCase):
         self.assertIn("NeverTwoRows", result.stdout, "the report names the violated invariant")
         self.assertIn("1 of 4 specs pass", result.stdout)
         self.assertEqual(1, self.run_script("verify-tla.py", "Missing").returncode)
+
+    def test_a_spec_passes_only_when_each_planted_defect_breaks_the_property_it_names(self) -> None:
+        defect, none = "\\* BUG twoRows breaks NeverTwoRows\n", "CONSTANT Bugs = {}\n"
+        for name, text, settings, expected in (
+            ("Planted", defect, none, "PASS Planted: 125 states, depth 3, catches 1 planted bugs"),
+            ("Planted", defect.replace("NeverTwoRows", "RowsFit"), none, "twoRows does not break RowsFit"),
+            ("Clean", defect, none, "twoRows does not break NeverTwoRows"),
+            ("Clean", defect, "", "do not match"),
+            ("Clean", "", none, "do not match"),
+            ("Clean", defect + "\\* BUG twoRows\n", none, "do not match"),
+        ):
+            with self.subTest(name=name, text=text, settings=settings):
+                self.add_spec(name, text, settings)
+                result = self.run_script("verify-tla.py", name)
+                self.assertIn(expected, result.stdout)
+                self.assertEqual(0 if expected.startswith("PASS") else 1, result.returncode)
 
 
 if __name__ == "__main__":

@@ -3,7 +3,6 @@
 \*
 \* The frame loop, the settle timer, the scroll step and the end-of-page question are separate
 \* tasks that share one session. Pause, Stop, a lock or sleep can land between any two of them.
-EXTENDS Naturals
 
 \* Defects that shipped or nearly did. The configuration plants none; verify-tla.py plants each one.
 \* BUG startSurvivesLock breaks NothingRunsAway
@@ -11,11 +10,13 @@ EXTENDS Naturals
 \* BUG pausedFirstViewDropped breaks NeverStalls
 \* BUG pausedLimitWaits breaks NeverStalls
 \* BUG resumeBeforeFirstView breaks FirstViewKept
+\* BUG timerDuringMatch breaks StillMeansStill
+\* BUG asksDuringStep breaks StillMeansStill
 \* BUG staleStepCounts breaks StaleAnswersEndNothing
 \* BUG staleEndCounts breaks StaleAnswersEndNothing
 \* BUG discardWhileAccepting breaks AcceptIsNotDiscarded
 \* BUG stopAlwaysWaits breaks FinishWaitsForFrame
-\* BUG emptyReviewOpens breaks ReviewHasFrames
+\* BUG emptyReviewOpens breaks ReviewShowsSomething
 CONSTANT Bugs
 
 VARIABLES
@@ -28,7 +29,7 @@ Idle == [
     phase |-> "idle",
     automatic |-> FALSE,  \* Recortia scrolls the page
     arrived |-> FALSE,    \* the stream delivered its first view of the page
-    frames |-> 0,         \* accepted frames; 2 stands for more
+    kept |-> FALSE,       \* a view of the page was accepted: there is something to review
     append |-> FALSE,     \* a frame is being matched
     finish |-> FALSE,     \* a Stop or a limit waits for that frame
     step |-> "none",      \* scroll step: queued, sent, or stale once Pause or Resume came after it
@@ -45,7 +46,7 @@ Ended(r, how) ==
     [r EXCEPT !.phase = how, !.append = FALSE, !.finish = FALSE, !.step = "none",
               !.asked = "none", !.timer = FALSE, !.review = "none"]
 Reviewed(r) ==
-    IF r.frames = 0 /\ "emptyReviewOpens" \notin Bugs THEN Ended(r, "failed")
+    IF ~r.kept /\ "emptyReviewOpens" \notin Bugs THEN Ended(r, "failed")
     ELSE [Ended(r, "reviewing") EXCEPT !.review = "drawing"]
 \* A frame that is being matched settles first, so the review shows everything that was accepted.
 Finished(r) ==
@@ -84,7 +85,7 @@ Pause ==
 Resume ==
     /\ s.phase = "paused" /\ ~s.finish
     /\ LET r == [OutdatedAnswers(s) EXCEPT !.phase = "collecting"]
-       IN s' = IF s.frames > 0 \/ "resumeBeforeFirstView" \in Bugs THEN Queued(r) ELSE r
+       IN s' = IF s.kept \/ "resumeBeforeFirstView" \in Bugs THEN Queued(r) ELSE r
     /\ UNCHANGED <<away, command>>
 \* Stop, or the time limit.
 Stop ==
@@ -108,7 +109,7 @@ Return == away /\ away' = FALSE /\ UNCHANGED <<command, s>>
 \* Later frames are dropped while paused. The first is kept: no other shows where the page began.
 Frame ==
     /\ Capturing /\ ~s.append /\ ~s.finish
-    /\ s' = IF s.phase = "collecting" \/ (s.frames = 0 /\ "pausedFirstViewDropped" \notin Bugs)
+    /\ s' = IF s.phase = "collecting" \/ (~s.kept /\ "pausedFirstViewDropped" \notin Bugs)
             THEN [s EXCEPT !.arrived = TRUE, !.append = TRUE, !.timer = FALSE, !.asked = "none",
                            !.step = IF "frameCancelsStep" \in Bugs /\ @ = "sent" THEN "lost" ELSE @]
             ELSE [s EXCEPT !.arrived = TRUE]
@@ -116,14 +117,14 @@ Frame ==
 \* The first view has nothing to match: it is accepted, or is over a limit. Without a first view
 \* there is nothing to resume, so such a limit ends even a paused capture.
 Appended(result) ==
-    /\ s.append /\ (s.frames > 0 \/ result \in {"accepted", "limit"})
-    /\ LET r == [s EXCEPT !.append = FALSE,
-                          !.frames = IF result = "accepted" /\ @ < 2 THEN @ + 1 ELSE @]
+    /\ s.append /\ (s.kept \/ result \in {"accepted", "limit"})
+    /\ LET r == [s EXCEPT !.append = FALSE, !.kept = @ \/ result = "accepted"]
        IN s' = IF s.finish THEN Reviewed(r)
-               ELSE IF s.phase = "paused" /\ (r.frames > 0 \/ "pausedLimitWaits" \in Bugs) THEN r
+               ELSE IF s.phase = "paused" /\ (r.kept \/ "pausedLimitWaits" \in Bugs) THEN r
                ELSE IF result = "limit" THEN Reviewed(r)
                ELSE IF result = "ambiguous" THEN [r EXCEPT !.phase = "paused"]
-               ELSE IF result = "atRest" /\ s.automatic THEN [r EXCEPT !.asked = "sent"]
+               ELSE IF result = "atRest" /\ s.automatic /\ (s.step = "none" \/ "asksDuringStep" \in Bugs)
+                    THEN [r EXCEPT !.asked = "sent"]
                ELSE Queued(r)
     /\ UNCHANGED <<away, command>>
 
@@ -142,7 +143,7 @@ StepAnswered(answer) ==
        IN s' = IF ~Scrolls \/ s.step = "lost" THEN r
                ELSE IF answer = "off" THEN [r EXCEPT !.automatic = FALSE]
                ELSE IF s.step = "stale" /\ "staleStepCounts" \notin Bugs THEN Queued(r)
-               ELSE IF answer = "scrolled" THEN [r EXCEPT !.timer = TRUE]
+               ELSE IF answer = "scrolled" THEN [r EXCEPT !.timer = ~s.append \/ "timerDuringMatch" \in Bugs]
                ELSE IF answer = "atEnd" THEN Finished(r)
                ELSE Ended(r, "failed")
     /\ UNCHANGED <<away, command>>
@@ -151,7 +152,7 @@ TimerFired(asks) ==
     /\ s.timer
     /\ LET r == [s EXCEPT !.timer = FALSE]
        IN s' = IF ~Scrolls THEN r
-               ELSE IF asks /\ s.frames > 0 THEN [r EXCEPT !.asked = "sent"]
+               ELSE IF asks THEN [r EXCEPT !.asked = "sent"]
                ELSE Queued(r)
     /\ UNCHANGED <<away, command>>
 \* Either answer ends the capture; it decides only whether the result is labeled partial.
@@ -198,11 +199,15 @@ NothingRunsAway == away => s.phase \notin Interruptible
 NeverStalls ==
     (Scrolls /\ s.arrived)
         => (s.append \/ s.timer \/ s.step \in {"queued", "sent", "stale"} \/ s.asked = "sent")
-\* No step moves the page before its first view is captured.
-FirstViewKept == s.step \in {"sent", "stale"} => s.frames > 0
+\* The page counts as still only when neither a frame nor a scroll step is on its way.
+StillMeansStill ==
+    /\ s.timer => ~s.append /\ s.step = "none"
+    /\ s.asked = "sent" => ~s.append /\ s.step = "none" /\ ~s.timer
+\* No step moves the page before its first view is captured, and no timer waits for one.
+FirstViewKept == s.step \in {"sent", "stale"} \/ s.timer => s.kept
 \* A waiting Stop always has a frame to wait for, and a review something to show.
 FinishWaitsForFrame == s.finish => s.append
-ReviewHasFrames == s.phase = "reviewing" => s.frames > 0
+ReviewShowsSomething == s.phase = "reviewing" => s.kept
 \* An answer from before a Pause or Resume says nothing about the page now. Stopping the scroller
 \* on Pause even makes it report a lost target.
 Continues == s'.phase = s.phase /\ s'.finish = s.finish

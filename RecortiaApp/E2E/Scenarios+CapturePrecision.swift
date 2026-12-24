@@ -277,7 +277,8 @@
             ]
             for (index, probe) in probes.enumerated() {
                 let x = view.bounds.width * probe.xFraction, y = view.bounds.height * probe.yFraction
-                view.mouseMoved(with: try mouse(.mouseMoved, x, y))
+                let pointer = try mouse(.mouseMoved, x, y)
+                view.mouseMoved(with: pointer)
                 let shot = "frozen-magnifier-\(index + 1)"
                 let png = try context.unwrap(
                     "frozen magnifier rendered", context.snapshot(view, shot: shot, over: backdrop))
@@ -302,7 +303,9 @@
                     "the live desktop cannot show through transparent frozen pixels",
                     screenshot.pixel(x: holeX, y: holeY) == ChartFixture.Color(0, 0, 0))
                 if index == probes.indices.last {
-                    await context.darkOverlay(view, in: spare, shot: shot, over: backdrop, light: png)
+                    await context.darkOverlay(view, in: spare, shot: shot, over: backdrop, light: png) {
+                        view.mouseMoved(with: pointer)
+                    }
                 }
             }
             try await toggle(liveInstruction)

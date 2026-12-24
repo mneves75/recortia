@@ -1,7 +1,6 @@
 import Domain
 import Foundation
 import Imaging
-import RecortiaFixtures
 import Testing
 
 @testable import Features
@@ -9,10 +8,10 @@ import Testing
 @Suite("ScrollSessionModel follows ScrollSession.tla (FR-10, PERM-02)")
 @MainActor
 struct ScrollSessionConformanceTests {
-    @Test("A long random run is a run of the spec")
-    func randomRunFollowsTheSpec() async throws {
-        let run = ScrollRun(seed: 0x5C20_000A)
-        for _ in 0..<4_000 { try await run.move() }
+    @Test("Whatever happens in any state the model can reach is a step of the spec")
+    func everyMoveFollowsTheSpec() async throws {
+        let run = ScrollRun()
+        try await run.tryEverything()
         #expect(
             Set(run.trace.compactMap(\.action)) == [
                 "Command", "Begin", "Denied", "ChooseTarget", "Start", "Pause", "Resume", "Stop", "Interrupt",
@@ -23,77 +22,149 @@ struct ScrollSessionConformanceTests {
     }
 }
 
-/// Answers one fake holds back, oldest first. Late ones no longer count: their session ended, or a
-/// newer question replaced them.
+/// The answers one fake holds back. It gives them in the order they were asked for. Late ones no longer
+/// count: their session ended, or a newer question replaced them.
 @MainActor
-private struct Held<Value: Sendable> {
-    let pending: Pending<Value>
+private final class Held<Value: Sendable> {
+    private let pending: Pending<Value>
     private var late = 0
 
     init(_ pending: Pending<Value>) { self.pending = pending }
 
     var isAwaited: Bool { pending.waiterCount > late }
 
-    mutating func expire(keeping newest: Int = 0) { late = max(late, pending.waiterCount - newest) }
+    func expire(keeping newest: Int = 0) { late = max(late, pending.waiterCount - newest) }
 
-    /// Gives the oldest answer; false when it came too late.
-    mutating func resolve(_ value: Value) -> Bool {
-        pending.resolve(value)
-        defer { late = max(0, late - 1) }
-        return late == 0
+    /// Gives every late answer; false when there is none.
+    func giveLate(_ value: Value) -> Bool {
+        defer { late = 0 }
+        for _ in 0..<late { pending.resolve(value) }
+        return late > 0
+    }
+
+    func give(_ value: Value) { pending.resolve(value) }
+}
+
+/// What shows of the model, in the words of the spec. Nil: the spec's value cannot be told from it.
+private struct Sight: Hashable {
+    var away: Bool
+    var phase: String
+    var automatic: Bool?
+    var kept: Bool?
+    var finish: Bool?
+    // The rest shows once the model waits for its next answer.
+    var command: Bool?
+    var append: Bool?
+    var timer: Bool?
+    var step: String?
+    var asked: String?
+    var review: String?
+
+    var spec: [String: Any] {
+        var session: [String: Any] = ["phase": phase, "...": 0]
+        session["automatic"] = automatic
+        session["kept"] = kept
+        session["finish"] = finish
+        session["append"] = append
+        session["timer"] = timer
+        session["step"] = step
+        session["asked"] = asked
+        session["review"] = review
+        var all: [String: Any] = ["away": away, "s": session]
+        all["command"] = command
+        return all
     }
 }
 
-/// Drives the real model at random and records what happens under its name in the spec.
+/// Drives the real model through everything that can happen to it, and records each move under its
+/// name in the spec.
 ///
 /// The fakes hold every answer back, so a frame, a scroll step or a preview settles before or after
 /// any command, even after the session that asked for it. A command the model must refuse and an
 /// answer that comes too late have no name: the run checks that they change nothing.
 @MainActor
 private final class ScrollRun {
+    /// In the order they are tried: what ends a capture comes last, because it takes a new one to
+    /// get back.
+    private enum Move: CaseIterable {
+        /// The tasks a command started get their turn. Another command can come before that.
+        case turn
+        /// Everything the model must refuse in this state: late answers, then commands.
+        case refusals
+        case unlock, press, pressUnpermitted, permit, deny
+        case chooseAutomatic, chooseManual, start, openStream, frame
+        case matches, isStill, isAtRest, isUnclear, isOverLimit
+        case scrolls, isAtEnd, losesTarget
+        case timerFires, pageStops, questionIsAnswered
+        case pause, resume, turnSettingOff, revokeTrust
+        case draws, cannotDraw, accept, assembles, cannotAssemble, discard
+        case stop, timeRunsOut
+        case cancel, displayChanges, targetGoes, lock, sleep, streamEnds, streamFails
+    }
+
+    /// What the model waits for from the auto scroller. The frame loop, the timer and a Resume each ask
+    /// in a task of their own.
+    private struct Request: Hashable {
+        var origin: Origin
+        /// A Pause or Resume came after it.
+        var isStale = false
+    }
+    private enum Origin { case frame, timer, command }
+
+    /// What this run can tell apart: the model's state, and what it remembers besides.
+    private struct Place: Hashable {
+        var sight: Sight
+        var isStreamOpen = false
+        var step: Request?
+        var question: Request?
+        /// Recortia may scroll: the setting is on and Accessibility is granted.
+        var isAllowed = true
+        /// The command whose tasks have not had their turn.
+        var unsettled: Move?
+    }
+
     private(set) var trace: [TraceLine] = []
 
     private let h = ScrollHarness(trusted: true, automaticPreference: true)
     private var model: ScrollSessionModel { h.model }
-    private var random: SeededGenerator
+    private var exploration = Exploration<Place, Move>()
+    private var place: Place
     private var away = false
     private var begin: Task<Bool, Never>?
-
-    /// Commands ran since the model last had a turn, so tasks they started may still be queued.
-    private var isUnsettled = false
     private var wasAutomatic = false
     private var stepsSent = 0
     private var questionsAsked = 0
     private var streamStopsAtStart = 0
 
-    private var permission: Held<Bool>
-    private var appends: Held<Void>
-    private var steps: Held<Void>
-    private var questions: Held<Void>
-    private var previews: Held<Void>
-    private var assemblies: Held<Void>
+    private let permission: Held<Bool>
+    private let starts: Held<Void>
+    private let appends: Held<Void>
+    private let steps: Held<Void>
+    private let questions: Held<Void>
+    private let previews: Held<Void>
+    private let assemblies: Held<Void>
 
-    init(seed: UInt64) {
-        random = SeededGenerator(seed: seed)
+    init() {
         let requests = Pending<Bool>()
         h.permission.pendingRequest = requests
         h.frames.holdStarts = true
         h.stitcher.holdAppends = true
         h.stitcher.holdPreview = true
         h.stitcher.holdAssembles = true
-        h.stitcher.stationaryFramesForEnd = 2
         h.scroller.holdSteps = true
         h.scroller.holdEndQueries = true
         permission = Held(requests)
+        starts = Held(h.frames.starts)
         appends = Held(h.stitcher.appends)
         steps = Held(h.scroller.pendingSteps)
         questions = Held(h.scroller.pendingEndQueries)
         previews = Held(h.stitcher.previews)
         assemblies = Held(h.stitcher.assembles)
-        trace = [TraceLine(action: nil, params: [], state: settledState)]
+        place = Place(sight: Sight(away: false, phase: "idle", command: false))
+        trace = [TraceLine(action: nil, params: [], state: place.sight.spec)]
     }
 
-    // MARK: The model's state, in the words of the spec
+    // MARK: The model's state
 
     private var isPaused: Bool {
         if case .paused = model.state { true } else { false }
@@ -102,9 +173,12 @@ private final class ScrollRun {
     private var isInterruptible: Bool { isCapturing || model.state == .selecting || model.state == .armed }
     /// A Stop or a limit stopped the stream, but waits for the frame that is being matched.
     private var isFinishing: Bool { isCapturing && h.frames.stopCount > streamStopsAtStart }
-    private var scrolls: Bool { model.state == .collecting && model.mode == .automatic && !isFinishing }
+    private var isScrolling: Bool { model.state == .collecting && model.mode == .automatic && !isFinishing }
     /// The other sleeper is the time limit.
     private var isTimerSet: Bool { isCapturing && h.clock.pendingSleepCount == 2 }
+    private var isAllowed: Bool {
+        h.settings.preferences.automaticScrollingEnabled && h.accessibility.isTrusted
+    }
 
     private var phase: String {
         switch model.state {
@@ -127,55 +201,301 @@ private final class ScrollRun {
     }
 
     /// What a command has changed by the time it returns.
-    private var state: [String: Any] {
-        var session: [String: Any] = ["phase": phase, "...": 0]
-        if isCapturing || model.state == .armed { session["automatic"] = model.mode == .automatic }
-        if isCapturing || model.state == .reviewing { session["frames"] = min(model.acceptedFrames, 2) }
-        if isCapturing { session["finish"] = isFinishing }
-        return ["away": away, "s": session]
+    private var sight: Sight {
+        Sight(
+            away: away, phase: phase,
+            automatic: isCapturing || model.state == .armed ? model.mode == .automatic : nil,
+            kept: isCapturing || model.state == .reviewing ? model.acceptedFrames > 0 : nil,
+            finish: isCapturing ? isFinishing : nil)
     }
 
     /// The same and more, once the model waits for its next answer.
-    private var settledState: [String: Any] {
-        var all = state
-        var session = all["s"] as? [String: Any] ?? [:]
+    private var settledSight: Sight {
+        var all = sight
+        all.command = permission.isAwaited
         if isCapturing {
-            session["append"] = appends.isAwaited
-            session["timer"] = isTimerSet
+            all.append = appends.isAwaited
+            all.timer = isTimerSet
         }
-        if scrolls, !steps.isAwaited { session["step"] = "none" }
-        if scrolls, !questions.isAwaited { session["asked"] = "none" }
-        if model.state == .reviewing { session["review"] = review }
-        all["s"] = session
-        all["command"] = permission.isAwaited
+        if isScrolling, !steps.isAwaited { all.step = "none" }
+        if isScrolling, !questions.isAwaited { all.asked = "none" }
+        if model.state == .reviewing { all.review = review }
         return all
+    }
+
+    // MARK: Trying everything
+
+    /// Takes about 10,000 moves through 214 places. When a change needs far more, `Place` tells apart
+    /// what does not matter.
+    func tryEverything() async throws {
+        while let move = exploration.next(from: place, moves: possibleMoves) {
+            let start = place
+            try await make(move)
+            exploration.learn(move, from: start, to: place)
+            try #require(trace.count < 40_000, "\(exploration.placeCount) places and still more to try")
+        }
+        #expect(exploration.untriedCount == 0, "some moves are in places that no known way leads to")
+    }
+
+    /// Everything that can happen here. Whatever ends a capture ends it in every place, so each place
+    /// tries one way to stop it and one to interrupt it, in turn.
+    private var possibleMoves: [Move] {
+        var moves = Move.allCases.filter(isPossible)
+        guard isCapturing else { return moves }
+        for endings in [
+            [.stop, .timeRunsOut],
+            [.cancel, .displayChanges, .targetGoes, .lock, .sleep, .streamEnds, .streamFails],
+        ] as [[Move]] {
+            let possible = moves.filter(endings.contains)
+            guard !possible.isEmpty else { continue }
+            let chosen = possible[exploration.placeCount % possible.count]
+            moves.removeAll { endings.contains($0) && $0 != chosen }
+        }
+        return moves
+    }
+
+    private func isPossible(_ move: Move) -> Bool {
+        if place.unsettled != nil { return move == .turn || specAction(of: move) != nil }
+        return switch move {
+        case .turn: false
+        case .refusals: true
+        case .press, .pressUnpermitted: canBegin
+        case .permit, .deny: permission.isAwaited
+        case .openStream: starts.isAwaited
+        case .frame, .streamEnds, .streamFails: h.frames.frames.waiterCount > 0
+        case .matches, .isOverLimit: appends.isAwaited
+        case .isStill, .isAtRest, .isUnclear: appends.isAwaited && model.acceptedFrames > 0  // a first view matches
+        case .scrolls, .isAtEnd, .losesTarget: steps.isAwaited
+        case .timerFires, .pageStops: isTimerSet
+        case .timeRunsOut: isCapturing && !isFinishing
+        case .questionIsAnswered: questions.isAwaited
+        case .turnSettingOff, .revokeTrust: isScrolling && isAllowed
+        case .draws, .cannotDraw: previews.isAwaited
+        case .accept: model.canAccept
+        case .assembles, .cannotAssemble: assemblies.isAwaited
+        default: place.isAllowed && specAction(of: move) != nil  // a command does not depend on `isAllowed`
+        }
+    }
+
+    /// `AppModel` drops a command while the first one waits for the permission.
+    private var canBegin: Bool { !away && !permission.isAwaited && !isInterruptible && model.state != .reviewing }
+
+    /// The step of the spec that a command is in this state; nil when the model must refuse it.
+    private func specAction(of command: Move) -> String? {
+        switch command {
+        case .chooseAutomatic, .chooseManual: model.state == .selecting ? "ChooseTarget" : nil
+        case .start: model.state == .armed ? "Start" : nil
+        case .pause: model.state == .collecting && !isFinishing ? "Pause" : nil
+        case .resume: isPaused && !isFinishing ? "Resume" : nil
+        case .stop: isCapturing && !isFinishing ? "Stop" : nil
+        case .discard: model.state == .reviewing && model.canDiscard ? "Discard" : nil
+        case .cancel, .displayChanges: isInterruptible ? "Interrupt" : nil
+        case .targetGoes: isCapturing || model.state == .armed ? "Interrupt" : nil
+        case .lock, .sleep: away ? nil : "Leave"
+        case .unlock: away ? "Return" : nil
+        default: nil
+        }
+    }
+
+    private func make(_ move: Move) async throws {
+        switch move {
+        case .turn: await settle()
+        case .refusals:
+            try await giveEveryLateAnswer()
+            try await requireNoChange { refuse() }
+        case .chooseAutomatic, .chooseManual:
+            h.accessibility.isTrusted = true
+            h.settings.update { $0.automaticScrollingEnabled = move == .chooseAutomatic }
+            await command(move, move == .chooseAutomatic) { model.chooseTarget(h.target) }
+        case .start:
+            streamStopsAtStart = h.frames.stopCount
+            await command(move) { model.start() }
+        case .pause: await command(move) { model.pause() }
+        case .resume: await command(move) { model.resume() }
+        case .stop: await command(move) { model.stop() }
+        case .discard: await command(move) { model.discard() }
+        case .cancel: await command(move, "canceled") { model.cancel() }
+        case .displayChanges: await command(move, "failed") { model.interrupt(because: .displayChanged) }
+        case .targetGoes: await command(move, "failed") { model.targetLost() }
+        case .lock, .sleep:
+            // `AppModel` also withdraws a command that still waits.
+            await command(move, move == .sleep && isInterruptible ? "canceled" : "failed") {
+                away = true
+                begin?.cancel()
+                permission.expire()
+                if move == .sleep { model.cancelForSleep() } else { model.interrupt(because: .screenLocked) }
+            }
+        case .unlock: await command(move) { away = false }
+        case .turnSettingOff:
+            h.settings.update { $0.automaticScrollingEnabled = false }
+            updatePlace()
+        case .revokeTrust:
+            h.accessibility.isTrusted = false
+            updatePlace()
+        case .press, .pressUnpermitted:
+            h.permission.isGranted = move == .press
+            if move == .press { record("Command") }
+            await event(move == .press ? "Begin" : "Command") { begin = Task { await model.begin() } }
+        case .accept: await event("Accept") { Task { await model.accept() } }
+        case .permit, .deny:
+            try await answer(permission, move == .permit, as: move == .permit ? "Begin" : "Denied")
+        case .openStream:
+            // No step of the spec: the first frame can take as long as it likes.
+            try await requireNoChange(late: starts.giveLate(())) {}
+            try await requireNoChange { starts.give(()) }
+        case .frame:
+            if model.state == .collecting { questions.expire() }  // the page moved, which answers them
+            await event("Frame") { h.frames.deliver() }
+        case .streamEnds: await event("Interrupt", "canceled") { h.frames.frames.resolve(.failure(.canceled)) }
+        case .streamFails: await event("Interrupt", "failed") { h.frames.frames.resolve(.failure(.displayChanged)) }
+        case .matches: try await match(.accepted(offset: 40), "accepted")
+        case .isStill, .isAtRest:
+            h.stitcher.stationaryFramesForEnd = move == .isAtRest ? 1 : .max
+            try await match(.stationary, move == .isAtRest ? "atRest" : "still")
+        case .isUnclear: try await match(.ambiguous(.lowConfidence), "ambiguous")
+        case .isOverLimit: try await match(.limitReached(.memory), "limit")
+        case .scrolls: try await answerStep(.scrolled, "scrolled")
+        case .isAtEnd: try await answerStep(.reachedEnd, "atEnd")
+        case .losesTarget: try await answerStep(.targetLost, "targetLost")
+        case .timerFires: await fireTimer()
+        case .pageStops:
+            // After a few steps that bring no frame, the model asks whether the page is at its end.
+            while isTimerSet {
+                await fireTimer()
+                if steps.isAwaited { try await answerStep(.scrolled, "scrolled") }
+            }
+        case .timeRunsOut: await event("Stop") { h.clock.advance(bySeconds: ScrollSessionModelEndingTests.maxSeconds) }
+        case .questionIsAnswered: try await answer(questions, (), as: "EndAnswered")
+        case .draws, .cannotDraw:
+            h.stitcher.previewFails = move == .cannotDraw
+            try await answer(previews, (), as: "Previewed", move == .draws)
+        case .assembles, .cannotAssemble:
+            h.stitcher.assembleFails = move == .cannotAssemble
+            try await answer(assemblies, (), as: "Assembled", move == .assembles)
+        }
+    }
+
+    /// Gives every command the model must refuse now. A menu item or a button can be a moment late.
+    private func refuse() {
+        if model.state != .selecting { model.chooseTarget(h.target) }
+        if model.state != .armed { model.start() }
+        if specAction(of: .pause) == nil { model.pause() }
+        if specAction(of: .resume) == nil { model.resume() }
+        if specAction(of: .stop) == nil { model.stop() }
+        if model.state == .reviewing, !model.canDiscard { model.discard() }
+        if !isInterruptible {
+            if model.state != .reviewing { model.cancel() }  // nothing offers Cancel in a review
+            model.interrupt(because: .displayChanged)
+            model.targetLost()
+        }
+        if isInterruptible || model.state == .reviewing { Task { await model.begin() } }
+        if !model.canAccept { Task { await model.accept() } }
+    }
+
+    private func match(_ result: ScrollAppendResult, _ name: String) async throws {
+        try await answer(appends, (), as: "Appended", name, origin: .frame, mayEnd: name == "atRest") {
+            h.stitcher.script = [result]
+        }
+    }
+
+    private func answerStep(_ answer: AutoScrollStep, _ name: String) async throws {
+        let isOff = !h.settings.preferences.automaticScrollingEnabled
+        try await self.answer(steps, (), as: "StepAnswered", isOff ? "off" : name) {
+            h.scroller.steps = [answer]
+            if isOff { wasAutomatic = false }  // the step says so itself
+        }
+    }
+
+    private func fireTimer() async {
+        await event("TimerFired", origin: .timer, mayEnd: true) {
+            h.clock.advance(bySeconds: ScrollSessionModelEndingTests.settleSeconds)
+        }
+    }
+
+    private func giveEveryLateAnswer() async throws {
+        let given = [
+            permission.giveLate(true), starts.giveLate(()), appends.giveLate(()), steps.giveLate(()),
+            questions.giveLate(()), previews.giveLate(()), assemblies.giveLate(()),
+        ]
+        try await requireNoChange(late: given.contains(true)) {}
     }
 
     // MARK: Recording
 
-    private func record(_ action: String, _ params: Any..., state: [String: Any] = [:]) {
-        trace.append(TraceLine(action: action, params: params, state: state))
+    private func record(_ action: String, _ param: Any? = nil, state: [String: Any] = [:]) {
+        trace.append(TraceLine(action: action, params: param.map { [$0] } ?? [], state: state))
     }
 
-    private func requireUnchanged(_ before: [String: Any], _ now: [String: Any], after event: String) throws {
-        let isSame = before as NSDictionary == now as NSDictionary
-        try #require(isSame, "\(event) changed \(before) to \(now) at line \(trace.count)")
+    /// Something the model obeys before it returns.
+    private func command(_ move: Move, _ param: Any? = nil, run: () -> Void) async {
+        guard let action = specAction(of: move) else { return }
+        let isSecond = place.unsettled != nil
+        if move == .pause || move == .resume {
+            place.step?.isStale = true
+            place.question?.isStale = true
+        }
+        run()
+        record(action, param, state: sight.spec)
+        if !isSecond, move == .start || move == .resume || move == .stop {
+            place.unsettled = move
+        } else {
+            await settle()
+        }
     }
 
-    /// Lets the model run until it waits again, and records the scroll step it sent or gave up.
-    private func settle() async {
-        await drain(30)
-        isUnsettled = false
+    /// Gives the model an answer it waits for. Before that come the ones asked for by sessions that
+    /// are over, which must change nothing.
+    private func answer<Value>(
+        _ held: Held<Value>, _ value: Value, as action: String, _ param: Any? = nil,
+        origin: Origin = .command, mayEnd: Bool = false, script: () -> Void = {}
+    ) async throws {
+        try await requireNoChange(late: held.giveLate(value)) {}
+        script()
+        await event(action, param, origin: origin, mayEnd: mayEnd) { held.give(value) }
+    }
+
+    /// Something the model takes in on its next turn. With `mayEnd`, the model may ask whether the page
+    /// is at its end, and answers for itself while it may not scroll.
+    private func event(
+        _ action: String, _ param: Any? = nil, origin: Origin = .command, mayEnd: Bool = false, run: () -> Void
+    ) async {
+        let wasScrolling = isScrolling
+        run()
+        record(action, param)
+        await settle(after: origin, mayHaveEnded: mayEnd && wasScrolling)
+    }
+
+    /// A refused command, or an answer that comes too late.
+    private func requireNoChange(late: Bool = true, run: () -> Void) async throws {
+        guard late else { return }
+        let before = place.sight
+        run()
+        await settle()
+        let isSame = before == place.sight
+        try #require(
+            isSame, "a refused command or a late answer counted, after \(trace.suffix(12).compactMap(\.action))")
+    }
+
+    /// Lets the model run until it waits again, and records what it did by itself.
+    private func settle(after origin: Origin = .command, mayHaveEnded: Bool = false) async {
+        await drain(8)  // too few turns would show: the recorded state would not be the spec's
         if h.scroller.stepCount > stepsSent {
             record("SendStep", true)
+            place.step = Request(origin: origin)
         } else if wasAutomatic, isCapturing, model.mode == .manual {
             record("SendStep", false)
+        } else if mayHaveEnded, isFinishing || !isCapturing {
+            record("EndAnswered")
         }
         stepsSent = h.scroller.stepCount
         wasAutomatic = isCapturing && model.mode == .automatic
-        if h.scroller.endQueryDirections.count > questionsAsked { questions.expire(keeping: 1) }
+        if h.scroller.endQueryDirections.count > questionsAsked {
+            if place.question?.isStale == true { questions.expire(keeping: 1) }
+            place.question = Request(origin: origin)
+        }
         questionsAsked = h.scroller.endQueryDirections.count
         if !isCapturing {
+            starts.expire()
             appends.expire()
             steps.expire()
             questions.expire()
@@ -184,254 +504,16 @@ private final class ScrollRun {
                 assemblies.expire()
             }
         }
-        trace[trace.count - 1].state = settledState
+        trace[trace.count - 1].state = settledSight.spec
+        updatePlace()
     }
 
-    /// Something the model obeys before it returns. Now and then the next command comes before the
-    /// tasks this one started get their turn.
-    private func command(_ action: String?, _ params: Any..., run: () -> Void) async throws {
-        let before = state
-        run()
-        if let action {
-            trace.append(TraceLine(action: action, params: params, state: state))
-        } else {
-            try requireUnchanged(before, state, after: "a refused command")
-        }
-        isUnsettled = true
-        if chance(2, of: 3) { await settle() }
-    }
-
-    /// Something the model takes in on its next turn. With `asks`, the model may ask whether the
-    /// page is at its end, and answers for itself while it may not scroll.
-    private func event(_ action: String?, _ params: Any..., asks: Bool = false, run: () -> Bool) async throws {
-        if isUnsettled { await settle() }
-        let before = settledState
-        let mayEnd = asks && scrolls
-        let counts = run()
-        guard let action, counts else {
-            await settle()
-            return try requireUnchanged(before, settledState, after: "a late answer")
-        }
-        trace.append(TraceLine(action: action, params: params, state: [:]))
-        if action == "StepAnswered", params.first as? String == "off" { wasAutomatic = false }
-        await settle()
-        if mayEnd, isFinishing || !isCapturing { record("EndAnswered", state: settledState) }
-    }
-
-    // MARK: Moves
-
-    private func chance(_ count: Int, of total: Int) -> Bool { Int.random(in: 0..<total, using: &random) < count }
-
-    /// The next thing to happen, likelier to carry the session on than to end it.
-    func move() async throws {
-        switch Int.random(in: 0..<80, using: &random) {
-        case 0: try await leave()
-        case 1..<3: try await interrupt()
-        case 3: h.settings.update { $0.automaticScrollingEnabled.toggle() }
-        case 4: h.accessibility.isTrusted.toggle()
-        case 5..<14: try await pressAnything()
-        case 14..<30: try await goOn()
-        default: try await answer()
-        }
-    }
-
-    private func goOn() async throws {
-        if away {
-            try await command("Return") { away = false }
-            return
-        }
-        switch model.state {
-        case .idle, .accepted, .canceled, .failed: try await press()
-        case .selecting: try await chooseTarget()
-        case .armed: try await start()
-        case .collecting: break
-        case .paused: try await resume()
-        case .reviewing: try await accept()
-        }
-    }
-
-    private func pressAnything() async throws {
-        switch Int.random(in: 0..<9, using: &random) {
-        case 0: try await press()
-        case 1: try await chooseTarget()
-        case 2: try await start()
-        case 3, 4: try await command(model.state == .collecting && !isFinishing ? "Pause" : nil) { model.pause() }
-        case 5: try await resume()
-        case 6: try await command(isCapturing && !isFinishing ? "Stop" : nil) { model.stop() }
-        case 7: try await accept()
-        default:
-            if model.state == .reviewing {
-                try await command(model.canDiscard ? "Discard" : nil) { model.discard() }
-            }
-        }
-    }
-
-    /// The menu command. A second one waits for the answer to the first (`AppModel`).
-    private func press() async throws {
-        if isUnsettled { await settle() }
-        guard !away, !permission.isAwaited else { return }
-        guard !isInterruptible, model.state != .reviewing else {
-            return try await event(nil) {
-                Task { await model.begin() }
-                return true
-            }
-        }
-        h.permission.isGranted = chance(3, of: 4)
-        if h.permission.isGranted {
-            record("Command")
-            try await event("Begin") {
-                begin = Task { await model.begin() }
-                return true
-            }
-        } else {
-            try await event("Command") {
-                begin = Task { await model.begin() }
-                return true
-            }
-        }
-    }
-
-    private func chooseTarget() async throws {
-        if model.state == .selecting {
-            h.settings.update { $0.automaticScrollingEnabled = chance(5, of: 6) }
-            h.accessibility.isTrusted = chance(5, of: 6)
-        }
-        try await command(model.state == .selecting ? "ChooseTarget" : nil) { model.chooseTarget(h.target) }
-    }
-
-    private func start() async throws {
-        if model.state == .armed { streamStopsAtStart = h.frames.stopCount }
-        try await command(model.state == .armed ? "Start" : nil) { model.start() }
-    }
-
-    private func resume() async throws {
-        try await command(isPaused && !isFinishing ? "Resume" : nil) { model.resume() }
-    }
-
-    private func accept() async throws {
-        if isUnsettled { await settle() }
-        try await event(model.canAccept ? "Accept" : nil) {
-            Task { await model.accept() }
-            return true
-        }
-    }
-
-    /// The screen locks or the Mac sleeps: `AppModel` also withdraws a command that still waits.
-    private func leave() async throws {
-        guard !away else { return }
-        let sleeps = chance(1, of: 2)
-        try await command("Leave", sleeps && isInterruptible ? "canceled" : "failed") {
-            away = true
-            begin?.cancel()
-            permission.expire()
-            if sleeps { model.cancelForSleep() } else { model.interrupt(because: .screenLocked) }
-        }
-    }
-
-    private func interrupt() async throws {
-        switch Int.random(in: 0..<4, using: &random) {
-        case 0:
-            guard model.state != .reviewing else { return }  // nothing offers Cancel there
-            try await command(isInterruptible ? "Interrupt" : nil, "canceled") { model.cancel() }
-        case 1:
-            try await command(isInterruptible ? "Interrupt" : nil, "failed") {
-                model.interrupt(because: .displayChanged)
-            }
-        case 2:
-            try await command(isCapturing || model.state == .armed ? "Interrupt" : nil, "failed") {
-                model.targetLost()
-            }
-        default:
-            if isUnsettled { await settle() }
-            try await event(isCapturing && !isFinishing ? "Stop" : nil) {
-                h.clock.advance(bySeconds: ScrollSessionModelEndingTests.maxSeconds)
-                return true
-            }
-        }
-    }
-
-    // MARK: Answers
-
-    private func answer() async throws {
-        if isUnsettled { await settle() }
-        var waiting: [() async throws -> Void] = []
-        if permission.pending.waiterCount > 0 { waiting.append(answerPermission) }
-        if h.frames.starts.waiterCount > 0 { waiting.append(openStream) }
-        if h.frames.frames.waiterCount > 0 { waiting.append(deliverFrame) }
-        if appends.pending.waiterCount > 0 { waiting.append(matchFrame) }
-        if steps.pending.waiterCount > 0 { waiting.append(answerStep) }
-        if isTimerSet { waiting.append(fireTimer) }
-        if questions.pending.waiterCount > 0 { waiting.append(answerQuestion) }
-        if previews.pending.waiterCount > 0 { waiting.append(drawPreview) }
-        if assemblies.pending.waiterCount > 0 { waiting.append(assemble) }
-        try await waiting.randomElement(using: &random)?()
-    }
-
-    private func answerPermission() async throws {
-        let granted = chance(3, of: 4)
-        try await event(granted ? "Begin" : "Denied") { permission.resolve(granted) }
-    }
-
-    private func openStream() async throws {
-        try await event(nil) { h.frames.starts.resolve(()) }
-    }
-
-    private func deliverFrame() async throws {
-        if chance(1, of: 40) {
-            let canceled = chance(1, of: 2)
-            return try await event("Interrupt", canceled ? "canceled" : "failed") {
-                h.frames.frames.resolve(.failure(canceled ? .canceled : .displayChanged))
-            }
-        }
-        if model.state == .collecting { questions.expire() }  // the page moved, which answers them
-        try await event("Frame") { h.frames.deliver() }
-    }
-
-    private func matchFrame() async throws {
-        let isFirst = appends.isAwaited && model.acceptedFrames == 0
-        let isAtRest = h.stitcher.consecutiveStationary + 1 >= h.stitcher.stationaryFramesForEnd
-        let results: [(ScrollAppendResult, String)] = [
-            (.accepted(offset: 40), "accepted"), (.accepted(offset: 40), "accepted"),
-            (.limitReached(.memory), "limit"), (.ambiguous(.lowConfidence), "ambiguous"),
-            (.stationary, isAtRest ? "atRest" : "still"),
-        ]
-        let weights = isFirst ? [0, 0, 0, 0, 0, 0, 2] : [0, 1, 3, 4, 4, 4, 4, 4, 0, 1]
-        let (result, name) = results[weights.randomElement(using: &random) ?? 0]
-        h.stitcher.script = [result]
-        try await event("Appended", name, asks: name == "atRest") { appends.resolve(()) }
-    }
-
-    private func answerStep() async throws {
-        let answers: [(AutoScrollStep, String)] = [
-            (.scrolled, "scrolled"), (.reachedEnd, "atEnd"), (.targetLost, "targetLost"),
-        ]
-        let (answer, name) = answers[chance(9, of: 10) ? 0 : chance(1, of: 2) ? 1 : 2]
-        h.scroller.steps = [answer]
-        let isOff = !h.settings.preferences.automaticScrollingEnabled
-        try await event("StepAnswered", isOff ? "off" : name) { steps.resolve(()) }
-    }
-
-    private func fireTimer() async throws {
-        try await event("TimerFired", asks: true) {
-            h.clock.advance(bySeconds: ScrollSessionModelEndingTests.settleSeconds)
-            return true
-        }
-    }
-
-    private func answerQuestion() async throws {
-        h.scroller.atEnd = [true, false, nil].randomElement(using: &random) ?? nil
-        try await event("EndAnswered") { questions.resolve(()) }
-    }
-
-    private func drawPreview() async throws {
-        let isDrawn = chance(9, of: 10)
-        h.stitcher.previewFails = !isDrawn
-        try await event("Previewed", isDrawn) { previews.resolve(()) }
-    }
-
-    private func assemble() async throws {
-        let fits = chance(3, of: 4)
-        h.stitcher.assembleFails = !fits
-        try await event("Assembled", fits) { assemblies.resolve(()) }
+    private func updatePlace() {
+        place.sight = settledSight
+        place.unsettled = nil
+        place.isStreamOpen = h.frames.frames.waiterCount > 0
+        if !steps.isAwaited { place.step = nil }
+        if !questions.isAwaited { place.question = nil }
+        place.isAllowed = isAllowed || !(isCapturing && model.mode == .automatic)
     }
 }

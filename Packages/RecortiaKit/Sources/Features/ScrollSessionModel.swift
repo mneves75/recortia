@@ -444,27 +444,22 @@ public final class ScrollSessionModel {
     }
 
     private func evaluateEndOfPage(_ target: CaptureTarget, id: UUID) async -> EndOfPageOutcome {
-        guard stitcher.endOfPageDetected else {
-            pageEndLikely = false
-            return .proceed
-        }
-        guard mode == .automatic else {
-            pageEndLikely = true
-            return .proceed
-        }
-        // Stationary frames are also what a stalled, lazy-loading page produces:
-        // complete only when the target confirms its scroll area is at its end.
+        pageEndLikely = stitcher.endOfPageDetected && mode == .manual
+        // A step that is under way can still move the page.
+        guard stitcher.endOfPageDetected, mode == .automatic, machine.autoStepOwner != id else { return .proceed }
         let epoch = machine.pauseEpoch
-        let atEnd: Bool? =
-            if settings.preferences.automaticScrollingEnabled && accessibility.isTrusted {
-                await autoScroller?.isAtEnd(target, direction: direction)
-            } else {
-                nil
-            }
+        let isAtEnd = await confirmsEnd(target)
         guard isCurrent(id), machine.pendingFinish == nil else { return .finished }
         guard state == .collecting, mode == .automatic, machine.pauseEpoch == epoch else { return .skipAutoStep }
-        finishCollecting(partial: atEnd == true ? nil : .stoppedMoving)
+        finishCollecting(partial: isAtEnd ? nil : .stoppedMoving)
         return .finished
+    }
+
+    /// Whether the target confirms that its page is at the end. A page that does not move can also be
+    /// stalled or still loading, so without that answer the result is partial.
+    private func confirmsEnd(_ target: CaptureTarget) async -> Bool {
+        guard settings.preferences.automaticScrollingEnabled, accessibility.isTrusted else { return false }
+        return await autoScroller?.isAtEnd(target, direction: direction) == true
     }
 
     /// Starts a step outside the settle timer's task. A frame cancels that timer, and a step it
@@ -513,6 +508,8 @@ public final class ScrollSessionModel {
         }
         switch step {
         case .scrolled:
+            // A frame that is still being matched answers this step, however long the match takes.
+            guard !machine.appendInFlight else { return }
             settleTask?.cancel()
             settleTask = Task { [weak self, clock] in
                 do { try await clock.sleep(for: Self.automaticSettleInterval) } catch { return }
@@ -525,27 +522,18 @@ public final class ScrollSessionModel {
         }
     }
 
-    /// No frame answered the last scroll step: the page did not move.
+    /// No frame answered the last scroll step: the page did not move. Runs in `settleTask`, which the
+    /// next frame, Pause, Resume and every ending cancel.
     private func settleElapsed(_ target: CaptureTarget, id: UUID) async {
-        guard isCurrent(id), state == .collecting, machine.pendingFinish == nil, mode == .automatic else { return }
+        guard isCurrent(id) else { return }
         unansweredSteps += 1
-        if unansweredSteps >= ScrollStitcher.endOfPageStationaryFrames, stitcher.acceptedFrameCount > 0 {
-            // No frame is also what a stalled, lazy-loading page looks like: complete only when
-            // the target confirms its scroll area is at its end.
-            let epoch = machine.pauseEpoch
-            let atEnd: Bool? =
-                if settings.preferences.automaticScrollingEnabled && accessibility.isTrusted {
-                    await autoScroller?.isAtEnd(target, direction: direction)
-                } else {
-                    nil
-                }
-            guard isCurrent(id), state == .collecting, machine.pendingFinish == nil, mode == .automatic,
-                machine.pauseEpoch == epoch
-            else { return }
-            finishCollecting(partial: atEnd == true ? nil : .stoppedMoving)
+        guard unansweredSteps >= ScrollStitcher.endOfPageStationaryFrames else {
+            startStep(target, id: id)
             return
         }
-        startStep(target, id: id)
+        let isAtEnd = await confirmsEnd(target)
+        guard isCurrent(id) else { return }
+        finishCollecting(partial: isAtEnd ? nil : .stoppedMoving)
     }
 
     /// The 2-minute limit, independent of frame arrival; paused time counts.

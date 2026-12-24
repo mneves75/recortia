@@ -10,7 +10,7 @@ cd "${0:A:h}/.."
 export DEVELOPER_DIR
 # xcodebuild hands the test process only TEST_RUNNER_ variables, without the prefix.
 export TEST_RUNNER_RECORTIA_VISION_UNAVAILABLE=${RECORTIA_VISION_UNAVAILABLE:-}
-# SpecTrace checks random runs of the Swift code against specs/tla with this.
+# SpecTrace checks recorded runs of the Swift code against specs/tla with this.
 tools=$(mktemp -d "${TMPDIR:-/tmp}/recortia-tests.XXXXXX")
 trap 'rm -rf -- "$tools"' EXIT
 everystate=$(scripts/pinned-tool.sh everystate "$tools")

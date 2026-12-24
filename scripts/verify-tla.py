@@ -8,8 +8,8 @@ A spec can name defects its properties must catch, one per line:
 Each is checked again with `CONSTANT Bugs = {}` replaced by that defect, and passes only when the
 named property fails: a property nothing can break proves nothing.
 
-The Swift side is the tests that call SpecTrace: they run the real code at random and check that the
-same specs allow every step, in every run of scripts/test-packages.sh.
+The Swift side is the tests that call SpecTrace: they drive the Swift code and check that the same
+specs allow every step it takes, in every run of scripts/test-packages.sh.
 
 Usage: scripts/verify-tla.py [spec names...]   (default: every spec)
 """
