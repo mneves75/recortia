@@ -74,13 +74,3 @@ struct DesktopGeometryTests {
                 == nil)
     }
 }
-
-@MainActor
-@Suite("Live display enumeration (reads NSScreen only; no capture, no permission)")
-struct LiveDisplayTests {
-}
-
-@Suite("Repeat-last-region binding (FR-02)")
-struct RepeatRegionTests {
-
-}

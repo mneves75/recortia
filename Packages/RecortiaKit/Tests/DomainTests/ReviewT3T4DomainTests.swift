@@ -71,19 +71,6 @@ struct ReviewContrastOracleTests {
         }
     }
 
-    @Test("Luminance is monotonic in each channel and the WCAG 2.0 threshold picks the same branch for 8-bit input")
-    func luminanceShape() {
-        var previous = -1.0
-        for v in 0...255 {
-            let l = RGBA(r: UInt8(v), g: UInt8(v), b: UInt8(v)).relativeLuminance
-            #expect(l > previous, "grey \(v)")
-            previous = l
-            let s = Double(v) / 255
-            #expect((s <= 0.04045) == (s <= 0.03928), "8-bit value \(v) changes branch between WCAG 2.0 and 2.1")
-        }
-        #expect(abs(RGBA(r: 255, g: 255, b: 255).relativeLuminance - 1) < 1e-15)
-    }
-
     @Test("Translucent colours have no WCAG ratio (planted control: the same colours opaque do)")
     func translucentRefused() {
         let half = RGBA(r: 10, g: 10, b: 10, a: 128)

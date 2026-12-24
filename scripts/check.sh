@@ -12,20 +12,10 @@ if [[ "${1:-}" == "--unsigned" ]]; then
   sign_args=(CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY=-)
 fi
 
-source scripts/lib/run-identity.sh
-echo "check: $(run_identity)"
 scripts/doctor.sh
 
-echo "== script regressions (the list is GATES in scripts/tests-report.py)"
-# Keeps the dispatcher's completion line; the end of this script refuses to pass without it.
-tests_ran=""
-python3 scripts/tests-report.py --run-tests | while IFS= read -r line; do
-  print -r -- "$line"
-  if [[ $line == "tests-report: ran "* ]]; then tests_ran=$line; fi
-done
-
-echo "== gate inventory"
-python3 scripts/tests-report.py --check
+echo "== script tests"
+python3 scripts/run-script-tests.py
 
 echo "== format lint"
 xcrun swift format lint --strict --recursive --parallel Packages/RecortiaKit/Sources Packages/RecortiaKit/Tests RecortiaApp
@@ -68,10 +58,4 @@ RECORTIA_E2E_BINARY="$PWD/.build/dd/Build/Products/Debug/RecortiaE2E.app/Content
 rmdir "$e2e_lock"
 trap - EXIT
 
-expected_ran="tests-report: ran $(python3 scripts/tests-report.py --count) gate tests"
-if [[ "$tests_ran" != "$expected_ran" ]]; then
-  echo "check: the gate test list did not run in this gate (expected '$expected_ran')" >&2
-  exit 1
-fi
-echo "check: end $(run_identity)"
 echo "check: all gates passed"

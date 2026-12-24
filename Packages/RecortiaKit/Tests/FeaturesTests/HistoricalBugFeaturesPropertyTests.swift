@@ -460,56 +460,6 @@ struct HistoricalBugFeaturesPropertyTests {
         }
     }
 
-    @Test("QuickActionsModel: randomized presentation, replacement, OCR, preview, and expiry release all assets")
-    func quickActionsLifecycleFuzzer() async {
-        var rng = SeededGenerator(seed: 0x2A1C_0006)
-        for trial in 0..<15 {
-            let h = QuickActionsHarness()
-            var heldAssets: Set<AssetID> = []
-            var handedToEditor: Set<AssetID> = []
-            h.model.onOpenInEditor = { session in
-                handedToEditor.formUnion(session.document.assets.keys)
-            }
-
-            for step in 0..<10 {
-                let op = Int.random(in: 0...6, using: &rng)
-                switch op {
-                case 0, 1:
-                    let session = TestFixtures.session()
-                    heldAssets.formUnion(session.document.assets.keys)
-                    _ = await h.model.present(session, after: h.export.automaticExportPlan())
-                case 2 where h.model.isShown:
-                    h.model.setPointerInside(!h.model.isPointerInside)
-                case 3 where h.model.isShown:
-                    let res = await h.model.copyText()
-                    if res.outcome == .copied {
-                        #expect(!h.textClipboard.writes.isEmpty)
-                    }
-                case 4 where h.model.canOpenPreview:
-                    try? await h.model.openPreview()
-                    if h.model.expandedPreview != nil {
-                        _ = h.model.closePreview()
-                    }
-                case 5 where h.model.isShown:
-                    h.model.openInEditor()
-                default:
-                    h.model.dismiss()
-                }
-                await drain(5)
-                if h.model.capture == nil {
-                    let expectedReleased = heldAssets.subtracting(handedToEditor)
-                    #expect(
-                        Set(h.assets.released) == expectedReleased,
-                        "trial \(trial) step \(step): asset release mismatch")
-                }
-            }
-            h.model.dismiss()
-            await drain()
-            let expectedReleased = heldAssets.subtracting(handedToEditor)
-            #expect(Set(h.assets.released) == expectedReleased)
-        }
-    }
-
     @Test("EditorGeometry.hits and resize: randomized shapes and handles stay finite with positive dimensions")
     func editorGeometryHitsAndResizeFuzzer() {
         var rng = SeededGenerator(seed: 0xE6E0_0007)

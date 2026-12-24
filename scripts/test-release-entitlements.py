@@ -9,6 +9,11 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 GROUP = "Q96FUTC5G8.dev.mvneves.Recortia"
+REVIEWED = {
+    "com.apple.application-identifier": GROUP,
+    "com.apple.developer.team-identifier": "Q96FUTC5G8",
+    "keychain-access-groups": [GROUP],
+}
 
 
 class ReleaseEntitlementTests(unittest.TestCase):
@@ -26,23 +31,7 @@ class ReleaseEntitlementTests(unittest.TestCase):
     def run_gate(self, values: object) -> int:
         return self.run_checker(values).returncode
 
-    def test_application_identifier_is_not_an_access_group(self) -> None:
-        self.assertNotEqual(0, self.run_gate({"com.apple.application-identifier": GROUP}))
-
-    def test_wrong_group_and_wrong_type(self) -> None:
-        for groups in (["OTHER.group"], GROUP, {"name": GROUP}):
-            with self.subTest(groups=groups):
-                self.assertNotEqual(0, self.run_gate({
-                    "com.apple.application-identifier": GROUP, "keychain-access-groups": groups,
-                }))
-
     def test_debug_entitlements_and_temporary_exceptions_are_rejected_for_that_reason(self) -> None:
-        # Otherwise valid, so the only thing wrong is the added key.
-        reviewed = {
-            "com.apple.application-identifier": GROUP,
-            "com.apple.developer.team-identifier": "Q96FUTC5G8",
-            "keychain-access-groups": [GROUP],
-        }
         for key, value, reason in (
             ("get-task-allow", True, "debug entitlement is present"),
             ("get-task-allow", False, "debug entitlement is present"),
@@ -52,28 +41,25 @@ class ReleaseEntitlementTests(unittest.TestCase):
              "com.apple.security.temporary-exception.files.absolute-path.read-write"),
         ):
             with self.subTest(key=key, value=value):
-                result = self.run_checker(dict(reviewed, **{key: value}))
+                result = self.run_checker(REVIEWED | {key: value})
                 self.assertNotEqual(0, result.returncode)
                 self.assertIn(reason, result.stderr)
 
     def test_unknown_runtime_entitlement_is_rejected(self) -> None:
-        self.assertNotEqual(0, self.run_gate({
-            "com.apple.application-identifier": GROUP,
-            "com.apple.developer.team-identifier": "Q96FUTC5G8",
-            "keychain-access-groups": [GROUP],
-            "com.apple.security.cs.disable-library-validation": True,
-        }))
+        self.assertNotEqual(0, self.run_gate(REVIEWED | {"com.apple.security.cs.disable-library-validation": True}))
 
-    def test_reviewed_entitlement_set_is_required(self) -> None:
-        self.assertNotEqual(0, self.run_gate({"keychain-access-groups": [GROUP]}))
+    def test_every_reviewed_entitlement_is_required(self) -> None:
+        for missing in REVIEWED:
+            with self.subTest(missing=missing):
+                result = self.run_checker({key: value for key, value in REVIEWED.items() if key != missing})
+                self.assertNotEqual(0, result.returncode)
+                self.assertIn(f"missing from the distribution build: {missing}", result.stderr)
 
     def test_values_other_than_the_reviewed_ones_are_rejected(self) -> None:
-        reviewed = {
-            "com.apple.application-identifier": GROUP,
-            "com.apple.developer.team-identifier": "Q96FUTC5G8",
-            "keychain-access-groups": [GROUP],
-        }
         for key, value in (
+            ("keychain-access-groups", ["OTHER.group"]),
+            ("keychain-access-groups", GROUP),
+            ("keychain-access-groups", {"name": GROUP}),
             ("keychain-access-groups", [GROUP, "Q96FUTC5G8.dev.mvneves.Other"]),
             ("keychain-access-groups", [GROUP, GROUP]),
             ("keychain-access-groups", []),
@@ -84,14 +70,10 @@ class ReleaseEntitlementTests(unittest.TestCase):
             ("com.apple.application-identifier", "Q96FUTC5G8.dev.mvneves.Other"),
         ):
             with self.subTest(key=key, value=value):
-                self.assertNotEqual(0, self.run_gate(dict(reviewed, **{key: value})))
+                self.assertNotEqual(0, self.run_gate(REVIEWED | {key: value}))
 
     def test_reviewed_entitlement_set_passes(self) -> None:
-        self.assertEqual(0, self.run_gate({
-            "com.apple.application-identifier": GROUP,
-            "com.apple.developer.team-identifier": "Q96FUTC5G8",
-            "keychain-access-groups": [GROUP],
-        }))
+        self.assertEqual(0, self.run_gate(REVIEWED))
 
 
 if __name__ == "__main__":

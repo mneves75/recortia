@@ -294,9 +294,3 @@ struct SettingsStoreTests {
     }
 
 }
-
-@Suite("OnboardingModel (FR-01)")
-@MainActor
-struct OnboardingModelTests {
-
-}
