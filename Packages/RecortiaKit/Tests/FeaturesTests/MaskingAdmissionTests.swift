@@ -336,6 +336,7 @@ struct MaskingAdmissionTests {
             Step(name: "loupe", expectation: .inert) { #expect(model.loupe() == nil) },
             Step(name: "clearRecognition", expectation: .inert) { model.clearRecognition() },
             Step(name: "clearQR", expectation: .inert) { model.clearQR() },
+            Step(name: "cancelRecognition", expectation: .inert) { model.cancelRecognition() },
             // Reads of the document model, not of its pixels.
             Step(name: "frame", expectation: .inert) { _ = model.frame(of: .layer(layer)) },
             Step(name: "kind", expectation: .inert) { _ = model.kind(of: .layer(layer)) },

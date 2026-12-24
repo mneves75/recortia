@@ -382,6 +382,11 @@ public final class ScrollSessionModel {
             switch result {
             case .limitReached(let limit):
                 rejectedAppendPartial = .limit(limit)
+                // Without a first view, Resume has nothing to scroll away from and would wait for good.
+                if acceptedFrames == 0 {
+                    finishCollecting(partial: .limit(limit))
+                    return false
+                }
             case .ambiguous(let reason):
                 rejectedAppendPartial = .ambiguous(reason)
             case .accepted, .stationary:

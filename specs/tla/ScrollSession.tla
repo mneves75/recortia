@@ -1,384 +1,214 @@
 ---- MODULE ScrollSession ----
+\* One scrolling capture (ScrollSessionModel), from the menu command to the review.
+\*
+\* The frame loop, the settle timer, the scroll step and the end-of-page question are separate
+\* tasks that share one session. Pause, Stop, a lock or sleep can land between any two of them.
 EXTENDS Naturals
 
-CONSTANTS MaxEpoch
+\* Defects that shipped or nearly did. The configuration plants none; verify-tla.py plants each one.
+\* BUG startSurvivesLock breaks NothingRunsAway
+\* BUG frameCancelsStep breaks NeverStalls
+\* BUG pausedFirstViewDropped breaks NeverStalls
+\* BUG pausedLimitWaits breaks NeverStalls
+\* BUG resumeBeforeFirstView breaks FirstViewKept
+\* BUG staleStepCounts breaks StaleAnswersEndNothing
+\* BUG staleEndCounts breaks StaleAnswersEndNothing
+\* BUG discardWhileAccepting breaks AcceptIsNotDiscarded
+\* BUG stopAlwaysWaits breaks FinishWaitsForFrame
+\* BUG emptyReviewOpens breaks ReviewHasFrames
+CONSTANT Bugs
 
 VARIABLES
-    state,
-    pauseReason,
-    failureReason,
-    pauseEpoch,
-    autoStepInFlight,
-    stepStartedEpoch,
-    accepting,
-    appendInFlight,
-    pendingFinish,
-    autoScrollEnabled,
-    screenLocked,
-    sleeping,
-    acceptedFrames,
-    previewReady,
-    assemblyFailed,
-    acceptCount,
-    spuriousTargetLost,
-    invalidScrollPosted,
-    doubleAccept,
-    discardDuringAccept
+    away,     \* the screen is locked or the Mac sleeps
+    command,  \* the menu command waits for its turn, or for the permission answer
+    s         \* the session
+vars == <<away, command, s>>
 
-vars == <<
-    state,
-    pauseReason,
-    failureReason,
-    pauseEpoch,
-    autoStepInFlight,
-    stepStartedEpoch,
-    accepting,
-    appendInFlight,
-    pendingFinish,
-    autoScrollEnabled,
-    screenLocked,
-    sleeping,
-    acceptedFrames,
-    previewReady,
-    assemblyFailed,
-    acceptCount,
-    spuriousTargetLost,
-    invalidScrollPosted,
-    doubleAccept,
-    discardDuringAccept
->>
+Idle == [
+    phase |-> "idle",
+    automatic |-> FALSE,  \* Recortia scrolls the page
+    arrived |-> FALSE,    \* the stream delivered its first view of the page
+    frames |-> 0,         \* accepted frames; 2 stands for more
+    append |-> FALSE,     \* a frame is being matched
+    finish |-> FALSE,     \* a Stop or a limit waits for that frame
+    step |-> "none",      \* scroll step: queued, sent, or stale once Pause or Resume came after it
+    asked |-> "none",     \* end-of-page question: sent, or stale likewise
+    timer |-> FALSE,      \* settle timer: no frame before it fires means the page did not move
+    review |-> "none"]    \* drawing, ready, accepting, or unusable
 
-ActiveStates == {"selecting", "armed", "collecting", "paused", "reviewing"}
-StreamStates == {"collecting", "paused"}
-InterruptibleStates == {"selecting", "armed", "collecting", "paused"}
-TerminalStates == {"accepted", "canceled", "failed"}
+Interruptible == {"selecting", "armed", "collecting", "paused"}
+Capturing == s.phase \in {"collecting", "paused"}
+Scrolls == s.phase = "collecting" /\ s.automatic /\ ~s.finish
 
-Init ==
-    /\ state = "idle"
-    /\ pauseReason = "none"
-    /\ failureReason = "none"
-    /\ pauseEpoch = 0
-    /\ autoStepInFlight = FALSE
-    /\ stepStartedEpoch = 0
-    /\ accepting = FALSE
-    /\ appendInFlight = FALSE
-    /\ pendingFinish = "none"
-    /\ autoScrollEnabled = FALSE
-    /\ screenLocked = FALSE
-    /\ sleeping = FALSE
-    /\ acceptedFrames = 0
-    /\ previewReady = FALSE
-    /\ assemblyFailed = FALSE
-    /\ acceptCount = 0
-    /\ spuriousTargetLost = FALSE
-    /\ invalidScrollPosted = FALSE
-    /\ doubleAccept = FALSE
-    /\ discardDuringAccept = FALSE
+\* An ending drops every task: a later answer finds another session, or none.
+Ended(r, how) ==
+    [r EXCEPT !.phase = how, !.append = FALSE, !.finish = FALSE, !.step = "none",
+              !.asked = "none", !.timer = FALSE, !.review = "none"]
+Reviewed(r) ==
+    IF r.frames = 0 /\ "emptyReviewOpens" \notin Bugs THEN Ended(r, "failed")
+    ELSE [Ended(r, "reviewing") EXCEPT !.review = "drawing"]
+\* A frame that is being matched settles first, so the review shows everything that was accepted.
+Finished(r) ==
+    IF r.append \/ "stopAlwaysWaits" \in Bugs THEN [r EXCEPT !.finish = TRUE, !.timer = FALSE]
+    ELSE Reviewed(r)
+Queued(r) == IF r.automatic /\ r.step = "none" THEN [r EXCEPT !.step = "queued"] ELSE r
+Outdated(answer) == IF answer = "sent" THEN "stale" ELSE answer
+OutdatedAnswers(r) == [r EXCEPT !.step = Outdated(@), !.asked = Outdated(@), !.timer = FALSE]
 
-TypeOK ==
-    /\ state \in {"idle", "selecting", "armed", "collecting", "paused", "reviewing", "accepted", "canceled", "failed"}
-    /\ pauseReason \in {"none", "userPaused", "ambiguousMatch"}
-    /\ failureReason \in {"none", "targetLost", "screenLocked", "noFrames"}
-    /\ pauseEpoch \in 0..MaxEpoch
-    /\ autoStepInFlight \in BOOLEAN
-    /\ stepStartedEpoch \in 0..MaxEpoch
-    /\ accepting \in BOOLEAN
-    /\ appendInFlight \in BOOLEAN
-    /\ pendingFinish \in {"none", "stop", "limit"}
-    /\ autoScrollEnabled \in BOOLEAN
-    /\ screenLocked \in BOOLEAN
-    /\ sleeping \in BOOLEAN
-    /\ acceptedFrames \in 0..2
-    /\ previewReady \in BOOLEAN
-    /\ assemblyFailed \in BOOLEAN
-    /\ acceptCount \in 0..2
-    /\ spuriousTargetLost \in BOOLEAN
-    /\ invalidScrollPosted \in BOOLEAN
-    /\ doubleAccept \in BOOLEAN
-    /\ discardDuringAccept \in BOOLEAN
+Init == away = FALSE /\ command = FALSE /\ s = Idle
 
-CompleteFinish(kind) ==
-    /\ pendingFinish' = "none"
-    /\ pauseReason' = "none"
-    /\ IF acceptedFrames = 0
-       THEN /\ state' = "failed"
-            /\ failureReason' = "noFrames"
-       ELSE /\ state' = "reviewing"
-            /\ failureReason' = "none"
+---- \* Commands
 
+Command ==
+    /\ ~away /\ ~command /\ s.phase \in {"idle", "accepted", "canceled", "failed"}
+    /\ command' = TRUE /\ s' = Idle
+    /\ UNCHANGED away
 Begin ==
-    /\ state = "idle"
-    /\ ~screenLocked
-    /\ ~sleeping
-    /\ state' = "selecting"
-    /\ pauseReason' = "none"
-    /\ failureReason' = "none"
-    /\ pauseEpoch' = 0
-    /\ acceptedFrames' = 0
-    /\ previewReady' = FALSE
-    /\ assemblyFailed' = FALSE
-    /\ acceptCount' = 0
-    /\ UNCHANGED <<autoStepInFlight, stepStartedEpoch, accepting, appendInFlight, pendingFinish, autoScrollEnabled, screenLocked, sleeping, spuriousTargetLost, invalidScrollPosted, doubleAccept, discardDuringAccept>>
-
-ChooseTarget(autoOn) ==
-    /\ state = "selecting"
-    /\ autoOn \in BOOLEAN
-    /\ state' = "armed"
-    /\ autoScrollEnabled' = autoOn
-    /\ UNCHANGED <<pauseReason, failureReason, pauseEpoch, autoStepInFlight, stepStartedEpoch, accepting, appendInFlight, pendingFinish, screenLocked, sleeping, acceptedFrames, previewReady, assemblyFailed, acceptCount, spuriousTargetLost, invalidScrollPosted, doubleAccept, discardDuringAccept>>
-
+    /\ command /\ command' = FALSE
+    /\ s' = [s EXCEPT !.phase = "selecting"]
+    /\ UNCHANGED away
+Denied == command /\ command' = FALSE /\ UNCHANGED <<away, s>>
+ChooseTarget(automatic) ==
+    /\ s.phase = "selecting"
+    /\ s' = [s EXCEPT !.phase = "armed", !.automatic = automatic]
+    /\ UNCHANGED <<away, command>>
 Start ==
-    /\ state = "armed"
-    /\ state' = "collecting"
-    /\ UNCHANGED <<pauseReason, failureReason, pauseEpoch, autoStepInFlight, stepStartedEpoch, accepting, appendInFlight, pendingFinish, autoScrollEnabled, screenLocked, sleeping, acceptedFrames, previewReady, assemblyFailed, acceptCount, spuriousTargetLost, invalidScrollPosted, doubleAccept, discardDuringAccept>>
-
-DisableAutoScroll ==
-    /\ autoScrollEnabled = TRUE
-    /\ autoScrollEnabled' = FALSE
-    /\ UNCHANGED <<state, pauseReason, failureReason, pauseEpoch, autoStepInFlight, stepStartedEpoch, accepting, appendInFlight, pendingFinish, screenLocked, sleeping, acceptedFrames, previewReady, assemblyFailed, acceptCount, spuriousTargetLost, invalidScrollPosted, doubleAccept, discardDuringAccept>>
-
-FrameArrives ==
-    /\ state = "collecting"
-    /\ ~appendInFlight
-    /\ pendingFinish = "none"
-    /\ appendInFlight' = TRUE
-    /\ UNCHANGED <<state, pauseReason, failureReason, pauseEpoch, autoStepInFlight, stepStartedEpoch, accepting, pendingFinish, autoScrollEnabled, screenLocked, sleeping, acceptedFrames, previewReady, assemblyFailed, acceptCount, spuriousTargetLost, invalidScrollPosted, doubleAccept, discardDuringAccept>>
-
-FinishAppendAccepted ==
-    /\ appendInFlight
-    /\ appendInFlight' = FALSE
-    /\ LET nextFrames == IF acceptedFrames < 2 THEN acceptedFrames + 1 ELSE 2 IN
-       /\ acceptedFrames' = nextFrames
-       /\ IF pendingFinish /= "none"
-          THEN /\ pendingFinish' = "none"
-               /\ pauseReason' = "none"
-               /\ state' = "reviewing"
-               /\ failureReason' = "none"
-          ELSE UNCHANGED <<state, pauseReason, failureReason, pendingFinish>>
-    /\ UNCHANGED <<pauseEpoch, autoStepInFlight, stepStartedEpoch, accepting, autoScrollEnabled, screenLocked, sleeping, previewReady, assemblyFailed, acceptCount, spuriousTargetLost, invalidScrollPosted, doubleAccept, discardDuringAccept>>
-
-FinishAppendAmbiguous ==
-    /\ appendInFlight
-    /\ appendInFlight' = FALSE
-    /\ IF pendingFinish /= "none"
-       THEN CompleteFinish(pendingFinish)
-       ELSE IF state = "collecting"
-            THEN /\ state' = "paused"
-                 /\ pauseReason' = "ambiguousMatch"
-                 /\ UNCHANGED <<failureReason, pendingFinish>>
-            ELSE UNCHANGED <<state, pauseReason, failureReason, pendingFinish>>
-    /\ UNCHANGED <<pauseEpoch, autoStepInFlight, stepStartedEpoch, accepting, autoScrollEnabled, screenLocked, sleeping, acceptedFrames, previewReady, assemblyFailed, acceptCount, spuriousTargetLost, invalidScrollPosted, doubleAccept, discardDuringAccept>>
-
-FinishAppendLimit ==
-    /\ appendInFlight
-    /\ appendInFlight' = FALSE
-    /\ IF pendingFinish /= "none"
-       THEN CompleteFinish(pendingFinish)
-       ELSE IF state = "collecting"
-            THEN CompleteFinish("limit")
-            ELSE UNCHANGED <<state, pauseReason, failureReason, pendingFinish>>
-    /\ UNCHANGED <<pauseEpoch, autoStepInFlight, stepStartedEpoch, accepting, autoScrollEnabled, screenLocked, sleeping, acceptedFrames, previewReady, assemblyFailed, acceptCount, spuriousTargetLost, invalidScrollPosted, doubleAccept, discardDuringAccept>>
-
-StartAutoStep ==
-    /\ state = "collecting"
-    /\ pendingFinish = "none"
-    /\ ~autoStepInFlight
-    /\ autoScrollEnabled
-    /\ ~screenLocked
-    /\ ~sleeping
-    /\ autoStepInFlight' = TRUE
-    /\ stepStartedEpoch' = pauseEpoch
-    /\ invalidScrollPosted' = invalidScrollPosted \/ (~autoScrollEnabled \/ state /= "collecting" \/ screenLocked \/ sleeping)
-    /\ UNCHANGED <<state, pauseReason, failureReason, pauseEpoch, accepting, appendInFlight, pendingFinish, autoScrollEnabled, screenLocked, sleeping, acceptedFrames, previewReady, assemblyFailed, acceptCount, spuriousTargetLost, doubleAccept, discardDuringAccept>>
-
-FinishAutoStep(outcome) ==
-    /\ autoStepInFlight
-    /\ outcome \in {"scrolled", "reachedEnd", "targetLost"}
-    /\ autoStepInFlight' = FALSE
-    /\ IF state /= "collecting" \/ pendingFinish /= "none" \/ ~autoScrollEnabled
-       THEN UNCHANGED <<state, pauseReason, failureReason, pendingFinish, appendInFlight, spuriousTargetLost>>
-       ELSE IF pauseEpoch /= stepStartedEpoch
-            THEN \* Pause/Resume raced with pre-pause step: ignore targetLost, never spuriously fail.
-                 /\ spuriousTargetLost' = spuriousTargetLost
-                 /\ UNCHANGED <<state, pauseReason, failureReason, pendingFinish, appendInFlight>>
-            ELSE IF outcome = "reachedEnd"
-                 THEN /\ spuriousTargetLost' = spuriousTargetLost
-                      /\ IF appendInFlight
-                         THEN /\ pendingFinish' = "stop"
-                              /\ UNCHANGED <<state, pauseReason, failureReason, appendInFlight>>
-                         ELSE /\ CompleteFinish("stop")
-                              /\ UNCHANGED appendInFlight
-                 ELSE IF outcome = "targetLost"
-                      THEN /\ state' = "failed"
-                           /\ failureReason' = "targetLost"
-                           /\ pauseReason' = "none"
-                           /\ pendingFinish' = "none"
-                           /\ appendInFlight' = FALSE
-                           /\ spuriousTargetLost' = spuriousTargetLost
-                      ELSE UNCHANGED <<state, pauseReason, failureReason, pendingFinish, appendInFlight, spuriousTargetLost>>
-    /\ UNCHANGED <<pauseEpoch, stepStartedEpoch, accepting, autoScrollEnabled, screenLocked, sleeping, acceptedFrames, previewReady, assemblyFailed, acceptCount, invalidScrollPosted, doubleAccept, discardDuringAccept>>
-
+    /\ s.phase = "armed"
+    /\ s' = [s EXCEPT !.phase = "collecting"]
+    /\ UNCHANGED <<away, command>>
 Pause ==
-    /\ state = "collecting"
-    /\ pendingFinish = "none"
-    /\ pauseEpoch < MaxEpoch
-    /\ pauseEpoch' = pauseEpoch + 1
-    /\ state' = "paused"
-    /\ pauseReason' = "userPaused"
-    /\ UNCHANGED <<failureReason, autoStepInFlight, stepStartedEpoch, accepting, appendInFlight, pendingFinish, autoScrollEnabled, screenLocked, sleeping, acceptedFrames, previewReady, assemblyFailed, acceptCount, spuriousTargetLost, invalidScrollPosted, doubleAccept, discardDuringAccept>>
-
+    /\ s.phase = "collecting" /\ ~s.finish
+    /\ s' = [OutdatedAnswers(s) EXCEPT !.phase = "paused"]
+    /\ UNCHANGED <<away, command>>
+\* Before the first view there is nothing to scroll away from.
 Resume ==
-    /\ state = "paused"
-    /\ pendingFinish = "none"
-    /\ pauseEpoch < MaxEpoch
-    /\ pauseEpoch' = pauseEpoch + 1
-    /\ state' = "collecting"
-    /\ pauseReason' = "none"
-    /\ UNCHANGED <<failureReason, autoStepInFlight, stepStartedEpoch, accepting, appendInFlight, pendingFinish, autoScrollEnabled, screenLocked, sleeping, acceptedFrames, previewReady, assemblyFailed, acceptCount, spuriousTargetLost, invalidScrollPosted, doubleAccept, discardDuringAccept>>
-
+    /\ s.phase = "paused" /\ ~s.finish
+    /\ LET r == [OutdatedAnswers(s) EXCEPT !.phase = "collecting"]
+       IN s' = IF s.frames > 0 \/ "resumeBeforeFirstView" \in Bugs THEN Queued(r) ELSE r
+    /\ UNCHANGED <<away, command>>
+\* Stop, or the time limit.
 Stop ==
-    /\ state \in StreamStates
-    /\ pendingFinish = "none"
-    /\ IF appendInFlight
-       THEN /\ pendingFinish' = "stop"
-            /\ UNCHANGED <<state, pauseReason, failureReason>>
-       ELSE CompleteFinish("stop")
-    /\ UNCHANGED <<pauseEpoch, autoStepInFlight, stepStartedEpoch, accepting, appendInFlight, autoScrollEnabled, screenLocked, sleeping, acceptedFrames, previewReady, assemblyFailed, acceptCount, spuriousTargetLost, invalidScrollPosted, doubleAccept, discardDuringAccept>>
+    /\ Capturing /\ ~s.finish
+    /\ s' = Finished(s)
+    /\ UNCHANGED <<away, command>>
+\* Cancel, a display change, a revoked permission, or a target that went away.
+Interrupt(how) ==
+    /\ s.phase \in Interruptible
+    /\ s' = Ended(s, how)
+    /\ UNCHANGED <<away, command>>
+\* A lock or sleep ends the session and withdraws a command that has not begun one.
+Leave(how) ==
+    /\ ~away /\ away' = TRUE
+    /\ command' = (command /\ "startSurvivesLock" \in Bugs)
+    /\ s' = IF s.phase \in Interruptible THEN Ended(s, how) ELSE s
+Return == away /\ away' = FALSE /\ UNCHANGED <<command, s>>
 
-ScreenLock ==
-    /\ ~screenLocked
-    /\ screenLocked' = TRUE
-    /\ IF state \in InterruptibleStates
-       THEN /\ state' = "failed"
-            /\ failureReason' = "screenLocked"
-            /\ pauseReason' = "none"
-            /\ pendingFinish' = "none"
-            /\ appendInFlight' = FALSE
-       ELSE UNCHANGED <<state, pauseReason, failureReason, pendingFinish, appendInFlight>>
-    /\ UNCHANGED <<pauseEpoch, autoStepInFlight, stepStartedEpoch, accepting, autoScrollEnabled, sleeping, acceptedFrames, previewReady, assemblyFailed, acceptCount, spuriousTargetLost, invalidScrollPosted, doubleAccept, discardDuringAccept>>
+---- \* The frame loop
 
-Sleep ==
-    /\ ~sleeping
-    /\ sleeping' = TRUE
-    /\ IF state \in InterruptibleStates
-       THEN /\ state' = "canceled"
-            /\ pauseReason' = "none"
-            /\ failureReason' = "none"
-            /\ pendingFinish' = "none"
-            /\ appendInFlight' = FALSE
-       ELSE UNCHANGED <<state, pauseReason, failureReason, pendingFinish, appendInFlight>>
-    /\ UNCHANGED <<pauseEpoch, autoStepInFlight, stepStartedEpoch, accepting, autoScrollEnabled, screenLocked, acceptedFrames, previewReady, assemblyFailed, acceptCount, spuriousTargetLost, invalidScrollPosted, doubleAccept, discardDuringAccept>>
+\* Later frames are dropped while paused. The first is kept: no other shows where the page began.
+Frame ==
+    /\ Capturing /\ ~s.append /\ ~s.finish
+    /\ s' = IF s.phase = "collecting" \/ (s.frames = 0 /\ "pausedFirstViewDropped" \notin Bugs)
+            THEN [s EXCEPT !.arrived = TRUE, !.append = TRUE, !.timer = FALSE, !.asked = "none",
+                           !.step = IF "frameCancelsStep" \in Bugs /\ @ = "sent" THEN "lost" ELSE @]
+            ELSE [s EXCEPT !.arrived = TRUE]
+    /\ UNCHANGED <<away, command>>
+\* The first view has nothing to match: it is accepted, or is over a limit. Without a first view
+\* there is nothing to resume, so such a limit ends even a paused capture.
+Appended(result) ==
+    /\ s.append /\ (s.frames > 0 \/ result \in {"accepted", "limit"})
+    /\ LET r == [s EXCEPT !.append = FALSE,
+                          !.frames = IF result = "accepted" /\ @ < 2 THEN @ + 1 ELSE @]
+       IN s' = IF s.finish THEN Reviewed(r)
+               ELSE IF s.phase = "paused" /\ (r.frames > 0 \/ "pausedLimitWaits" \in Bugs) THEN r
+               ELSE IF result = "limit" THEN Reviewed(r)
+               ELSE IF result = "ambiguous" THEN [r EXCEPT !.phase = "paused"]
+               ELSE IF result = "atRest" /\ s.automatic THEN [r EXCEPT !.asked = "sent"]
+               ELSE Queued(r)
+    /\ UNCHANGED <<away, command>>
 
-WakeUnlock ==
-    /\ (screenLocked \/ sleeping)
-    /\ state \notin InterruptibleStates
-    /\ screenLocked' = FALSE
-    /\ sleeping' = FALSE
-    /\ UNCHANGED <<state, pauseReason, failureReason, pauseEpoch, autoStepInFlight, stepStartedEpoch, accepting, appendInFlight, pendingFinish, autoScrollEnabled, acceptedFrames, previewReady, assemblyFailed, acceptCount, spuriousTargetLost, invalidScrollPosted, doubleAccept, discardDuringAccept>>
+---- \* Automatic scrolling
 
-PreviewReady ==
-    /\ state = "reviewing"
-    /\ ~previewReady
-    /\ ~assemblyFailed
-    /\ previewReady' = TRUE
-    /\ UNCHANGED <<state, pauseReason, failureReason, pauseEpoch, autoStepInFlight, stepStartedEpoch, accepting, appendInFlight, pendingFinish, autoScrollEnabled, screenLocked, sleeping, acceptedFrames, assemblyFailed, acceptCount, spuriousTargetLost, invalidScrollPosted, doubleAccept, discardDuringAccept>>
+\* A queued step runs only while the session scrolls. Permission or the setting may be gone by then.
+SendStep(allowed) ==
+    /\ s.step = "queued"
+    /\ s' = [s EXCEPT !.step = IF Scrolls /\ allowed THEN "sent" ELSE "none",
+                      !.automatic = @ /\ (allowed \/ ~Scrolls)]
+    /\ UNCHANGED <<away, command>>
+\* "off": the setting was turned off while the step ran.
+StepAnswered(answer) ==
+    /\ s.step \in {"sent", "stale", "lost"}
+    /\ LET r == [s EXCEPT !.step = "none"]
+       IN s' = IF ~Scrolls \/ s.step = "lost" THEN r
+               ELSE IF answer = "off" THEN [r EXCEPT !.automatic = FALSE]
+               ELSE IF s.step = "stale" /\ "staleStepCounts" \notin Bugs THEN Queued(r)
+               ELSE IF answer = "scrolled" THEN [r EXCEPT !.timer = TRUE]
+               ELSE IF answer = "atEnd" THEN Finished(r)
+               ELSE Ended(r, "failed")
+    /\ UNCHANGED <<away, command>>
+\* No frame came: scroll again, or after a few such steps ask whether the page is at its end.
+TimerFired(asks) ==
+    /\ s.timer
+    /\ LET r == [s EXCEPT !.timer = FALSE]
+       IN s' = IF ~Scrolls THEN r
+               ELSE IF asks /\ s.frames > 0 THEN [r EXCEPT !.asked = "sent"]
+               ELSE Queued(r)
+    /\ UNCHANGED <<away, command>>
+\* Either answer ends the capture; it decides only whether the result is labeled partial.
+EndAnswered ==
+    /\ s.asked # "none"
+    /\ LET r == [s EXCEPT !.asked = "none"]
+       IN s' = IF ~Scrolls \/ (s.asked = "stale" /\ "staleEndCounts" \notin Bugs) THEN r ELSE Finished(r)
+    /\ UNCHANGED <<away, command>>
 
-StartAccept ==
-    /\ state = "reviewing"
-    /\ previewReady
-    /\ ~accepting
-    /\ ~assemblyFailed
-    /\ accepting' = TRUE
-    /\ doubleAccept' = doubleAccept \/ (acceptCount > 0)
-    /\ UNCHANGED <<state, pauseReason, failureReason, pauseEpoch, autoStepInFlight, stepStartedEpoch, appendInFlight, pendingFinish, autoScrollEnabled, screenLocked, sleeping, acceptedFrames, previewReady, assemblyFailed, acceptCount, spuriousTargetLost, invalidScrollPosted, discardDuringAccept>>
+---- \* The review
 
-FinishAccept(ok) ==
-    /\ accepting
-    /\ ok \in BOOLEAN
-    /\ accepting' = FALSE
-    /\ IF state = "reviewing"
-       THEN IF ok
-            THEN /\ state' = "accepted"
-                 /\ acceptCount' = IF acceptCount < 2 THEN acceptCount + 1 ELSE 2
-                 /\ previewReady' = FALSE
-                 /\ UNCHANGED assemblyFailed
-            ELSE /\ assemblyFailed' = TRUE
-                 /\ UNCHANGED <<state, acceptCount, previewReady>>
-       ELSE UNCHANGED <<state, acceptCount, previewReady, assemblyFailed>>
-    /\ UNCHANGED <<pauseReason, failureReason, pauseEpoch, autoStepInFlight, stepStartedEpoch, appendInFlight, pendingFinish, autoScrollEnabled, screenLocked, sleeping, acceptedFrames, spuriousTargetLost, invalidScrollPosted, doubleAccept, discardDuringAccept>>
-
+Previewed(drawn) ==
+    /\ s.review = "drawing"
+    /\ s' = [s EXCEPT !.review = IF drawn THEN "ready" ELSE "unusable"]
+    /\ UNCHANGED <<away, command>>
+Accept ==
+    /\ s.review = "ready"
+    /\ s' = [s EXCEPT !.review = "accepting"]
+    /\ UNCHANGED <<away, command>>
+Assembled(ok) ==
+    /\ s.review = "accepting"
+    /\ s' = IF ok THEN Ended(s, "accepted") ELSE [s EXCEPT !.review = "unusable"]
+    /\ UNCHANGED <<away, command>>
 Discard ==
-    /\ state \in ActiveStates
-    /\ ~accepting
-    /\ state' = "canceled"
-    /\ pauseReason' = "none"
-    /\ failureReason' = "none"
-    /\ pendingFinish' = "none"
-    /\ appendInFlight' = FALSE
-    /\ previewReady' = FALSE
-    /\ discardDuringAccept' = discardDuringAccept \/ accepting
-    /\ UNCHANGED <<pauseEpoch, autoStepInFlight, stepStartedEpoch, accepting, autoScrollEnabled, screenLocked, sleeping, acceptedFrames, assemblyFailed, acceptCount, spuriousTargetLost, invalidScrollPosted, doubleAccept>>
+    /\ s.phase = "reviewing" /\ (s.review # "accepting" \/ "discardWhileAccepting" \in Bugs)
+    /\ s' = Ended(s, "canceled")
+    /\ UNCHANGED <<away, command>>
 
-Reset ==
-    /\ state \in TerminalStates
-    /\ ~accepting
-    /\ ~autoStepInFlight
-    /\ state' = "idle"
-    /\ pauseReason' = "none"
-    /\ failureReason' = "none"
-    /\ pauseEpoch' = 0
-    /\ acceptedFrames' = 0
-    /\ previewReady' = FALSE
-    /\ assemblyFailed' = FALSE
-    /\ acceptCount' = 0
-    /\ UNCHANGED <<autoStepInFlight, stepStartedEpoch, accepting, appendInFlight, pendingFinish, autoScrollEnabled, screenLocked, sleeping, spuriousTargetLost, invalidScrollPosted, doubleAccept, discardDuringAccept>>
+----
 
 Next ==
-    \/ Begin
-    \/ \E a \in BOOLEAN : ChooseTarget(a)
-    \/ Start
-    \/ DisableAutoScroll
-    \/ FrameArrives
-    \/ FinishAppendAccepted
-    \/ FinishAppendAmbiguous
-    \/ FinishAppendLimit
-    \/ StartAutoStep
-    \/ \E o \in {"scrolled", "reachedEnd", "targetLost"} : FinishAutoStep(o)
-    \/ Pause
-    \/ Resume
-    \/ Stop
-    \/ ScreenLock
-    \/ Sleep
-    \/ WakeUnlock
-    \/ PreviewReady
-    \/ StartAccept
-    \/ \E ok \in BOOLEAN : FinishAccept(ok)
-    \/ Discard
-    \/ Reset
+    \/ Command \/ Begin \/ Denied \/ Start \/ Pause \/ Resume \/ Stop \/ Return
+    \/ Frame \/ EndAnswered \/ Accept \/ Discard
+    \/ \E how \in {"canceled", "failed"} : Interrupt(how) \/ Leave(how)
+    \/ \E result \in {"accepted", "still", "atRest", "ambiguous", "limit"} : Appended(result)
+    \/ \E answer \in {"scrolled", "atEnd", "targetLost", "off"} : StepAnswered(answer)
+    \/ \E yes \in BOOLEAN :
+        ChooseTarget(yes) \/ SendStep(yes) \/ TimerFired(yes) \/ Previewed(yes) \/ Assembled(yes)
+Spec == Init /\ [][Next]_vars
 
-\* Safety invariants
-NoScrollPostedInvalidly == ~invalidScrollPosted
-NoDoubleAccept == ~doubleAccept /\ acceptCount <= 1
-NoDiscardWhileAccepting == ~discardDuringAccept
-PauseResumeNeverSpuriousTargetLost == ~spuriousTargetLost
-PendingFinishImpliesAppending == (pendingFinish /= "none") => appendInFlight
-ReviewAndTerminalClean ==
-    (state \in {"reviewing", "accepted", "canceled", "failed"}) => (~appendInFlight /\ pendingFinish = "none")
-ReviewRequiresFrames ==
-    (state = "reviewing") => (acceptedFrames > 0)
-
-\* Liveness
-Fairness ==
-    /\ WF_vars(FinishAppendAccepted \/ FinishAppendAmbiguous \/ FinishAppendLimit)
-    /\ WF_vars(FinishAutoStep("scrolled") \/ FinishAutoStep("reachedEnd") \/ FinishAutoStep("targetLost"))
-    /\ WF_vars(FinishAccept(TRUE) \/ FinishAccept(FALSE))
-
-Spec == Init /\ [][Next]_vars /\ Fairness
-
-PendingFinishResolves ==
-    (pendingFinish /= "none") ~> (pendingFinish = "none")
-
-AcceptEventuallySettles ==
-    accepting ~> ~accepting
-
+\* Nothing selects or captures while nobody can see it (PERM-02).
+NothingRunsAway == away => s.phase \notin Interruptible
+\* Once the page is in view, something is always on its way to scroll it again or end the capture.
+NeverStalls ==
+    (Scrolls /\ s.arrived)
+        => (s.append \/ s.timer \/ s.step \in {"queued", "sent", "stale"} \/ s.asked = "sent")
+\* No step moves the page before its first view is captured.
+FirstViewKept == s.step \in {"sent", "stale"} => s.frames > 0
+\* A waiting Stop always has a frame to wait for, and a review something to show.
+FinishWaitsForFrame == s.finish => s.append
+ReviewHasFrames == s.phase = "reviewing" => s.frames > 0
+\* An answer from before a Pause or Resume says nothing about the page now. Stopping the scroller
+\* on Pause even makes it report a lost target.
+Continues == s'.phase = s.phase /\ s'.finish = s.finish
+StaleAnswersEndNothing ==
+    [][/\ (s.step = "stale" /\ \E answer \in {"atEnd", "targetLost"} : StepAnswered(answer)) => Continues
+       /\ (s.asked = "stale" /\ EndAnswered) => Continues]_vars
+\* A confirmed Discard never races an assembly that is about to open an editor.
+AcceptIsNotDiscarded == [][s.review = "accepting" => s'.phase # "canceled"]_vars
 ====

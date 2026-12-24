@@ -522,7 +522,7 @@ against `stable_xcode_baseline` (`27.3 (27C47)`, also used by hosted CI), fallin
   TLA+ specs, all package tests, Debug build, pt-BR coverage of every extracted string, E2E target build); drop `--unsigned` when the signing identity is available.
 - Release check (hosted CI): `scripts/check-release-build.sh` (doctor `--release`, unsigned Release builds of Recortia and RecortiaE2E, scans for test-only code and the E2E runner).
 - One package test: `swift test --package-path Packages/RecortiaKit --filter <TestNameOrSuite>`.
-- Formal TLA+ state-machine check: `python3 scripts/verify-tla.py` checks every `specs/tla/*.tla` spec with the Everystate pinned in `TOOLCHAIN.json`. `scripts/test-packages.sh` passes the same checker to `StateMachineConformanceTests`, which replays random runs of the Swift machines against the specs. Both run in the gate and in hosted CI.
+- Formal TLA+ state-machine check: `python3 scripts/verify-tla.py` checks every `specs/tla/*.tla` spec with the Everystate pinned in `TOOLCHAIN.json`. A `\* BUG name breaks Property` line plants a defect that the named property must catch. `scripts/test-packages.sh` passes the same checker to the tests that call `SpecTrace`, which check random runs of the Swift code against the specs. Both run in the gate and in hosted CI.
 - Focused capture and framing acceptance: `./init.sh e2e --lang all --unsigned --only quick-actions,auto-redaction,framing-presets,inspector-context,pins,pin-on-top`
   with the shared native-test lock and an idle, unlocked console. Keep the provenance for each run.
 - End-to-end: `./init.sh e2e --lang all` runs the doctor, then the DEBUG scenario runner

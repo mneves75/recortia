@@ -757,6 +757,21 @@ struct ScrollSessionModelEndingTests {
         await waitFor("scrolling again") { h.scroller.stepCount == 1 }
     }
 
+    // Failure mode (found by ScrollSession.tla): nothing scrolls before a first view, so after
+    // Resume a static page never sent another frame and the capture waited out its time limit.
+    @Test("A first view over a limit ends the capture, even while paused")
+    func firstViewOverLimitWhilePausedEnds() async {
+        let h = ScrollHarness(trusted: true, automaticPreference: true)
+        defer { h.model.cancel() }
+        h.stitcher.script = [.limitReached(.memory)]
+        await h.startCollecting()
+        h.model.pause()
+        h.frames.deliver()
+        await waitFor("ended") { h.model.state == .failed(.noFrames) }
+        #expect(h.frames.stopCount == 1)
+        #expect(h.clock.pendingSleepCount == 0)
+    }
+
     // Failure mode: a lock or sleep between the command and `begin`, or during the permission
     // prompt, found no session to stop, and the selection then opened on a locked Mac.
     @Test("A start canceled before it runs, or during the permission prompt, begins nothing", arguments: [true, false])
