@@ -9,6 +9,10 @@
     /// Local OCR with real Vision and QR decoding as untrusted data (FR-08, OCR-01/02).
     @MainActor
     enum RecognitionScenarios {
+        /// Hosted Macs cannot recognize text and declare it (`.github/workflows/e2e.yml`). A scenario
+        /// then checks that the app says recognition failed, and runs everything else.
+        static let visionUnavailable = ProcessInfo.processInfo.environment["RECORTIA_VISION_UNAVAILABLE"] == "1"
+
         /// Runs the recognizer's Vision request directly (warm-up, and to record why recognition
         /// failed: the app's recognizer maps every Vision error to one failure state).
         @concurrent
@@ -84,6 +88,22 @@
                     scale: 2, lines: ocrLines)
             } catch { throw E2EAbort("text corpus render: \(error)") }
             let controller = try await harness.openImported(sample.image, name: "ocr-en-pt.png")
+            if visionUnavailable {
+                await controller.model.recognizeText()
+                context.check(
+                    "without Vision, recognition says that it failed",
+                    controller.model.recognition == .failed && controller.model.notice == .recognitionFailed,
+                    "\(controller.model.recognition)")
+            } else {
+                try await ocr(sample, controller, harness, context)
+            }
+            try await qr(harness, context)
+        }
+
+        private static func ocr(
+            _ sample: TextCorpus.Sample, _ controller: EditorWindowController, _ harness: E2EHarness,
+            _ context: ScenarioContext
+        ) async throws {
             let model = controller.model
             // Vision loads its recognition models on first use, which on a busy machine has taken
             // 25-40 s and once failed outright; warm it up so the app path is measured warm.
@@ -124,7 +144,9 @@
             await E2EActions.scrollInspector(controller, to: 1)
             await E2EActions.snapshotEditor(controller, context, shot: "ocr")
             try await formatSurvivesTabs(harness, controller, context)
+        }
 
+        private static func qr(_ harness: E2EHarness, _ context: ScenarioContext) async throws {
             let fixtures: [QRFixture]
             do { fixtures = try QRFixture.all() } catch { throw E2EAbort("QR fixtures: \(error)") }
             let https = try context.unwrap("https fixture", fixtures.first { $0.name == "https" })

@@ -777,6 +777,7 @@
                 "a canceled Copy Text changes neither the clipboard nor status",
                 board.string(forType: .string) == earlier && !E2EAccessibilityControl.isPresent(status, in: root))
 
+            guard !RecognitionScenarios.visionUnavailable else { return }
             try E2EAccessibilityControl.pressCheckingEffect(control, in: root, context)
             try context.require(
                 "native Copy Text writes real on-device recognition to the private pasteboard",
