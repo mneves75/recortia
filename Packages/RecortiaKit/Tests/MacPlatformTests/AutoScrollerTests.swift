@@ -51,14 +51,6 @@ final class FakeScrollPoster: ScrollEventPosting {
     }
 }
 
-@Suite("Automatic scrolling stop policy (FR-10, SCR-03)")
-struct AutoScrollStopPolicyTests {
-    let policy = AutoScrollStopPolicy(
-        targetPID: targetPID, controllerPID: ProcessInfo.processInfo.processIdentifier,
-        displayFingerprint: display.fingerprint)
-
-}
-
 @MainActor
 @Suite("Automatic scroller: targeted scroll events only while the policy allows (FR-10, PERM-01)")
 struct AutoScrollerTests {

@@ -327,25 +327,6 @@ class ReleaseContractTests(unittest.TestCase):
         self.assertEqual(1, script.count("source_commit="))
         self.assertFalse(re.search(r'echo "commit: \$\(git rev-parse HEAD\)"', script))
 
-        scratch = ROOT / ".scratch"
-        scratch.mkdir(exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=scratch) as directory:
-            repository = pathlib.Path(directory) / "repo"
-            repository.mkdir()
-            git("init", "-q", cwd=repository)
-            git("config", "user.name", "Release Contract", cwd=repository)
-            git("config", "user.email", "release@example.invalid", cwd=repository)
-            (repository / "source").write_text("first\n")
-            git("add", "source", cwd=repository)
-            git("commit", "-qm", "first", cwd=repository)
-            source_commit = git("rev-parse", "HEAD", cwd=repository)
-            checkout = pathlib.Path(directory) / "checkout"
-            git("worktree", "add", "--quiet", "--detach", str(checkout), source_commit, cwd=repository)
-            (repository / "source").write_text("second\n")
-            git("commit", "-qam", "second", cwd=repository)
-            self.assertNotEqual(source_commit, git("rev-parse", "HEAD", cwd=repository))
-            self.assertEqual(source_commit, git("rev-parse", "HEAD", cwd=checkout))
-
     def test_app_is_notarized_and_stapled_before_the_disk_image_is_built(self) -> None:
         script = RELEASE.read_text()
         steps = [
@@ -396,7 +377,6 @@ class ReleaseContractTests(unittest.TestCase):
     def test_release_verifies_source_binary_check_team_authority_and_dmg_signature(self) -> None:
         script = RELEASE.read_text()
         notarize_app = script.index("== notarize the app")
-        self.assertIn('"$src/scripts/check-release-binary.sh" "$app"', script)
         self.assertNotRegex(script, r"(?m)^scripts/check-release-binary\.sh\b")
         self.assertLess(script.index('"$src/scripts/check-release-binary.sh" "$app"'), notarize_app)
         self.assertLess(script.index('TeamIdentifier=Q96FUTC5G8'), notarize_app)

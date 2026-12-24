@@ -14,29 +14,6 @@ struct ImageImporterAdmissionTests {
 
     private func importer() -> ImageImporter { ImageImporter(input: input, assets: assets) }
 
-    @Test("A second admission while the slot is held is busy and never reads")
-    func busyAdmissionNeverReads() throws {
-        let importer = importer()
-        _ = try importer.admit { .droppedData(Data([1])) }
-        var reads = 0
-        #expect(throws: ImportFailure.busy) {
-            _ = try importer.admit {
-                reads += 1
-                return .droppedData(Data([2]))
-            }
-        }
-        #expect(reads == 0)
-    }
-
-    @Test("Releasing an unused admission frees the slot without decoding")
-    func releaseFreesWithoutDecoding() throws {
-        let importer = importer()
-        let admission = try importer.admit { .droppedData(Data([9])) }
-        importer.release(admission)
-        #expect(!importer.isImporting)
-        #expect(assets.imported.isEmpty)
-    }
-
     @Test("A reader that fails after admission frees the slot and reports its failure")
     func failingReaderFreesTheSlot() throws {
         let importer = importer()

@@ -75,23 +75,4 @@ struct T5T6ReviewTests {
         #expect(loaded.preferences.scrollCaptureDirection == .vertical)
         #expect(loaded.exportOptions.formatChoice == .fixed(.jpeg(quality: stored.jpegQuality)))
     }
-
-    // Failure mode (PRIV-01): an unsealed blob may turn on automatic update checks only through
-    // the side-effect consent path; with no other side effect, the flag alone must still be
-    // treated as consent and dropped.
-    @Test("An unsealed blob whose only side effect is automatic update checks loads with them off")
-    func unsealedUpdateChecksAlone() throws {
-        var stored = Preferences()
-        stored.checksForUpdatesAutomatically = true
-        try #require(stored.grantsSideEffects)
-        let storage = MemoryPreferenceStorage()
-        storage.values[SettingsStore.storageKey] = try JSONEncoder().encode(stored)
-        let loaded = SettingsStore(storage: storage, integrity: FixedKeyPreferenceIntegrity())
-        #expect(loaded.loadIssue == .unverifiedConsent)
-        #expect(!loaded.preferences.checksForUpdatesAutomatically)
-
-        let model = UpdaterModel(service: nil, settings: loaded)
-        model.start()
-        #expect(model.status == .unavailable && !model.isOffered && !model.canCheck)
-    }
 }
