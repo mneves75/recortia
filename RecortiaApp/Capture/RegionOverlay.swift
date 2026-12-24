@@ -358,6 +358,7 @@ final class RegionSelectionView: NSView {
     private var overlayTracking: NSTrackingArea?
     private(set) var hasShownFrozenFrame = false
     private(set) var shownParts = MovingParts()
+    private var shownLook = Look.current
 
     init(display: DisplayInfo) {
         self.display = display
@@ -744,6 +745,19 @@ final class RegionSelectionView: NSView {
         }
     }
 
+    /// What the accessibility settings choose for the whole overlay.
+    private struct Look: Equatable {
+        let dimming: CGFloat
+        let lineWidth: CGFloat
+
+        static var current: Look {
+            let workspace = NSWorkspace.shared
+            return Look(
+                dimming: workspace.accessibilityDisplayShouldReduceTransparency ? 0.5 : 0.3,
+                lineWidth: workspace.accessibilityDisplayShouldIncreaseContrast ? 2 : 1)
+        }
+    }
+
     private func redraw(everything: Bool = false) {
         var parts = MovingParts(selection: selection?.cg)
         let chip = chip()
@@ -757,23 +771,27 @@ final class RegionSelectionView: NSView {
         if let magnifier = frozenImage.flatMap(magnifier(of:)) {
             parts.others += [magnifier.frame, magnifier.label.background]
         }
-        if everything { needsDisplay = true } else { parts.changes(from: shownParts).forEach(setNeedsDisplay) }
-        shownParts = parts
+        let look = Look.current
+        if everything || look != shownLook {
+            needsDisplay = true
+        } else {
+            parts.changes(from: shownParts).forEach(setNeedsDisplay)
+        }
+        (shownParts, shownLook) = (parts, look)
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        let reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
-        let highContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        let look = Look.current
         if let frozenImage {
             drawImage(frozenImage, in: bounds)
         } else {
             NSColor.clear.setFill()
             bounds.fill(using: .copy)
         }
-        NSColor.black.withAlphaComponent(reduceTransparency ? 0.5 : 0.3).setFill()
+        NSColor.black.withAlphaComponent(look.dimming).setFill()
         bounds.fill()
 
-        let lineWidth: CGFloat = highContrast ? 2 : 1
+        let lineWidth = look.lineWidth
         if let rect = selection?.cg {
             if let frozenImage {
                 NSGraphicsContext.saveGraphicsState()
