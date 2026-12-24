@@ -684,4 +684,164 @@ struct ScrollSessionModelEndingTests {
         #expect(h.frames.stopCount == 0)
     }
 
+    // MARK: Races found by the 2026-12 state machine audit
+
+    // Failure mode: a step started by Resume or by the settle timer shared that timer's task. A
+    // frame landing before the step returned canceled both, the step's result was dropped, and
+    // nothing was left to scroll the page again.
+    @Test("A frame landing during a step does not stop automatic scrolling", arguments: [true, false])
+    func frameDuringStepKeepsScrolling(startedByResume: Bool) async {
+        let h = ScrollHarness(trusted: true, automaticPreference: true)
+        defer { h.model.cancel() }
+        await h.startCollecting()
+        await Self.deliverFrames(h, 1)
+        await waitFor("first step armed") { Self.settleArmed(h, steps: 1) }
+        h.scroller.holdSteps = true
+        if startedByResume {
+            h.model.pause()
+            h.model.resume()
+        } else {
+            h.clock.advance(bySeconds: Self.settleSeconds)
+        }
+        await waitFor("second step in flight") { h.scroller.pendingSteps.waiterCount == 1 }
+        await Self.deliverFrames(h, 1)
+        h.scroller.holdSteps = false
+        h.scroller.pendingSteps.resolve(())
+        await waitFor("second step waits for a frame") { Self.settleArmed(h, steps: 2) }
+        h.clock.advance(bySeconds: Self.settleSeconds)
+        await waitFor("third step") { h.scroller.stepCount == 3 }
+        #expect(h.model.state == .collecting)
+    }
+
+    // Failure mode (found by exploring the model against ScrollSession.tla): a step answered while
+    // the frame before it was still being matched started the settle timer. A match slower than the
+    // timer then scrolled the page on, and ended the capture as "stopped moving" although the frame
+    // showed new content.
+    @Test("A slow match neither scrolls again nor counts as a page that stopped moving")
+    func slowMatchIsNotAStoppedPage() async {
+        let h = ScrollHarness(trusted: true, automaticPreference: true)
+        defer { h.model.cancel() }
+        await h.startCollecting()
+        await Self.deliverFrames(h, 1)
+        await waitFor("first step armed") { Self.settleArmed(h, steps: 1) }
+        h.scroller.holdSteps = true
+        h.clock.advance(bySeconds: Self.settleSeconds)
+        await waitFor("second step in flight") { h.scroller.pendingSteps.waiterCount == 1 }
+        h.stitcher.holdAppends = true
+        h.frames.deliver()
+        await waitFor("match in progress") { h.stitcher.appends.waiterCount == 1 }
+        h.scroller.holdSteps = false
+        h.scroller.pendingSteps.resolve(())
+        for _ in 0...Self.endThreshold {
+            await drain()
+            h.clock.advance(bySeconds: Self.settleSeconds)
+        }
+        await drain()
+        #expect(h.scroller.stepCount == 2)
+
+        h.stitcher.holdAppends = false
+        h.stitcher.appends.resolve(())
+        await waitFor("match counted") { h.model.acceptedFrames == 2 }
+        await waitFor("third step") { h.scroller.stepCount == 3 }
+        #expect(h.model.state == .collecting)
+    }
+
+    // Failure mode (found the same way): the third still frame arrived while the settle timer's step
+    // was under way. The model asked at once whether the page had ended, and the answer ended the
+    // capture although that step moved the page.
+    @Test("A still page does not end the capture while a scroll step is under way")
+    func stillFrameDuringStepDoesNotEnd() async {
+        let h = ScrollHarness(trusted: true, automaticPreference: true)
+        defer { h.model.cancel() }
+        let still = Self.endThreshold
+        h.stitcher.script = [.accepted(offset: 0)] + Array(repeating: .stationary, count: still)
+        await h.startCollecting()
+        await Self.deliverFrames(h, still)
+        await waitFor("steps armed") { Self.settleArmed(h, steps: still) }
+        h.scroller.holdSteps = true
+        h.clock.advance(bySeconds: Self.settleSeconds)
+        await waitFor("step in flight") { h.scroller.pendingSteps.waiterCount == 1 }
+        await Self.deliverFrames(h, 1)
+        #expect(h.scroller.endQueryDirections.isEmpty)
+
+        h.scroller.holdSteps = false
+        h.scroller.pendingSteps.resolve(())
+        await Self.deliverFrames(h, 1)
+        #expect(h.model.acceptedFrames == 2)
+        #expect(h.model.state == .collecting)
+    }
+
+    // Failure mode: Resume scrolled before the stream was open. The real scroller has no window to
+    // scroll yet and answers `.targetLost`, which ended the session.
+    @Test("Pause and Resume while the stream opens neither scroll nor end the session")
+    func resumeBeforeFirstFrameDoesNotScroll() async {
+        let h = ScrollHarness(trusted: true, automaticPreference: true)
+        defer { h.model.cancel() }
+        h.frames.holdStarts = true
+        h.scroller.steps = [.targetLost]
+        _ = await h.model.begin()
+        h.model.chooseTarget(h.target)
+        h.model.start()
+        await waitFor("stream opening") { h.frames.starts.waiterCount == 1 }
+        h.model.pause()
+        h.model.resume()
+        await drain()
+        #expect(h.scroller.stepCount == 0)
+        #expect(h.model.state == .collecting)
+
+        h.scroller.steps = []
+        h.frames.starts.resolve(())
+        await waitFor("stream open") { h.frames.frames.waiterCount == 1 }
+        await Self.deliverFrames(h, 1)
+        #expect(h.model.acceptedFrames == 1)
+        #expect(h.scroller.stepCount == 1)
+    }
+
+    // Failure mode: the first frame was dropped while paused, so Resume scrolled the page past a
+    // first view that no frame had captured.
+    @Test("The first view is kept when it arrives while paused")
+    func firstFrameIsKeptWhilePaused() async {
+        let h = ScrollHarness(trusted: true, automaticPreference: true)
+        defer { h.model.cancel() }
+        await h.startCollecting()
+        h.model.pause()
+        await Self.deliverFrames(h, 1)
+        #expect(h.model.acceptedFrames == 1)
+        #expect(h.scroller.stepCount == 0)
+        h.frames.deliver()
+        await waitFor("later frame dropped") { h.frames.frames.waiterCount == 1 }
+        #expect(h.stitcher.appendCount == 1)
+        h.model.resume()
+        await waitFor("scrolling again") { h.scroller.stepCount == 1 }
+    }
+
+    // Failure mode (found by ScrollSession.tla): nothing scrolls before a first view, so after
+    // Resume a static page never sent another frame and the capture waited out its time limit.
+    @Test("A first view over a limit ends the capture, even while paused")
+    func firstViewOverLimitWhilePausedEnds() async {
+        let h = ScrollHarness(trusted: true, automaticPreference: true)
+        defer { h.model.cancel() }
+        h.stitcher.script = [.limitReached(.memory)]
+        await h.startCollecting()
+        h.model.pause()
+        h.frames.deliver()
+        await waitFor("ended") { h.model.state == .failed(.noFrames) }
+        #expect(h.frames.stopCount == 1)
+        await waitFor("timers released") { h.clock.pendingSleepCount == 0 }
+    }
+
+    // Failure mode: a lock or sleep between the command and `begin`, or during the permission
+    // prompt, found no session to stop, and the selection then opened on a locked Mac.
+    @Test("A start canceled before it runs, or during the permission prompt, begins nothing", arguments: [true, false])
+    func canceledStartBeginsNothing(screenGranted: Bool) async {
+        let h = ScrollHarness(screenGranted: screenGranted)
+        let request = Pending<Bool>()
+        h.permission.pendingRequest = request
+        let start = Task { await h.model.begin() }
+        if !screenGranted { await waitFor("permission asked") { request.waiterCount == 1 } }
+        start.cancel()
+        request.resolve(true)
+        #expect(await start.value == false)
+        #expect(h.model.state == .idle)
+    }
 }

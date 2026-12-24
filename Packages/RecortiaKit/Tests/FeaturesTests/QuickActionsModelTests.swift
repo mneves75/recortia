@@ -294,6 +294,20 @@ struct QuickActionsModelTests {
         #expect(h.assets.released == h.assetIDs)
     }
 
+    // Failure mode: the thumbnail closed, was replaced or became a pin before the Library copy had
+    // read the capture. Its pixels were gone, so the copy failed and nothing said so.
+    @Test("A capture that ends keeps its pixels until its Library copy has read them")
+    func libraryCopyOutlivesThumbnail() async {
+        let h = QuickActionsHarness()
+        await h.shown()
+        let copy = h.export.beginLibraryCopy(of: h.session.document.id)
+        h.model.dismiss()
+        #expect(!copy.isRevoked, "closing the thumbnail does not withdraw the copy")
+        #expect(h.assets.released.isEmpty)
+        h.export.endLibraryCopy(copy)
+        #expect(Set(h.assets.released) == Set(h.assetIDs))
+    }
+
     @Test("The thumbnail times out after 8 s, paused while the pointer rests on it")
     func timeout() async {
         let h = QuickActionsHarness()

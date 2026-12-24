@@ -37,6 +37,7 @@ final class RegionOverlayController {
     var isFrozenActive: (() -> Bool)?
 
     private var windows: [CGDirectDisplayID: OverlayWindow] = [:]
+    private var presentedRequest: RequestID?
     private var displayOrder: [CGDirectDisplayID] = []
     private let screenForDisplay: (DisplayInfo) -> NSScreen?
     private let pool: WindowSparePool<DisplayInfo, OverlayWindow>
@@ -71,10 +72,17 @@ final class RegionOverlayController {
         for display in displays { pool.spare(for: display)?.displayIfNeeded() }
     }
 
+    /// Shows the overlays, or updates those on screen. When `request` changes, a new capture took
+    /// them over, so what the previous one had selected goes.
     func present(
-        displays: [DisplayInfo], notice: String?, allowsWindowSwitch: Bool, aspect: SelectionAspect?,
-        snapFrames: [Rect<DesktopSpace>], allowsFreeze: Bool = false, freeze: CaptureCoordinator.RegionFreeze? = nil
+        request: RequestID? = nil, displays: [DisplayInfo], notice: String?, allowsWindowSwitch: Bool,
+        aspect: SelectionAspect?, snapFrames: [Rect<DesktopSpace>], allowsFreeze: Bool = false,
+        freeze: CaptureCoordinator.RegionFreeze? = nil
     ) {
+        if request != presentedRequest {
+            presentedRequest = request
+            for window in windows.values { window.selectionView.resetSelection() }
+        }
         displayOrder = displays.map(\.id)
         let wanted = Set(displayOrder)
         for (id, window) in windows where !wanted.contains(id) {

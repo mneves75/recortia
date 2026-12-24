@@ -5,7 +5,7 @@ import Synchronization
 /// another thread; a document change, cancel, or editor close revokes the lease before the
 /// receiver claims the write. A write that already claimed the lease may finish.
 public final class ExportLease: Sendable {
-    private enum State: Equatable {
+    private enum Phase: Equatable {
         case active
         /// A commit is writing; a revoke now takes effect only if that commit fails.
         case committing(revokeRequested: Bool)
@@ -13,25 +13,46 @@ public final class ExportLease: Sendable {
         case revoked
     }
 
-    private let state = Mutex(State.active)
+    private struct State {
+        var phase = Phase.active
+        /// Callers of `revokeAndWait`, held until the commit that is writing ends.
+        var waiters: [CheckedContinuation<Void, Never>] = []
+    }
+
+    private let state = Mutex(State())
 
     public init() {}
 
-    public var isRevoked: Bool { state.withLock { $0 == .revoked } }
+    public var isRevoked: Bool { state.withLock { $0.phase == .revoked } }
 
     /// The commit happened: the receiver has the file. Only a revocation before it can stop it.
-    public var isCommitted: Bool { state.withLock { $0 == .committed } }
+    public var isCommitted: Bool { state.withLock { $0.phase == .committed } }
 
     /// Revokes a lease that has not started committing. A commit already writing was decided
     /// before the revoke, so it stands; the revoke applies only if that commit fails.
     public func revoke() {
-        state.withLock { current in
-            switch current {
-            case .active: current = .revoked
-            case .committing: current = .committing(revokeRequested: true)
+        state.withLock { state in
+            switch state.phase {
+            case .active: state.phase = .revoked
+            case .committing: state.phase = .committing(revokeRequested: true)
             case .committed, .revoked: break
             }
         }
+    }
+
+    /// Revokes the lease, waits for a commit that is already writing, and returns whether the
+    /// commit happened. What the caller then reports is what reached the disk.
+    public func revokeAndWait() async -> Bool {
+        revoke()
+        await withCheckedContinuation { waiter in
+            let isWriting = state.withLock { state in
+                guard case .committing = state.phase else { return false }
+                state.waiters.append(waiter)
+                return true
+            }
+            if !isWriting { waiter.resume() }
+        }
+        return isCommitted
     }
 
     /// Claims an active lease, runs `commit` outside the lock, and marks the lease committed when
@@ -39,21 +60,29 @@ public final class ExportLease: Sendable {
     /// claim is available (revoked, committed, or another commit in flight). A throwing commit
     /// restores the active lease, unless a revoke arrived during the attempt.
     public func whileValid<T>(_ commit: () throws -> T) rethrows -> T? {
-        let claimed = state.withLock { current -> Bool in
-            guard current == .active else { return false }
-            current = .committing(revokeRequested: false)
+        let claimed = state.withLock { state in
+            guard state.phase == .active else { return false }
+            state.phase = .committing(revokeRequested: false)
             return true
         }
         guard claimed else { return nil }
         do {
             let result = try commit()
-            state.withLock { $0 = .committed }
+            endCommit(happened: true)
             return result
         } catch {
-            state.withLock { current in
-                if case .committing(let revokeRequested) = current { current = revokeRequested ? .revoked : .active }
-            }
+            endCommit(happened: false)
             throw error
         }
+    }
+
+    private func endCommit(happened: Bool) {
+        let waiters = state.withLock { state in
+            let revokeRequested = state.phase == .committing(revokeRequested: true)
+            state.phase = happened ? .committed : revokeRequested ? .revoked : .active
+            defer { state.waiters = [] }
+            return state.waiters
+        }
+        waiters.forEach { $0.resume() }
     }
 }

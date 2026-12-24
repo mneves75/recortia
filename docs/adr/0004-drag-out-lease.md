@@ -27,7 +27,8 @@ Every drag-out offer carries an `ExportLease` (Domain) with four states:
   (the chip is closed, or the drag is reported delivered). Revoking a committed lease does nothing.
 - The coordinator reports the outcome from the lease, not from the chip: a committed lease is a
   delivered export (or "already completed" if a cancel came later); a revoked one is stale; an offer
-  that ended without a write is canceled.
+  that ended without a write is canceled. A receiver can still be writing when the offer ends, so the
+  coordinator waits for that write (`revokeAndWait`) before it reports anything (amended 2026-12-24).
 - Each chip offer has its own identifier (`PendingOffer`), so a late write completion from an earlier
   chip can never resolve a newer one.
 

@@ -88,11 +88,13 @@
 
             let controller = try await E2EActions.captureRegion(harness, SyntheticDesktop.notesWindow, context)
             await controller.model.recognizeText()
-            let recognized = controller.model.recognizedText(mode: .raw) ?? ""
-            let readBack = planted.filter { recognized.contains($0) }
-            context.check(
-                "recognition read planted text from the capture, so its absence below means something",
-                !readBack.isEmpty, recognized)
+            if !RecognitionScenarios.visionUnavailable {
+                let recognized = controller.model.recognizedText(mode: .raw) ?? ""
+                context.check(
+                    "recognition read planted text from the capture, so its absence below means something",
+                    planted.contains { recognized.contains($0) }, recognized)
+            }
+            let ocrEvent = RecognitionScenarios.visionUnavailable ? "ocr.failed" : "ocr.finished"
             let copied = await E2EActions.export(controller, .copy)
             context.check("the copy succeeds", copied == .copied, "\(copied)")
             try await activate()
@@ -107,7 +109,7 @@
                 lines.allSatisfy { $0.range(of: shape, options: .regularExpression) != nil }
                     && names.count == lines.count && Set(names).isSubset(of: DiagnosticEvent.names),
                 lines.joined(separator: " | "))
-            for expected in ["diagnostics.turned_on", "capture.started", "capture.finished", "ocr.finished"] {
+            for expected in ["diagnostics.turned_on", "capture.started", "capture.finished", ocrEvent] {
                 context.check("the file records \(expected)", names.contains(expected), names.joined(separator: ","))
             }
             context.check(

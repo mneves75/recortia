@@ -61,7 +61,8 @@ final class CaptureUIController {
             closeCountdown()
             let freeze = coordinator.regionFreeze
             overlay.present(
-                displays: freeze.map { [$0.display] } ?? displays, notice: noticeText(notice),
+                request: coordinator.requestID, displays: freeze.map { [$0.display] } ?? displays,
+                notice: noticeText(notice),
                 allowsWindowSwitch: coordinator.mode == .region && coordinator.purpose == .edit,
                 aspect: coordinator.regionAspect, snapFrames: coordinator.snapFrames,
                 allowsFreeze: coordinator.canFreezeRegion, freeze: freeze)

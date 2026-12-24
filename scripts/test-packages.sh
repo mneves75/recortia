@@ -10,7 +10,7 @@ cd "${0:A:h}/.."
 export DEVELOPER_DIR
 # xcodebuild hands the test process only TEST_RUNNER_ variables, without the prefix.
 export TEST_RUNNER_RECORTIA_VISION_UNAVAILABLE=${RECORTIA_VISION_UNAVAILABLE:-}
-# StateMachineConformanceTests checks the Swift state machines against specs/tla with this.
+# SpecTrace checks recorded runs of the Swift code against specs/tla with this.
 tools=$(mktemp -d "${TMPDIR:-/tmp}/recortia-tests.XXXXXX")
 trap 'rm -rf -- "$tools"' EXIT
 everystate=$(scripts/pinned-tool.sh everystate "$tools")
@@ -48,8 +48,15 @@ SECONDS=0
 
 if ! xcodebuild test-without-building "${common[@]}" -parallel-testing-enabled YES \
   -resultBundlePath "$result" >"$log" 2>&1; then
-  grep -E "recorded an issue|failed on|error:" "$log" | head -60 >&2 || true
-  tail -20 "$log" >&2
+  # The log only names the failed tests; the result bundle says why each one failed.
+  xcrun xcresulttool get test-results summary --path "$result" | python3 -c '
+import json, sys
+
+failures = json.load(sys.stdin)["testFailures"]
+for failure in failures:
+    print(failure["testIdentifierString"] + ": " + failure["failureText"])
+sys.exit(not failures)
+' >&2 || tail -20 "$log" >&2
   echo "test-packages: tests failed (full log: $log)" >&2
   exit 1
 fi

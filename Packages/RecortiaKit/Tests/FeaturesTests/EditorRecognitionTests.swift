@@ -243,8 +243,8 @@ struct EditorRecognitionTests {
     }
 
     @Test(
-        "Clearing, closing, or superseding recognition cancels in-flight render and OCR tasks (SEC-17)",
-        arguments: ["clear", "close", "supersede"])
+        "Clearing, closing, a lock, or superseding recognition cancels in-flight render and OCR tasks (SEC-17)",
+        arguments: ["clear", "close", "lock", "supersede"])
     func recognitionCancellation(trigger: String) async {
         let renderer = CancellationTrackingRenderer()
         let recognizer = CancellationTrackingRecognizer()
@@ -263,6 +263,8 @@ struct EditorRecognitionTests {
             model.clearRecognition()
         case "close":
             model.close()
+        case "lock":
+            model.cancelRecognition()
         default:
             renderer.baseGate = nil
             recognizer.lines = [
@@ -287,8 +289,8 @@ struct EditorRecognitionTests {
     }
 
     @Test(
-        "Clearing, closing, or superseding QR decode cancels in-flight render and decode tasks (SEC-17)",
-        arguments: ["clear", "close", "supersede"])
+        "Clearing, closing, a lock, or superseding QR decode cancels in-flight render and decode tasks (SEC-17)",
+        arguments: ["clear", "close", "lock", "supersede"])
     func qrCancellation(trigger: String) async {
         let renderer = CancellationTrackingRenderer()
         let recognizer = CancellationTrackingRecognizer()
@@ -307,6 +309,8 @@ struct EditorRecognitionTests {
             model.clearQR()
         case "close":
             model.close()
+        case "lock":
+            model.cancelRecognition()
         default:
             qr.gate = nil
             qr.payloads = [Self.payloads[0]]
@@ -324,6 +328,18 @@ struct EditorRecognitionTests {
         } else {
             #expect(model.qr == .idle)
         }
+    }
+
+    @Test("A lock keeps the text and codes already read")
+    func lockKeepsFinishedResults() async {
+        let h = EditorHarness()
+        h.recognizer.lines = [OCRResult.Line(text: "read", confidence: 1, box: Rect(x: 0, y: 0, width: 4, height: 4))]
+        h.qr.payloads = [Self.payloads[0]]
+        await h.model.recognizeText()
+        await h.model.decodeQR()
+        h.model.cancelRecognition()
+        #expect(h.model.recognizedText(mode: .raw) == "read")
+        #expect(h.model.qrPayloads == [Self.payloads[0]])
     }
 
     private static func makeModel(

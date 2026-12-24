@@ -182,6 +182,31 @@ struct ExportCoordinatorTests {
         #expect(await outcome == .alreadyCompleted(.dragged))
     }
 
+    // Failure mode: Cancel, or closing the chip, came while a receiver was still writing. The export
+    // reported "canceled" and the file appeared afterwards.
+    @Test("A receiver still writing when the offer ends decides the outcome", arguments: [true, false])
+    func writeInProgressDecidesOutcome(writes: Bool) async throws {
+        let h = ExportHarness()
+        h.drag.pending = Pending<DragDeliveryOutcome>()
+        async let outcome = h.export(.drag)
+        await waitFor("drag offered") { h.drag.leases.count == 1 }
+        let lease = try #require(h.drag.leases.first)
+        let finish = DispatchSemaphore(value: 0)
+        await withCheckedContinuation { started in
+            Thread {
+                _ = try? lease.whileValid { () throws -> Void in
+                    started.resume()
+                    finish.wait()
+                    if !writes { throw TestError() }
+                }
+            }.start()
+        }
+        h.coordinator.cancel()
+        await drain()
+        finish.signal()
+        #expect(await outcome == (writes ? .alreadyCompleted(.dragged) : .canceled))
+    }
+
     // Failure mode (security run-2): a chip closed or delivered left its lease valid, so a file
     // promise already handed to a receiver could write the old snapshot after a later redaction.
     @Test(

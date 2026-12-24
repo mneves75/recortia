@@ -15,6 +15,21 @@ On 2026-10-16 the repository history was squashed into one commit and the releas
 
 ## [Unreleased]
 
+- Keep scrolling when a frame arrives while Recortia is still sending a scroll step, and after a quick
+  Pause and Resume. The page used to stand still until the two-minute limit ended the capture.
+- Wait for a slow match before scrolling on. The page could scroll past what the next frame can join,
+  or the capture could end as "stopped moving" while the frame being matched showed new content.
+- Do not end a scrolling capture because the page looks still while a scroll step is under way.
+- Keep the first view of the page when a scrolling capture is paused before that view arrives. The
+  result used to start further down.
+- Withdraw a scrolling capture that still waits for the permission check when the screen locks or the
+  Mac goes to sleep. It used to open its selection later, unasked.
+- Stop reading text and QR codes in open editors when the screen locks or the Mac goes to sleep.
+- Report a drag to another app after the file is written or refused. A file that arrived late could be
+  reported as canceled.
+- Finish the Library copy when the thumbnail closes before that copy is written. It was lost.
+- Create no Library folder for an app when the save it was meant for was withdrawn.
+- Start a region capture without the selection of the capture it replaces.
 - Update Sparkle to 2.11.1, which hardens how it applies delta updates and decodes signatures
   (GHSA-gp69-q8j4-86h7).
 - Check every TLA+ spec, and the Swift state machines against them, in the local gate and in hosted

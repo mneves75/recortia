@@ -76,9 +76,8 @@ public struct ScrollStitcher: Sendable {
             // Checked before decoding so an oversized viewport is never materialized.
             if let limit = limits.firstExceeded(elapsed: elapsed, frames: 1, outputSize: size) { return stop(limit) }
             if exceedsWorkingBudget(frameSize: size, appending: false) { return stop(.memory) }
-            guard let first = ScrollFrame(image: frame, transposed: transposes) else {
-                return .ambiguous(.lowConfidence)
-            }
+            // Nothing to match yet, so only a missing buffer can keep the first view out.
+            guard let first = ScrollFrame(image: frame, transposed: transposes) else { return stop(.memory) }
             frameWidth = size.width
             frameHeight = size.height
             rows = first.pixels

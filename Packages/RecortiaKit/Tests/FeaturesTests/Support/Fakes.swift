@@ -596,10 +596,13 @@ final class FakeStitcher: ScrollStitchService {
     let appends = Pending<Void>()
 
     func append(_ frame: CGImage, elapsed: Duration) async -> ScrollAppendResult {
+        let resets = resetCount
         if holdAppends { await appends.wait() }
         appendCount += 1
         lastElapsed = elapsed
         let result = script.isEmpty ? .accepted(offset: 40) : script.removeFirst()
+        // Like the live stitcher: after a reset the counters belong to a newer stitch.
+        guard resets == resetCount else { return result }
         switch result {
         case .accepted(let offset):
             acceptedFrameCount += 1
@@ -634,6 +637,8 @@ final class FakeStitcher: ScrollStitchService {
     /// Later calls never wait, so an assembly a missing guard admits shows in `assembleCount`
     /// instead of hanging the test.
     var holdFirstAssemble = false
+    /// When set, every `assemble` suspends.
+    var holdAssembles = false
     let assembles = Pending<Void>()
     private(set) var assembleCount = 0
     /// When set, `assemble` returns this image instead of a blank one of the stitched size.
@@ -641,7 +646,7 @@ final class FakeStitcher: ScrollStitchService {
 
     func assemble() async throws -> CGImage {
         assembleCount += 1
-        if holdFirstAssemble, assembleCount == 1 { await assembles.wait() }
+        if holdAssembles || (holdFirstAssemble && assembleCount == 1) { await assembles.wait() }
         if assembleFails { throw ExportServiceError(.budgetExceeded) }
         if let assembled { return assembled }
         guard let image = makeImage(width: max(1, outputSize.width), height: max(1, outputSize.height)) else {

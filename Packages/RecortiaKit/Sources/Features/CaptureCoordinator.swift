@@ -100,6 +100,9 @@ public final class CaptureCoordinator {
     private static let freezeLifetime: Duration = .seconds(60)
 
     public private(set) var state: CaptureState = .idle
+    /// The capture `state` describes. A new one can replace it without `state` leaving `.selecting`
+    /// between two observations.
+    public var requestID: RequestID? { active?.id }
     public private(set) var mode: CaptureMode?
     public private(set) var purpose: CapturePurpose = .edit
     public private(set) var selectionContext: SelectionContext?

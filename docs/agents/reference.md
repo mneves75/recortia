@@ -221,6 +221,12 @@ Reference parity & 2026-11-30 security audit invariants (`docs/specs/reference-g
   while exposing opt-in `.paymentCard` (Luhn + issuer prefix) and `.credential`. Ten pure-`Domain`
   state machines are formally verified by `specs/tla/*.tla` (`1,956,589` states, `0` errors) and
   `StateMachineConformanceTests` (`27/27` Swift traces).
+- **State machine audit (2026-12-24, after `0.28.0`):** a scroll step runs in a task of its own
+  (`ScrollSessionModel.startStep`), so the frame that cancels the settle timer never cancels the step.
+  Nothing scrolls before the first view is kept. The page counts as still only when neither a frame
+  nor a scroll step is on its way (`StillMeansStill` in `ScrollSession.tla`). A lock or sleep ends
+  everything that would go on unseen (`AppModel.stopUnattendedWork`): add new background work there.
+  A new `CaptureCoordinator.requestID` clears the overlay's selection.
 - **2026-12-07 AppKit menu-bar & window management (`0.21.0`):** `StatusBarController` owns the
   menu-bar icon in AppKit (`NSStatusBar.system.statusItem`, `.removalAllowed`, KVO synced with
   `showsMenuBarIcon`, screen-space `RunLoop.main` pop-up for fullscreen Spaces) rather than SwiftUI
@@ -522,7 +528,7 @@ against `stable_xcode_baseline` (`27.3 (27C47)`, also used by hosted CI), fallin
   TLA+ specs, all package tests, Debug build, pt-BR coverage of every extracted string, E2E target build); drop `--unsigned` when the signing identity is available.
 - Release check (hosted CI): `scripts/check-release-build.sh` (doctor `--release`, unsigned Release builds of Recortia and RecortiaE2E, scans for test-only code and the E2E runner).
 - One package test: `swift test --package-path Packages/RecortiaKit --filter <TestNameOrSuite>`.
-- Formal TLA+ state-machine check: `python3 scripts/verify-tla.py` checks every `specs/tla/*.tla` spec with the Everystate pinned in `TOOLCHAIN.json`. `scripts/test-packages.sh` passes the same checker to `StateMachineConformanceTests`, which replays random runs of the Swift machines against the specs. Both run in the gate and in hosted CI.
+- Formal TLA+ state-machine check: `python3 scripts/verify-tla.py` checks every `specs/tla/*.tla` spec with the Everystate pinned in `TOOLCHAIN.json`. A `\* BUG name breaks Property` line plants a defect that the named property must catch. `scripts/test-packages.sh` passes the same checker to the tests that call `SpecTrace`, which check recorded runs of the Swift code against the specs. `ScrollSessionConformanceTests` tries every move in every state it reaches (`Exploration`); a trace that does not conform means that the code or the spec is wrong, so find out which before you change either. Both run in the gate and in hosted CI.
 - Focused capture and framing acceptance: `./init.sh e2e --lang all --unsigned --only quick-actions,auto-redaction,framing-presets,inspector-context,pins,pin-on-top`
   with the shared native-test lock and an idle, unlocked console. Keep the provenance for each run.
 - End-to-end: `./init.sh e2e --lang all` runs the doctor, then the DEBUG scenario runner

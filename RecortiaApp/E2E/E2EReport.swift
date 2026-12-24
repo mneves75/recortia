@@ -112,11 +112,15 @@
 
         /// For a surface drawn over user content with fixed two-tone colors: after its light
         /// screenshot `light`, renders `view` in dark as `<shot>-dark` and requires identical pixels,
-        /// so the light contrast evidence holds in dark. Restores light afterwards.
-        func darkOverlay(_ view: NSView, in window: NSWindow, shot: String, over underlay: CGImage, light: Data?) async
-        {
+        /// so the light contrast evidence holds in dark. Restores light afterwards. `aim` puts a pointer
+        /// that `view` draws back in its place: the real one can reach the view while it settles.
+        func darkOverlay(
+            _ view: NSView, in window: NSWindow, shot: String, over underlay: CGImage, light: Data?,
+            aim: () -> Void = {}
+        ) async {
             window.appearance = NSAppearance(named: .darkAqua)
             await E2ESnapshot.settle(view)
+            aim()
             let dark = snapshot(view, shot: "\(shot)-dark", over: underlay)
             check(
                 "\(shot): the overlay draws the same pixels in dark appearance (two-tone rule)",

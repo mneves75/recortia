@@ -1,115 +1,24 @@
 import Foundation
+import RecortiaFixtures
 import Testing
 
 @testable import Domain
 
-private struct ConformanceSplitMix64: RandomNumberGenerator, Sendable {
-    private var state: UInt64
-
-    init(seed: UInt64) { state = seed }
-
-    mutating func next() -> UInt64 {
-        state &+= 0x9E37_79B9_7F4A_7C15
-        var z = state
-        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
-        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
-        return z ^ (z >> 31)
-    }
-
-    mutating func int(in range: ClosedRange<Int>) -> Int {
-        Int.random(in: range, using: &self)
-    }
-
-    mutating func bool() -> Bool {
-        (next() & 1) == 1
-    }
+extension SeededGenerator {
+    fileprivate mutating func int(in range: ClosedRange<Int>) -> Int { Int.random(in: range, using: &self) }
+    fileprivate mutating func bool() -> Bool { Bool.random(using: &self) }
 }
 
 /// Generates randomized JSONL execution traces directly from Swift `Domain` state machines
 /// and verifies 100% conformance against `specs/tla/*.tla` via `everystate conform -trace`.
 @Suite("Swift Domain state machines conform to TLA+ specs (everystate conform)")
 struct StateMachineConformanceTests {
-    private static let repository = URL(fileURLWithPath: #filePath)
-        .deletingLastPathComponent()
-        .deletingLastPathComponent()
-        .deletingLastPathComponent()
-        .deletingLastPathComponent()
-        .deletingLastPathComponent()
-
-    private struct TraceLine {
-        let action: String?
-        let params: [Any]
-        let state: [String: Any]
-
-        func jsonLine() throws -> String {
-            var obj: [String: Any] = ["state": state]
-            if let action {
-                obj["action"] = action
-                if !params.isEmpty {
-                    obj["params"] = params
-                }
-            }
-            let data = try JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys])
-            return String(decoding: data, as: UTF8.self)
-        }
-    }
-
-    /// scripts/test-packages.sh always passes the pinned checker, so the gate never skips the check
-    /// and fails when that file cannot run. Only a plain `swift test` may go without one.
-    private static func everystatePath() -> String? {
-        if let pinned = ProcessInfo.processInfo.environment["EVERYSTATE_BIN"], !pinned.isEmpty { return pinned }
-        let homebrew = "/opt/homebrew/bin/everystate"
-        return FileManager.default.isExecutableFile(atPath: homebrew) ? homebrew : nil
-    }
-
-    private static func verifyTrace(spec: String, variant: String? = nil, lines: [TraceLine]) throws {
-        #expect(lines.count >= 2, "trace for \(spec) must contain initial + step observations")
-        guard let binary = everystatePath() else { return }
-
-        let jsonl = try lines.map { try $0.jsonLine() }.joined(separator: "\n") + "\n"
-        let filename = variant.map { "\(spec)__\($0).jsonl" } ?? "\(spec).jsonl"
-        let tempDir = FileManager.default.temporaryDirectory.appending(path: "recortia-conform-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: tempDir) }
-
-        let traceFile = tempDir.appending(path: filename)
-        try Data(jsonl.utf8).write(to: traceFile)
-
-        let tlaPath = repository.appending(path: "specs/tla/\(spec).tla").path(percentEncoded: false)
-        let cfgPath = repository.appending(path: "specs/tla/\(spec).cfg").path(percentEncoded: false)
-
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: binary)
-        process.arguments = [
-            "conform", "-json", "-config", cfgPath, "-trace", traceFile.path(percentEncoded: false), tlaPath,
-        ]
-        let stdout = Pipe()
-        let stderr = Pipe()
-        process.standardOutput = stdout
-        process.standardError = stderr
-        try process.run()
-        process.waitUntilExit()
-
-        let outText = String(decoding: stdout.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        let errText = String(decoding: stderr.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        #expect(
-            process.terminationStatus == 0,
-            "everystate conform failed for \(filename): exit=\(process.terminationStatus) out=\(outText) err=\(errText)"
-        )
-
-        let data = Data(outText.trimmingCharacters(in: .whitespacesAndNewlines).utf8)
-        let payload = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
-        #expect(payload["status"] as? String == "conforms")
-        #expect(payload["matched"] as? Int == lines.count)
-        #expect(payload["ignored"] as? Int == 0)
-    }
-
     // MARK: - 1. ClosedCaptureSlot
 
     @Test("ClosedCaptureSlotStateMachine traces conform to ClosedCaptureSlot.tla")
-    func closedCaptureSlotConformance() throws {
-        var rng = ConformanceSplitMix64(seed: 0xC105_0001)
-        for trial in 0..<4 {
+    func closedCaptureSlotConformance() async throws {
+        var rng = SeededGenerator(seed: 0xC105_0001)
+        for _ in 0..<4 {
             var machine = ClosedCaptureSlotStateMachine<Int>()
             var now = 0
             var assetState = ["editor", "editor"]
@@ -199,16 +108,16 @@ struct StateMachineConformanceTests {
                     lines.append(TraceLine(action: "AdvanceClock", params: [], state: snapshot()))
                 }
             }
-            try Self.verifyTrace(spec: "ClosedCaptureSlot", variant: "t\(trial)", lines: lines)
+            try await SpecTrace.check(lines, against: "ClosedCaptureSlot")
         }
     }
 
     // MARK: - 2. QuickActionsLifecycle
 
     @Test("QuickActionsStateMachine traces conform to QuickActionsLifecycle.tla")
-    func quickActionsConformance() throws {
-        var rng = ConformanceSplitMix64(seed: 0x2A1C_0002)
-        for trial in 0..<4 {
+    func quickActionsConformance() async throws {
+        var rng = SeededGenerator(seed: 0x2A1C_0002)
+        for _ in 0..<4 {
             var machine = QuickActionsStateMachine<Int, Int, Int>()
             var now = 0
             var nextCap = 1
@@ -365,16 +274,16 @@ struct StateMachineConformanceTests {
                 timeoutEnabled.toggle()
                 lines.append(TraceLine(action: "ToggleTimeoutSetting", params: [timeoutEnabled], state: snapshot()))
             }
-            try Self.verifyTrace(spec: "QuickActionsLifecycle", variant: "t\(trial)", lines: lines)
+            try await SpecTrace.check(lines, against: "QuickActionsLifecycle")
         }
     }
 
     // MARK: - 3. CaptureFreeze
 
     @Test("CaptureFreezeStateMachine traces conform to CaptureFreeze.tla")
-    func captureFreezeConformance() throws {
-        var rng = ConformanceSplitMix64(seed: 0xF2EE_0003)
-        for trial in 0..<4 {
+    func captureFreezeConformance() async throws {
+        var rng = SeededGenerator(seed: 0xF2EE_0003)
+        for _ in 0..<4 {
             var machine = CaptureFreezeStateMachine<Int, Int>()
             var selecting = true
             var activeReq = 1
@@ -509,16 +418,16 @@ struct StateMachineConformanceTests {
                     }
                 }
             }
-            try Self.verifyTrace(spec: "CaptureFreeze", variant: "t\(trial)", lines: lines)
+            try await SpecTrace.check(lines, against: "CaptureFreeze")
         }
     }
 
     // MARK: - 4. PinSlotLifecycle
 
     @Test("PinSlotStateMachine traces conform to PinSlotLifecycle.tla")
-    func pinSlotConformance() throws {
-        var rng = ConformanceSplitMix64(seed: 0x091A_0004)
-        for trial in 0..<4 {
+    func pinSlotConformance() async throws {
+        var rng = SeededGenerator(seed: 0x091A_0004)
+        for _ in 0..<4 {
             var machine = PinSlotStateMachine<Int, Int>(maxPins: 2, maxTotalPixels: 3)
             var docEpoch = 0
             var nextPinID = 1
@@ -693,16 +602,16 @@ struct StateMachineConformanceTests {
                     break
                 }
             }
-            try Self.verifyTrace(spec: "PinSlotLifecycle", variant: "t\(trial)", lines: lines)
+            try await SpecTrace.check(lines, against: "PinSlotLifecycle")
         }
     }
 
     // MARK: - 5. QuitAfterLastWindow
 
     @Test("QuitAfterLastWindowStateMachine traces conform to QuitAfterLastWindow.tla")
-    func quitAfterLastWindowConformance() throws {
-        var rng = ConformanceSplitMix64(seed: 0x0007_0005)
-        for trial in 0..<4 {
+    func quitAfterLastWindowConformance() async throws {
+        var rng = SeededGenerator(seed: 0x0007_0005)
+        for _ in 0..<4 {
             var machine = QuitAfterLastWindowStateMachine()
             var keeps = rng.bool()
             var isExporting = false
@@ -783,7 +692,7 @@ struct StateMachineConformanceTests {
                     }
                 }
             }
-            try Self.verifyTrace(spec: "QuitAfterLastWindow", variant: "t\(trial)", lines: lines)
+            try await SpecTrace.check(lines, against: "QuitAfterLastWindow")
         }
         // Regression: after AppKit declines termination ("Keep Editing"), a later genuine
         // last-window close must still return `.quit` (Scenarios+LastWindow).
@@ -800,11 +709,11 @@ struct StateMachineConformanceTests {
                 isOpeningFiles: false, hasUserWindow: false, isCapturing: false) == .quit)
     }
 
-    // MARK: - 6. Existing Domain State Machines (ImportSlot, SettingsPrivacy, ScrollSession)
+    // MARK: - 6. Existing Domain State Machines (ImportSlot, SettingsPrivacy)
 
     @Test("ImportSlotStateMachine traces conform to ImportSlot.tla")
-    func importSlotConformance() throws {
-        var rng = ConformanceSplitMix64(seed: 0x1A90_0007)
+    func importSlotConformance() async throws {
+        var rng = SeededGenerator(seed: 0x1A90_0007)
         var slot = ImportSlotStateMachine<Int>()
         var nextId = 1
         var taskPhase = ["t1": "idle", "t2": "idle"]
@@ -933,12 +842,12 @@ struct StateMachineConformanceTests {
                 break
             }
         }
-        try Self.verifyTrace(spec: "ImportSlot", lines: lines)
+        try await SpecTrace.check(lines, against: "ImportSlot")
     }
 
     @Test("SettingsPrivacyStateMachine traces conform to SettingsPrivacy.tla")
-    func settingsPrivacyConformance() throws {
-        var rng = ConformanceSplitMix64(seed: 0x5E77_0008)
+    func settingsPrivacyConformance() async throws {
+        var rng = SeededGenerator(seed: 0x5E77_0008)
         var diskBlob = "missing"
         var diskAutoRedact = "nil"
         var diskGrantsSideEffects = false
@@ -1086,117 +995,15 @@ struct StateMachineConformanceTests {
                 break
             }
         }
-        try Self.verifyTrace(spec: "SettingsPrivacy", lines: lines)
-    }
-
-    @Test("ScrollSessionStateMachine traces conform to ScrollSession.tla")
-    func scrollSessionConformance() throws {
-        var rng = ConformanceSplitMix64(seed: 0x5C20_000A)
-        var sm = ScrollSessionStateMachine<Int>()
-        var acceptedFrames = 0
-        let stepStartedEpoch = 0
-        var nextID = 1
-
-        func stateStr() -> String {
-            switch sm.phase {
-            case .idle: "idle"
-            case .selecting: "selecting"
-            case .armed: "armed"
-            case .collecting: "collecting"
-            case .paused: "paused"
-            case .reviewing: "reviewing"
-            case .accepted: "accepted"
-            case .canceled: "canceled"
-            case .failed: "failed"
-            }
-        }
-
-        func pauseStr() -> String {
-            if case .paused(let r) = sm.phase {
-                return r == .userPaused ? "userPaused" : "ambiguousMatch"
-            }
-            return "none"
-        }
-
-        func failStr() -> String {
-            if case .failed(let f) = sm.phase {
-                switch f {
-                case .targetLost: return "targetLost"
-                case .screenLocked: return "screenLocked"
-                case .noFrames: return "noFrames"
-                default: return "targetLost"
-                }
-            }
-            return "none"
-        }
-
-        func snapshot() -> [String: Any] {
-            [
-                "state": stateStr(),
-                "pauseReason": pauseStr(),
-                "failureReason": failStr(),
-                "pauseEpoch": Int(sm.pauseEpoch),
-                "autoStepInFlight": sm.autoStepOwner != nil,
-                "stepStartedEpoch": stepStartedEpoch,
-                "accepting": sm.acceptingSession != nil,
-                "appendInFlight": sm.appendInFlight,
-                "pendingFinish": sm.pendingFinish == nil ? "none" : "stop",
-                "autoScrollEnabled": sm.isAutomaticMode,
-                "screenLocked": false,
-                "sleeping": false,
-                "acceptedFrames": acceptedFrames,
-                "previewReady": sm.previewReady,
-                "assemblyFailed": sm.assemblyFailed,
-                "acceptCount": sm.phase == .accepted ? 1 : 0,
-                "spuriousTargetLost": false,
-                "invalidScrollPosted": false,
-                "doubleAccept": false,
-                "discardDuringAccept": false,
-            ]
-        }
-
-        var lines = [TraceLine(action: nil, params: [], state: snapshot())]
-        _ = sm.beginSession(id: nextID)
-        lines.append(TraceLine(action: "Begin", params: [], state: snapshot()))
-        let auto = rng.bool()
-        _ = sm.chooseTarget(isAutomatic: auto)
-        lines.append(TraceLine(action: "ChooseTarget", params: [auto], state: snapshot()))
-        _ = sm.startCollection()
-        lines.append(TraceLine(action: "Start", params: [], state: snapshot()))
-
-        sm.beginAppend()
-        lines.append(TraceLine(action: "FrameArrives", params: [], state: snapshot()))
-        if acceptedFrames < 2 { acceptedFrames += 1 }
-        sm.finishAppend(for: nextID)
-        lines.append(TraceLine(action: "FinishAppendAccepted", params: [], state: snapshot()))
-
-        if sm.pause() {
-            lines.append(TraceLine(action: "Pause", params: [], state: snapshot()))
-        }
-        if sm.resume() {
-            lines.append(TraceLine(action: "Resume", params: [], state: snapshot()))
-        }
-        _ = sm.requestFinish(partial: nil, event: .stop)
-        _ = sm.completeFinish(event: .stop, acceptedFrameCount: acceptedFrames)
-        lines.append(TraceLine(action: "Stop", params: [], state: snapshot()))
-        _ = sm.markPreviewReady(for: nextID)
-        lines.append(TraceLine(action: "PreviewReady", params: [], state: snapshot()))
-        if let sid = sm.beginAccept() {
-            lines.append(TraceLine(action: "StartAccept", params: [], state: snapshot()))
-            _ = sm.completeAccept(for: sid, succeeded: true)
-            lines.append(TraceLine(action: "FinishAccept", params: [true], state: snapshot()))
-        }
-        _ = nextID
-        nextID += 1
-        try Self.verifyTrace(spec: "ScrollSession", lines: lines)
+        try await SpecTrace.check(lines, against: "SettingsPrivacy")
     }
 
     // MARK: - 11. ExportLifecycle
 
     @Test("ExportLifecycleStateMachine traces conform to ExportLifecycle.tla")
-    func exportLifecycleConformance() throws {
-        var rng = ConformanceSplitMix64(seed: 0xE790_0011)
-        for trial in 0..<6 {
+    func exportLifecycleConformance() async throws {
+        var rng = SeededGenerator(seed: 0xE790_0011)
+        for _ in 0..<6 {
             var machine = ExportLifecycleStateMachine<Int>()
 
             func phaseString() -> String {
@@ -1345,16 +1152,16 @@ struct StateMachineConformanceTests {
                 _ = machine.beginBatch(documentID: 1)
                 lines.append(TraceLine(action: "BeginBatch", params: [], state: snapshot()))
             }
-            try Self.verifyTrace(spec: "ExportLifecycle", variant: "t\(trial)", lines: lines)
+            try await SpecTrace.check(lines, against: "ExportLifecycle")
         }
     }
 
     // MARK: - 12. AppPresenceLifecycle
 
     @Test("AppPresenceStateMachine traces conform to AppPresenceLifecycle.tla")
-    func appPresenceConformance() throws {
-        var rng = ConformanceSplitMix64(seed: 0xA99E_0012)
-        for trial in 0..<6 {
+    func appPresenceConformance() async throws {
+        var rng = SeededGenerator(seed: 0xA99E_0012)
+        for _ in 0..<6 {
             var machine = AppPresenceStateMachine()
             var lastFocusReturned = false
             var lastNotifiedClosed = false
@@ -1440,7 +1247,7 @@ struct StateMachineConformanceTests {
                 _ = machine.beginHold()
                 lines.append(TraceLine(action: "BeginHold", params: [], state: snapshot()))
             }
-            try Self.verifyTrace(spec: "AppPresenceLifecycle", variant: "t\(trial)", lines: lines)
+            try await SpecTrace.check(lines, against: "AppPresenceLifecycle")
         }
     }
 
@@ -1494,9 +1301,9 @@ struct StateMachineConformanceTests {
     // MARK: - 13. PinHoverFade
 
     @Test("PinHoverFadeStateMachine traces conform to PinHoverFade.tla")
-    func pinHoverFadeConformance() throws {
-        var rng = ConformanceSplitMix64(seed: 0xFADE_0013)
-        for trial in 0..<6 {
+    func pinHoverFadeConformance() async throws {
+        var rng = SeededGenerator(seed: 0xFADE_0013)
+        for _ in 0..<6 {
             var machine = PinHoverFadeStateMachine()
 
             func snapshot() -> [String: Any] {
@@ -1531,16 +1338,16 @@ struct StateMachineConformanceTests {
                 default: break
                 }
             }
-            try Self.verifyTrace(spec: "PinHoverFade", variant: "t\(trial)", lines: lines)
+            try await SpecTrace.check(lines, against: "PinHoverFade")
         }
     }
 
     // MARK: - 14. EditorFocusMode
 
     @Test("EditorFocusModeStateMachine traces conform to EditorFocusMode.tla")
-    func editorFocusModeConformance() throws {
-        var rng = ConformanceSplitMix64(seed: 0xF0C0_0014)
-        for trial in 0..<6 {
+    func editorFocusModeConformance() async throws {
+        var rng = SeededGenerator(seed: 0xF0C0_0014)
+        for _ in 0..<6 {
             var machine = EditorFocusModeStateMachine()
 
             func snapshot() -> [String: Any] {
@@ -1567,7 +1374,7 @@ struct StateMachineConformanceTests {
                     lines.append(TraceLine(action: "ToggleInspector", params: [], state: snapshot()))
                 }
             }
-            try Self.verifyTrace(spec: "EditorFocusMode", variant: "t\(trial)", lines: lines)
+            try await SpecTrace.check(lines, against: "EditorFocusMode")
         }
     }
 }

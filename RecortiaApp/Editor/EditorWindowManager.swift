@@ -81,9 +81,15 @@ final class EditorWindowManager {
         }
         controller.present()
         if initialAction == .recognizeText {
-            Task { await model.recognizeText() }
+            // Running before this returns, so `cancelRecognition` always finds it.
+            Task.immediate { await model.recognizeText() }
         }
         return model
+    }
+
+    /// Stops text and QR reading in every editor.
+    func cancelRecognition() {
+        for controller in controllers.values { controller.model.cancelRecognition() }
     }
 
     /// Editors whose edits were never copied or saved (a drag out saves; a pin does not).

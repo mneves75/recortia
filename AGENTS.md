@@ -47,6 +47,7 @@ Captures are written and listed off the main actor. A scan older than the curren
 stale and runs again. Each copy holds one `ExportLease` from its capture
 (`ExportCoordinator.beginLibraryCopy`) until the write claims it. Whatever withdraws permission
 revokes it in the same turn. Never issue a second lease or re-check a setting before the write.
+Release a capture's pixels through `ExportCoordinator.afterLibraryCopy`, never while a copy may read them.
 See `LibraryArchive.tla`, `libraryArchiveInterleavings` and `withdrawalRevokesLibraryCopy`.
 
 ## Where to Look
