@@ -507,7 +507,7 @@ public final class CaptureCoordinator {
             let (image, geometry) = try await capture.capture(
                 .display(display), showsCursor: preferences.captureShowsCursor,
                 includesShadow: preferences.captureIncludesWindowShadow)
-            guard !Task.isCancelled, !expireFrozenRegion() else { return }
+            guard !Task.isCancelled else { return }
             try verifyFrozenDisplay(display)
             guard geometry.source == .display(id: display.id),
                 geometry.desktopBounds == display.frame,
@@ -518,6 +518,8 @@ public final class CaptureCoordinator {
                 (display.frame.width * geometry.pointPixelScale).rounded() == Double(size.width),
                 (display.frame.height * geometry.pointPixelScale).rounded() == Double(size.height)
             else { throw .targetUnavailable }
+            // Last, because the checks above can take until after the deadline.
+            guard !expireFrozenRegion() else { return }
             regionFreeze = .frozen(FrozenFrame(display: display, image: image, geometry: geometry))
         } catch {
             guard !Task.isCancelled else { return }

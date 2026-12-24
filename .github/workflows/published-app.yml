@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Release tag, for example v0.28.0
+        description: Release tag, for example v0.29.0
         required: true
 
 permissions:
@@ -50,7 +50,9 @@ jobs:
           app=/Applications/Recortia.app
           ditto mount/Recortia.app "$app"
           hdiutil detach mount >/dev/null
-          codesign --verify --deep --strict --verbose=2 "$app"
+          # Ours, not just any signed app: it is opened below.
+          ours='anchor apple generic and identifier "dev.mvneves.Recortia" and certificate leaf[subject.OU] = "Q96FUTC5G8"'
+          codesign --verify --deep --strict --verbose=2 -R="$ours" "$app"
           xcrun stapler validate "$app"
           spctl --assess --type execute --verbose=2 "$app"
           installed=$(defaults read "$app/Contents/Info" CFBundleShortVersionString)

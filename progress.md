@@ -846,6 +846,11 @@ Branch `t3/liquid-glass-redesign` from `origin/main` `5d5afb6`. Spec and evidenc
 - An independent review (`gpt-6.3-astra`) of #94 and #96 found that a frozen frame could pass its 60
   seconds while the displays were being listed. Folding the machine into its class had lost that check.
   It also found that an accessibility change with the overlay open redrew only parts. Both are fixed.
+- The second review said not to ship `3412713`. Fixed: the hosted check of a published build did not ask
+  who signed the app it opens, and a frozen display whose time ran out while it was being checked showed
+  until its timer ran (0.28.0 did that too). Left as in 0.28.0, with the reason: a pin that someone asked
+  for just before a lock still appears, because it is masked and open pins stay through a lock; an
+  accessibility change shows at the next pointer move; a deleted script test shows in the diff.
 - A resumed continuation comes back through another thread, so tests that waited a fixed number of
   main-actor turns failed on a busy Mac. The fakes now count the answers still on their way.
 - One pointer move during a region capture draws in 2.3–3.0 ms instead of 14.3–16.0, and in 4.1–4.3 ms

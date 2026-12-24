@@ -515,10 +515,10 @@ captures separately before extrapolating to total traffic or interactive latency
 - **Lock and sleep** stop text recognition in open editors and withdraw a scrolling capture that still
   waits for the permission check.
 - **Frozen region:** a frame older than 60 seconds is refused, also when the time runs out while the
-  displays are being listed (`expiredFrozenSelectionCannotCommit`).
+  displays are being listed (`expiredFrozenSelectionCannotCommit`, `expiredFreezeNeverShows`).
 - **Region overlay:** 72 seeded pointer moves on a live and on a frozen display draw the same bytes as a
   complete redraw (`capture-precision`). Changing Reduce Transparency or Increase Contrast with the
   overlay open redraws all of it; no automated check covers that change.
 - **Published build:** hosted Macs with macOS 26 and 27 download it, check signature, notarization and
-  checksum, open it and quit it (`published-app.yml`).
+  checksum and that Recortia's team signed it, open it and quit it (`published-app.yml`).
 - **Results:** what ran, and what did not, is in `progress.md` (2026-12-24) and the release notes.
