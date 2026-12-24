@@ -44,8 +44,9 @@ Save(next) ==
 Edit(grants) ==
     /\ Running /\ grants # app.grants /\ app' = [app EXCEPT !.grants = grants]
     /\ Save(app') /\ UNCHANGED wanted
+\* The first choice is saved even when it is what the app does anyway.
 ChooseMasking(on) ==
-    /\ Running /\ (on # app.masks \/ app.doubt) /\ app' = [app EXCEPT !.masks = on, !.doubt = FALSE]
+    /\ Running /\ app' = [app EXCEPT !.masks = on, !.doubt = FALSE]
     /\ Save(app') /\ wanted' = (on /\ (wanted \/ ~app.newer))
 Reset ==
     /\ Running /\ app' = [Closed EXCEPT !.open = TRUE]
@@ -56,7 +57,14 @@ Tamper ==
                   seal : {"none", "wrong"}]
     /\ UNCHANGED <<sealMade, app, wanted>>
 
-Next == Launch \/ Quit \/ Reset \/ Tamper \/ \E on \in BOOLEAN : Edit(on) \/ ChooseMasking(on)
+\* The Keychain is reset, or the file moves to another Mac. Without its secret nothing shows any more
+\* that Recortia ever sealed a file, or what the person chose.
+LoseSecret ==
+    /\ sealMade' = FALSE /\ wanted' = FALSE
+    /\ file' = [file EXCEPT !.seal = IF @ = "valid" THEN "wrong" ELSE @]
+    /\ UNCHANGED app
+
+Next == Launch \/ Quit \/ Reset \/ Tamper \/ LoseSecret \/ \E on \in BOOLEAN : Edit(on) \/ ChooseMasking(on)
 Spec == Init /\ [][Next]_vars
 
 \* Only the person turns masking off again.
