@@ -46,6 +46,20 @@ struct LibraryStoreTests {
         #expect(afterRestore.first?.relativePath == saved.relativePath)
     }
 
+    // Failure mode: a copy withdrawn before its write still created the folder named after the app.
+    @Test("A save whose permission was withdrawn leaves no app folder behind")
+    func revokedSaveCreatesNoFolder() throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let lease = ExportLease()
+        lease.revoke()
+        #expect(throws: LibraryStoreError.canceled) {
+            try LibraryStore().save(
+                makeSnapshot(), in: root, appName: "Notes", organizeByApp: true, lease: lease)
+        }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
+    }
+
     @Test("Scan ignores dotfiles and symlinks; trash refuses path traversal")
     func symlinkAndTraversalDefense() throws {
         let root = try makeTempDir()

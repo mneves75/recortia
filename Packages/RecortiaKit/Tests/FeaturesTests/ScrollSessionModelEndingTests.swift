@@ -684,4 +684,91 @@ struct ScrollSessionModelEndingTests {
         #expect(h.frames.stopCount == 0)
     }
 
+    // MARK: Races found by the 2026-12 state machine audit
+
+    // Failure mode: a step started by Resume or by the settle timer shared that timer's task. A
+    // frame landing before the step returned canceled both, the step's result was dropped, and
+    // nothing was left to scroll the page again.
+    @Test("A frame landing during a step does not stop automatic scrolling", arguments: [true, false])
+    func frameDuringStepKeepsScrolling(startedByResume: Bool) async {
+        let h = ScrollHarness(trusted: true, automaticPreference: true)
+        defer { h.model.cancel() }
+        await h.startCollecting()
+        await Self.deliverFrames(h, 1)
+        await waitFor("first step armed") { Self.settleArmed(h, steps: 1) }
+        h.scroller.holdSteps = true
+        if startedByResume {
+            h.model.pause()
+            h.model.resume()
+        } else {
+            h.clock.advance(bySeconds: Self.settleSeconds)
+        }
+        await waitFor("second step in flight") { h.scroller.pendingSteps.waiterCount == 1 }
+        await Self.deliverFrames(h, 1)
+        h.scroller.holdSteps = false
+        h.scroller.pendingSteps.resolve(())
+        await waitFor("second step waits for a frame") { Self.settleArmed(h, steps: 2) }
+        h.clock.advance(bySeconds: Self.settleSeconds)
+        await waitFor("third step") { h.scroller.stepCount == 3 }
+        #expect(h.model.state == .collecting)
+    }
+
+    // Failure mode: Resume scrolled before the stream was open. The real scroller has no window to
+    // scroll yet and answers `.targetLost`, which ended the session.
+    @Test("Pause and Resume while the stream opens neither scroll nor end the session")
+    func resumeBeforeFirstFrameDoesNotScroll() async {
+        let h = ScrollHarness(trusted: true, automaticPreference: true)
+        defer { h.model.cancel() }
+        h.frames.holdStarts = true
+        h.scroller.steps = [.targetLost]
+        _ = await h.model.begin()
+        h.model.chooseTarget(h.target)
+        h.model.start()
+        await waitFor("stream opening") { h.frames.starts.waiterCount == 1 }
+        h.model.pause()
+        h.model.resume()
+        await drain()
+        #expect(h.scroller.stepCount == 0)
+        #expect(h.model.state == .collecting)
+
+        h.scroller.steps = []
+        h.frames.starts.resolve(())
+        await waitFor("stream open") { h.frames.frames.waiterCount == 1 }
+        await Self.deliverFrames(h, 1)
+        #expect(h.model.acceptedFrames == 1)
+        #expect(h.scroller.stepCount == 1)
+    }
+
+    // Failure mode: the first frame was dropped while paused, so Resume scrolled the page past a
+    // first view that no frame had captured.
+    @Test("The first view is kept when it arrives while paused")
+    func firstFrameIsKeptWhilePaused() async {
+        let h = ScrollHarness(trusted: true, automaticPreference: true)
+        defer { h.model.cancel() }
+        await h.startCollecting()
+        h.model.pause()
+        await Self.deliverFrames(h, 1)
+        #expect(h.model.acceptedFrames == 1)
+        #expect(h.scroller.stepCount == 0)
+        h.frames.deliver()
+        await waitFor("later frame dropped") { h.frames.frames.waiterCount == 1 }
+        #expect(h.stitcher.appendCount == 1)
+        h.model.resume()
+        await waitFor("scrolling again") { h.scroller.stepCount == 1 }
+    }
+
+    // Failure mode: a lock or sleep between the command and `begin`, or during the permission
+    // prompt, found no session to stop, and the selection then opened on a locked Mac.
+    @Test("A start canceled before it runs, or during the permission prompt, begins nothing", arguments: [true, false])
+    func canceledStartBeginsNothing(screenGranted: Bool) async {
+        let h = ScrollHarness(screenGranted: screenGranted)
+        let request = Pending<Bool>()
+        h.permission.pendingRequest = request
+        let start = Task { await h.model.begin() }
+        if !screenGranted { await waitFor("permission asked") { request.waiterCount == 1 } }
+        start.cancel()
+        request.resolve(true)
+        #expect(await start.value == false)
+        #expect(h.model.state == .idle)
+    }
 }
