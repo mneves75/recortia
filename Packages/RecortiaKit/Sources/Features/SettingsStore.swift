@@ -4,7 +4,8 @@ import Imaging
 import Observation
 
 /// Preferences persisted as one versioned JSON blob (SPEC §7). Stores settings only: never
-/// screenshots, OCR text, window titles, or any other content.
+/// screenshots, OCR text, window titles, or any other content. `specs/tla/SettingsPrivacy.tla`
+/// describes what it believes of a file that another program can change.
 @MainActor
 @Observable
 public final class SettingsStore {
@@ -16,14 +17,6 @@ public final class SettingsStore {
         /// The blob grants side-effect consent but Recortia did not seal it; that consent was
         /// dropped and every other setting loaded.
         case unverifiedConsent
-
-        init(_ issue: SettingsPrivacyLoadIssue) {
-            switch issue {
-            case .corrupted: self = .corrupted
-            case .unsupportedSchema(let version): self = .unsupportedSchema(version)
-            case .unverifiedConsent: self = .unverifiedConsent
-            }
-        }
     }
 
     static let storageKey = "RecortiaPreferences"
@@ -50,7 +43,7 @@ public final class SettingsStore {
     /// or preferences reset, so AppKit KVO observers never wake on unrelated settings edits.
     public private(set) var menuBarIconState: MenuBarIconState
     public var menuBarIconRevision: UInt64 { menuBarIconState.revision }
-    public var loadIssue: LoadIssue? { privacyMachine.loadIssue.map(LoadIssue.init) }
+    public private(set) var loadIssue: LoadIssue?
     /// Session-only identity: restoring the same settings cannot revive a revoked upload.
     public private(set) var githubUploadConsentID = UUID()
     /// Session-only count of the person's save-folder choices (choose, clear, or the folder asked
@@ -73,12 +66,10 @@ public final class SettingsStore {
     @ObservationIgnored private var cachedEncodesHEIC: Bool?
     @ObservationIgnored private let storage: any PreferenceStorage
     @ObservationIgnored private let integrity: any PreferenceIntegrityService
-    /// Explicit privacy/sealing recovery state machine.
-    private var privacyMachine: SettingsPrivacyStateMachine
+    /// The stored masking choice cannot be trusted: masking counts as on until the person decides.
+    private var doubtsMasking: Bool
 
-    public var autoRedactsSensitiveTextEffective: Bool {
-        preferences.autoRedactsSensitiveText || privacyMachine.unverifiedPrivacyChoice
-    }
+    public var autoRedactsSensitiveTextEffective: Bool { preferences.autoRedactsSensitiveText || doubtsMasking }
 
     public init(
         storage: any PreferenceStorage, integrity: any PreferenceIntegrityService,
@@ -87,10 +78,11 @@ public final class SettingsStore {
         self.storage = storage
         self.integrity = integrity
         self.explicitEncodesHEIC = encodesHEIC
-        let (loaded, machine) = Self.load(from: storage, integrity: integrity)
+        let (loaded, issue, isDoubtful) = Self.load(from: storage, integrity: integrity)
         preferences = loaded
+        loadIssue = issue
+        doubtsMasking = isDoubtful
         menuBarIconState = MenuBarIconState(isVisible: loaded.showsMenuBarIcon, revision: 0)
-        privacyMachine = machine
     }
 
     /// Prewarms the ImageIO HEIC capability probe off the main actor after launch completes.
@@ -122,7 +114,6 @@ public final class SettingsStore {
             menuBarIconState = MenuBarIconState(
                 isVisible: updated.showsMenuBarIcon, revision: menuBarIconState.revision &+ 1)
         }
-        privacyMachine.applyRoutineUpdate(autoRedactsChoice: updated.autoRedactsSensitiveTextChoice)
         preferences = updated
         persist()
     }
@@ -133,9 +124,8 @@ public final class SettingsStore {
         var updated = preferences
         updated.autoRedactsSensitiveText = enabled
         updated = Self.sanitized(updated)
-        guard privacyMachine.applyExplicitAutoRedactsReview(enabled, preferencesChanged: updated != preferences) else {
-            return
-        }
+        guard doubtsMasking || updated != preferences else { return }
+        doubtsMasking = false
         preferences = updated
         persist()
     }
@@ -183,76 +173,52 @@ public final class SettingsStore {
         preferences = defaults
         menuBarIconState = MenuBarIconState(
             isVisible: defaults.showsMenuBarIcon, revision: menuBarIconState.revision &+ 1)
-        privacyMachine.applyResetToDefaults()
+        loadIssue = nil
+        doubtsMasking = false
         persist()
     }
 
     private func persist() {
         // A blob from a newer Recortia stays untouched, so a downgrade never erases its settings.
-        guard case .write(let forcedAutoRedacts, let shouldSeal) = privacyMachine.persistDirective else { return }
+        if case .unsupportedSchema = loadIssue { return }
         var toPersist = preferences
-        if forcedAutoRedacts {
-            // Preserve fail-closed masking across restarts even if no active Keychain seal exists,
-            // until the owner explicitly reviews automatic redaction or resets to defaults.
-            toPersist.autoRedactsSensitiveText = true
-        }
+        // Masking stays on across restarts, even if no active Keychain seal exists, until the
+        // person explicitly reviews it or resets to defaults.
+        if doubtsMasking { toPersist.autoRedactsSensitiveText = true }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         // Sanitized preferences contain only finite numbers, so encoding cannot fail on floats;
         // should it fail anyway, the in-memory value stays authoritative for this session.
         guard let data = try? encoder.encode(toPersist) else { return }
         storage.setPreferenceData(data, forKey: Self.storageKey)
-        // Never seal an unverified privacy choice through an unrelated routine update; keep the
-        // seal cleared until the owner explicitly reviews automatic redaction or resets to defaults.
-        guard shouldSeal else {
-            storage.setPreferenceData(nil, forKey: Self.sealKey)
-            return
-        }
-        // Without the secret the blob stays unsealed: consent then lasts only this session.
-        storage.setPreferenceData(integrity.seal(data), forKey: Self.sealKey)
+        // An unrelated edit never seals a doubtful choice. Without the secret the blob stays
+        // unsealed too: consent then lasts only this session.
+        storage.setPreferenceData(doubtsMasking ? nil : integrity.seal(data), forKey: Self.sealKey)
     }
 
     private static func load(
         from storage: any PreferenceStorage, integrity: any PreferenceIntegrityService
-    ) -> (Preferences, SettingsPrivacyStateMachine) {
-        let storedSeal = storage.preferenceData(forKey: sealKey)
-        let sealPresent = storedSeal != nil || integrity.hasActiveSeal
+    ) -> (Preferences, LoadIssue?, doubtsMasking: Bool) {
+        let seal = storage.preferenceData(forKey: sealKey)
+        let wasSealed = seal != nil || integrity.hasActiveSeal
         guard let data = storage.preferenceData(forKey: storageKey) else {
-            return (Preferences(), SettingsPrivacyStateMachine(blob: .missing, sealPresent: sealPresent))
+            return (Preferences(), wasSealed ? .unverifiedConsent : nil, wasSealed)
         }
         let decoder = JSONDecoder()
-        let decoded: Preferences
-        do {
-            decoded = try decoder.decode(Preferences.self, from: data)
-        } catch {
-            if let schema = try? decoder.decode(StoredSchema.self, from: data),
-                schema.schemaVersion > Preferences.currentSchemaVersion
-            {
-                return (
-                    Preferences(),
-                    SettingsPrivacyStateMachine(
-                        blob: .unsupportedSchema(schema.schemaVersion), sealPresent: sealPresent)
-                )
-            }
-            return (Preferences(), SettingsPrivacyStateMachine(blob: .corrupted, sealPresent: sealPresent))
+        // A newer Recortia's blob may not decode as these preferences at all.
+        if let newer = try? decoder.decode(StoredSchema.self, from: data).schemaVersion,
+            newer > Preferences.currentSchemaVersion
+        {
+            return (Preferences(), .unsupportedSchema(newer), wasSealed)
         }
-        guard decoded.schemaVersion <= Preferences.currentSchemaVersion else {
-            return (
-                Preferences(),
-                SettingsPrivacyStateMachine(
-                    blob: .unsupportedSchema(decoded.schemaVersion), sealPresent: sealPresent)
-            )
+        guard let stored = try? decoder.decode(Preferences.self, from: data) else {
+            return (Preferences(), .corrupted, wasSealed)
         }
-        let sealed = storedSeal.map { integrity.verify(data, seal: $0) } ?? false
-        let machine = SettingsPrivacyStateMachine(
-            blob: .valid(
-                grantsSideEffects: decoded.grantsSideEffects, sealed: sealed,
-                autoRedactsChoice: decoded.autoRedactsSensitiveTextChoice),
-            sealPresent: sealPresent)
-        let loaded =
-            machine.loadIssue == .unverifiedConsent
-            ? sanitized(decoded.withoutSideEffectConsent) : sanitized(decoded)
-        return (loaded, machine)
+        let isSealed = seal.map { integrity.verify(data, seal: $0) } ?? false
+        guard isSealed || !(stored.grantsSideEffects || wasSealed) else {
+            return (sanitized(stored.withoutSideEffectConsent), .unverifiedConsent, true)
+        }
+        return (sanitized(stored), nil, false)
     }
 
     private struct StoredSchema: Decodable {

@@ -28,19 +28,17 @@ struct SpecStep {
 }
 
 /// Swift code that a spec describes: the real object with its fakes, or a value that holds a state
-/// machine and what its caller keeps beside it.
+/// machine and what its caller keeps beside it. Every place must lead back to every other.
 @MainActor
 protocol SpecSystem {
     associatedtype Move: Hashable
-    /// A fresh system, in an initial state of the spec.
-    init()
-    /// Every move to try in this state, also those that the code must refuse.
+    /// What can be tried in this state, also what the code must refuse.
     var moves: [Move] { get }
     /// The spec's variables, as far as they show.
     var state: [String: AnyHashable] { get }
     /// All that the test can tell apart: the state, unless the system remembers more.
     var place: AnyHashable { get }
-    /// Makes a move. Returns the steps it is in the spec, or none for a move that must change nothing.
+    /// Makes a move. Returns the steps it is in the spec, or none for one that must change nothing there.
     mutating func make(_ move: Move) async throws -> [SpecStep]
 }
 
@@ -48,7 +46,7 @@ extension SpecSystem {
     var place: AnyHashable { state }
 }
 
-/// Checks recorded runs of the Swift code against specs/tla with `everystate conform`.
+/// Checks a recorded run of the Swift code against specs/tla with `everystate conform`.
 enum SpecTrace {
     private static let specs = (0..<6).reduce(URL(fileURLWithPath: #filePath)) { url, _ in
         url.deletingLastPathComponent()
@@ -62,38 +60,30 @@ enum SpecTrace {
         return FileManager.default.isExecutableFile(atPath: homebrew) ? homebrew : nil
     }
 
-    /// Tries every move in every place the system can get to, and checks that the spec allows each
-    /// step. It starts over when no known move leads back to a place with something left to try.
-    /// Fails when `actions` are not exactly the steps the system took.
+    /// Tries every move in every place `system` can get to, and checks that the spec allows each step.
+    /// Fails when the steps taken are not exactly `actions`. Returns how many places there are.
     @MainActor
+    @discardableResult
     static func explore<System: SpecSystem>(
-        _: System.Type, against spec: String, actions: Set<String>
-    ) async throws {
+        _ system: System, against spec: String, actions: Set<String>
+    ) async throws -> Int {
+        var system = system
         var exploration = Exploration<AnyHashable, System.Move>()
-        var system = System()
         var lines = [TraceLine(action: nil, params: [], state: system.state)]
-        var isFresh = true
-        while true {
-            let start = system.place
-            guard let move = exploration.next(from: start, moves: system.moves) else {
-                if exploration.untriedCount == 0 { break }
-                try #require(!isFresh, "\(exploration.untriedCount) moves are in places that no known way leads to")
-                system = System()
-                lines.append(TraceLine(action: "StartOver", params: [], state: system.state))
-                isFresh = true
-                continue
-            }
-            isFresh = false
+        while let move = exploration.next(from: system.place, moves: system.moves) {
+            let (start, before) = (system.place, system.state)
             let steps = try await system.make(move)
-            let end = system.place
-            if steps.isEmpty { try #require(start == end, "\(move) must change nothing") }
+            let after = system.state
+            if steps.isEmpty { try #require(before == after, "\(move) must change nothing") }
             lines += steps.map { TraceLine(action: $0.action, params: $0.params, state: [:]) }
-            if !steps.isEmpty { lines[lines.count - 1].state = system.state }
-            exploration.learn(move, from: start, to: end)
+            if !steps.isEmpty { lines[lines.count - 1].state = after }
+            exploration.learn(move, from: start, to: system.place)
             try #require(lines.count < 100_000, "\(exploration.placeCount) places and still more to try")
         }
-        #expect(Set(lines.compactMap(\.action)).subtracting(["StartOver"]) == actions)
+        #expect(exploration.untriedCount == 0, "some moves are in places that no known way leads to")
+        #expect(Set(lines.compactMap(\.action)) == actions)
         try await check(lines, against: spec)
+        return exploration.placeCount
     }
 
     /// Fails unless the first line describes an initial state of the spec, and each later one a
@@ -116,30 +106,15 @@ enum SpecTrace {
     @concurrent private static func conform(
         _ trace: Data, to spec: String, with checker: String
     ) async throws -> (Int32, Data) {
-        let folder = FileManager.default.temporaryDirectory.appending(path: "\(spec)-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
-        defer { try? FileManager.default.removeItem(at: folder) }
-        try trace.write(to: folder.appending(path: "trace.jsonl"))
-        try FileManager.default.copyItem(
-            at: specs.appending(path: "\(spec).tla"), to: folder.appending(path: "\(spec).tla"))
-        // The same spec, in which a run can start over. Its properties are verify-tla.py's to check.
-        let module = """
-            ---- MODULE Runs ----
-            EXTENDS \(spec)
-            StartOver == Init'
-            Runs == Init /\\ [][Next \\/ StartOver]_vars
-            ====
-            """
-        try module.write(to: folder.appending(path: "Runs.tla"), atomically: false, encoding: .utf8)
-        let constants = try String(contentsOf: specs.appending(path: "\(spec).cfg"), encoding: .utf8)
-            .split(separator: "\n").filter { $0.hasPrefix("CONSTANT ") }
-        try (["SPECIFICATION Runs"] + constants).joined(separator: "\n")
-            .write(to: folder.appending(path: "Runs.cfg"), atomically: false, encoding: .utf8)
-
+        let file = FileManager.default.temporaryDirectory.appending(path: "\(spec)-\(UUID().uuidString).jsonl")
+        try trace.write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: checker)
-        process.arguments = ["conform", "-json", "-trace", "trace.jsonl", "Runs"]
-        process.currentDirectoryURL = folder
+        // The CONSTRAINT that bounds a check of the whole spec says nothing about a run.
+        process.arguments = [
+            "conform", "-json", "-noconstraints", "-trace", file.path, specs.appending(path: spec).path,
+        ]
         let output = Pipe()
         process.standardOutput = output
         try process.run()

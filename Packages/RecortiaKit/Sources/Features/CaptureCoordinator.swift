@@ -134,10 +134,12 @@ public final class CaptureCoordinator {
     @ObservationIgnored private var active: ActiveCapture?
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var snapTask: Task<Void, Never>?
+    /// Set until the display read returns, also after its freeze was dropped: it is canceled then.
     @ObservationIgnored private var freezeRead: Task<Void, Never>?
     @ObservationIgnored private var freezePermissionCheck: Task<Void, Never>?
     @ObservationIgnored private var freezeExpiry: Task<Void, Never>?
-    @ObservationIgnored private var freezeMachine = CaptureFreezeStateMachine<RequestID, CGDirectDisplayID>()
+    /// When `regionFreeze` ends.
+    @ObservationIgnored private var freezeDeadline: Duration = .zero
 
     private struct ActiveCapture {
         let id: RequestID
@@ -194,68 +196,39 @@ public final class CaptureCoordinator {
             && purpose == .edit && active?.delaySeconds == 0
     }
 
+    /// Shows a still of `display` for `freezeLifetime`, or the live screen again.
+    /// `specs/tla/CaptureFreeze.tla` describes every step.
     public func toggleRegionFreeze(on display: DisplayInfo?) {
-        guard canFreezeRegion, let active else { return }
-        let displays: [DisplayInfo]
-        if case .region(let regionDisplays) = selectionContext {
-            displays = regionDisplays
-        } else {
-            displays = []
-        }
-        let displayMatches = display.map { displays.contains($0) } ?? false
-        let outcome = freezeMachine.toggle(
-            canFreeze: canFreezeRegion,
-            displayMatches: displayMatches,
-            permissionGranted: permission.isGranted,
-            requestID: active.id,
-            displayID: display?.id ?? 0,
-            now: clock.uptime(),
-            lifetime: Self.freezeLifetime)
-        switch outcome {
-        case .ignoredIneligible:
-            return
-        case .discarded:
-            discardFrozenRegion()
-        case .busy:
+        guard canFreezeRegion else { return }
+        guard regionFreeze == nil else { return discardFrozenRegion() }
+        guard freezeRead == nil else {
             notice = .freezeBusy
-        case .permissionDenied:
-            interrupt(because: .permissionDenied)
-        case .started(let generation, _):
-            guard let display else { return }
-            notice = nil
-            regionFreeze = .preparing(display)
-            let clock = self.clock
-            freezeExpiry = Task { [weak self] in
-                while !Task.isCancelled {
-                    guard let self else { return }
-                    switch self.freezeMachine.checkExpiry(generation: generation, now: clock.uptime()) {
-                    case .notActiveOrUnexpired(nil):
-                        return
-                    case .notActiveOrUnexpired(let remaining?):
-                        do { try await clock.sleep(for: remaining) } catch { return }
-                    case .expired:
-                        guard !Task.isCancelled else { return }
-                        self.handleFreezeExpiry(for: display)
-                        return
-                    }
-                }
+            return
+        }
+        guard let display, case .region(let displays)? = selectionContext, displays.contains(display) else { return }
+        guard permission.isGranted else { return interrupt(because: .permissionDenied) }
+        notice = nil
+        regionFreeze = .preparing(display)
+        let deadline = clock.uptime() + Self.freezeLifetime
+        freezeDeadline = deadline
+        freezeExpiry = Task { [weak self, clock] in
+            while deadline > clock.uptime() {
+                do { try await clock.sleep(for: deadline - clock.uptime()) } catch { return }
             }
-            freezeRead = Task { [weak self] in
-                guard let self else { return }
-                defer {
-                    self.freezeRead = nil
-                    self.freezeMachine.finishReadUnwind()
-                }
-                await self.acquireFrozenFrame(on: display, id: active.id, generation: generation)
-            }
-            freezePermissionCheck = Task { [weak self, clock] in
-                while !Task.isCancelled {
-                    do { try await clock.sleep(for: .milliseconds(500)) } catch { return }
-                    guard !Task.isCancelled, let self else { return }
-                    if !self.permission.isGranted {
-                        self.interrupt(because: .permissionDenied)
-                        return
-                    }
+            guard !Task.isCancelled else { return }
+            self?.expireFrozenRegion()
+        }
+        freezeRead = Task { [weak self] in
+            await self?.acquireFrozenFrame(on: display)
+            self?.freezeRead = nil
+        }
+        freezePermissionCheck = Task { [weak self, clock] in
+            while !Task.isCancelled {
+                do { try await clock.sleep(for: .milliseconds(500)) } catch { return }
+                guard !Task.isCancelled, let self else { return }
+                if !self.permission.isGranted {
+                    self.interrupt(because: .permissionDenied)
+                    return
                 }
             }
         }
@@ -313,9 +286,10 @@ public final class CaptureCoordinator {
     @discardableResult
     public func commitSelection(_ target: CaptureTarget) -> Bool {
         guard state == .selecting, let active, !expireFrozenRegion() else { return false }
-        let targetDisplayID: CGDirectDisplayID? =
-            if case .region(_, let display) = target { display.id } else { nil }
-        if case .frozen(let frame) = regionFreeze {
+        switch regionFreeze {
+        case nil: break
+        case .preparing: return false
+        case .frozen(let frame):
             guard case .region(_, let display) = target, display == frame.display else { return false }
             do throws(CaptureError) {
                 try verifyFrozenDisplay(display)
@@ -323,24 +297,7 @@ public final class CaptureCoordinator {
                 handle(error)
                 return false
             }
-        }
-        switch freezeMachine.commit(requestID: active.id, targetDisplayID: targetDisplayID, now: clock.uptime()) {
-        case .expired:
-            if let display = regionFreeze?.display {
-                handleFreezeExpiry(for: display)
-            } else {
-                discardFrozenRegion()
-                notice = .freezeExpired
-            }
-            return false
-        case .rejectPreparing, .rejectDisplayMismatch:
-            return false
-        case .commitFrozen:
-            if case .frozen(let frame) = regionFreeze {
-                self.active?.committedFrozenFrame = frame
-            }
-        case .commitLive:
-            break
+            self.active?.committedFrozenFrame = frame
         }
         let drainingRead = freezeRead
         discardFrozenRegion()
@@ -467,8 +424,6 @@ public final class CaptureCoordinator {
         }
     }
 
-    func clearNotice() { notice = nil }
-
     // MARK: Flow
 
     private func beginSelection(_ id: RequestID) {
@@ -542,34 +497,16 @@ public final class CaptureCoordinator {
         isCurrent(id) && state == .selecting && mode == .region
     }
 
-    private func acquireFrozenFrame(on display: DisplayInfo, id: RequestID, generation: UInt64) async {
-        guard isSelectingRegion(id), !expireFrozenRegion() else { return }
+    /// Whatever drops the freeze cancels this read, whose late answer then counts for nothing.
+    private func acquireFrozenFrame(on display: DisplayInfo) async {
+        guard !Task.isCancelled, !expireFrozenRegion() else { return }
         let preferences = settings.preferences
         do throws(CaptureError) {
             let (image, geometry) = try await capture.capture(
                 .display(display), showsCursor: preferences.captureShowsCursor,
                 includesShadow: preferences.captureIncludesWindowShadow)
-            guard isSelectingRegion(id), !Task.isCancelled else { return }
-            let outcome = freezeMachine.acceptAcquiredFrame(
-                generation: generation,
-                requestID: id,
-                displayID: display.id,
-                now: clock.uptime(),
-                permissionGranted: permission.isGranted,
-                displayMatches: capture.displays().contains(display))
-            switch outcome {
-            case .ignoreStale:
-                return
-            case .expired:
-                handleFreezeExpiry(for: display)
-                return
-            case .permissionDenied:
-                throw .permissionDenied
-            case .displayChanged:
-                throw .displayChanged
-            case .frozen:
-                break
-            }
+            guard !Task.isCancelled, !expireFrozenRegion() else { return }
+            try verifyFrozenDisplay(display)
             guard geometry.source == .display(id: display.id),
                 geometry.desktopBounds == display.frame,
                 abs(geometry.pointPixelScale - display.pointPixelScale) <= 0.001
@@ -581,7 +518,7 @@ public final class CaptureCoordinator {
             else { throw .targetUnavailable }
             regionFreeze = .frozen(FrozenFrame(display: display, image: image, geometry: geometry))
         } catch {
-            guard isSelectingRegion(id) else { return }
+            guard !Task.isCancelled else { return }
             switch error {
             case .permissionDenied, .displayChanged:
                 handle(error)
@@ -600,7 +537,7 @@ public final class CaptureCoordinator {
 
     private func takeFrozenCrop(for target: CaptureTarget) async throws(CaptureError) -> (DecodedImage, CaptureGeometry)
     {
-        guard freezeMachine.consumeCommitted(), let frame = active?.committedFrozenFrame else { throw .canceled }
+        guard let frame = active?.committedFrozenFrame else { throw .canceled }
         active?.committedFrozenFrame = nil
         return try await Self.cropFrozenRegion(frame, target: target)
     }
@@ -780,7 +717,6 @@ public final class CaptureCoordinator {
         task = nil
         selectionContext = nil
         discardFrozenRegion()
-        freezeMachine.resetAll()
         forgetSnapFrames()
     }
 
@@ -795,25 +731,18 @@ public final class CaptureCoordinator {
 
     @discardableResult
     private func expireFrozenRegion() -> Bool {
-        guard let display = regionFreeze?.display else { return false }
-        guard case .expired = freezeMachine.checkExpiry(now: clock.uptime()) else { return false }
-        handleFreezeExpiry(for: display)
+        guard let display = regionFreeze?.display, clock.uptime() >= freezeDeadline else { return false }
+        do throws(CaptureError) {
+            try verifyFrozenDisplay(display)
+            discardFrozenRegion()
+            notice = .freezeExpired
+        } catch {
+            handle(error)
+        }
         return true
     }
 
-    private func handleFreezeExpiry(for display: DisplayInfo) {
-        do throws(CaptureError) {
-            try verifyFrozenDisplay(display)
-        } catch {
-            handle(error)
-            return
-        }
-        discardFrozenRegion()
-        notice = .freezeExpired
-    }
-
     private func discardFrozenRegion() {
-        freezeMachine.discard()
         freezeRead?.cancel()
         freezePermissionCheck?.cancel()
         freezePermissionCheck = nil

@@ -342,7 +342,7 @@ final class AppModel: AppActions {
         if AppCommand.captureModes.contains(command) {
             features.quickActions.cancelAutomaticPin()
             // A capture can start and cancel before an observation task re-evaluates the quit.
-            quitMachine.onCaptureStarted()
+            quitMachine.captureStarted()
             let quickPanels = [quickActionsUI?.previewPanel, quickActionsUI?.panel].compactMap { $0 }
             captureWindowVisibility?.suspend(including: quickPanels)
         }
@@ -435,27 +435,24 @@ final class AppModel: AppActions {
     /// The person closed Recortia's last window (FR-01). With "keep running in the menu bar" off
     /// this requests normal termination, after any export in progress has finished.
     private func lastWindowClosed() {
-        let token = quitMachine.onLastWindowClosed()
-        decideQuit(token)
+        decideQuit(close: quitMachine.lastWindowClosed())
     }
 
     /// Decides now, or again whenever an input it read changes, until it quits or stays.
-    private func decideQuit(_ decision: UInt64) {
-        guard decision == quitMachine.decisionToken else { return }
-        let outcome = withObservationTracking {
-            quitMachine.evaluate(
-                token: decision,
-                keepsRunningInMenuBar: settings.preferences.keepsRunningInMenuBar,
-                isExporting: features.export.isBusy || automaticExportsInFlight > 0,
-                isOpeningFiles: openRequestsInFlight > 0,
-                hasUserWindow: AppPresence.shared.hasUserWindow,
+    private func decideQuit(close: UInt64) {
+        guard close == quitMachine.openClose else { return }
+        let decision = withObservationTracking {
+            quitMachine.decide(
+                close: close,
+                keepsRunning: settings.preferences.keepsRunningInMenuBar,
+                isBusy: features.export.isBusy || automaticExportsInFlight > 0 || openRequestsInFlight > 0,
+                hasWindow: AppPresence.shared.hasUserWindow,
                 isCapturing: features.capture.state.isActive || features.scroll.state.isActive
                     || scrollingCaptureStart != nil)
         } onChange: { [weak self] in
-            Task { @MainActor [weak self] in self?.decideQuit(decision) }
+            Task { @MainActor [weak self] in self?.decideQuit(close: close) }
         }
-        guard let outcome else { return }
-        if outcome == .quit { requestTermination() }
+        if decision == .quit { requestTermination() }
     }
 
     func report(_ message: UserMessage) {

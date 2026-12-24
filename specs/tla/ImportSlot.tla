@@ -1,55 +1,57 @@
 ---- MODULE ImportSlot ----
 \* The one place for reading and decoding an image (IO-01), shared by new documents and editor layers.
 \* A decoder cannot be interrupted, so a canceled import keeps the place until its decoder returns.
-EXTENDS Naturals
 
-\* BUG cancelFreesSlot breaks OneDecoder
-\* BUG failedReadKeepsSlot breaks SlotIsFreed
+\* BUG cancelFreesPlace breaks OneAtATime
+\* BUG failedReadKeepsPlace breaks PlaceIsFreed
 \* BUG canceledImportDelivers breaks CanceledDeliversNothing
-CONSTANT Bugs
-
-Free == 0
+\* BUG canceledImportLeaks breaks PixelsHaveAnOwner
+CONSTANTS Bugs, Imports
 
 VARIABLES
-    slot,       \* the import that owns the place
-    reading,    \* imports admitted, whose source is being read
-    decoding,
-    canceled,
-    delivered,
-    created
-vars == <<slot, reading, decoding, canceled, delivered, created>>
+    taken,      \* another import is refused before it reads anything
+    admitted,   \* imports that took the place and have not started
+    decoding,   \* imports whose source is being read and decoded
+    canceled,   \* of those, the ones nobody waits for any more
+    delivered,  \* the last import gave its caller an image
+    kept        \* the image store has the pixels of the last import
+vars == <<taken, admitted, decoding, canceled, delivered, kept>>
 
-Init == slot = Free /\ reading = {} /\ decoding = {} /\ canceled = {} /\ delivered = {} /\ created = 0
+Init ==
+    /\ taken = FALSE /\ admitted = {} /\ decoding = {} /\ canceled = {}
+    /\ delivered = FALSE /\ kept = FALSE
 
-\* A busy importer refuses before it reads anything.
-Admit ==
-    /\ slot = Free /\ created' = created + 1 /\ slot' = created' /\ reading' = reading \cup {created'}
-    /\ UNCHANGED <<decoding, canceled, delivered>>
-\* The source could not be read, or the caller gave the place back.
-GiveUp(id) ==
-    /\ id \in reading /\ reading' = reading \ {id}
-    /\ slot' = IF "failedReadKeepsSlot" \in Bugs THEN slot ELSE Free
-    /\ UNCHANGED <<decoding, canceled, delivered, created>>
-Decode(id) ==
-    /\ id \in reading /\ reading' = reading \ {id} /\ decoding' = decoding \cup {id}
-    /\ UNCHANGED <<slot, canceled, delivered, created>>
-Cancel(id) ==
-    /\ canceled' = canceled \cup {id}
-    /\ slot' = IF "cancelFreesSlot" \in Bugs THEN Free ELSE slot
-    /\ UNCHANGED <<reading, decoding, delivered, created>>
-Decoded(id, ok) ==
-    /\ id \in decoding /\ decoding' = decoding \ {id} /\ slot' = Free
-    /\ delivered' = IF ok /\ (id \notin canceled \/ "canceledImportDelivers" \in Bugs)
-                    THEN delivered \cup {id} ELSE delivered
-    /\ UNCHANGED <<reading, canceled, created>>
+Admit(i) ==
+    /\ ~taken /\ i \notin admitted \cup decoding
+    /\ taken' = TRUE /\ admitted' = admitted \cup {i} /\ delivered' = FALSE /\ kept' = FALSE
+    /\ UNCHANGED <<decoding, canceled>>
+\* The source could not be read, or its editor closed first.
+GiveUp(i) ==
+    /\ i \in admitted
+    /\ admitted' = admitted \ {i} /\ taken' = ("failedReadKeepsPlace" \in Bugs)
+    /\ UNCHANGED <<decoding, canceled, delivered, kept>>
+Start(i) ==
+    /\ i \in admitted
+    /\ admitted' = admitted \ {i} /\ decoding' = decoding \cup {i}
+    /\ UNCHANGED <<taken, canceled, delivered, kept>>
+Cancel(i) ==
+    /\ i \in decoding \ canceled
+    /\ canceled' = canceled \cup {i} /\ taken' = ("cancelFreesPlace" \notin Bugs)
+    /\ UNCHANGED <<admitted, decoding, delivered, kept>>
+Finish(i, ok) ==
+    /\ i \in decoding
+    /\ decoding' = decoding \ {i} /\ canceled' = canceled \ {i} /\ taken' = FALSE
+    /\ delivered' = (ok /\ (i \notin canceled \/ "canceledImportDelivers" \in Bugs))
+    /\ kept' = (ok /\ (i \notin canceled \/ "canceledImportLeaks" \in Bugs))
+    /\ UNCHANGED admitted
 
 Next ==
-    \/ Admit
-    \/ \E id \in reading \cup decoding : GiveUp(id) \/ Decode(id) \/ Cancel(id) \/ \E ok \in BOOLEAN : Decoded(id, ok)
+    \E i \in Imports :
+        Admit(i) \/ GiveUp(i) \/ Start(i) \/ Cancel(i) \/ \E ok \in BOOLEAN : Finish(i, ok)
 Spec == Init /\ [][Next]_vars
-Bounds == created <= 3
 
-OneDecoder == \A a, b \in reading \cup decoding : a = b
-SlotIsFreed == reading \cup decoding = {} => slot = Free
-CanceledDeliversNothing == [][\A id \in delivered' \ delivered : id \notin canceled]_vars
+OneAtATime == \A a, b \in admitted \cup decoding : a = b
+PlaceIsFreed == admitted \cup decoding = {} => ~taken
+CanceledDeliversNothing == [][\A i \in canceled : Finish(i, TRUE) => ~delivered']_vars
+PixelsHaveAnOwner == kept = delivered
 ====

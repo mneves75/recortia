@@ -9,6 +9,13 @@ public enum ImportSource: Hashable, Sendable {
     case pasteboard
     case droppedFile(URL)
     case droppedData(Data)
+
+    var fileName: String? {
+        switch self {
+        case .file(let url), .droppedFile(let url): url.lastPathComponent
+        case .pasteboard, .droppedData: nil
+        }
+    }
 }
 
 /// User-presentable import failures (IO-01).
@@ -71,7 +78,7 @@ public final class ImportCoordinator {
             let info = try await imageImporter.importImage(admission, pixelBudget: pixelBudget)
             let session = DocumentSession(document: Document(asset: info))
             lastFailure = nil
-            onImported?(session, admission.fileName, settings.autoRedactsSensitiveTextEffective)
+            onImported?(session, source.fileName, settings.autoRedactsSensitiveTextEffective)
             return .success((session, info.pixelSize.checkedArea ?? Int.max))
         } catch {
             lastFailure = error
@@ -113,17 +120,23 @@ public final class ImportCoordinator {
 /// matching `id` is imported or released.
 public struct ImportAdmission: Sendable {
     public let source: ImportSource
-    let fileName: String?
     let id: UUID
 }
 
 /// One read/decode admission slot, shared by the app's new-document and editor-layer paths.
 /// Rejection is synchronous before any byte read; no queue retains waiting image payloads.
+/// `specs/tla/ImportSlot.tla` describes every step.
 @MainActor
 @Observable
 public final class ImageImporter {
-    private var slotMachine = ImportSlotStateMachine<UUID>()
-    public var isImporting: Bool { slotMachine.isActive }
+    private enum Slot: Equatable {
+        case free
+        case admitted(UUID)
+        case importing
+    }
+
+    private var slot = Slot.free
+    public var isImporting: Bool { slot != .free }
     @ObservationIgnored private let input: any ImageInputService
     @ObservationIgnored private let assets: any ImageAssetService
 
@@ -136,25 +149,14 @@ public final class ImageImporter {
     /// the main actor while a drop is performed, so a drag pasteboard is read while it is valid.
     /// The admission holds the slot until `importImage(_:)` or `release(_:)`.
     func admit(readSource: () throws(ImportFailure) -> ImportSource) throws(ImportFailure) -> ImportAdmission {
+        guard !Task.isCancelled else { throw .cancelled }
+        guard slot == .free else { throw .busy }
         let id = UUID()
-        do {
-            try slotMachine.apply(.admit(id: id, isCancelled: Task.isCancelled))
-        } catch {
-            switch error {
-            case .cancelled: throw .cancelled
-            case .busy: throw .busy
-            }
-        }
+        slot = .admitted(id)
         do throws(ImportFailure) {
-            let source = try readSource()
-            let fileName: String? =
-                switch source {
-                case .file(let url), .droppedFile(let url): url.lastPathComponent
-                case .pasteboard, .droppedData: nil
-                }
-            return ImportAdmission(source: source, fileName: fileName, id: id)
+            return ImportAdmission(source: try readSource(), id: id)
         } catch {
-            _ = try? slotMachine.apply(.failAdmissionRead(id: id))
+            slot = .free
             throw error
         }
     }
@@ -162,7 +164,7 @@ public final class ImageImporter {
     /// Releases an unused admission that will not be imported (its editor closed first).
     /// Only the active unused admission's identity can release the slot.
     public func release(_ admission: ImportAdmission) {
-        _ = try? slotMachine.apply(.release(id: admission.id))
+        if slot == .admitted(admission.id) { slot = .free }
     }
 
     public func importImage(from source: ImportSource) async throws(ImportFailure) -> ImageAssetInfo {
@@ -181,28 +183,10 @@ public final class ImageImporter {
     public func importImage(_ admission: ImportAdmission, pixelBudget: Int? = nil) async throws(ImportFailure)
         -> ImageAssetInfo
     {
-        do {
-            try slotMachine.apply(.beginImport(id: admission.id))
-        } catch {
-            switch error {
-            case .cancelled: throw .cancelled
-            case .busy: throw .busy
-            }
-        }
+        guard slot == .admitted(admission.id) else { throw slot == .free ? .cancelled : .busy }
         // Cancellation does not free the slot while a reader or decoder still owns its buffers.
-        // Ownership after `assets.importImage` is decided once into `releaseOnExit`, so deferred
-        // cleanup never races with returning `info`.
-        var releaseOnExit: AssetID?
-        defer {
-            let releasePending = releaseOnExit != nil
-            let effect =
-                (try? slotMachine.apply(
-                    .finishImport(id: admission.id, decodedAsset: releasePending, isCancelled: releasePending)))
-                ?? .none
-            if effect == .releaseDecodedAsset, let id = releaseOnExit {
-                assets.release(id)
-            }
-        }
+        slot = .importing
+        defer { slot = .free }
         guard !Task.isCancelled else { throw .cancelled }
         let data: Data
         let origin: AssetOrigin
@@ -244,8 +228,8 @@ public final class ImageImporter {
         } catch {
             throw Task.isCancelled ? .cancelled : ImportFailure(error)
         }
-        if Task.isCancelled {
-            releaseOnExit = info.id
+        guard !Task.isCancelled else {
+            assets.release(info.id)
             throw .cancelled
         }
         return info

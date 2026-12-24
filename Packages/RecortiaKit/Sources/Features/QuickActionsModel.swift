@@ -54,7 +54,7 @@ public enum QuickTextCopyOutcome: Equatable, Sendable {
 /// Privacy: every export goes through `ExportCoordinator` (ShareSnapshot) and a pin through
 /// `PinsModel`'s sanitizing render. Ending the thumbnail any way except Open in Editor releases
 /// the capture's pixels from the image store, and an export still running then finds no current
-/// session, so it writes nothing.
+/// session, so it writes nothing. `specs/tla/QuickActionsLifecycle.tla` describes every step.
 @MainActor
 @Observable
 public final class QuickActionsModel {
@@ -65,16 +65,24 @@ public final class QuickActionsModel {
     static let previewMaxPixels = 640
     private static let expandedPreviewMaxPixels = 1600
 
-    private var stateMachine = QuickActionsStateMachine<UUID, DocumentID, UUID>()
+    private enum Action {
+        case image
+        case text
+    }
+
     public private(set) var capture: QuickCapture?
     public private(set) var expandedPreview: CGImage?
-    public var canOpenPreview: Bool { stateMachine.canOpenPreview }
-    public var canCopyText: Bool { stateMachine.canCopyText }
+    public var canOpenPreview: Bool { isShown && !isActing && previewTask == nil && expandedPreview == nil }
+    public var canCopyText: Bool { isShown && !isActing && textCopyTask == nil }
     /// False while the capture's automatic exports run: the thumbnail is not shown yet.
-    public var isShown: Bool { stateMachine.isShown }
+    public private(set) var isShown = false
     /// An image or text action is running; the others wait for it.
-    public var isActing: Bool { stateMachine.isActing }
-    public var isPointerInside: Bool { stateMachine.isPointerInside }
+    public var isActing: Bool { action != nil }
+    private var action: Action?
+    public private(set) var isPointerInside = false
+    private var isPointerInsidePreview = false
+    private var isPreviewKey = false
+    /// Set until the render returns, also when nobody wants it any more: it is canceled then.
     private var previewTask: Task<CGImage, any Error>?
     private struct TextRecognition {
         var supported: [Locale.Language]?
@@ -82,10 +90,11 @@ public final class QuickActionsModel {
         var text: Result<String?, any Error> = .success(nil)
     }
 
+    /// Set until the recognition returns, like `previewTask`.
     private var textCopyTask: Task<TextRecognition, Never>?
     private var automaticPinPermission: (any ScreenPermissionService)?
 
-    public var isPreparingAutomaticPin: Bool { stateMachine.preparingAutomaticPin }
+    public var isPreparingAutomaticPin: Bool { automaticPinPermission != nil }
 
     /// Receives the session for Open in Editor; the editor then owns its pixels.
     @ObservationIgnored public var onOpenInEditor: ((DocumentSession) -> Void)?
@@ -154,8 +163,6 @@ public final class QuickActionsModel {
     ) -> QuickCapture {
         discard()
         let pending = QuickCapture(id: UUID(), session: session)
-        _ = stateMachine.hold(
-            captureID: pending.id, documentID: session.document.id, preparingAutomaticPin: permission != nil)
         capture = pending
         automaticPinPermission = permission
         return pending
@@ -202,7 +209,7 @@ public final class QuickActionsModel {
         capture?.uploadedURL = uploadedURL
         capture?.automaticPinFailure = pinFailure
         automaticPinPermission = nil
-        _ = stateMachine.markShown(captureID: id)
+        isShown = true
         armTimer()
         return (outcomes, false, false)
     }
@@ -220,17 +227,20 @@ public final class QuickActionsModel {
 
     /// The pointer over the thumbnail stops its timer; leaving starts a full `timeout` again.
     public func setPointerInside(_ inside: Bool) {
-        guard stateMachine.setPointerInside(inside) else { return }
+        guard capture != nil, inside != isPointerInside else { return }
+        isPointerInside = inside
         armTimer()
     }
 
     public func setPointerInsidePreview(_ inside: Bool) {
-        guard stateMachine.setPointerInsidePreview(inside) else { return }
+        guard expandedPreview != nil, inside != isPointerInsidePreview else { return }
+        isPointerInsidePreview = inside
         armTimer()
     }
 
     public func setPreviewKey(_ key: Bool) {
-        guard stateMachine.setPreviewKey(key) else { return }
+        guard expandedPreview != nil, key != isPreviewKey else { return }
+        isPreviewKey = key
         armTimer()
     }
 
@@ -238,28 +248,14 @@ public final class QuickActionsModel {
         guard canOpenPreview, let capture else { return }
         let document = capture.session.document
         let scale = try Self.previewScale(for: document, maximumSide: Self.expandedPreviewMaxPixels)
-        let request = UUID()
-        guard stateMachine.beginPreview(requestID: request) != nil else { return }
-        armTimer()
         let task = Task { [renderer] in try await renderer.render(document, scale: scale) }
         previewTask = task
+        armTimer()
         let result = await task.result
         previewTask = nil
-        switch result {
-        case .success(let image):
-            guard stateMachine.finishPreviewUnwind(requestID: request, captureID: capture.id, succeeded: true) else {
-                return
-            }
-            expandedPreview = image
-            armTimer()
-        case .failure(let error):
-            let wasCurrent = stateMachine.finishPreviewUnwind(
-                requestID: request, captureID: capture.id, succeeded: false)
-            if wasCurrent {
-                armTimer()
-                throw error
-            }
-        }
+        guard !task.isCancelled else { return }  // closed meanwhile, or its capture is gone
+        defer { armTimer() }
+        expandedPreview = try result.get()
     }
 
     private static func previewScale(for document: Document, maximumSide: Int) throws(RenderError) -> Double {
@@ -280,8 +276,8 @@ public final class QuickActionsModel {
 
     @discardableResult
     public func closePreview() -> Bool {
-        guard stateMachine.closePreview() else { return false }
-        clearPreviewUI()
+        guard isOpeningPreview || expandedPreview != nil else { return false }
+        clearPreview()
         armTimer()
         return true
     }
@@ -301,11 +297,8 @@ public final class QuickActionsModel {
     /// Recognizes only the current sanitized output, without using the thumbnail's smaller raster.
     public func copyText() async -> (outcome: QuickTextCopyOutcome, languagesUnavailable: Bool) {
         guard !Task.isCancelled else { return (.canceled, false) }
-        let request = UUID()
-        guard let held = capture, stateMachine.beginTextCopy(requestID: request) != nil else {
-            return (.rejectedBusy, false)
-        }
-        armTimer()
+        guard canCopyText, let held = capture else { return (.rejectedBusy, false) }
+        action = .text
         let identity = held.session.requestIdentity()
         let mode = settings.preferences.ocrTextMode
         let document = held.session.document
@@ -328,9 +321,12 @@ public final class QuickActionsModel {
             return recognized
         }
         textCopyTask = task
+        armTimer()
         defer {
             textCopyTask = nil
-            if stateMachine.finishTextCopyUnwind(requestID: request, captureID: held.id) {
+            // Another action may have started once this one was canceled.
+            if action == .text {
+                action = nil
                 armTimer()
             }
         }
@@ -339,11 +335,9 @@ public final class QuickActionsModel {
         } onCancel: {
             task.cancel()
         }
-        guard
-            stateMachine.acceptsTextCopyCompletion(
-                requestID: request, captureID: held.id, taskCancelled: Task.isCancelled || task.isCancelled),
-            capture?.session.accepts(identity) == true
-        else { return (.canceled, false) }
+        guard !Task.isCancelled, !task.isCancelled, capture?.session.accepts(identity) == true else {
+            return (.canceled, false)
+        }
         let outcome: QuickTextCopyOutcome
         switch result.text {
         case .failure(let error):
@@ -424,8 +418,8 @@ public final class QuickActionsModel {
     /// Hands the capture to an ordinary editor, which then owns its pixels. Cancels an action in
     /// progress first, so a drag offer made from the thumbnail cannot outlive it.
     public func openInEditor() {
-        guard let held = capture, let open = onOpenInEditor, stateMachine.openInEditor() != nil else { return }
-        clearUIState()
+        guard isShown, let held = capture, let open = onOpenInEditor else { return }
+        reset()
         export.cancel(documentID: held.session.document.id)
         open(held.session)
     }
@@ -442,7 +436,7 @@ public final class QuickActionsModel {
     // MARK: Lifecycle
 
     private func held(_ id: UUID) -> DocumentSession? {
-        stateMachine.isHeld(id) ? capture?.session : nil
+        capture?.id == id ? capture?.session : nil
     }
 
     private func run(_ action: ExportAction) async -> ExportOutcome {
@@ -455,7 +449,8 @@ public final class QuickActionsModel {
     }
 
     private func begin() -> QuickCapture? {
-        guard stateMachine.beginAction() != nil, let capture else { return nil }
+        guard isShown, !isActing else { return nil }
+        action = .image
         armTimer()
         return capture
     }
@@ -467,26 +462,19 @@ public final class QuickActionsModel {
 
     /// A finished action ends the thumbnail; one that wrote nothing leaves it for another try.
     private func end(_ held: QuickCapture, finished: Bool) {
-        guard stateMachine.endAction(captureID: held.id, finished: finished) else { return }
-        if finished {
-            releaseAndCancel(held)
-        } else {
-            armTimer()
-        }
+        guard capture?.id == held.id else { return }
+        guard !finished else { return discard() }
+        action = nil
+        armTimer()
     }
 
     private func discardIfCurrent(_ id: UUID) {
-        if stateMachine.isHeld(id) { discard() }
+        if capture?.id == id { discard() }
     }
 
     private func discard() {
         guard let held = capture else { return }
-        _ = stateMachine.discard()
-        releaseAndCancel(held)
-    }
-
-    private func releaseAndCancel(_ held: QuickCapture) {
-        clearUIState()
+        reset()
         // An export or drag offer still running for this capture ends here; it finds no session.
         export.cancel(documentID: held.session.document.id)
         export.afterLibraryCopy(of: held.session.document.id) { [assets] in
@@ -494,52 +482,48 @@ public final class QuickActionsModel {
         }
     }
 
-    private func clearUIState() {
-        timer?.cancel()
-        timer = nil
-        clearPreviewUI()
+    private func reset() {
         capture = nil
+        isShown = false
+        action = nil
+        isPointerInside = false
         automaticPinPermission = nil
+        clearPreview()
         textCopyTask?.cancel()
+        armTimer()
         resumeExportSlotWaiters()
     }
 
     public func cancelTextCopy() {
-        guard stateMachine.cancelTextCopy() else { return }
-        // Keep the OCR slot until the canceled render or recognition has unwound.
+        guard action == .text else { return }
+        action = nil
         textCopyTask?.cancel()
         armTimer()
     }
 
-    private func clearPreviewUI() {
-        // Release the slot only when the task unwinds. A render may be in synchronous imaging code.
+    private var isOpeningPreview: Bool { previewTask.map { !$0.isCancelled } ?? false }
+
+    private func clearPreview() {
         previewTask?.cancel()
         expandedPreview = nil
+        isPointerInsidePreview = false
+        isPreviewKey = false
     }
 
+    /// Starts the time to leave over, unless somebody uses the thumbnail.
     private func armTimer() {
         timer?.cancel()
         timer = nil
         let seconds = settings.preferences.quickActionsTimeoutSeconds
-        let duration: Duration? = seconds > 0 ? (seconds == 8 ? Self.timeout : .seconds(seconds)) : nil
-        guard let armed = stateMachine.armTimer(now: clock.uptime(), timeout: duration) else { return }
-        let clock = self.clock
-        timer = Task { [weak self] in
-            while !Task.isCancelled {
-                guard let self else { return }
-                switch self.stateMachine.evaluateTimer(
-                    generation: armed.generation, captureID: armed.captureID, now: clock.uptime())
-                {
-                case .ignore:
-                    return
-                case .resleep(let remaining):
-                    do { try await clock.sleep(for: remaining) } catch { return }
-                case .expire:
-                    guard !Task.isCancelled else { return }
-                    self.discard()
-                    return
-                }
+        let isUsed = isActing || isPointerInside || isPointerInsidePreview || isPreviewKey || isOpeningPreview
+        guard isShown, !isUsed, seconds > 0 else { return }
+        let deadline = clock.uptime() + .seconds(seconds)
+        timer = Task { [weak self, clock] in
+            while deadline > clock.uptime() {
+                do { try await clock.sleep(for: deadline - clock.uptime()) } catch { return }
             }
+            guard !Task.isCancelled else { return }
+            self?.discard()
         }
     }
 

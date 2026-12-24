@@ -1,10 +1,10 @@
 ---- MODULE QuitAfterLastWindow ----
 \* Recortia quits after its last window closes, unless it stays in the menu bar (FR-01). An export or
 \* a file being opened finishes first, so the decision waits and is made again when things change.
-EXTENDS Naturals
 
 \* BUG quitsDuringWork breaks QuitsOnlyWhenDone
 \* BUG oldDecisionQuits breaks QuitsOnlyWhenAsked
+\* BUG waitingForgets breaks WorkOnlyDelays
 CONSTANT Bugs
 
 VARIABLES
@@ -12,46 +12,49 @@ VARIABLES
     busy,       \* an export runs, or files are being opened
     capturing,
     window,     \* a window is open, perhaps minimized or hidden
-    decision,   \* number of the newest decision
-    observed,   \* closes whose decision may still be made again, even an outdated one
-    asked,      \* the person closed the last window, and nothing since then was a reason to stay
-    quits       \* termination was requested; an unexported edit may still decline it
+    open,       \* the person closed the last window, and that decision is not made yet
+    late,       \* a decision that no longer counts can still be asked for
+    quits       \* termination was requested
 world == <<stays, busy, capturing, window>>
-vars == <<world, decision, observed, asked, quits>>
+vars == <<world, open, late, quits>>
 
 Init ==
-    /\ stays \in BOOLEAN /\ busy = FALSE /\ capturing = FALSE /\ window = FALSE
-    /\ decision = 0 /\ observed = {} /\ asked = FALSE /\ quits = FALSE
+    /\ stays = FALSE /\ busy = FALSE /\ capturing = FALSE /\ window = FALSE
+    /\ open = FALSE /\ late = FALSE /\ quits = FALSE
 
-Changes ==
-    /\ \/ stays' \in BOOLEAN /\ UNCHANGED <<busy, capturing, window>>
-       \/ busy' \in BOOLEAN /\ UNCHANGED <<stays, capturing, window>>
-       \/ window' = TRUE /\ UNCHANGED <<stays, busy, capturing>>
-       \/ capturing' = FALSE /\ UNCHANGED <<stays, busy, window>>
-    /\ UNCHANGED <<decision, observed, asked, quits>>
+SetStays(on) == stays' = on /\ UNCHANGED <<busy, capturing, window, open, late, quits>>
+SetBusy(on) == busy' = on /\ UNCHANGED <<stays, capturing, window, open, late, quits>>
+OpenWindow == window' = TRUE /\ UNCHANGED <<stays, busy, capturing, open, late, quits>>
+EndCapture == capturing' = FALSE /\ UNCHANGED <<stays, busy, window, open, late, quits>>
 CloseLast ==
     /\ window /\ window' = FALSE
-    /\ decision' = decision + 1 /\ observed' = observed \cup {decision + 1}
-    /\ asked' = TRUE /\ quits' = FALSE
-    /\ UNCHANGED <<stays, busy, capturing>>
+    /\ open' = TRUE /\ late' = (late \/ open)
+    /\ UNCHANGED <<stays, busy, capturing, quits>>
 StartCapture ==
     /\ capturing' = TRUE
-    /\ decision' = decision + 1 /\ asked' = FALSE /\ quits' = FALSE
-    /\ UNCHANGED <<stays, busy, window, observed>>
-Decide(n) ==
-    /\ n \in observed
-    /\ IF n # decision /\ "oldDecisionQuits" \notin Bugs THEN UNCHANGED <<decision, asked, quits>>
-       ELSE IF ~stays /\ ~capturing /\ busy /\ "quitsDuringWork" \notin Bugs
-       THEN quits' = FALSE /\ UNCHANGED <<decision, asked>>
-       ELSE /\ decision' = decision + 1
-            /\ quits' = ~(stays \/ capturing \/ window)
-            /\ asked' = (asked /\ quits')
-    /\ UNCHANGED <<world, observed>>
+    /\ open' = FALSE /\ late' = (late \/ open)
+    /\ UNCHANGED <<stays, busy, window, quits>>
 
-Next == Changes \/ CloseLast \/ StartCapture \/ \E n \in observed : Decide(n)
+Waits == busy /\ ~stays /\ ~capturing
+Decide ==
+    /\ open
+    /\ IF Waits /\ "quitsDuringWork" \notin Bugs
+       THEN open' = ("waitingForgets" \notin Bugs) /\ UNCHANGED quits
+       ELSE open' = FALSE /\ quits' = ~(stays \/ capturing \/ window)
+    /\ UNCHANGED <<world, late>>
+LateDecide ==
+    /\ late /\ late' = FALSE
+    /\ quits' = (quits \/ ("oldDecisionQuits" \in Bugs /\ ~(stays \/ busy \/ capturing \/ window)))
+    /\ UNCHANGED <<world, open>>
+\* An unexported edit can still decline it.
+Decline == quits /\ quits' = FALSE /\ UNCHANGED <<world, open, late>>
+
+Next ==
+    \/ \E on \in BOOLEAN : SetStays(on) \/ SetBusy(on)
+    \/ OpenWindow \/ EndCapture \/ CloseLast \/ StartCapture \/ Decide \/ LateDecide \/ Decline
 Spec == Init /\ [][Next]_vars
-Bounds == decision <= 4
 
 QuitsOnlyWhenDone == [][~quits /\ quits' => ~stays /\ ~busy /\ ~capturing /\ ~window]_vars
-QuitsOnlyWhenAsked == [][~quits /\ quits' => asked]_vars
+QuitsOnlyWhenAsked == [][~quits /\ quits' => open]_vars
+WorkOnlyDelays == [][Decide /\ Waits => open']_vars
 ====
