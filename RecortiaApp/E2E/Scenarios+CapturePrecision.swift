@@ -388,7 +388,12 @@
                     }
                 }
             }
+            // A still has one pixel for each of its display's. On this Mac's own screen size it would be
+            // sampled, and Core Graphics samples differently inside a clip.
+            let screenSize = view.frame.size
+            view.setFrameSize(SyntheticDesktop.size)
             try checkPartialRedraws(of: view, "frozen", context)
+            view.setFrameSize(screenSize)
             try await toggle(liveInstruction)
             try context.require("unfreezing releases the original preview", coordinator.regionFreeze == nil)
 
