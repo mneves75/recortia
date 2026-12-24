@@ -5,6 +5,16 @@
   "status": "beta_implemented_awaiting_manual_validation",
   "policy": "FR-01 through FR-14 implementation was approved on 2026-09-26; FR-15 GitHub upload and local test installation on 2026-10-01. No task is complete without recorded verification; other providers, FR-16, publishing and live-data access require separate authorization.",
   "current_candidate": {
+    "version": "0.29.0",
+    "app_version": "0.29.0",
+    "build": 47,
+    "date": "2026-12-24",
+    "branch": "release/0.29.0",
+    "scope": "Races found by checking the real classes against their TLA+ specs, partial redraw of the region overlay, Sparkle 2.11.1, specs checked in every gate, hosted checks of each published build, and smaller gate tools.",
+    "status": "released",
+    "verification": "See ACCEPTANCE_TESTS.md, progress.md (2026-12-24), PRs #92 to #96, docs/specs/hillclimb-2026-12-24/decision.tsv and https://github.com/mneves75/recortia/releases/tag/v0.29.0."
+  },
+  "previous_release_0_28_0": {
     "version": "0.28.0",
     "app_version": "0.28.0",
     "build": 46,

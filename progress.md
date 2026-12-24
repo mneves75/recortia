@@ -834,3 +834,24 @@ Branch `t3/liquid-glass-redesign` from `origin/main` `5d5afb6`. Spec and evidenc
   test now holds the same activity as the shipped app: `library` passes in 11.7 s at the same load.
 - Marcus waived the open release controls on 2026-12-22, including the stable-OS rule in ADR-001,
   for 0.28.0 only.
+
+## 2026-12-24 — 0.29.0 (races, overlay redraw, smaller tools)
+
+- Every attempt, kept or rejected, with its numbers: `docs/specs/hillclimb-2026-12-24/decision.tsv`.
+- Reading the state machines found nine races. Driving the real scrolling class through every move in
+  every state found two more. All eleven are fixed. Nine have a test that failed first; the other two
+  need the running app, and their E2E checks came together with the fixes (#93).
+- The tests of nine machines ran copies of the app's logic. The copies are gone: ten drivers run the
+  classes, and each of 21 defects planted in them is caught by its own driver (#94).
+- An independent review (`gpt-6.3-astra`) of #94 and #96 found that a frozen frame could pass its 60
+  seconds while the displays were being listed. Folding the machine into its class had lost that check.
+  It also found that an accessibility change with the overlay open redrew only parts. Both are fixed.
+- A resumed continuation comes back through another thread, so tests that waited a fixed number of
+  main-actor turns failed on a busy Mac. The fakes now count the answers still on their way.
+- One pointer move during a region capture draws in 2.3–3.0 ms instead of 14.3–16.0, and in 4.1–4.3 ms
+  instead of 18.4–20.8 on a frozen display (hosted Macs, average of 72 moves, #96).
+- Two scripts of 66 lines replace the 1,095-line report tool, and twelve tests that repeated another are
+  gone (#95). `docs/specs/hillclimb-2026-12-24/rules-or-model.md` answers where rules or a model belong.
+- `cloudflare`, mobile, Electron and staging work does not apply: this repository is a Mac app and a
+  static page.
+- Marcus waived the open release controls on 2026-12-24, for 0.29.0 only.
