@@ -14,12 +14,12 @@ Contents/Resources folder, and scripts/release.sh refuses a build whose bundled 
    Source: https://github.com/gabrielbuzziv/fosco, commit cf6ca8d4f176a5c6628a6ccfdb2c2db0abaa5ba8.
    Text: RecortiaApp/Resources/Fosco-LICENSE.txt.
 
-3. Sparkle 2.11.0, by the Sparkle Project contributors (Andy Matuschak, Elgato Systems GmbH,
+3. Sparkle 2.11.1, by the Sparkle Project contributors (Andy Matuschak, Elgato Systems GmbH,
    Kornel Lesiński, Mayur Pawashe, C.W. Betts, Petroules Corporation, Big Nerd Ranch). MIT.
-   Source: https://github.com/sparkle-project/Sparkle, tag 2.11.0,
-   commit bef2743ccad93e1c04e70c44cd80252d90d2637f; binary
+   Source: https://github.com/sparkle-project/Sparkle, tag 2.11.1,
+   commit 7653e0fd5fedeac1951de8059ca891396f8b808c; binary
    Sparkle-for-Swift-Package-Manager.zip, SHA-256
-   f5328479d1cc4474e22ee872b4bba05f1db736490aedf9edfa50cf07f98a6c15.
+   a2117a9371eae8058cee212525e16c0613b553ab068e66e70642e3b0a3ef9628.
    Text: RecortiaApp/Resources/Sparkle-LICENSE.txt (upstream LICENSE at that tag, identical to
    the LICENSE inside the binary zip; SHA-256
    389a4e4e9a32f059775b13a06e25a591445ba229d2838d26dd3e7c0c45127cfe).

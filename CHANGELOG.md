@@ -15,6 +15,9 @@ On 2026-10-16 the repository history was squashed into one commit and the releas
 
 ## [Unreleased]
 
+- Update Sparkle to 2.11.1, which hardens how it applies delta updates and decodes signatures
+  (GHSA-gp69-q8j4-86h7).
+
 ## [0.28.0] - 2026-12-22
 
 Build 46.
