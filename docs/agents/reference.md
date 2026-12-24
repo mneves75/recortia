@@ -528,7 +528,8 @@ against `stable_xcode_baseline` (`27.3 (27C47)`, also used by hosted CI), fallin
 - End-to-end: `./init.sh e2e --lang all` runs the doctor, then the DEBUG scenario runner
   (`-RecortiaE2E <dir>`) through the real app, and writes screenshots, `report.json` and
   `provenance.json` under `.scratch/e2e/<time>-<pid>/`; `--no-build` requires matching
-  provenance. The runner
+  provenance. `gh workflow run e2e.yml --ref <branch>` runs the same scenarios on hosted Macs, which
+  need no local console but cannot recognize text (`RECORTIA_VISION_UNAVAILABLE`). The runner
   never touches the real screen, general pasteboard, the app's user defaults, or keychain (in-memory
   settings and integrity key; shortcut assignments only in its own `dev.mvneves.Recortia.E2E` domain,
   cleared at start, with a fake list of macOS shortcuts and a Carbon-free probe) and installs no

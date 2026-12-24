@@ -1,0 +1,53 @@
+name: E2E
+
+# The scenarios drive a real app in the foreground, so they need an unlocked, idle console. This
+# runs them on hosted Macs in both languages:
+#   gh workflow run e2e.yml --ref <branch> [-f only=<id>,<id>]
+on:
+  workflow_dispatch:
+    inputs:
+      only:
+        description: Scenario ids separated by commas (empty runs all)
+
+permissions:
+  contents: read
+
+env:
+  RECORTIA_TOOLCHAIN_MODE: stable
+  RECORTIA_VISION_UNAVAILABLE: "1" # as in ci.yml
+  XCODE_XCCONFIG_FILE: ${{ github.workspace }}/.github/ci.xcconfig
+
+jobs:
+  scenarios:
+    name: ${{ matrix.language }}
+    runs-on: xcode-27
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [en, pt-BR]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          cache: debug
+          sources: ${{ hashFiles('Packages/RecortiaKit/Sources/**', 'Packages/RecortiaKit/Package.*', 'RecortiaApp/**', 'Recortia.xcodeproj/**') }}
+          packages: .build/dd/SourcePackages
+      - name: Use a display that fits the editor
+        run: swift scripts/hosted-display.swift
+      - name: Scenarios
+        shell: bash
+        env:
+          ONLY: ${{ inputs.only }}
+        run: scripts/e2e.sh --unsigned --lang ${{ matrix.language }} ${ONLY:+--only "$ONLY"}
+      # The scenarios draw synthetic fixtures and never read the real screen.
+      - name: Keep the report and screenshots
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-${{ matrix.language }}
+          path: .scratch/e2e
+          include-hidden-files: true
+          retention-days: 7

@@ -21,6 +21,7 @@ swift test --package-path Packages/RecortiaKit --filter <TestNameOrSuite>
 python3 scripts/verify-tla.py [Spec...]          # check specs/tla/*.tla with the pinned Everystate; test-packages.sh checks the Swift machines against them
 python3 scripts/test-e2e-isolation.py            # E2E sandbox/API isolation guard
 ./init.sh e2e --lang all [--unsigned]            # real app DEBUG runner (-RecortiaE2E <dir>) -> .scratch/e2e/ (take .scratch/e2e.lock; redirect output to file, no pipe)
+gh workflow run e2e.yml --ref <branch>            # the same scenarios on hosted Macs, for when the local console is locked or in use
 scripts/xcodegen.sh generate                     # regenerate Recortia.xcodeproj after project.yml or file moves (never hand-edit pbxproj)
 xcrun swift format --in-place --recursive <paths>
 scripts/release.sh [--dry-run]                   # owner-only on v<version>[-betaN] tag -> .build/release/ (refuses existing dir)
