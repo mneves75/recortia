@@ -61,8 +61,8 @@ OpenInEditor ==
     /\ UNCHANGED <<capture, clipboard>>
 
 \* That editor closes later, and the pixels go with it.
-CloseEditor(c) ==
-    /\ c \in editors /\ editors' = editors \ {c} /\ kept' = kept \ {c}
+CloseEditor ==
+    /\ \E c \in editors : editors' = editors \ {c} /\ kept' = kept \ {c}
     /\ UNCHANGED <<capture, s, tasks, clipboard>>
 
 \* The pointer comes or goes; the preview also counts as used while it has the keyboard.
@@ -94,25 +94,24 @@ CancelText ==
     /\ s' = Timed(s, tasks')
     /\ UNCHANGED <<capture, kept, editors, clipboard>>
 \* An export that wrote something ends the thumbnail. One that did not leaves it for another try.
-Finish(t, ok) ==
-    /\ t \in tasks
-    /\ IF ~t.wanted /\ "lateAnswerCounts" \notin Bugs
-       THEN tasks' = tasks \ {t} /\ UNCHANGED <<s, kept, clipboard>>
-       ELSE IF t.kind = "export" /\ ok
-       THEN /\ s' = None /\ tasks' = Unwanted({"text", "preview"}) \ {t}
-            /\ kept' = kept \ {capture} /\ UNCHANGED clipboard
-       ELSE /\ tasks' = tasks \ {t}
-            /\ s' = Timed([s EXCEPT !.preview = @ \/ (t.kind = "preview" /\ ok)], tasks')
-            /\ clipboard' = IF t.kind = "text" /\ ok THEN t.capture ELSE clipboard
-            /\ UNCHANGED kept
+Finish(kind, ok) ==
+    /\ \E t \in tasks :
+       /\ t.kind = kind
+       /\ IF ~t.wanted /\ "lateAnswerCounts" \notin Bugs
+          THEN tasks' = tasks \ {t} /\ UNCHANGED <<s, kept, clipboard>>
+          ELSE IF kind = "export" /\ ok
+          THEN /\ s' = None /\ tasks' = Unwanted({"text", "preview"}) \ {t}
+               /\ kept' = kept \ {capture} /\ UNCHANGED clipboard
+          ELSE /\ tasks' = tasks \ {t}
+               /\ s' = Timed([s EXCEPT !.preview = @ \/ (kind = "preview" /\ ok)], tasks')
+               /\ clipboard' = IF kind = "text" /\ ok THEN t.capture ELSE clipboard
+               /\ UNCHANGED kept
     /\ UNCHANGED <<capture, editors>>
 
 Next ==
     \/ Capture \/ Show \/ Dismiss \/ Expire \/ OpenInEditor
-    \/ PointerMoves \/ FocusMoves \/ ClosePreview \/ CancelText
-    \/ \E kind \in {"export", "text", "preview"} : Start(kind)
-    \/ \E t \in tasks, ok \in BOOLEAN : Finish(t, ok)
-    \/ \E c \in editors : CloseEditor(c)
+    \/ CloseEditor \/ PointerMoves \/ FocusMoves \/ ClosePreview \/ CancelText
+    \/ \E kind \in {"export", "text", "preview"} : Start(kind) \/ \E ok \in BOOLEAN : Finish(kind, ok)
 Spec == Init /\ [][Next]_vars
 Bounds == capture <= 2
 

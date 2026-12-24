@@ -11,7 +11,7 @@ struct SettingsPrivacyConformanceTests {
     func everyMoveFollowsTheSpec() async throws {
         try await SpecTrace.explore(
             SettingsRun(), against: "SettingsPrivacy",
-            actions: ["Launch", "Quit", "Edit", "ChooseMasking", "Reset", "Tamper"])
+            actions: ["Launch", "Quit", "Edit", "ChooseMasking", "Reset", "Tamper", "LoseSecret"])
     }
 }
 
@@ -19,7 +19,7 @@ struct SettingsPrivacyConformanceTests {
 @MainActor
 private final class SettingsRun: SpecSystem {
     enum Move: Hashable {
-        case launch, quit, reset
+        case launch, quit, reset, loseSecret
         case edit(grants: Bool), chooseMasking(Bool)
         case tamper(String, masks: Bool, grants: Bool, isSealed: Bool)
     }
@@ -30,9 +30,11 @@ private final class SettingsRun: SpecSystem {
 
     private var data: Data? { storage.values[SettingsStore.storageKey] }
 
+    private var stored: Preferences? { data.flatMap { try? JSONDecoder().decode(Preferences.self, from: $0) } }
+
     private var file: [String: AnyHashable] {
         let fields = data.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
-        let stored = data.flatMap { try? JSONDecoder().decode(Preferences.self, from: $0) }
+        let stored = stored
         let isOurs = stored?.schemaVersion == Preferences.currentSchemaVersion
         let seal = storage.values[SettingsStore.sealKey]
         return [
@@ -54,17 +56,27 @@ private final class SettingsRun: SpecSystem {
         ]
     }
 
+    /// "Off" and "not chosen yet" look the same.
+    var place: AnyHashable {
+        [state, store?.preferences.autoRedactsSensitiveTextChoice, stored?.autoRedactsSensitiveTextChoice]
+            as [AnyHashable?]
+    }
+
     var moves: [Move] {
-        var moves: [Move] = [.launch]
+        var moves: [Move] = [.launch, .loseSecret]
         if store != nil {
             moves += [.quit, .reset]
             for on in [true, false] { moves += [.edit(grants: on), .chooseMasking(on)] }
         }
         for isSealed in [true, false] {
-            moves += ["missing", "damaged", "newer"].map {
-                .tamper($0, masks: false, grants: false, isSealed: isSealed)
+            // An open app does not read the file, so two that it would act on are enough then.
+            if store == nil {
+                moves += ["missing", "damaged", "newer"].map {
+                    .tamper($0, masks: false, grants: false, isSealed: isSealed)
+                }
             }
-            for (masks, grants) in [(true, true), (true, false), (false, true), (false, false)] {
+            for (masks, grants) in [(true, true), (true, false), (false, true), (false, false)]
+            where store == nil || (!masks && grants) {
                 moves.append(.tamper("ours", masks: masks, grants: grants, isSealed: isSealed))
             }
         }
@@ -84,12 +96,15 @@ private final class SettingsRun: SpecSystem {
         case .reset:
             store?.resetToDefaults()
             return [SpecStep("Reset")]
+        case .loseSecret:
+            keychain.lose()
+            return [SpecStep("LoseSecret")]
         case .edit(let grants):
             let isNew = store?.preferences.autoCopy != grants
             store?.update { $0.autoCopy = grants }
             return isNew ? [SpecStep("Edit", grants)] : []
         case .chooseMasking(let on):
-            let isNew = store?.doubtsMasking == true || store?.preferences.autoRedactsSensitiveText != on
+            let isNew = store?.doubtsMasking == true || store?.preferences.autoRedactsSensitiveTextChoice != on
             store?.setAutoRedactsSensitiveText(on)
             return isNew ? [SpecStep("ChooseMasking", on)] : []
         case .tamper(let kind, let masks, let grants, let isSealed):
@@ -116,6 +131,8 @@ private final class NewestSealOnly: PreferenceIntegrityService {
     private var count = 0
 
     var hasActiveSeal: Bool { newest != nil }
+
+    func lose() { newest = nil }
 
     func seal(_ data: Data) -> Data? {
         count += 1

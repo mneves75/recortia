@@ -30,9 +30,9 @@ Init ==
     /\ selecting = FALSE /\ request = 0 /\ still = Live /\ reads = {}
     /\ display \in Displays /\ shown = display /\ allowed = TRUE /\ now = 0
 
-\* A capture command, which replaces a selection that is still open.
+\* A capture command, which replaces a selection that is still open. Without permission it only ends it.
 Select ==
-    /\ selecting' = TRUE /\ request' = request + 1 /\ shown' = display
+    /\ allowed /\ selecting' = TRUE /\ request' = request + 1 /\ shown' = display
     /\ IF "replacementKeepsStill" \in Bugs THEN UNCHANGED <<still, reads>> ELSE Drop
     /\ UNCHANGED <<display, allowed, now>>
 \* Freeze, or show the live screen again. A read still in flight makes the person wait.

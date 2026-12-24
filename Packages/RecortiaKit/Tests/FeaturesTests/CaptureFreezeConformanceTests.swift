@@ -79,7 +79,8 @@ private final class FreezeRun: SpecSystem {
     var place: AnyHashable {
         [
             coordinator.state == .selecting, still["phase"], reads.waiterCount, shown == display,
-            still["display"] == AnyHashable(display), permission.isGranted, coordinator.regionFreeze != nil && now > frozenAt,
+            still["display"] == AnyHashable(display), permission.isGranted,
+            coordinator.regionFreeze != nil && now > frozenAt,
         ] as [AnyHashable?]
     }
 
@@ -108,6 +109,7 @@ private final class FreezeRun: SpecSystem {
         switch move {
         case .select:
             coordinator.start(.region)
+            guard permission.isGranted else { return wasSelecting ? [SpecStep("End")] : [] }
             (request, shown) = (request + 1, display)
             return [SpecStep("Select")]
         case .toggle:
@@ -118,11 +120,10 @@ private final class FreezeRun: SpecSystem {
             reads.resolve(.failure(.targetUnavailable))
             return [SpecStep("ReadFails")]
         case .readIsRefused:
-            let isDue = now > frozenAt
+            // A still that is due and may not be shown any more already ends the selection by itself.
+            let hasEnded = now > frozenAt && !(permission.isGranted && shown == display)
             reads.resolve(.failure(.permissionDenied))
-            await drain(8)
-            // A still that is due ends before anybody asks why its read failed.
-            return isDue ? [SpecStep("ReadFails")] : [SpecStep("ReadFails"), SpecStep("End")]
+            return hasEnded ? [SpecStep("ReadFails")] : [SpecStep("ReadFails"), SpecStep("End")]
         case .readSucceeds:
             try answerRead()
             return [SpecStep("ReadSucceeds")]

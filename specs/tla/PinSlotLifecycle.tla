@@ -37,12 +37,13 @@ New(pixels) ==
 Render(pixels) ==
     /\ HasPlace /\ renders' = renders \cup {New(pixels)} /\ created' = created + 1
     /\ UNCHANGED <<masks, closings, pins, reopening, opened>>
-Rendered(pin, ok) ==
-    /\ renders' = renders \ {pin}
-    /\ pins' = IF /\ ok /\ Fits(pin.pixels)
-                  /\ pin.masks = masks \/ "lateRenderKeepsOldMasks" \in Bugs
-                  /\ pin.closings = closings \/ "lateRenderSurvivesCloseAll" \in Bugs
-               THEN pins \cup {pin} ELSE pins
+Rendered(ok) ==
+    /\ \E pin \in renders :
+       /\ renders' = renders \ {pin}
+       /\ pins' = IF /\ ok /\ Fits(pin.pixels)
+                     /\ pin.masks = masks \/ "lateRenderKeepsOldMasks" \in Bugs
+                     /\ pin.closings = closings \/ "lateRenderSurvivesCloseAll" \in Bugs
+                  THEN pins \cup {pin} ELSE pins
     /\ UNCHANGED <<masks, closings, reopening, opened, created>>
 \* An image that is already rendered, such as recognized text.
 Add(pixels) ==
@@ -51,36 +52,35 @@ Add(pixels) ==
 ChangeMasks ==
     /\ masks' = masks + 1 /\ pins' = {}
     /\ UNCHANGED <<closings, renders, reopening, opened, created>>
-Close(pin) ==
-    /\ pins' = pins \ {pin}
+Close ==
+    /\ \E pin \in pins : pins' = pins \ {pin}
     /\ UNCHANGED <<masks, closings, renders, reopening, opened, created>>
 CloseAll ==
     /\ closings' = closings + 1 /\ pins' = {}
     /\ UNCHANGED <<masks, renders, reopening, opened, created>>
-KeepOnTop(pin, on) ==
-    /\ pins' = (pins \ {pin}) \cup
+KeepOnTop(on) ==
+    /\ \E pin \in pins : pins' = (pins \ {pin}) \cup
          {[pin EXCEPT !.onTop = on, !.through = @ /\ (on \/ "loweredPinStaysThrough" \in Bugs)]}
     /\ UNCHANGED <<masks, closings, renders, reopening, opened, created>>
-ClickThrough(pin, on) ==
-    /\ pins' = (pins \ {pin}) \cup {[pin EXCEPT !.through = on /\ pin.onTop]}
+ClickThrough(on) ==
+    /\ \E pin \in pins : pins' = (pins \ {pin}) \cup {[pin EXCEPT !.through = on /\ pin.onTop]}
     /\ UNCHANGED <<masks, closings, renders, reopening, opened, created>>
 Unlock ==
     /\ pins' = {[pin EXCEPT !.through = FALSE] : pin \in pins}
     /\ UNCHANGED <<masks, closings, renders, reopening, opened, created>>
-Reopen(id) ==
-    /\ reopening' = reopening \cup {id}
+Reopen ==
+    /\ \E pin \in pins : reopening' = reopening \cup {pin.id}
     /\ UNCHANGED <<masks, closings, pins, renders, opened, created>>
-Registered(id) ==
-    /\ reopening' = reopening \ {id}
-    /\ opened' = IF (\E pin \in pins : pin.id = id) \/ "closedPinReopens" \in Bugs THEN id ELSE 0
+Registered ==
+    /\ \E id \in reopening :
+       /\ reopening' = reopening \ {id}
+       /\ opened' = IF (\E pin \in pins : pin.id = id) \/ "closedPinReopens" \in Bugs THEN id ELSE 0
     /\ UNCHANGED <<masks, closings, pins, renders, created>>
 
 Next ==
     \/ \E pixels \in 1..2 : Render(pixels) \/ Add(pixels)
-    \/ \E pin \in renders, ok \in BOOLEAN : Rendered(pin, ok)
-    \/ \E pin \in pins : Close(pin) \/ Reopen(pin.id) \/ \E on \in BOOLEAN : KeepOnTop(pin, on) \/ ClickThrough(pin, on)
-    \/ \E id \in reopening : Registered(id)
-    \/ ChangeMasks \/ CloseAll \/ Unlock
+    \/ \E yes \in BOOLEAN : Rendered(yes) \/ KeepOnTop(yes) \/ ClickThrough(yes)
+    \/ Close \/ Reopen \/ Registered \/ ChangeMasks \/ CloseAll \/ Unlock
 Spec == Init /\ [][Next]_vars
 Bounds == created <= 3 /\ masks <= 1 /\ closings <= 1
 
@@ -91,5 +91,5 @@ ThroughNeedsOnTop == \A pin \in pins : pin.through => pin.onTop
 MasksAreCurrent == \A pin \in pins : pin.masks = masks
 CloseAllIsFinal == \A pin \in pins : pin.closings = closings
 OnlyPinsReopen ==
-    [][\A id \in reopening : Registered(id) /\ opened' = id => \E pin \in pins : pin.id = id]_vars
+    [][Registered /\ opened' # 0 => \E pin \in pins : pin.id = opened']_vars
 ====

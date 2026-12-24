@@ -10,7 +10,7 @@ struct ImportSlotConformanceTests {
     @Test("Whatever happens in any state the importer can reach is a step of the spec")
     func everyMoveFollowsTheSpec() async throws {
         try await SpecTrace.explore(
-            ImportRun(), against: "ImportSlot", actions: ["Admit", "GiveUp", "Start", "Cancel", "Finish"])
+            try ImportRun(), against: "ImportSlot", actions: ["Admit", "GiveUp", "Start", "Cancel", "Finish"])
     }
 }
 
@@ -34,14 +34,16 @@ private final class ImportRun: SpecSystem {
     private var admissions: [Int: ImportAdmission] = [:]
     private var running: [Int: Task<Void, Never>] = [:]
     private var canceled: Set<Int> = []
-    private var old: ImportAdmission?
+    private var old: ImportAdmission
     private var delivered = false
     private var earlierImages = 0
 
-    init() {
+    init() throws {
         input.pendingRead = reads
         assets.pendingImport = decodes
         importer = ImageImporter(input: input, assets: assets)
+        old = try importer.admit { .droppedData(Data()) }
+        importer.release(old)
     }
 
     private var images: Int { assets.imported.count - assets.released.count }
@@ -52,15 +54,16 @@ private final class ImportRun: SpecSystem {
             "canceled": canceled.sorted(), "delivered": delivered, "kept": images > earlierImages,
         ]
     }
-    var place: AnyHashable { [state, ["isReading": reads.waiterCount > 0, "hasOld": old != nil]] }
+    var place: AnyHashable { [state, ["isReading": reads.waiterCount > 0]] }
 
     var moves: [Move] {
-        var moves = [1, 2].flatMap { i -> [Move] in
-            if admissions[i] != nil { return [.release(i), .start(i), .startCanceled(i)] }
-            if running[i] != nil { return canceled.contains(i) ? [] : [.cancel(i)] }
-            return [.admit(i), .admitUnreadable(i)]
-        }
-        if old != nil { moves.append(.useOldAdmission) }
+        var moves =
+            [.useOldAdmission]
+            + [1, 2].flatMap { i -> [Move] in
+                if admissions[i] != nil { return [.release(i), .start(i), .startCanceled(i)] }
+                if running[i] != nil { return canceled.contains(i) ? [] : [.cancel(i)] }
+                return [.admit(i), .admitUnreadable(i)]
+            }
         if reads.waiterCount > 0 { moves += [.read, .cannotRead] }
         if decodes.waiterCount > 0 { moves += [.decode, .cannotDecode] }
         return moves
@@ -85,7 +88,6 @@ private final class ImportRun: SpecSystem {
             running[i]?.cancel()
             return [SpecStep("Cancel", i)]
         case .useOldAdmission:
-            let old = try #require(old)
             let expected: ImportFailure = importer.isImporting ? .busy : .cancelled
             importer.release(old)
             await #expect(throws: expected) { _ = try await importer.importImage(old) }
@@ -126,8 +128,9 @@ private final class ImportRun: SpecSystem {
     }
 
     private func takeAdmission(_ i: Int) throws -> ImportAdmission {
-        old = admissions.removeValue(forKey: i)
-        return try #require(old)
+        let admission = admissions.removeValue(forKey: i)
+        old = try #require(admission)
+        return old
     }
 
     private func start(_ i: Int, _ admission: ImportAdmission, isCanceled: Bool = false) async {

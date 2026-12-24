@@ -297,6 +297,8 @@ public final class CaptureCoordinator {
                 handle(error)
                 return false
             }
+            // Asking for the permission and the displays can take until after the deadline.
+            guard !expireFrozenRegion() else { return false }
             self.active?.committedFrozenFrame = frame
         }
         let drainingRead = freezeRead

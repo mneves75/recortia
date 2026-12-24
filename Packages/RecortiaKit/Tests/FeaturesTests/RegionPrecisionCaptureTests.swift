@@ -118,8 +118,12 @@ struct RegionPrecisionCaptureTests {
         #expect(pixels.pixel(x: 6, y: 4) == ChartFixture.Color(64, 48, 0))
     }
 
-    @Test("Frozen pixels expire at 60 seconds even if the timer has not resumed", arguments: [true, false])
-    func expiredFrozenSelectionCannotCommit(timerResumes: Bool) async throws {
+    enum Lateness { case timer, commit, displayList }
+
+    @Test(
+        "Frozen pixels expire at 60 seconds even if the timer has not resumed",
+        arguments: [Lateness.timer, .commit, .displayList])
+    func expiredFrozenSelectionCannotCommit(after lateness: Lateness) async throws {
         let h = CaptureHarness()
         let (display, frame, geometry) = try frozenFixture()
         h.capture.displayList = [display]
@@ -138,11 +142,15 @@ struct RegionPrecisionCaptureTests {
         h.clock.advance(bySeconds: 59)
         await drain()
         #expect(h.coordinator.regionFreeze != nil)
-        if timerResumes {
+        if lateness == .timer {
             h.clock.advance(bySeconds: 1)
             await waitFor("preview expired") { h.coordinator.regionFreeze == nil }
         } else {
-            h.clock.stall(bySeconds: 1)
+            if lateness == .commit {
+                h.clock.stall(bySeconds: 1)
+            } else {
+                h.capture.onDisplays = { h.clock.stall(bySeconds: 1) }
+            }
             let region = Rect<DesktopSpace>(x: -29, y: -15, width: 2, height: 2)
             #expect(!h.coordinator.commitRegion(region, on: display))
         }
