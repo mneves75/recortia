@@ -223,6 +223,9 @@ Reference parity & 2026-11-30 security audit invariants (`docs/specs/reference-g
   real class through every move in every state it reaches (`SpecTrace.explore`), and Everystate checks the
   recorded run against the spec. A new move needs both: an action in the spec and one in the test. Keep
   one `\* BUG name breaks Property` line per property, so that a property that catches nothing is noticed.
+  A fake that wakes a waiter adds one to `answersOnTheirWay`, and the waiter takes it off when it
+  continues. `drain()` cannot wait for a wake-up that is not counted, and the test then fails only on a
+  busy Mac.
 - **Region overlay redraw (`0.29.0`):** a pointer move redraws only `MovingParts.changes(from:)`, and
   everything else goes through a complete redraw. Whatever you draw that follows the pointer or the
   selection belongs in `MovingParts`, or old pixels stay on the screen. `capture-precision` compares both

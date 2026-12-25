@@ -12,7 +12,7 @@
     "branch": "release/0.29.0",
     "scope": "Races found by checking the real classes against their TLA+ specs, partial redraw of the region overlay, Sparkle 2.11.1, specs checked in every gate, hosted checks of each published build, and smaller gate tools.",
     "status": "released",
-    "verification": "See ACCEPTANCE_TESTS.md, progress.md (2026-12-24), PRs #92 to #96, docs/specs/hillclimb-2026-12-24/decision.tsv and https://github.com/mneves75/recortia/releases/tag/v0.29.0."
+    "verification": "See ACCEPTANCE_TESTS.md, progress.md (2026-12-24), PRs #92 to #98, docs/specs/hillclimb-2026-12-24/decision.tsv and https://github.com/mneves75/recortia/releases/tag/v0.29.0."
   },
   "previous_release_0_28_0": {
     "version": "0.28.0",

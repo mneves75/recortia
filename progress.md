@@ -869,3 +869,8 @@ Branch `t3/liquid-glass-redesign` from `origin/main` `5d5afb6`. Spec and evidenc
   one none. The app did not change.
 - The first text macOS reads after a long while took 98 seconds here, and the next read 0.3. The three
   tests that allow 60 seconds now read once before they start.
+- Published on 2026-12-25 from `89b2e13` (tag `v0.29.0`, build 47), SHA-256
+  `4325998b53ad5f9fd3be72e348d57ccadf541498ec9689716068c35ee6368f99`. All 74 scenarios passed on the tag in
+  each language (run 51727638126). Hosted Macs with macOS 26 and 27 downloaded the release, checked its
+  signature and notarization, opened it and quit it (run 51730316121). It is installed on both of Marcus's
+  Macs. The Homebrew cask, in another repository, still offers 0.27.0.
