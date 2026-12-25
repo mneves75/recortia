@@ -136,9 +136,11 @@ final class ManualClock: FeatureClock {
         sleepRequests.append(duration)
         let id = UUID()
         let deadline = elapsed + duration
+        defer { answersOnTheirWay -= 1 }
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
                 if Task.isCancelled {
+                    answersOnTheirWay += 1
                     continuation.resume(throwing: CancellationError())
                 } else {
                     sleepers.append(Sleeper(id: id, deadline: deadline, continuation: continuation))
@@ -162,6 +164,7 @@ final class ManualClock: FeatureClock {
         elapsed += .seconds(seconds)
         let due = sleepers.filter { $0.deadline <= elapsed }
         sleepers.removeAll { $0.deadline <= elapsed }
+        answersOnTheirWay += due.count
         for sleeper in due { sleeper.continuation.resume() }
     }
 
@@ -174,6 +177,7 @@ final class ManualClock: FeatureClock {
 
     private func cancelSleeper(_ id: UUID) {
         guard let index = sleepers.firstIndex(where: { $0.id == id }) else { return }
+        answersOnTheirWay += 1
         sleepers.remove(at: index).continuation.resume(throwing: CancellationError())
     }
 }

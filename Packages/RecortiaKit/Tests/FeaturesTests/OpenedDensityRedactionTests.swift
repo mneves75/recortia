@@ -36,6 +36,7 @@ struct OpenedDensityRedactionTests {
         let screen = try SensitiveScreen.renderItem(
             "ana.souza@example.com", kind: .email, widthPoints: 600, heightPoints: 200, scale: 1, pointSize: 10,
             x: 40, top: 80)
+        await warmUpVision(screen.image)
         let item = try #require(screen.planted.first).rect
         let file = try ContainerCrafting.pngData(
             screen.image, properties: [kCGImagePropertyDPIWidth: 216, kCGImagePropertyDPIHeight: 216])

@@ -575,6 +575,7 @@ struct LiveAutoRedactionTests {
         let screen = try SensitiveScreen.renderItem(
             "ana.souza@example.com", kind: .email, widthPoints: 600, heightPoints: 200, scale: scale, pointSize: 14,
             x: 60, top: 80)
+        await warmUpVision(screen.image)
         let item = try #require(screen.planted.first).rect
         let store = ImageStore()
         let info = await store.insert(
