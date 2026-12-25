@@ -335,6 +335,7 @@ struct LiveTextRedactionTests {
         let sample = try TextCorpus.render(
             id: "live-lines", language: .english, category: .prose, theme: .light, pointSize: 15, scale: 2,
             lines: ["Quarterly figures are confidential", "Send the draft to legal before Friday"])
+        await warmUpVision(sample.image)
         let store = ImageStore()
         let info = await store.insert(
             try ImageDecoder.canonicalize(sample.image),
