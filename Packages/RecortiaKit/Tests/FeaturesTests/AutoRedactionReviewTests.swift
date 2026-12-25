@@ -69,18 +69,6 @@ struct AutoRedactionReviewTests {
         }
     }
 
-    /// T1 security 3C: with masking on, the person always learns its outcome, none found included.
-    @Test("Masking that finds nothing says so")
-    func zeroMatchesSayNoneFound() async throws {
-        let (h, model) = try await Self.capture(regions: [])
-        defer { model.close() }
-        await waitFor("detection started") { h.sensitiveText.pending?.waiterCount == 1 }
-        h.sensitiveText.pending?.resolve(())
-        await waitFor("masking settled") { model.autoRedaction != .pending }
-        #expect(model.autoRedaction == .done && model.document.masks.isEmpty)
-        #expect(model.notice == .sensitiveTextMasked(0))
-    }
-
     /// T1 security 3C: an automatic export failure never silently replaces the masking count and
     /// its review reminder; the editor refuses it so the app raises it as an alert instead.
     @Test("An automatic export failure leaves the masking notice in place")

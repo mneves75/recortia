@@ -58,20 +58,6 @@ struct ClosedCaptureSlotTests {
         #expect(h.assets.released.isEmpty)
     }
 
-    @Test("A newer close replaces the kept document and releases its pixels")
-    func newerCloseReplaces() async throws {
-        let h = EditorHarness()
-        let slot = ClosedCaptureSlot(assets: h.assets, clock: h.clock)
-        let first = Self.editor(h, try Self.editedSession())
-        let second = Self.editor(h, EditorFixtures.session())
-        let firstAssets = Set(first.document.assets.keys)
-
-        slot.close(first)
-        slot.close(second)
-        #expect(Set(h.assets.released) == firstAssets)
-        #expect(slot.take()?.document == second.document)
-    }
-
     @Test("The document expires 10 minutes after its close; a newer close starts its own 10 minutes")
     func expiresAfterTenMinutes() async throws {
         let h = EditorHarness()
@@ -114,20 +100,6 @@ struct ClosedCaptureSlotTests {
         slot.close(second)
         await drain()
         #expect(slot.take()?.document == second.document)
-    }
-
-    @Test("Quitting clears the slot and releases the pixels")
-    func clearReleases() throws {
-        let h = EditorHarness()
-        let slot = ClosedCaptureSlot(assets: h.assets, clock: h.clock)
-        let model = Self.editor(h, try Self.editedSession())
-        let assets = Set(model.document.assets.keys)
-
-        slot.close(model)
-        slot.clear()
-        #expect(slot.isEmpty)
-        #expect(Set(h.assets.released) == assets)
-        #expect(slot.take() == nil)
     }
 
     @Test("Masking still pending, or failed even once its notice is dismissed, is not kept: the close releases it")

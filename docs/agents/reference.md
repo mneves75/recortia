@@ -191,9 +191,7 @@ Reference parity & 2026-11-30 security audit invariants (`docs/specs/reference-g
   Imports, settings, scrolling and pins have TLA+ specs in `specs/tla/`, checked by
   `scripts/verify-tla.py`; routine `SettingsStore.update`
   never clears `unverifiedPrivacyChoice`. Deterministic seeded `HistoricalBug*PropertyTests` run
-  in every test gate. Hosted CI runs 4 parallel jobs behind the required `check` aggregator, and
-  `scripts/tests-report.py --run-tests` runs script gates in parallel while preserving deterministic
-  gate ordering.
+  in every test gate. Hosted CI runs 4 parallel jobs behind the required `check` aggregator.
 - **2026-12-02 Scrunny parity & opt-in sanitized library (`0.19.0`, `ADR-015`):** Owner-authorized
   opt-in local library (`keepsLocalLibraryChoice`, `libraryFolderBookmark`) is off by default,
   HMAC-sealed in `Preferences.grantsSideEffects`, stores strictly flattened `ShareSnapshot` PNGs
@@ -370,11 +368,9 @@ and the runtime-OS requirement at once). Read it before proposing any build-hard
 `TOOLCHAIN.json` owns the toolchain pins. No test and no script copies them: `scripts/test-doctor.py`
 derives its fixtures from the record, because a copied pin turned a correct record update into three
 failing tests on 2026-10-28 and blocked every gate for a day's work. `./init.sh` resolves the
-installed toolchain against that record and then execs a suite. `tests.json` is the test
-inventory `scripts/tests-report.py` generates; never edit it by hand. Run statuses go to the
-uncommitted `.scratch/tests-report.json`. Keep `--check` failing when a gate loses its test, when a
-`scripts/test-*.py` is outside the one list `--run-tests` executes, when a caller stops running it,
-or when `check.sh` drops a core verification step (including localization format-specifier parity).
+installed toolchain against that record and then execs a suite. `scripts/run-script-tests.py` runs every
+`scripts/test-*.py`, so a new one needs no registration. `tests.json` is what hosted CI concluded for the
+commit it names; `scripts/hosted-status.py` writes it.
 Keep `ArchitectureBoundaryScanTests` enforcing `Domain` import purity, production crash/`NSScreen.main`
 bans, the bare `NSApp.activate` allowlist, and the `FilePanelPresenter` `.runModal()` boundary.
 

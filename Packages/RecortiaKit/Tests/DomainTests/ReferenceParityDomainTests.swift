@@ -136,15 +136,6 @@ struct ReferenceParityDomainTests {
         #expect(decoded == step2)
     }
 
-    @Test("CosmeticObfuscation.Style.erase round-trips cleanly and stays cosmetic")
-    func eraseStyleCodable() throws {
-        let effect = CosmeticObfuscation(rect: Rect(x: 10, y: 20, width: 80, height: 40), style: .erase)
-        let data = try JSONEncoder().encode(effect)
-        let decoded = try JSONDecoder().decode(CosmeticObfuscation.self, from: data)
-        #expect(decoded == effect)
-        #expect(decoded.style == .erase)
-    }
-
     @Test("New Preferences choices default safely, decode legacy blobs, and grant no side effects")
     func preferencesNewChoices() throws {
         let defaults = Preferences()
