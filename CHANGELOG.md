@@ -15,7 +15,7 @@ On 2026-10-16 the repository history was squashed into one commit and the releas
 
 ## [Unreleased]
 
-## [0.29.0] - 2026-12-24
+## [0.29.0] - 2026-12-25
 
 Build 47.
 

@@ -859,4 +859,7 @@ Branch `t3/liquid-glass-redesign` from `origin/main` `5d5afb6`. Spec and evidenc
   gone (#95). `docs/specs/hillclimb-2026-12-24/rules-or-model.md` answers where rules or a model belong.
 - `cloudflare`, mobile, Electron and staging work does not apply: this repository is a Mac app and a
   static page.
+- Hosted CI and all E2E scenarios in English and Portuguese passed on `1ac8129` (runs 51645206222 and
+  51645211443, also in `tests.json`), and the local gate passed with 1,313 package tests. The commits after
+  it change only dates and this record.
 - Marcus waived the open release controls on 2026-12-24, for 0.29.0 only.

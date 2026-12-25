@@ -8,7 +8,7 @@
     "version": "0.29.0",
     "app_version": "0.29.0",
     "build": 47,
-    "date": "2026-12-24",
+    "date": "2026-12-25",
     "branch": "release/0.29.0",
     "scope": "Races found by checking the real classes against their TLA+ specs, partial redraw of the region overlay, Sparkle 2.11.1, specs checked in every gate, hosted checks of each published build, and smaller gate tools.",
     "status": "released",
