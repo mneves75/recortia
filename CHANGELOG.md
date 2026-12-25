@@ -15,6 +15,10 @@ On 2026-10-16 the repository history was squashed into one commit and the releas
 
 ## [Unreleased]
 
+## [0.29.0] - 2026-12-25
+
+Build 47.
+
 - Keep scrolling when a frame arrives while Recortia is still sending a scroll step, and after a quick
   Pause and Resume. The page used to stand still until the two-minute limit ended the capture.
 - Wait for a slow match before scrolling on. The page could scroll past what the next frame can join,

@@ -160,6 +160,24 @@ struct RegionPrecisionCaptureTests {
         #expect(h.completions.isEmpty)
     }
 
+    @Test("A frozen display that expires while it is being checked never shows")
+    func expiredFreezeNeverShows() async throws {
+        let h = CaptureHarness()
+        let (display, frame, geometry) = try frozenFixture()
+        h.capture.displayList = [display]
+        let read = Pending<Result<(CGImage, CaptureGeometry), CaptureError>>()
+        h.capture.pendingCapture = read
+        h.coordinator.start(.region)
+        h.coordinator.toggleRegionFreeze(on: display)
+        await waitFor("display read") { read.waiterCount == 1 }
+        h.clock.stall(bySeconds: 59)
+        h.capture.onDisplays = { h.clock.stall(bySeconds: 1) }
+        #expect(read.resolve(.success((frame, geometry))))
+        await waitFor("expired") { h.coordinator.regionFreeze == nil }
+        #expect(h.coordinator.notice == .freezeExpired)
+        #expect(h.coordinator.state == .selecting)
+    }
+
     @Test("Permission loss ends selection even when the frozen frame expires", arguments: [true, false])
     func permissionLossOverridesFrozenDeadline(reportedByCapture: Bool) async throws {
         let h = CaptureHarness()

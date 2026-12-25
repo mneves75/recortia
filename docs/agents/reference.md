@@ -223,7 +223,11 @@ Reference parity & 2026-11-30 security audit invariants (`docs/specs/reference-g
   real class through every move in every state it reaches (`SpecTrace.explore`), and Everystate checks the
   recorded run against the spec. A new move needs both: an action in the spec and one in the test. Keep
   one `\* BUG name breaks Property` line per property, so that a property that catches nothing is noticed.
-- **State machine audit (2026-12-24, after `0.28.0`):** a scroll step runs in a task of its own
+- **Region overlay redraw (`0.29.0`):** a pointer move redraws only `MovingParts.changes(from:)`, and
+  everything else goes through a complete redraw. Whatever you draw that follows the pointer or the
+  selection belongs in `MovingParts`, or old pixels stay on the screen. `capture-precision` compares both
+  ways of drawing byte by byte.
+- **State machine audit (2026-12-24, `0.29.0`):** a scroll step runs in a task of its own
   (`ScrollSessionModel.startStep`), so the frame that cancels the settle timer never cancels the step.
   Nothing scrolls before the first view is kept. The page counts as still only when neither a frame
   nor a scroll step is on its way (`StillMeansStill` in `ScrollSession.tla`). A lock or sleep ends

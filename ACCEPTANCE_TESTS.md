@@ -503,3 +503,22 @@ captures separately before extrapolating to total traffic or interactive latency
   (`scripts/test-packages.sh`).
 - **Results:** what ran on the release commit, and what did not, is listed in
   [PR #90](https://github.com/mneves75/recortia/pull/90).
+
+## Races found by driving the real classes, and overlay redraw (0.29.0)
+
+- **State machines:** ten `*ConformanceTests` drive the shipped classes through every move in every
+  state they reach, and Everystate checks each run against `specs/tla/`. `verify-tla.py` checks all
+  13 specs and requires each planted bug to break the property it names.
+- **Scrolling capture:** a frame that arrives during a scroll step, a quick Pause and Resume, a slow
+  match and a pause before the first view each keep the capture going (`ScrollSessionConformanceTests`,
+  `ScrollSessionModelTests`).
+- **Lock and sleep** stop text recognition in open editors and withdraw a scrolling capture that still
+  waits for the permission check.
+- **Frozen region:** a frame older than 60 seconds is refused, also when the time runs out while the
+  displays are being listed (`expiredFrozenSelectionCannotCommit`, `expiredFreezeNeverShows`).
+- **Region overlay:** 72 seeded pointer moves on a live and on a frozen display draw the same bytes as a
+  complete redraw (`capture-precision`). Changing Reduce Transparency or Increase Contrast with the
+  overlay open redraws all of it; no automated check covers that change.
+- **Published build:** hosted Macs with macOS 26 and 27 download it, check signature, notarization and
+  checksum and that Recortia's team signed it, open it and quit it (`published-app.yml`).
+- **Results:** what ran, and what did not, is in `progress.md` (2026-12-24) and the release notes.

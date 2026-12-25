@@ -4,21 +4,11 @@ A native, local-first macOS screenshot utility: capture, annotate, redact for re
 and share from the menu bar. Nothing leaves your Mac unless you turn on the optional GitHub
 upload. The local Library saves sanitized captures only when you enable it.
 
-The latest published version is **0.28.0** (build 46;
-[0.28.0 release](https://github.com/mneves75/recortia/releases/tag/v0.28.0)). It saves to the
-Library in the background, keeps global shortcuts working after a failed registration, and
-is a smaller download. **0.27.0** fixed multi-monitor region selection, overlay focus and
-secondary-display HUD/Quick Actions anchoring, and hardened imaging, scroll partial-limit reporting, canvas snap bounds, and Library Trash Undo
-reliability (building on the **0.25.0**–**0.26.0** source candidates and the **0.24.0**–**0.24.2**
-baseline). **0.24.0**/**0.24.1** deliver vectorized opaque PNG encoding and `DecodePNGDirect`
-decomposition, four new formal `everystate`/TLA+ state machines (`14` verified specs, `51` Swift
-conformance traces), 28-vector security hardening (`SEC-45`–`SEC-47`), macOS 26 Library HIG polish
-with bilingual `library` E2E coverage, CI workflow caching/sharding, and global `cccc` complexity
-reduction. The latest UI polish (**0.23.0**) brings macOS 26 Liquid Glass floating panels and HUDs,
-a full-bleed editor canvas with floating status pills and **Focus Mode** (`⌥⌘F`), unified-toolbar
-Library cards inspired by `petekp/vignette` (MIT), and **0.22.0**'s WCAG-contrast keyline halos,
-auto-straightening curved arrows, Draw-then-Type notes, multi-capture stitching, and `Report a
-Problem…`. The physical checks listed under [Known limitations](#known-limitations) have not run.
+The latest published version is **0.29.0** (build 47;
+[0.29.0 release](https://github.com/mneves75/recortia/releases/tag/v0.29.0)). Selecting a region
+redraws only what moves, scrolling captures no longer stall or end early, and a locked screen stops
+work that would go on unseen. The physical checks listed under
+[Known limitations](#known-limitations) have not run.
 What changed in each version is in [CHANGELOG.md](CHANGELOG.md). Qualification and local
 installation records are in [BACKLOG.json](BACKLOG.json).
 
@@ -29,8 +19,8 @@ app.
 
 Recortia requires macOS 26 or later on Apple Silicon.
 
-Download `Recortia-0.28.0.dmg` from the
-[0.28.0 release](https://github.com/mneves75/recortia/releases/tag/v0.28.0), open it and drag
+Download `Recortia-0.29.0.dmg` from the
+[0.29.0 release](https://github.com/mneves75/recortia/releases/tag/v0.29.0), open it and drag
 Recortia to Applications. To update, install a newer DMG the same way; there is no in-app updater
 yet.
 

@@ -1,15 +1,23 @@
 {
-  "commit": "752f5ed3c9198c9d6570f945890aca9fa1506d05",
+  "commit": "1ac812964dc558017a251da96be62a5f21e7ac6a",
   "workflows": {
     "CI": {
       "status": "success",
-      "url": "https://github.com/mneves75/recortia/actions/runs/51594375210",
+      "url": "https://github.com/mneves75/recortia/actions/runs/51645206222",
       "jobs": {
-        "scripts-and-lint": "success",
         "app-debug": "success",
-        "package-tests": "success",
+        "scripts-and-lint": "success",
         "app-release": "success",
+        "package-tests": "success",
         "check": "success"
+      }
+    },
+    "E2E": {
+      "status": "success",
+      "url": "https://github.com/mneves75/recortia/actions/runs/51645211443",
+      "jobs": {
+        "pt-BR": "success",
+        "en": "success"
       }
     }
   }

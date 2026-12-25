@@ -39,7 +39,7 @@ if ! xcodebuild build-for-testing "${common[@]}" -onlyUsePackageVersionsFromReso
   SWIFT_OPTIMIZATION_LEVEL=-O SWIFT_COMPILATION_MODE=singlefile \
   OTHER_SWIFT_FLAGS='$(inherited) -assert-config Debug' DEBUG_INFORMATION_FORMAT= \
   COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO >"$log" 2>&1; then
-  grep -E "error:" "$log" | sort -u | head -30 >&2 || tail -30 "$log" >&2
+  grep -aE "error:" "$log" | sort -u | head -30 >&2 || tail -30 "$log" >&2
   echo "test-packages: build failed (full log: $log)" >&2
   exit 1
 fi
