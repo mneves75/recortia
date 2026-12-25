@@ -291,14 +291,14 @@ final class RegionSelectionView: NSView {
     var siblingClampNotice = false {
         didSet {
             guard siblingClampNotice != oldValue else { return }
-            needsDisplay = true
+            redraw(everything: true)
         }
     }
     var notice: String? {
         didSet {
             guard notice != oldValue else { return }
             setAccessibilityHelp(accessibilityInstructions)
-            needsDisplay = true
+            redraw(everything: true)
         }
     }
     /// Whether Space switches to a window selection (a plain region capture, not Capture Text).
@@ -306,7 +306,7 @@ final class RegionSelectionView: NSView {
         didSet {
             guard allowsWindowSwitch != oldValue else { return }
             setAccessibilityHelp(accessibilityInstructions)
-            needsDisplay = true
+            redraw(everything: true)
         }
     }
     /// Whether the size label offers the aspect control; without it a selection is free.
@@ -347,7 +347,7 @@ final class RegionSelectionView: NSView {
     private var pointerLeftDisplay = false {
         didSet {
             guard pointerLeftDisplay != oldValue else { return }
-            needsDisplay = true
+            redraw(everything: true)
             onPointerLeftDisplayChanged?(pointerLeftDisplay)
         }
     }
@@ -357,6 +357,8 @@ final class RegionSelectionView: NSView {
     private var magnifierPointer: CGPoint?
     private var overlayTracking: NSTrackingArea?
     private(set) var hasShownFrozenFrame = false
+    private(set) var shownParts = MovingParts()
+    private var shownLook = Look.current
 
     init(display: DisplayInfo) {
         self.display = display
@@ -428,7 +430,7 @@ final class RegionSelectionView: NSView {
         allowsFreeze = allowed
         isFreezing = preparing
         setAccessibilityHelp(accessibilityInstructions)
-        needsDisplay = true
+        redraw(everything: true)
     }
 
     override var isFlipped: Bool { true }
@@ -456,6 +458,11 @@ final class RegionSelectionView: NSView {
         } else {
             NSCursor.crosshair.set()
         }
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        redraw(everything: true)
     }
 
     override func layout() {
@@ -537,13 +544,13 @@ final class RegionSelectionView: NSView {
 
     override func mouseMoved(with event: NSEvent) {
         magnifierPointer = eventPoint(from: event)
-        needsDisplay = true
+        redraw()
     }
 
     override func mouseExited(with event: NSEvent) {
         if magnifierPointer != nil {
             magnifierPointer = nil
-            needsDisplay = true
+            redraw()
         }
     }
 
@@ -678,7 +685,7 @@ final class RegionSelectionView: NSView {
     }
 
     private func selectionDidChange() {
-        needsDisplay = true
+        redraw()
         needsLayout = true
     }
 
@@ -705,19 +712,86 @@ final class RegionSelectionView: NSView {
 
     // MARK: Drawing
 
+    /// What a moving pointer changes. The dimmed screen and the instructions stay as they were drawn,
+    /// so a move redraws a small part of a display instead of all of it.
+    struct MovingParts: Equatable {
+        /// Borders, guides and rounded corners reach at most this far out.
+        private static let margin: CGFloat = 4
+
+        var selection: CGRect?
+        /// The size label, the guides, and the magnifier with its label.
+        var others: [CGRect] = []
+
+        /// Everything that looks different from `old`. Two selections look the same where they overlap.
+        func changes(from old: MovingParts) -> [CGRect] {
+            // At the edge of a display a label can keep its frame while its text changes.
+            var areas = old.others + others
+            if selection != old.selection {
+                let around = (old.selection ?? .null).union(selection ?? .null)
+                let same = (old.selection ?? .null).intersection(selection ?? .null)
+                    .insetBy(dx: 2 * Self.margin, dy: 2 * Self.margin)
+                if same.isEmpty {
+                    areas.append(around)
+                } else {
+                    areas += [
+                        CGRect(x: around.minX, y: around.minY, width: around.width, height: same.minY - around.minY),
+                        CGRect(x: around.minX, y: same.maxY, width: around.width, height: around.maxY - same.maxY),
+                        CGRect(x: around.minX, y: same.minY, width: same.minX - around.minX, height: same.height),
+                        CGRect(x: same.maxX, y: same.minY, width: around.maxX - same.maxX, height: same.height),
+                    ]
+                }
+            }
+            return areas.map { $0.insetBy(dx: -Self.margin, dy: -Self.margin).integral }
+        }
+    }
+
+    /// What the accessibility settings choose for the whole overlay.
+    private struct Look: Equatable {
+        let dimming: CGFloat
+        let lineWidth: CGFloat
+
+        static var current: Look {
+            let workspace = NSWorkspace.shared
+            return Look(
+                dimming: workspace.accessibilityDisplayShouldReduceTransparency ? 0.5 : 0.3,
+                lineWidth: workspace.accessibilityDisplayShouldIncreaseContrast ? 2 : 1)
+        }
+    }
+
+    private func redraw(everything: Bool = false) {
+        var parts = MovingParts(selection: selection?.cg)
+        let chip = chip()
+        if isShown(chip) { parts.others.append(chip.background) }
+        parts.others += visibleGuides.map {
+            switch $0.axis {
+            case .vertical: CGRect(x: CGFloat($0.position), y: bounds.minY, width: 0, height: bounds.height)
+            case .horizontal: CGRect(x: bounds.minX, y: CGFloat($0.position), width: bounds.width, height: 0)
+            }
+        }
+        if let magnifier = frozenImage.flatMap(magnifier(of:)) {
+            parts.others += [magnifier.frame, magnifier.label.background]
+        }
+        let look = Look.current
+        if everything || look != shownLook {
+            needsDisplay = true
+        } else {
+            parts.changes(from: shownParts).forEach(setNeedsDisplay)
+        }
+        (shownParts, shownLook) = (parts, look)
+    }
+
     override func draw(_ dirtyRect: NSRect) {
-        let reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
-        let highContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        let look = Look.current
         if let frozenImage {
             drawImage(frozenImage, in: bounds)
-        } else if hasShownFrozenFrame {
+        } else {
             NSColor.clear.setFill()
             bounds.fill(using: .copy)
         }
-        NSColor.black.withAlphaComponent(reduceTransparency ? 0.5 : 0.3).setFill()
+        NSColor.black.withAlphaComponent(look.dimming).setFill()
         bounds.fill()
 
-        let lineWidth: CGFloat = highContrast ? 2 : 1
+        let lineWidth = look.lineWidth
         if let rect = selection?.cg {
             if let frozenImage {
                 NSGraphicsContext.saveGraphicsState()
@@ -739,7 +813,7 @@ final class RegionSelectionView: NSView {
         }
         for guide in visibleGuides { drawGuide(guide, lineWidth: lineWidth) }
         drawChip()
-        if let frozenImage { drawMagnifier(frozenImage) }
+        if let frozenImage, let magnifier = magnifier(of: frozenImage) { draw(magnifier, of: frozenImage) }
 
         var lines = [instructions]
         if let freezeInstruction { lines.append(freezeInstruction) }
@@ -747,8 +821,7 @@ final class RegionSelectionView: NSView {
         if pointerLeftDisplay || siblingClampNotice {
             lines.append(String(localized: "A selection stays on the display where it started."))
         }
-        drawLabel(
-            lines.joined(separator: "\n"), anchoredAt: CGPoint(x: bounds.midX, y: bounds.minY + 48), centered: true)
+        draw(label(lines.joined(separator: "\n"), centeredAt: CGPoint(x: bounds.midX, y: bounds.minY + 48)))
     }
 
     private func drawImage(_ image: CGImage, in destination: CGRect) {
@@ -766,40 +839,55 @@ final class RegionSelectionView: NSView {
         context.restoreGState()
     }
 
-    private func drawMagnifier(_ image: CGImage) {
-        guard let pointer = magnifierPointer, bounds.contains(pointer) else { return }
+    /// The pixels around the pointer of a frozen display, enlarged.
+    private struct Magnifier {
+        static let zoom: CGFloat = 6
+        /// The part of the image it shows, and the pixel under the pointer.
+        var source: CGRect
+        var pixel: CGPoint
+        var frame: CGRect
+        var label: Label
+    }
+
+    private func magnifier(of image: CGImage) -> Magnifier? {
+        guard let pointer = magnifierPointer, bounds.contains(pointer) else { return nil }
         let side = min(15, image.width, image.height)
         let sourceX = min(image.width - 1, Int((pointer.x - bounds.minX) * Double(image.width) / bounds.width))
         let sourceY = min(image.height - 1, Int((pointer.y - bounds.minY) * Double(image.height) / bounds.height))
         let left = max(0, min(sourceX - side / 2, image.width - side))
         let top = max(0, min(sourceY - side / 2, image.height - side))
-        guard let patch = image.cropping(to: CGRect(x: left, y: top, width: side, height: side)) else { return }
 
-        let zoom: CGFloat = 6
-        let size = CGFloat(side) * zoom
+        let size = CGFloat(side) * Magnifier.zoom
         let margin: CGFloat = 5
         let offset: CGFloat = 20
         let candidate = pointer.x + offset + size <= bounds.maxX ? pointer.x + offset : pointer.x - offset - size
-        let destination = CGRect(
+        let frame = CGRect(
             x: max(bounds.minX + margin, min(candidate, bounds.maxX - size - margin)),
             y: max(bounds.minY + margin, min(pointer.y + offset, bounds.maxY - size - margin)),
             width: size, height: size)
-        drawImage(patch, in: destination)
+        let below = frame.maxY + 9
+        let labelY = below + 22 <= bounds.maxY ? below : frame.minY - 25
+        return Magnifier(
+            source: CGRect(x: left, y: top, width: side, height: side), pixel: CGPoint(x: sourceX, y: sourceY),
+            frame: frame,
+            label: label(
+                String(localized: "x: \(sourceX) px, y: \(sourceY) px"), centeredAt: CGPoint(x: frame.midX, y: labelY)))
+    }
+
+    private func draw(_ magnifier: Magnifier, of image: CGImage) {
+        guard let patch = image.cropping(to: magnifier.source) else { return }
+        let (frame, zoom) = (magnifier.frame, Magnifier.zoom)
+        drawImage(patch, in: frame)
         let sample = CGRect(
-            x: destination.minX + CGFloat(sourceX - left) * zoom, y: destination.minY + CGFloat(sourceY - top) * zoom,
-            width: zoom, height: zoom)
+            x: frame.minX + (magnifier.pixel.x - magnifier.source.minX) * zoom,
+            y: frame.minY + (magnifier.pixel.y - magnifier.source.minY) * zoom, width: zoom, height: zoom)
         NSColor.black.setStroke()
-        NSBezierPath(rect: destination.insetBy(dx: -2, dy: -2)).stroke()
+        NSBezierPath(rect: frame.insetBy(dx: -2, dy: -2)).stroke()
         NSBezierPath(rect: sample.insetBy(dx: -1, dy: -1)).stroke()
         NSColor.white.setStroke()
-        NSBezierPath(rect: destination.insetBy(dx: -1, dy: -1)).stroke()
+        NSBezierPath(rect: frame.insetBy(dx: -1, dy: -1)).stroke()
         NSBezierPath(rect: sample).stroke()
-
-        let below = destination.maxY + 9
-        let labelY = below + 22 <= bounds.maxY ? below : destination.minY - 25
-        drawLabel(
-            String(localized: "x: \(sourceX) px, y: \(sourceY) px"),
-            anchoredAt: CGPoint(x: destination.midX, y: labelY), centered: true)
+        draw(magnifier.label)
     }
 
     /// A white line on a black keyline across the display, like the selection's own border.
@@ -864,31 +952,41 @@ final class RegionSelectionView: NSView {
                 width: control.width, height: control.height))
     }
 
+    private func isShown(_ chip: Chip) -> Bool { chip.text != nil || offersAspect }
+
     private func drawChip() {
         let chip = chip()
-        guard chip.text != nil || offersAspect else { return }
+        guard isShown(chip) else { return }
         NSColor.black.withAlphaComponent(0.75).setFill()
         let radius = DesignTokens.Radius.control
         NSBezierPath(roundedRect: chip.background, xRadius: radius, yRadius: radius).fill()
         chip.text?.draw(at: chip.textOrigin)
     }
 
-    private func drawLabel(_ text: String, anchoredAt point: CGPoint, centered: Bool) {
+    private struct Label {
+        var text: NSAttributedString
+        var frame: CGRect
+        var background: CGRect { frame.insetBy(dx: -8, dy: -5) }
+    }
+
+    /// `text` under `point`, fully inside the display with its background.
+    private func label(_ text: String, centeredAt point: CGPoint) -> Label {
         let string = NSAttributedString(string: text, attributes: Self.labelAttributes)
-        let textSize = string.boundingRect(
+        let size = string.boundingRect(
             with: CGSize(width: min(bounds.width - 40, 640), height: .greatestFiniteMagnitude),
             options: [.usesLineFragmentOrigin]
         ).size
-        var origin = point
-        if centered { origin.x -= textSize.width / 2 }
-        // Keep the label (and its background) fully inside the display.
         let margin: CGFloat = 12
-        origin.x = min(max(origin.x, bounds.minX + margin), bounds.maxX - textSize.width - margin)
-        origin.y = min(max(origin.y, bounds.minY + margin), bounds.maxY - textSize.height - margin)
-        let background = CGRect(origin: origin, size: textSize).insetBy(dx: -8, dy: -5)
+        let origin = CGPoint(
+            x: min(max(point.x - size.width / 2, bounds.minX + margin), bounds.maxX - size.width - margin),
+            y: min(max(point.y, bounds.minY + margin), bounds.maxY - size.height - margin))
+        return Label(text: string, frame: CGRect(origin: origin, size: size))
+    }
+
+    private func draw(_ label: Label) {
         NSColor.black.withAlphaComponent(0.75).setFill()
-        NSBezierPath(roundedRect: background, xRadius: 6, yRadius: 6).fill()
-        string.draw(with: CGRect(origin: origin, size: textSize), options: [.usesLineFragmentOrigin])
+        NSBezierPath(roundedRect: label.background, xRadius: 6, yRadius: 6).fill()
+        label.text.draw(with: label.frame, options: [.usesLineFragmentOrigin])
     }
 
     // MARK: Geometry
