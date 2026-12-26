@@ -906,3 +906,8 @@ Branch `t3/liquid-glass-redesign` from `origin/main` `5d5afb6`. Spec and evidenc
   `a5f22d60aaea01388be90e9dcf45984c62169fb3b326bcf9f073da26c389e38e`. Hosted Macs with macOS 26 and 27
   downloaded the release, checked its signature and notarization, opened it and quit it (run 51952465039). It
   is installed on both of Marcus's Macs. The Homebrew cask, in another repository, still offers 0.27.0.
+- The local gate on the record of this release failed `ExportConformanceTests/drags()` once, on the released
+  app code. The test read the permission of the drag before, because the render of the new one had not come
+  back within 16 main-actor turns. With that hop slowed by 1 ms, three of the 11 comparisons with the specs
+  failed every time. They now wait until the export needs the test or is over, and all 11 pass with the same
+  delay. The app did not change.

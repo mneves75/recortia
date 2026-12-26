@@ -62,6 +62,16 @@ func drain(_ turns: Int = 100) async {
     }
 }
 
+/// Lets an export the test started go on until `isAtRest`: it waits for the test, or it is over. Its render
+/// comes back through another thread, and no fake sees that, so `drain` alone can be too short on a busy
+/// Mac. Throws when the export is stuck, so that a long run ends there.
+@MainActor
+func settle(_ isAtRest: @MainActor () -> Bool) async throws {
+    await waitFor("the export to need the test or be over", limit: 1_000_000, isAtRest)
+    try #require(isAtRest())
+    await drain(16)
+}
+
 func makeImage(width: Int = 8, height: Int = 8) -> CGImage? {
     guard
         let context = CGContext(

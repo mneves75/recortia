@@ -49,6 +49,9 @@ private final class ThumbnailRun: SpecSystem {
     private var opened: Int?
     private var hasFocus = false
     private var running: [Kind: Running] = [:]
+    /// What `start` began and has not returned.
+    private var calls = 0
+    private var isAtRest: Bool { calls <= Kind.allCases.map(held).reduce(0, +) }
 
     init() {
         h = QuickActionsHarness()
@@ -174,14 +177,16 @@ private final class ThumbnailRun: SpecSystem {
         case .start(let kind):
             let before = held(kind)
             recognizer.text = "\(captures.count)"
-            Task { [model] in
+            calls += 1
+            Task { [self] in
                 switch kind {
                 case .export: _ = await model.copy()
                 case .text: _ = await model.copyText()
                 case .preview: try? await model.openPreview()
                 }
+                calls -= 1
             }
-            await drain(16)
+            try await settle { isAtRest }
             guard held(kind) > before else { return [] }
             running[kind] = Running(capture: captures.count)
             return [SpecStep("Start", kind.rawValue)]
@@ -193,7 +198,7 @@ private final class ThumbnailRun: SpecSystem {
             case .text: recognizer.pending.resolve(ok)
             case .preview: renderer.large.resolve(ok)
             }
-            await drain(16)
+            try await settle { isAtRest }
             if kind == .export, ok, task.isWanted { forget() }
             return [SpecStep("Finish", kind.rawValue, ok)]
         }
