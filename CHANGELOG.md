@@ -24,10 +24,13 @@ Build 48.
 - Save Library copies as PNG, as Settings says, also when exports are JPEG or HEIC.
 - Stop a copy, save, print, drag or text reading that was asked for just before the screen locks. It
   could begin after the lock.
+- Start no export from an answer given just before the screen locks, such as Replace or a chosen folder.
 - Stop looking for text lines when the screen locks or the Mac goes to sleep. A text-only redaction then
   keeps its whole area covered.
 - Take the file back at once when the Drag to Export panel closes. Another app could still receive it
   for a moment.
+- Report the file an app received by dragging also when the write for another app failed first, and do not
+  call a finished drag stale because the picture changed right after it.
 - Scroll the page once per captured view. Resuming while a view was being matched scrolled it twice,
   which could lose the part both views share.
 - Ignore a selection that belongs to a region capture another one has just replaced.
