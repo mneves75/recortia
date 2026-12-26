@@ -435,9 +435,10 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Editor
     private func confirmReplacement(of existing: URL) async -> Bool {
         guard let window else { return false }
         let alert = MessagePresenter.makeReplacement(of: existing)
-        return await withCheckedContinuation { continuation in
-            alert.beginSheetModal(for: window) { continuation.resume(returning: $0 == .alertFirstButtonReturn) }
-        }
+        let answer = await CancellableModalPrompt().run(
+            begin: { alert.beginSheetModal(for: window, completionHandler: $0) },
+            dismiss: { window.endSheet(alert.window) })
+        return answer == .alertFirstButtonReturn
     }
 
     func saveToPreferredFolder() { export(.saveToPreferredFolder) }

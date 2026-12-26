@@ -185,7 +185,9 @@ struct PinContentView: View {
                 onKeepOnTop: { model.setKeepsOnTop($0, for: pinID) },
                 onClickThrough: { model.setClickThrough($0, for: pinID) },
                 onExport: { action in Task.immediate { await export(action) } },
-                onCopyLink: onCopyLink.map { copy in { url in Task { await copyUploadedLink(url, using: copy) } } },
+                onCopyLink: onCopyLink.map { copy in
+                    { url in Task.immediate { await copyUploadedLink(url, using: copy) } }
+                },
                 onOpenInEditor: onOpenInEditor.map { open in { open(pinID) } },
                 onClose: { model.close(pinID) })
         }

@@ -29,14 +29,17 @@ public final class ExportLease: Sendable {
     public var isCommitted: Bool { state.withLock { $0.phase == .committed } }
 
     /// Revokes a lease that has not started committing. A commit already writing was decided
-    /// before the revoke, so it stands; the revoke applies only if that commit fails.
-    public func revoke() {
+    /// before the revoke, so it stands; the revoke applies only if that commit fails. Returns whether
+    /// this call took the permission back: false once another did, or once the commit happened.
+    @discardableResult
+    public func revoke() -> Bool {
         state.withLock { state in
             switch state.phase {
             case .active: state.phase = .revoked
-            case .committing: state.phase = .committing(revokeRequested: true)
-            case .committed, .revoked: break
+            case .committing(revokeRequested: false): state.phase = .committing(revokeRequested: true)
+            case .committing(revokeRequested: true), .committed, .revoked: return false
             }
+            return true
         }
     }
 

@@ -583,15 +583,24 @@ public final class ExportCoordinator {
             lease.revoke()
             dragOffer = nil
         }
-        let delivery = try await drag.deliver(snapshot, lease: lease)
+        let delivery: Result<DragDeliveryOutcome, SinkError>
+        do throws(SinkError) {
+            delivery = .success(try await drag.deliver(snapshot, lease: lease))
+        } catch {
+            delivery = .failure(error)
+        }
         // Not the lease: the sink revokes that however its offer ends.
         let wasWithdrawn = dragOffer?.isOpen == false
-        // The offer is over, but a receiver may still be writing the file: report what it did.
+        // What a failed write left behind needs the person, whatever another receiver got.
+        if case .failure(.leftover(let name)) = delivery { throw .leftover(name: name) }
+        // The offer is over, but a receiver may still be writing the file, also after the write of
+        // another one failed: report what it did.
         if await lease.revokeAndWait() {
             apply(.commit)
             return complete(.dragged)
         }
-        if operation?.isCanceled != true, wasWithdrawn || delivery == .delivered { return fail(.staleDocument) }
+        let ending = try delivery.get()
+        if operation?.isCanceled != true, wasWithdrawn || ending == .delivered { return fail(.staleDocument) }
         apply(.cancel)
         return .canceled
     }
@@ -701,8 +710,8 @@ public final class ExportCoordinator {
 
     private func withdrawDragOffer() {
         guard let offer = dragOffer, offer.isOpen else { return }
-        dragOffer?.isOpen = false
-        offer.lease.revoke()
+        // The sink revokes the lease of an offer that ended: whatever comes after that ended nothing.
+        if offer.lease.revoke() { dragOffer?.isOpen = false }
         drag.dismiss()
     }
 

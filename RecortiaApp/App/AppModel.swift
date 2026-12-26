@@ -278,7 +278,9 @@ final class AppModel: AppActions {
                 try await self.libraryModel.archive(
                     snapshot, in: root, appName: appName, organizeByApp: organizeByApp, lease: lease)
             } catch {
-                guard !lease.isRevoked, let self, let failure = ExportCoordinator.libraryCopyFailure(error)
+                // A capture whose screen access was withdrawn is reported as that, once.
+                guard !lease.isRevoked, permission?.isGranted != false, let self,
+                    let failure = ExportCoordinator.libraryCopyFailure(error)
                 else { return }
                 exporter.endLibraryCopy(lease)  // the message can stay up for long; the pixels need not
                 self.showMessage(.libraryCopy(failure), self.messageTarget(for: editor))
@@ -647,6 +649,7 @@ final class AppModel: AppActions {
         features.quickActions.cancelTextCopy()
         quickActionsUI?.dismiss()
         editors.cancelRecognition()
+        CancellableModalPrompt.dropUnreadAnswers()
         cancelPendingAutomaticExports()
         features.export.cancel()
     }

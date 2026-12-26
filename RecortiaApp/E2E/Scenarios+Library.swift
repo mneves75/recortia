@@ -274,6 +274,7 @@
                 "a region is captured for a folder that cannot be written",
                 harness.features.capture.commitRegion(
                     E2EActions.desktopRect(SyntheticDesktop.notesWindow), on: harness.capture.display))
+            _ = await E2EWait.until { harness.messages.values.count > before }
             try context.require(
                 "its exports end", await E2EWait.until { harness.app.automaticExportsInFlight == 0 })
             let messages = harness.messages.values.dropFirst(before).map(\.title)
