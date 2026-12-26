@@ -151,9 +151,12 @@
                 $0.keepsLocalLibrary = true
                 $0.libraryOrganizesByApp = false
                 $0.afterCapture = .showQuickActions
+                $0.exportFormat = .jpeg
             }
+            let known = Set(try store.scan(root: root).map(\.filename))
             defer {
                 harness.settings.update {
+                    $0.exportFormat = .png
                     $0.keepsLocalLibrary = false
                     $0.libraryFolderBookmark = nil
                     $0.afterCapture = .openEditor
@@ -173,6 +176,14 @@
                 "a capture shown as a thumbnail is saved to the Library",
                 await E2EWait.until { (try? store.scan(root: root).count) == before + 1 },
                 "\((try? store.scan(root: root).count) ?? -1) of \(before + 1)")
+            let added = try store.scan(root: root).map(\.filename).filter { !known.contains($0) }
+            context.check(
+                "the Library keeps a PNG while exports are JPEG",
+                try added.count == 1
+                    && added.allSatisfy {
+                        try Data(contentsOf: root.appending(path: $0)).starts(with: [0x89, 0x50, 0x4E, 0x47])
+                            && $0.hasSuffix(".png")
+                    }, "\(added)")
 
             // The person closes the thumbnail while its Library copy is still being rendered.
             harness.features.quickActions.dismiss()
@@ -246,7 +257,29 @@
                 harness.settings.update { $0.keepsLocalLibrary = false }
                 harness.settings.update { $0.keepsLocalLibrary = true }
             }
+            try await checkFailedCopy(harness, context, root: root)
             try await checkMaskedCapture(harness, context, root: root)
+        }
+
+        /// Nothing else keeps a capture whose thumbnail closes, so a copy that fails says so.
+        private static func checkFailedCopy(
+            _ harness: E2EHarness, _ context: ScenarioContext, root: URL
+        ) async throws {
+            let files = FileManager.default
+            try files.setAttributes([.posixPermissions: 0o500], ofItemAtPath: root.path)
+            defer { try? files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: root.path) }
+            let before = harness.messages.values.count
+            harness.app.perform(.captureRegion)
+            try context.require(
+                "a region is captured for a folder that cannot be written",
+                harness.features.capture.commitRegion(
+                    E2EActions.desktopRect(SyntheticDesktop.notesWindow), on: harness.capture.display))
+            try context.require(
+                "its exports end", await E2EWait.until { harness.app.automaticExportsInFlight == 0 })
+            let messages = harness.messages.values.dropFirst(before).map(\.title)
+            context.check(
+                "a failed Library copy is reported once",
+                messages == [String(localized: "This capture was not added to the library")], "\(messages)")
         }
 
         /// With automatic masking on, the Library keeps the masked capture and nothing earlier

@@ -327,6 +327,11 @@ extension UserMessage {
         return UserMessage(title: title, detail: detail)
     }
 
+    static func libraryCopy(_ failure: ExportFailure) -> UserMessage {
+        UserMessage(
+            title: String(localized: "This capture was not added to the library"), detail: export(failure).detail)
+    }
+
     /// Confirmed GitHub upload surfaced as an alert when neither an open editor nor the
     /// quick-action thumbnail holds the link (e.g. after screen lock or editor close, ADR-006).
     static func uploadedToGitHub(_ url: URL) -> UserMessage {

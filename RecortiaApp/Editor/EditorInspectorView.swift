@@ -2025,11 +2025,11 @@ private struct RecognitionSection: View {
         Section {
             ButtonRow {
                 Button(String(localized: "Recognize Text", table: "Editor")) {
-                    Task { await model.recognizeText() }
+                    Task.immediate { await model.recognizeText() }
                 }
                 .help(String(localized: "Recognize text on this device (inside the crop, if any)", table: "Editor"))
                 Button(String(localized: "Scan QR Code", table: "Editor")) {
-                    Task { await model.decodeQR() }
+                    Task.immediate { await model.decodeQR() }
                 }
             }
             .disabled(model.recognition == .running || model.qr == .running)

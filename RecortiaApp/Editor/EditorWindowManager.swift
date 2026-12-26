@@ -81,7 +81,8 @@ final class EditorWindowManager {
         }
         controller.present()
         if initialAction == .recognizeText {
-            // Running before this returns, so `cancelRecognition` always finds it.
+            // `Task.immediate` starts what the person asked for before this returns, here and in every
+            // export, so a lock in the same turn finds it and stops it.
             Task.immediate { await model.recognizeText() }
         }
         return model
@@ -405,7 +406,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Editor
         let panel = FilePanelPresenter.exportSavePanel(options: options)
         panel.beginSheetModal(for: window) { [weak self] response in
             guard response == .OK, let url = panel.url, let self else { return }
-            Task { await self.saveImage(to: url, format: format) }
+            Task.immediate { await self.saveImage(to: url, format: format) }
         }
     }
 
@@ -484,7 +485,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Editor
     private func export(_ request: EditorExportRequest) {
         commitPendingText()
         guard exportSlotIsFree() else { return }
-        Task { await model.export(request) }
+        Task.immediate { await model.export(request) }
     }
 }
 

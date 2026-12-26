@@ -235,8 +235,12 @@ extension EditorModel {
         qr = .idle
     }
 
-    /// Stops reading that is still running, such as when the screen locks. Finished results stay.
+    /// Stops reading that is still running, such as when the screen locks. Finished results stay, and so
+    /// do the whole cover and the plain highlight that wait for their lines. Automatic masking goes on:
+    /// until it ends, nothing leaves the editor.
     public func cancelRecognition() {
+        stopTextRedaction()
+        highlightSnapTask?.cancel()
         if recognition == .running { clearRecognition() }
         if qr == .running { clearQR() }
     }

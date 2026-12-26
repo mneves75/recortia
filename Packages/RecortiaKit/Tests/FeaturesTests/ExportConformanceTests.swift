@@ -310,7 +310,7 @@ private final class DragRun: SpecSystem {
         case .end(let how):
             offer = how == .delivered ? "dropped" : "abandoned"
             let step = SpecStep("End", offer)
-            sink.ends.resolve(how)
+            sink.end(how)
             await drain(16)
             return [step] + report()
         case .again:
@@ -338,6 +338,10 @@ private final class HeldDragSink: DragSinkService {
     }
     /// The drag itself ends when the test says so.
     func dismiss() {}
+    func end(_ how: DragDeliveryOutcome) {
+        lease?.revoke()
+        ends.resolve(how)
+    }
 }
 
 /// Whoever asked for the file. It claims the lease at once and writes when told.

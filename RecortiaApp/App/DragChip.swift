@@ -8,7 +8,7 @@ import MacPlatform
 /// a small floating chip at the pointer; dragging the chip hands receivers a file promise that
 /// keeps the sanitized bytes alive until the transfer completes.
 final class LiveDragSink: DragSinkService {
-    private var panel: (offer: UUID, window: DragChipPanel)?
+    private var panel: (offer: UUID, lease: ExportLease, window: DragChipPanel)?
     private let offers = PendingOffer<DragChipResult>()
     private let reportLateFailure: @MainActor @Sendable (SinkError) -> Void
 
@@ -31,7 +31,7 @@ final class LiveDragSink: DragSinkService {
             let window = DragChipPanel(snapshot: snapshot, lease: lease, image: image) { [weak self] outcome in
                 self?.finish(offer, outcome)
             }
-            panel = (offer, window)
+            panel = (offer, lease, window)
             window.presentNearPointer()
         }
         switch result {
@@ -47,6 +47,8 @@ final class LiveDragSink: DragSinkService {
     }
 
     private func finish(_ offer: UUID, _ outcome: DragChipResult) {
+        // Now, not when `deliver` resumes: a receiver could still claim the file in between.
+        if let panel, panel.offer == offer { panel.lease.revoke() }
         guard offers.resolve(offer, with: outcome) else {
             // If the chip was dismissed after a receiver already claimed the lease, a late
             // `.leftover(name:)` still needs to be reported rather than silently discarded.

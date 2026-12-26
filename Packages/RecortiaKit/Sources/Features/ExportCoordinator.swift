@@ -217,11 +217,13 @@ public final class ExportCoordinator {
     /// Exports `session` as `sliceCount` (`2...4`) contiguous horizontal sanitized slices saved
     /// atomically into `folder` via `FileSink` (FR-13). Refuses when busy or when the session changes
     /// before writing.
-    /// Builds one sanitized `ShareSnapshot` for opt-in local library archiving (ADR-015).
+    /// Builds one sanitized PNG `ShareSnapshot` for opt-in local library archiving (ADR-015), whatever
+    /// format the other exports use.
     public func makeSanitizedSnapshot(
         for session: DocumentSession, options: ExportOptions
     ) async throws(ExportServiceError) -> ShareSnapshot {
         var resolved = options
+        resolved.formatChoice = .fixed(.png)
         resolved.scale = Self.resolvedExportScale(
             baseScale: resolved.scale, document: session.document,
             downscalesRetina: settings.preferences.downscalesRetinaExports)
@@ -582,13 +584,14 @@ public final class ExportCoordinator {
             dragOffer = nil
         }
         let delivery = try await drag.deliver(snapshot, lease: lease)
-        let wasRevoked = lease.isRevoked
+        // Not the lease: the sink revokes that however its offer ends.
+        let wasWithdrawn = dragOffer?.isOpen == false
         // The offer is over, but a receiver may still be writing the file: report what it did.
         if await lease.revokeAndWait() {
             apply(.commit)
             return complete(.dragged)
         }
-        if operation?.isCanceled != true, wasRevoked || delivery == .delivered { return fail(.staleDocument) }
+        if operation?.isCanceled != true, wasWithdrawn || delivery == .delivered { return fail(.staleDocument) }
         apply(.cancel)
         return .canceled
     }
@@ -864,6 +867,17 @@ public final class ExportCoordinator {
             state = try state?.next(event)
         } catch {
             assertionFailure("\(error)")
+        }
+    }
+
+    /// What to tell the person about a Library copy that `error` ended; nil when its permission was
+    /// withdrawn, which is no failure.
+    public static func libraryCopyFailure(_ error: any Error) -> ExportFailure? {
+        switch error {
+        case let error as ExportServiceError: error.failure
+        case LibraryStoreError.canceled: nil
+        case LibraryStoreError.writeFailed(let error): failure(for: error)
+        default: .accessDenied
         }
     }
 
