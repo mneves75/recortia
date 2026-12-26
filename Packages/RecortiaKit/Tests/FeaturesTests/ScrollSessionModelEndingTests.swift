@@ -481,13 +481,13 @@ struct ScrollSessionModelEndingTests {
         defer { h.model.cancel() }
         await h.startCollecting()
         await Self.deliverFrames(h, 1)
+        await waitFor("settle timer armed") { Self.settleArmed(h, steps: 1) }
+        h.scroller.holdSteps = true
+        h.clock.advance(bySeconds: Self.settleSeconds)
+        await waitFor("the timer's step suspended") { h.scroller.pendingSteps.waiterCount == 1 }
         h.stitcher.holdAppends = true
         #expect(h.frames.deliver())
         await waitFor("append suspended") { h.stitcher.appends.waiterCount == 1 }
-        h.model.pause()
-        h.scroller.holdSteps = true
-        h.model.resume()
-        await waitFor("resume step suspended") { h.scroller.pendingSteps.waiterCount == 1 }
         let steps = h.scroller.stepCount
         #expect(steps == 2)
         h.model.stop()

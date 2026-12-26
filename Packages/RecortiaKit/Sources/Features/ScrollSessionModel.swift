@@ -469,10 +469,11 @@ public final class ScrollSessionModel {
     }
 
     /// Sends one scroll step and, once it was sent, waits `automaticSettleInterval` for a frame.
-    /// Runs from the collection loop or `startStep`; one step at a time.
+    /// Runs from the collection loop or `startStep`; one step at a time, and none while a frame is being
+    /// matched: the end of that match sends the next one, so the page never moves twice between two views.
     private func autoStep(_ target: CaptureTarget, id: UUID) async {
         guard isCurrent(id), state == .collecting, machine.pendingFinish == nil, mode == .automatic,
-            machine.autoStepOwner != id
+            machine.autoStepOwner != id, !machine.appendInFlight
         else { return }
         guard settings.preferences.automaticScrollingEnabled else {
             machine.fallbackToManual()

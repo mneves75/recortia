@@ -17,6 +17,7 @@
 \* BUG discardWhileAccepting breaks AcceptIsNotDiscarded
 \* BUG stopAlwaysWaits breaks FinishWaitsForFrame
 \* BUG emptyReviewOpens breaks ReviewShowsSomething
+\* BUG stepDuringMatch breaks NoStepDuringMatch
 CONSTANT Bugs
 
 VARIABLES
@@ -52,7 +53,10 @@ Reviewed(r) ==
 Finished(r) ==
     IF r.append \/ "stopAlwaysWaits" \in Bugs THEN [r EXCEPT !.finish = TRUE, !.timer = FALSE]
     ELSE Reviewed(r)
-Queued(r) == IF r.automatic /\ r.step = "none" THEN [r EXCEPT !.step = "queued"] ELSE r
+\* A match that is running queues the next step when it ends. One more now would move the page twice
+\* between two views of it.
+Matching(r) == r.append /\ "stepDuringMatch" \notin Bugs
+Queued(r) == IF r.automatic /\ r.step = "none" /\ ~Matching(r) THEN [r EXCEPT !.step = "queued"] ELSE r
 Outdated(answer) == IF answer = "sent" THEN "stale" ELSE answer
 OutdatedAnswers(r) == [r EXCEPT !.step = Outdated(@), !.asked = Outdated(@), !.timer = FALSE]
 
@@ -130,11 +134,13 @@ Appended(result) ==
 
 ---- \* Automatic scrolling
 
-\* A queued step runs only while the session scrolls. Permission or the setting may be gone by then.
+\* A queued step runs only while the session scrolls and no frame came first. Permission or the
+\* setting may be gone by then.
 SendStep(allowed) ==
     /\ s.step = "queued"
-    /\ s' = [s EXCEPT !.step = IF Scrolls /\ allowed THEN "sent" ELSE "none",
-                      !.automatic = @ /\ (allowed \/ ~Scrolls)]
+    /\ LET runs == Scrolls /\ ~Matching(s)
+       IN s' = [s EXCEPT !.step = IF runs /\ allowed THEN "sent" ELSE "none",
+                         !.automatic = @ /\ (allowed \/ ~runs)]
     /\ UNCHANGED <<away, command>>
 \* "off": the setting was turned off while the step ran.
 StepAnswered(answer) ==
@@ -205,6 +211,7 @@ StillMeansStill ==
     /\ s.asked = "sent" => ~s.append /\ s.step = "none" /\ ~s.timer
 \* No step moves the page before its first view is captured, and no timer waits for one.
 FirstViewKept == s.step \in {"sent", "stale"} \/ s.timer => s.kept
+NoStepDuringMatch == [][s.append /\ s.step # "sent" => s'.step # "sent"]_vars
 \* A waiting Stop always has a frame to wait for, and a review something to show.
 FinishWaitsForFrame == s.finish => s.append
 ReviewShowsSomething == s.phase = "reviewing" => s.kept
