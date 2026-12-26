@@ -358,7 +358,6 @@ final class RegionSelectionView: NSView {
     private var overlayTracking: NSTrackingArea?
     private(set) var hasShownFrozenFrame = false
     private(set) var shownParts = MovingParts()
-    private var shownLook = Look.current
 
     init(display: DisplayInfo) {
         self.display = display
@@ -379,7 +378,13 @@ final class RegionSelectionView: NSView {
         aspectControl.appearance = NSAppearance(named: .darkAqua)
         aspectControl.setAccessibilityLabel(String(localized: "Aspect ratio"))
         addSubview(aspectControl)
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(accessibilityLookChanged),
+            name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
     }
+
+    /// Also reaches the hidden panels, so the next capture never starts with the old look.
+    @objc private func accessibilityLookChanged() { redraw(everything: true) }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
@@ -745,19 +750,6 @@ final class RegionSelectionView: NSView {
         }
     }
 
-    /// What the accessibility settings choose for the whole overlay.
-    private struct Look: Equatable {
-        let dimming: CGFloat
-        let lineWidth: CGFloat
-
-        static var current: Look {
-            let workspace = NSWorkspace.shared
-            return Look(
-                dimming: workspace.accessibilityDisplayShouldReduceTransparency ? 0.5 : 0.3,
-                lineWidth: workspace.accessibilityDisplayShouldIncreaseContrast ? 2 : 1)
-        }
-    }
-
     private func redraw(everything: Bool = false) {
         var parts = MovingParts(selection: selection?.cg)
         let chip = chip()
@@ -771,27 +763,27 @@ final class RegionSelectionView: NSView {
         if let magnifier = frozenImage.flatMap(magnifier(of:)) {
             parts.others += [magnifier.frame, magnifier.label.background]
         }
-        let look = Look.current
-        if everything || look != shownLook {
+        if everything {
             needsDisplay = true
         } else {
             parts.changes(from: shownParts).forEach(setNeedsDisplay)
         }
-        (shownParts, shownLook) = (parts, look)
+        shownParts = parts
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        let look = Look.current
+        let workspace = NSWorkspace.shared
+        let dimming = workspace.accessibilityDisplayShouldReduceTransparency ? 0.5 : 0.3
+        let lineWidth: CGFloat = workspace.accessibilityDisplayShouldIncreaseContrast ? 2 : 1
         if let frozenImage {
             drawImage(frozenImage, in: bounds)
         } else {
             NSColor.clear.setFill()
             bounds.fill(using: .copy)
         }
-        NSColor.black.withAlphaComponent(look.dimming).setFill()
+        NSColor.black.withAlphaComponent(dimming).setFill()
         bounds.fill()
 
-        let lineWidth = look.lineWidth
         if let rect = selection?.cg {
             if let frozenImage {
                 NSGraphicsContext.saveGraphicsState()
