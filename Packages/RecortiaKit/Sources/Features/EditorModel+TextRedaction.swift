@@ -99,6 +99,12 @@ extension EditorModel {
         settleTextRedaction()
     }
 
+    /// The screen locked or the Mac sleeps: the cover stays, and the editor says so.
+    func stopTextRedaction() {
+        guard let textRedaction else { return }
+        finishTextRedaction(.failure(CancellationError()), for: textRedaction.request)
+    }
+
     private func finishTextRedaction(_ result: Result<[PixelRect], any Error>, for request: RequestIdentity) {
         // The first of recognition and deadline decides; a late answer, or one for a superseded
         // redaction, is ignored.

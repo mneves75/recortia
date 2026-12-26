@@ -5,6 +5,16 @@
   "status": "beta_implemented_awaiting_manual_validation",
   "policy": "FR-01 through FR-14 implementation was approved on 2026-09-26; FR-15 GitHub upload and local test installation on 2026-10-01. No task is complete without recorded verification; other providers, FR-16, publishing and live-data access require separate authorization.",
   "current_candidate": {
+    "version": "0.29.1",
+    "app_version": "0.29.1",
+    "build": 48,
+    "date": "2026-12-26",
+    "branch": "fix/after-0-29-0",
+    "scope": "Defects an independent review of 0.29.0 found: silent Library failures, Library copies in another format than PNG, work that could begin after a lock, a drag file that could still be taken after its panel closed, two scroll steps in one match, and a selection that belonged to the capture before.",
+    "status": "released",
+    "verification": "See ACCEPTANCE_TESTS.md, progress.md (2026-12-26) and https://github.com/mneves75/recortia/releases/tag/v0.29.1."
+  },
+  "previous_release_0_29_0": {
     "version": "0.29.0",
     "app_version": "0.29.0",
     "build": 47,

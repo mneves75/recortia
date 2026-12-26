@@ -874,3 +874,25 @@ Branch `t3/liquid-glass-redesign` from `origin/main` `5d5afb6`. Spec and evidenc
   each language (run 51727638126). Hosted Macs with macOS 26 and 27 downloaded the release, checked its
   signature and notarization, opened it and quit it (run 51730316121). It is installed on both of Marcus's
   Macs. The Homebrew cask, in another repository, still offers 0.27.0.
+
+## 2026-12-26 — 0.29.1 (defects found by reviewing 0.29.0)
+
+- An independent review (`gpt-6.3-astra`, read-only) of the published 0.29.0 found eight defects. All but one
+  were in 0.28.0 too. All eight are fixed; the list is in `CHANGELOG.md`.
+- The review of those fixes said not to ship `68e7dfb`, with five findings. An answer to a panel or to the
+  Replace question could still start an export after a lock; a pin's Copy Link started a turn late; a capture
+  without screen access was reported twice; a failed drag hid the file another app got; a change right after
+  a drag called it stale. All five are fixed in `a3acda9`. The owner's limit of two review rounds was reached,
+  so no reviewer has read that commit.
+- The drag and scroll tests failed on the old code first. `DragOffer.tla`, `ScrollSession.tla` and
+  `LibraryArchive.tla` hold the new rules, and their planted defects are caught.
+- Five fixes are in functions too small for a test of their own under the owner's rule. Temporary checks
+  failed without each fix and passed with it: four on hosted Macs (runs 51946189650, 51946192381, 51947746603
+  and 51947749422), and the text-only redaction in a local package test. They are not in the repository.
+- `needsDisplay` reads false in a window that is not on screen even when a redraw is due, so the first check of
+  the overlay redraw failed with and without the fix. Counting `draw` calls works.
+- The first check of the failed Library copy looked before the capture had started and failed on correct
+  code. It now waits for the message.
+- Only read, not run: a pin that loses screen access while its Library copy fails. Not run in the app: two
+  apps taking the same dragged file; the package tests cover the rule.
+- Marcus waived the open release controls again after 0.29.0. The waiver covers 0.29.1 only.

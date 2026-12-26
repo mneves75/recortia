@@ -11,6 +11,7 @@ EXTENDS Naturals
 \* BUG withdrawnCopyWrites breaks NoWithdrawnWrite
 \* BUG closingTakesPixels breaks CopyKeepsItsPixels
 \* BUG pixelsStayBehind breaks NothingStaysBehind
+\* BUG failureStaysSilent breaks NoSilentLoss
 CONSTANTS Files, Writers, MaxReloads, Bugs
 
 VARIABLES disk, listed, revision, writers, unused, reloads, withdrawn
@@ -67,6 +68,13 @@ Refuse(w) ==
     /\ \E next \in {"saved", "idle"} :
         writers' = [writers EXCEPT ![w].phase = next, ![w].pixels = Read(@)]
     /\ UNCHANGED <<disk, listed, revision, unused, reloads, withdrawn>>
+\* The disk is full, or the folder is gone. The person hears of it: nothing else kept the capture.
+Fail(w) ==
+    /\ writers[w].phase = "rendering" /\ writers[w].lease = "active"
+    /\ \E next \in {"saved", "idle"} :
+        writers' = [writers EXCEPT ![w].phase = next, ![w].pixels = Read(@),
+            ![w].lease = IF "failureStaysSilent" \in Bugs THEN "lost" ELSE "reported"]
+    /\ UNCHANGED <<disk, listed, revision, unused, reloads, withdrawn>>
 
 StartScan(w) ==
     /\ writers[w].phase = "saved"
@@ -101,7 +109,7 @@ Reload(removed) ==
 Next ==
     \/ \E w \in Writers :
         \/ \E f \in Files : Capture(w, f)
-        \/ Close(w) \/ Withdraw(w) \/ Save(w) \/ Refuse(w)
+        \/ Close(w) \/ Withdraw(w) \/ Save(w) \/ Refuse(w) \/ Fail(w)
         \/ StartScan(w) \/ ReadFolder(w) \/ FinishScan(w) \/ Adopt(w)
     \/ \E removed \in SUBSET listed : Reload(removed)
     \/ UNCHANGED vars
@@ -112,6 +120,7 @@ SettlesOnDisk ==
     (\A w \in Writers : writers[w].phase \in {"idle", "rendering"}) => listed = disk
 \* No pixels are written after their permission was withdrawn (RED-03, ADR-015).
 NoWithdrawnWrite == \A w \in withdrawn : writers[w].lease # "claimed"
+NoSilentLoss == \A w \in Writers : writers[w].lease # "lost"
 CopyKeepsItsPixels == \A w \in Writers : writers[w].phase = "rendering" => writers[w].pixels # "none"
 NothingStaysBehind == \A w \in Writers : writers[w].pixels = "leaving" => writers[w].phase = "rendering"
 ====

@@ -283,7 +283,7 @@ struct VignetteCraftFeaturesTests {
             let snapshot = ShareSnapshot(
                 documentID: DocumentID(), revision: 1, privacyEpoch: 1, format: .png,
                 pixelSize: PixelSize(width: 32, height: 24), bytes: png, filename: ExportName(literal: name))
-            return Task { await model.archive(snapshot, in: root, appName: nil, organizeByApp: false) }
+            return Task { (try? await model.archive(snapshot, in: root, appName: nil, organizeByApp: false)) != nil }
         }
         func written(_ name: String) async throws {
             let deadline = ContinuousClock.now + .seconds(30)
@@ -324,7 +324,7 @@ struct VignetteCraftFeaturesTests {
             let snapshot = ShareSnapshot(
                 documentID: DocumentID(), revision: 1, privacyEpoch: 1, format: .png,
                 pixelSize: PixelSize(width: 32, height: 24), bytes: png, filename: ExportName(literal: name))
-            return await model.archive(snapshot, in: root, appName: nil, organizeByApp: false)
+            return (try? await model.archive(snapshot, in: root, appName: nil, organizeByApp: false)) != nil
         }
         #expect(await archive("one.png"))
         #expect(Set(model.items.map(\.filename)) == ["old.png", "one.png"])
@@ -341,7 +341,9 @@ struct VignetteCraftFeaturesTests {
         #expect(model.selection.isEmpty && model.lastError == nil)
     }
 
-    @Test("A cancelled or revoked archive writes nothing and still lists the folder", arguments: [true, false])
+    @Test(
+        "A cancelled or revoked archive writes nothing and lists the folder; a failed one says so",
+        arguments: [true, false])
     func libraryArchiveStopped(cancels: Bool) async throws {
         let root = try makeLibraryRoot()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -353,12 +355,16 @@ struct VignetteCraftFeaturesTests {
         )
         let lease = ExportLease()
         let archive = Task {
-            await model.archive(snapshot, in: root, appName: nil, organizeByApp: false, lease: lease)
+            try await model.archive(snapshot, in: root, appName: nil, organizeByApp: false, lease: lease)
         }
         if cancels { archive.cancel() } else { lease.revoke() }
-        #expect(await !archive.value)
+        await #expect(throws: LibraryStoreError.canceled) { try await archive.value }
         #expect(try LibraryStore().scan(root: root).map(\.filename) == ["old.png"])
         #expect(model.items.map(\.filename) == ["old.png"])
+        try FileManager.default.removeItem(at: root)
+        await #expect(throws: LibraryStoreError.invalidRoot) {
+            try await model.archive(snapshot, in: root, appName: nil, organizeByApp: false)
+        }
     }
 
     @Test("Library thumbnails share one decode and retire with their scan identity")

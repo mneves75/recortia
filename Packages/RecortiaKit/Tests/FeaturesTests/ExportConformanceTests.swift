@@ -224,8 +224,11 @@ private final class ExportRun: SpecSystem {
 @MainActor
 private final class DragRun: SpecSystem {
     enum Move: Hashable {
-        case claim, write(Bool), change, cancel, end(DragDeliveryOutcome), again
+        case claim, write(Bool), change, cancel, again
+        /// `changesNext`: the document changes before the app hears that the drag ended.
+        case end(End, changesNext: Bool)
     }
+    enum End: String, CaseIterable { case dropped, abandoned, failed }
 
     private let h: EditorHarness
     private let export: ExportCoordinator
@@ -263,6 +266,7 @@ private final class DragRun: SpecSystem {
             case nil: "none"
             case .dragged, .alreadyCompleted(.dragged): "dragged"
             case .failed(.staleDocument): "stale"
+            case .failed(.diskFull): "failed"
             case .canceled: "canceled"
             case let other?: "\(other)"
             }
@@ -276,7 +280,8 @@ private final class DragRun: SpecSystem {
         var moves: [Move] = [.change, .cancel]
         moves += receiver == nil ? [.claim] : [.write(true), .write(false)]
         switch offer {
-        case "shown": moves += [.end(.delivered), .end(.canceledByUser)]
+        case "shown":
+            for how in End.allCases { moves += [.end(how, changesNext: false), .end(how, changesNext: true)] }
         case "reported": moves += [.again]
         default: break
         }
@@ -307,10 +312,11 @@ private final class DragRun: SpecSystem {
             guard offer != "reported", !isCanceled else { return [] }
             isCanceled = true
             return [SpecStep("Cancel")]
-        case .end(let how):
-            offer = how == .delivered ? "dropped" : "abandoned"
+        case .end(let how, let changesNext):
+            offer = how.rawValue
             let step = SpecStep("End", offer)
-            sink.ends.resolve(how)
+            sink.end(how)
+            if changesNext { export.invalidatePendingDrag(documentID: session.document.id) }
             await drain(16)
             return [step] + report()
         case .again:
@@ -329,15 +335,23 @@ private final class DragRun: SpecSystem {
 
 @MainActor
 private final class HeldDragSink: DragSinkService {
-    let ends = Pending<DragDeliveryOutcome>()
+    private let ends = Pending<Result<DragDeliveryOutcome, SinkError>>()
     private(set) var lease: ExportLease?
 
     func deliver(_ snapshot: ShareSnapshot, lease: ExportLease) async throws(SinkError) -> DragDeliveryOutcome {
         self.lease = lease
-        return await ends.wait()
+        return try await ends.wait().get()
     }
     /// The drag itself ends when the test says so.
     func dismiss() {}
+    func end(_ how: DragRun.End) {
+        lease?.revoke()
+        switch how {
+        case .dropped: ends.resolve(.success(.delivered))
+        case .abandoned: ends.resolve(.success(.canceledByUser))
+        case .failed: ends.resolve(.failure(.diskFull))
+        }
+    }
 }
 
 /// Whoever asked for the file. It claims the lease at once and writes when told.

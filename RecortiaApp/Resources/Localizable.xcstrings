@@ -6489,6 +6489,16 @@
           }
         }
       }
+    },
+    "This capture was not added to the library": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esta captura não foi adicionada à biblioteca"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

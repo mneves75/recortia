@@ -57,6 +57,10 @@ jobs:
           spctl --assess --type execute --verbose=2 "$app"
           installed=$(defaults read "$app/Contents/Info" CFBundleShortVersionString)
           [ "$installed" = "${version%%-*}" ] || fail "the app says $installed"
+          build=$(defaults read "$app/Contents/Info" CFBundleVersion)
+          tagged=$(gh api "repos/$GITHUB_REPOSITORY/contents/project.yml?ref=$TAG" -H 'Accept: application/vnd.github.raw' \
+            | sed -n 's/^ *CURRENT_PROJECT_VERSION: *"\{0,1\}\([0-9]*\)"\{0,1\}.*/\1/p')
+          [ "$build" = "$tagged" ] || fail "the app is build $build; $TAG says ${tagged:-nothing}"
 
           # Opening a quarantined app asks a person to confirm; the assessment above already ran.
           xattr -dr com.apple.quarantine "$app"
@@ -71,4 +75,4 @@ jobs:
           kill -0 "$pid" 2>/dev/null && fail "still running after Quit"
           reports=$(find ~/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports -name 'Recortia*' 2>/dev/null || true)
           [ -z "$reports" ] || fail "crash reports: $reports"
-          echo "Recortia $installed opened, ran for 20 s and quit without a crash report"
+          echo "Recortia $installed ($build) opened, ran for 20 s and quit without a crash report"

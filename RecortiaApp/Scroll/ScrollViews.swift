@@ -64,13 +64,15 @@ struct ScrollHUDView: View {
             if let noticeText {
                 EditorNoticeLabel(text: noticeText, systemImage: "info.circle")
             }
-            Text(progressText)
-                .font(.callout.monospacedDigit())
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, DesignTokens.Space.s)
-                .padding(.vertical, 3)
-                .background(.quaternary, in: Capsule())
-                .accessibilityIdentifier("scroll.hud.progress")
+            if hud.state != .armed {
+                Text(progressText)
+                    .font(.callout.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, DesignTokens.Space.s)
+                    .padding(.vertical, 3)
+                    .background(.quaternary, in: Capsule())
+                    .accessibilityIdentifier("scroll.hud.progress")
+            }
             HStack {
                 Button("Cancel", action: onCancel)
                     .buttonStyle(.bordered)

@@ -229,13 +229,19 @@ Reference parity & 2026-11-30 security audit invariants (`docs/specs/reference-g
 - **Region overlay redraw (`0.29.0`):** a pointer move redraws only `MovingParts.changes(from:)`, and
   everything else goes through a complete redraw. Whatever you draw that follows the pointer or the
   selection belongs in `MovingParts`, or old pixels stay on the screen. `capture-precision` compares both
-  ways of drawing byte by byte.
+  ways of drawing byte by byte. In a window that is not on screen, `needsDisplay` reads false after the
+  run loop has passed, also when a redraw is due: a check of redraws has to count calls of `draw`.
 - **State machine audit (2026-12-24, `0.29.0`):** a scroll step runs in a task of its own
   (`ScrollSessionModel.startStep`), so the frame that cancels the settle timer never cancels the step.
   Nothing scrolls before the first view is kept. The page counts as still only when neither a frame
   nor a scroll step is on its way (`StillMeansStill` in `ScrollSession.tla`). A lock or sleep ends
   everything that would go on unseen (`AppModel.stopUnattendedWork`): add new background work there.
   A new `CaptureCoordinator.requestID` clears the overlay's selection.
+- **Review of 0.29.0 (`0.29.1`):** start what the person asked for with `Task.immediate`. A plain `Task`
+  begins on a later turn, and a lock in between finds nothing to stop. Whatever ends an offer revokes its
+  `ExportLease` in that same turn, not when the waiting task resumes. No scroll step is sent while a frame
+  is being matched (`NoStepDuringMatch`): the end of the match sends the next one. The overlay commits only
+  for the request it shows (`presentedRequest`).
 - **2026-12-07 AppKit menu-bar & window management (`0.21.0`):** `StatusBarController` owns the
   menu-bar icon in AppKit (`NSStatusBar.system.statusItem`, `.removalAllowed`, KVO synced with
   `showsMenuBarIcon`, screen-space `RunLoop.main` pop-up for fullscreen Spaces) rather than SwiftUI

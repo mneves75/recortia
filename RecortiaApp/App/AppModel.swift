@@ -248,12 +248,14 @@ final class AppModel: AppActions {
     /// `automaticExportsInFlight` so `QuitAfterLastWindow` waits for it like every other automatic
     /// export. The lease starts with the capture and is the only permission to write: an edit or a
     /// close in any editor of the capture, the Library turned off or moved, a screen lock and sleep
-    /// each revoke it at once (`ExportCoordinator.beginLibraryCopy`).
+    /// each revoke it at once (`ExportCoordinator.beginLibraryCopy`). A copy that fails while it may
+    /// still write is reported: often nothing else keeps the capture.
     private func archiveToLibraryIfEnabled(
         for session: DocumentSession, editor: EditorModel?, masks: Bool,
         ifAllowedBy permission: (any ScreenPermissionService)? = nil
     ) {
-        guard settings.preferences.keepsLocalLibrary, let root = resolvedLibraryFolder() else { return }
+        guard settings.preferences.keepsLocalLibrary else { return }
+        let root = resolvedLibraryFolder()
         let organizeByApp = settings.preferences.libraryOrganizesByApp
         let appName = NSWorkspace.shared.frontmostApplication?.localizedName
         let options = settings.exportOptions
@@ -268,12 +270,21 @@ final class AppModel: AppActions {
                 self?.automaticExportsInFlight -= 1
             }
             let source = masks ? await editor?.autoRedactionSettled() : session
-            guard !lease.isRevoked, let source,
-                let snapshot = try? await exporter.makeSanitizedSnapshot(for: source, options: options),
-                let self, !lease.isRevoked, permission?.isGranted != false
-            else { return }
-            _ = await self.libraryModel.archive(
-                snapshot, in: root, appName: appName, organizeByApp: organizeByApp, lease: lease)
+            guard !lease.isRevoked, let source else { return }
+            do {
+                guard let root else { throw LibraryStoreError.invalidRoot }
+                let snapshot = try await exporter.makeSanitizedSnapshot(for: source, options: options)
+                guard let self, !lease.isRevoked, permission?.isGranted != false else { return }
+                try await self.libraryModel.archive(
+                    snapshot, in: root, appName: appName, organizeByApp: organizeByApp, lease: lease)
+            } catch {
+                // A capture whose screen access was withdrawn is reported as that, once.
+                guard !lease.isRevoked, permission?.isGranted != false, let self,
+                    let failure = ExportCoordinator.libraryCopyFailure(error)
+                else { return }
+                exporter.endLibraryCopy(lease)  // the message can stay up for long; the pixels need not
+                self.showMessage(.libraryCopy(failure), self.messageTarget(for: editor))
+            }
         }
     }
 
@@ -638,6 +649,7 @@ final class AppModel: AppActions {
         features.quickActions.cancelTextCopy()
         quickActionsUI?.dismiss()
         editors.cancelRecognition()
+        CancellableModalPrompt.dropUnreadAnswers()
         cancelPendingAutomaticExports()
         features.export.cancel()
     }

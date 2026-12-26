@@ -42,6 +42,8 @@ A naive library implementation (such as storing `original.png` alongside a remov
    - The masks of automatic redaction are part of the copy, which waits for them, so they do not withdraw it.
    - Closing the thumbnail does not withdraw it either. The capture's pixels stay in memory until the copy ends (`ExportCoordinator.afterLibraryCopy`, amended 2026-12-24).
    - Replacing the folder in Finder does not withdraw it. macOS resolves the bookmark by path first, so a folder put in the Library's place becomes the Library for this copy and the next ones, as in 0.27.0.
+   - A copy that fails for any other reason is reported, because often nothing else keeps the capture (`NoSilentLoss`, amended 2026-12-26). A withdrawn copy stays silent.
+   - Copies are PNG whatever format exports use (`ExportCoordinator.makeSanitizedSnapshot`, amended 2026-12-26).
    - `LibraryArchive.tla` checks that no withdrawn copy is written (`NoWithdrawnWrite`).
 
 ## Alternatives rejected

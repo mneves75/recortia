@@ -93,16 +93,22 @@ enum FilePanelPresenter {
 }
 
 /// Bridges an AppKit completion-handler modal prompt to structured concurrency so cancelling the
-/// enclosing task dismisses the prompt and resumes with `.abort`.
+/// enclosing task dismisses the prompt and resumes with `.abort`. So does an answer nobody has acted on
+/// when the screen locks or the Mac goes to sleep: the export it allows would start unseen. A prompt that
+/// stays open through the lock takes its answer afterwards.
 @MainActor
 final class CancellableModalPrompt {
     private var completion: CheckedContinuation<NSApplication.ModalResponse, Never>?
+    private static var interruptions = 0
+    private var interruptionsAtAnswer = 0
+
+    static func dropUnreadAnswers() { interruptions += 1 }
 
     func run(
         begin: (@escaping @MainActor (NSApplication.ModalResponse) -> Void) -> Void,
         dismiss: @escaping @MainActor () -> Void
     ) async -> NSApplication.ModalResponse {
-        await withTaskCancellationHandler {
+        let response: NSApplication.ModalResponse = await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 guard !Task.isCancelled else {
                     continuation.resume(returning: .abort)
@@ -118,11 +124,13 @@ final class CancellableModalPrompt {
                 self.finish(.abort)
             }
         }
+        return interruptionsAtAnswer == Self.interruptions ? response : .abort
     }
 
     private func finish(_ response: NSApplication.ModalResponse) {
         let continuation = completion
         completion = nil
+        interruptionsAtAnswer = Self.interruptions
         continuation?.resume(returning: response)
     }
 }

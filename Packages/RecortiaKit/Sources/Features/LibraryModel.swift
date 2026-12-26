@@ -129,11 +129,11 @@ public final class LibraryModel {
     }
 
     /// Writes `snapshot` into `root` and lists it, with the file work off the main actor so a
-    /// capture never waits for the disk (ADR-015). Returns whether the capture was written.
+    /// capture never waits for the disk (ADR-015). Throws why the capture was not written.
     public func archive(
         _ snapshot: ShareSnapshot, in root: URL, appName: String?, organizeByApp: Bool,
         lease: ExportLease = ExportLease()
-    ) async -> Bool {
+    ) async throws(LibraryStoreError) {
         if rootURL != root { adopt(root, store.rootIdentity(at: root)) }
         let saved = await Self.saveOffMain(
             snapshot, in: root, appName: appName, organizeByApp: organizeByApp, lease: lease)
@@ -149,7 +149,7 @@ public final class LibraryModel {
             apply(result)
             break
         }
-        return saved
+        _ = try saved.get()
     }
 
     /// Counts applied listings. A scan that started before the current one is stale: applying it
@@ -183,9 +183,10 @@ public final class LibraryModel {
     @concurrent
     private static func saveOffMain(
         _ snapshot: ShareSnapshot, in root: URL, appName: String?, organizeByApp: Bool, lease: ExportLease
-    ) async -> Bool {
-        (try? LibraryStore().save(
-            snapshot, in: root, appName: appName, organizeByApp: organizeByApp, lease: lease)) != nil
+    ) async -> Result<LibraryItem, LibraryStoreError> {
+        Result { () throws(LibraryStoreError) in
+            try LibraryStore().save(snapshot, in: root, appName: appName, organizeByApp: organizeByApp, lease: lease)
+        }
     }
 
     // A row ID survives only consecutive scans of the same unchanged file (ADR-015).
