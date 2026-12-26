@@ -37,7 +37,7 @@ final class RegionOverlayController {
     var isFrozenActive: (() -> Bool)?
 
     private var windows: [CGDirectDisplayID: OverlayWindow] = [:]
-    private var presentedRequest: RequestID?
+    private(set) var presentedRequest: RequestID?
     private var displayOrder: [CGDirectDisplayID] = []
     private let screenForDisplay: (DisplayInfo) -> NSScreen?
     private let pool: WindowSparePool<DisplayInfo, OverlayWindow>

@@ -27,7 +27,8 @@ final class CaptureUIController {
         self.coordinator = coordinator
         self.overlay = overlay
         overlay.onCommit = { [weak coordinator, weak overlay] rect, display in
-            guard let coordinator else { return }
+            // Until `render` runs, the overlay still shows what the capture before this one selected.
+            guard let coordinator, overlay?.presentedRequest == coordinator.requestID else { return }
             let visibleFrozenFrame =
                 overlay?.presentedWindows.first { $0.display.id == display.id }?
                 .selectionView.showsFrozenFrame == true
