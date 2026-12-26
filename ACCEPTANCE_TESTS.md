@@ -518,7 +518,21 @@ captures separately before extrapolating to total traffic or interactive latency
   displays are being listed (`expiredFrozenSelectionCannotCommit`, `expiredFreezeNeverShows`).
 - **Region overlay:** 72 seeded pointer moves on a live and on a frozen display draw the same bytes as a
   complete redraw (`capture-precision`). Changing Reduce Transparency or Increase Contrast with the
-  overlay open redraws all of it; no automated check covers that change.
+  overlay open showed at the next pointer move until 0.29.1.
 - **Published build:** hosted Macs with macOS 26 and 27 download it, check signature, notarization and
   checksum and that Recortia's team signed it, open it and quit it (`published-app.yml`).
 - **Results:** what ran, and what did not, is in `progress.md` (2026-12-24) and the release notes.
+
+## Defects found by reviewing 0.29.0 (0.29.1)
+
+- **Library:** a copy that cannot be written is reported once, and copies are PNG while exports are JPEG
+  (`library`). A write that fails hands back its reason (`libraryArchiveStopped`).
+- **Scrolling capture:** no step is sent while a frame is being matched (`NoStepDuringMatch` in
+  `ScrollSession.tla`, `ScrollSessionConformanceTests`).
+- **Drag to another app:** an offer that ended cannot be claimed (`EndedOffersNothing` in `DragOffer.tla`),
+  and closing the panel still reads as canceled (`ExportConformanceTests`).
+- **Checked once, without a permanent test:** closing the real drag panel, a copy just before a lock, a
+  selection of the capture before, an accessibility change with the overlay open, and a lock during a
+  text-only redaction. Each check failed without its fix and passed with it. These functions are too small
+  for a test of their own under the owner's rule.
+- **Results:** what ran, and what did not, is in `progress.md` (2026-12-26) and the release notes.

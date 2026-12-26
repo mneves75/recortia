@@ -15,6 +15,27 @@ On 2026-10-16 the repository history was squashed into one commit and the releas
 
 ## [Unreleased]
 
+## [0.29.1] - 2026-12-26
+
+Build 48.
+
+- Report a Library copy that could not be written. It failed without a word, and a capture whose
+  thumbnail had closed was lost.
+- Save Library copies as PNG, as Settings says, also when exports are JPEG or HEIC.
+- Stop a copy, save, print, drag or text reading that was asked for just before the screen locks. It
+  could begin after the lock.
+- Stop looking for text lines when the screen locks or the Mac goes to sleep. A text-only redaction then
+  keeps its whole area covered.
+- Take the file back at once when the Drag to Export panel closes. Another app could still receive it
+  for a moment.
+- Scroll the page once per captured view. Resuming while a view was being matched scrolled it twice,
+  which could lose the part both views share.
+- Ignore a selection that belongs to a region capture another one has just replaced.
+- Redraw the region overlay as soon as Reduce Transparency or Increase Contrast changes, not at the next
+  pointer move.
+- Show no "0 frames" line in the scrolling panel before the capture starts.
+- Compare the build number of each published release with its tag on the hosted Macs.
+
 ## [0.29.0] - 2026-12-25
 
 Build 47.
