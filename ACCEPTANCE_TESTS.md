@@ -532,7 +532,7 @@ captures separately before extrapolating to total traffic or interactive latency
 - **Drag to another app:** an offer that ended cannot be claimed (`EndedOffersNothing` in `DragOffer.tla`),
   and closing the panel still reads as canceled (`ExportConformanceTests`).
 - **Checked once, without a permanent test:** closing the real drag panel, a copy just before a lock, a
-  selection of the capture before, an accessibility change with the overlay open, and a lock during a
-  text-only redaction. Each check failed without its fix and passed with it. These functions are too small
-  for a test of their own under the owner's rule.
+  selection of the capture before, an accessibility change with the overlay open, an answer given just
+  before a lock, and a lock during a text-only redaction. Each check failed without its fix and passed with
+  it. These functions are too small for a test of their own under the owner's rule.
 - **Results:** what ran, and what did not, is in `progress.md` (2026-12-26) and the release notes.

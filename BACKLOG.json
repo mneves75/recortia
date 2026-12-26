@@ -12,7 +12,7 @@
     "branch": "fix/after-0-29-0",
     "scope": "Defects an independent review of 0.29.0 found: silent Library failures, Library copies in another format than PNG, work that could begin after a lock, a drag file that could still be taken after its panel closed, two scroll steps in one match, and a selection that belonged to the capture before.",
     "status": "released",
-    "verification": "See ACCEPTANCE_TESTS.md, progress.md (2026-12-26) and https://github.com/mneves75/recortia/releases/tag/v0.29.1."
+    "verification": "See ACCEPTANCE_TESTS.md, progress.md (2026-12-26), PR #100 and https://github.com/mneves75/recortia/releases/tag/v0.29.1."
   },
   "previous_release_0_29_0": {
     "version": "0.29.0",

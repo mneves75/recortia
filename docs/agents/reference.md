@@ -241,7 +241,8 @@ Reference parity & 2026-11-30 security audit invariants (`docs/specs/reference-g
   begins on a later turn, and a lock in between finds nothing to stop. Whatever ends an offer revokes its
   `ExportLease` in that same turn, not when the waiting task resumes. No scroll step is sent while a frame
   is being matched (`NoStepDuringMatch`): the end of the match sends the next one. The overlay commits only
-  for the request it shows (`presentedRequest`).
+  for the request it shows (`presentedRequest`). Ask through `CancellableModalPrompt`: an answer that nothing
+  has acted on when the screen locks counts as none.
 - **2026-12-07 AppKit menu-bar & window management (`0.21.0`):** `StatusBarController` owns the
   menu-bar icon in AppKit (`NSStatusBar.system.statusItem`, `.removalAllowed`, KVO synced with
   `showsMenuBarIcon`, screen-space `RunLoop.main` pop-up for fullscreen Spaces) rather than SwiftUI
