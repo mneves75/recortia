@@ -73,6 +73,11 @@ private final class ExportRun: SpecSystem {
             settings: h.settings, clock: h.clock, textRecognition: h.recognizer, textClipboard: h.textClipboard)
     }
 
+    private var isAtRest: Bool {
+        renders.waiterCount + writes.waiterCount + choices.waiterCount + consents.waiterCount > 0
+            || outcome != nil && asleep.isEmpty
+    }
+
     private var phase: String {
         guard export.isBusy else { return "free" }
         if choices.waiterCount + consents.waiterCount > 0 { return "asking" }
@@ -102,7 +107,7 @@ private final class ExportRun: SpecSystem {
                 chooseDestination: { [choices] _ in await choices.wait() },
                 confirmReplacement: { [consents] _ in await consents.wait() })
             Task { [self] in outcome = await export.saveOptimized(session, using: dialogs) { [session] in session } }
-            await drain(16)
+            try await settle { isAtRest }
             return [SpecStep("Request")]
         case .batch:
             job = .batch(isSaving: false)
@@ -110,7 +115,7 @@ private final class ExportRun: SpecSystem {
             Task { [self] in
                 outcome = await export.runAutomaticExports(plan, for: session) { [session] in session }.last
             }
-            await drain(16)
+            try await settle { isAtRest }
             return [SpecStep("BeginBatch"), SpecStep("Request")]
         case .refused:
             let answer = await export.export(.copy, session: session) { [session] in session }
@@ -132,26 +137,26 @@ private final class ExportRun: SpecSystem {
         case .answer(let yes): return try await answer(yes)
         case .collided:
             h.files.error = .destinationExists
-            await write()
+            try await write()
             guard job == .save(isReplacing: false) else { return try end([], SpecStep("Finish", false)) }
             if isCanceled { return try end([SpecStep("Collide")], SpecStep("Fail")) }
             return [SpecStep("Collide"), SpecStep("Ask")]
         case .written, .notWritten:
             h.files.error = move == .written ? nil : .diskFull
-            await write()
+            try await write()
             return try end([], SpecStep("Finish", move == .written))
         }
     }
 
-    private func write() async {
+    private func write() async throws {
         writes.resolve(())
-        await drain(16)
+        try await settle { isAtRest }
     }
 
     private func rendered(_ ok: Bool) async throws -> [SpecStep] {
         let copies = h.clipboard.writes.count
         renders.resolve(ok ? .success(()) : .failure(ExportServiceError(.renderFailed)))
-        await drain(16)
+        try await settle { isAtRest }
         guard case .batch(let isSaving) = job else {
             return ok && !isCanceled ? [SpecStep("Ask")] : try end([], SpecStep("Fail"))
         }
@@ -172,7 +177,7 @@ private final class ExportRun: SpecSystem {
         } else {
             choices.resolve(yes ? URL(fileURLWithPath: "/tmp/recortia-tests/save.png") : nil)
         }
-        await drain(16)
+        try await settle { isAtRest }
         h.files.existing = []
         let answer = SpecStep("Answer", yes)
         return yes && !isCanceled ? [answer, SpecStep("Commit")] : try end([answer], SpecStep("Fail"))
@@ -241,18 +246,20 @@ private final class DragRun: SpecSystem {
     private var hasFile = false
     private var outcome: ExportOutcome?
 
-    init() async {
+    init() async throws {
         h = EditorHarness()
         export = ExportCoordinator(
             exporter: h.exporter, clipboard: h.clipboard, files: h.files, drag: sink, printer: h.printer,
             folders: h.folders, clock: h.clock, settings: h.settings)
-        await start()
+        try await start()
     }
 
-    private func start() async {
+    private func start() async throws {
         Task { [self] in outcome = await export.export(.drag, session: session) { [session] in session } }
-        await drain(16)
+        try await settle { isAtRest }
     }
+
+    private var isAtRest: Bool { outcome != nil || (offer == "shown" ? sink.isOffering : receiver != nil) }
 
     private var lease: ExportLease? { sink.lease }
 
@@ -300,7 +307,7 @@ private final class DragRun: SpecSystem {
             receiver = nil
             hasFile = ok
             isWithdrawn = false
-            await drain(16)
+            try await settle { isAtRest }
             return [SpecStep("Write", ok)] + report()
         case .change:
             let isShown = offer == "shown"
@@ -317,11 +324,11 @@ private final class DragRun: SpecSystem {
             let step = SpecStep("End", offer)
             sink.end(how)
             if changesNext { export.invalidatePendingDrag(documentID: session.document.id) }
-            await drain(16)
+            try await settle { isAtRest }
             return [step] + report()
         case .again:
             (offer, isCanceled, isWithdrawn, hasFile, outcome) = ("shown", false, false, false, nil)
-            await start()
+            try await start()
             return [SpecStep("Again")]
         }
     }
@@ -337,6 +344,7 @@ private final class DragRun: SpecSystem {
 private final class HeldDragSink: DragSinkService {
     private let ends = Pending<Result<DragDeliveryOutcome, SinkError>>()
     private(set) var lease: ExportLease?
+    var isOffering: Bool { ends.waiterCount > 0 }
 
     func deliver(_ snapshot: ShareSnapshot, lease: ExportLease) async throws(SinkError) -> DragDeliveryOutcome {
         self.lease = lease

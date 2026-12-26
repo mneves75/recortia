@@ -225,7 +225,8 @@ Reference parity & 2026-11-30 security audit invariants (`docs/specs/reference-g
   one `\* BUG name breaks Property` line per property, so that a property that catches nothing is noticed.
   A fake that wakes a waiter adds one to `answersOnTheirWay`, and the waiter takes it off when it
   continues. `drain()` cannot wait for a wake-up that is not counted, and the test then fails only on a
-  busy Mac.
+  busy Mac. No fake sees an export's render come back: use `settle { isAtRest }`, which waits until the
+  export needs the test or is over. To find such a gap, slow that hop by 1 ms: the test then fails every time.
 - **Region overlay redraw (`0.29.0`):** a pointer move redraws only `MovingParts.changes(from:)`, and
   everything else goes through a complete redraw. Whatever you draw that follows the pointer or the
   selection belongs in `MovingParts`, or old pixels stay on the screen. `capture-precision` compares both
@@ -241,7 +242,8 @@ Reference parity & 2026-11-30 security audit invariants (`docs/specs/reference-g
   begins on a later turn, and a lock in between finds nothing to stop. Whatever ends an offer revokes its
   `ExportLease` in that same turn, not when the waiting task resumes. No scroll step is sent while a frame
   is being matched (`NoStepDuringMatch`): the end of the match sends the next one. The overlay commits only
-  for the request it shows (`presentedRequest`).
+  for the request it shows (`presentedRequest`). Ask through `CancellableModalPrompt`: an answer that nothing
+  has acted on when the screen locks counts as none.
 - **2026-12-07 AppKit menu-bar & window management (`0.21.0`):** `StatusBarController` owns the
   menu-bar icon in AppKit (`NSStatusBar.system.statusItem`, `.removalAllowed`, KVO synced with
   `showsMenuBarIcon`, screen-space `RunLoop.main` pop-up for fullscreen Spaces) rather than SwiftUI
