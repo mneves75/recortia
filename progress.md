@@ -893,13 +893,15 @@ Branch `t3/liquid-glass-redesign` from `origin/main` `5d5afb6`. Spec and evidenc
   the overlay redraw failed with and without the fix. Counting `draw` calls works.
 - The first check of the failed Library copy looked before the capture had started and failed on correct
   code. It now waits for the message.
-- Only read, not run: a pin that loses screen access while its Library copy fails. Not run in the app: two
-  apps taking the same dragged file; the package tests cover the rule.
+- Only read, not run: Copy Link in a pin just before a lock, and a pin that loses screen access while its
+  Library copy fails. Not run in the app: two apps taking the same dragged file; the package tests cover the
+  rule.
 - Marcus waived the open release controls again after 0.29.0. The waiver covers 0.29.1 only.
 - The answer given just before a lock was checked the same way: run 51948837408 passes with the fixes in both
   languages, and run 51948840312 fails that check and the others without them.
 - Hosted CI passed on the pull request (#100) and on `main` (runs 51949184284 and 51951570951). All 74
-  scenarios passed in each language on the same app files (run 51948843149) and on the tag (@E2E@).
+  scenarios passed in each language on the same app files (run 51948843149) and on the tag
+  (run 51951606403).
 - Published on 2026-12-26 from `e6b915f` (tag `v0.29.1`, build 48), SHA-256
   `a5f22d60aaea01388be90e9dcf45984c62169fb3b326bcf9f073da26c389e38e`. Hosted Macs with macOS 26 and 27
   downloaded the release, checked its signature and notarization, opened it and quit it (run 51952465039). It
