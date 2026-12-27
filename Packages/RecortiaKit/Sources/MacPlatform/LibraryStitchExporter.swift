@@ -10,6 +10,8 @@ public enum LibraryStitchExportError: Error, Equatable, Sendable {
     case canceled
     case invalidCount
     case unsafePath
+    /// A file is not the one the list showed.
+    case changed
     case unreadableItem
     case budgetExceeded
     case encodeFailed
@@ -29,7 +31,9 @@ public enum LibraryStitchExportError: Error, Equatable, Sendable {
 public enum LibraryStitchExporter {
     public static let maxTotalSourcePixels = 160_000_000
 
-    public static func renderPNG(items: [LibraryItem], in root: URL) throws(LibraryStitchExportError) -> Data {
+    static func renderPNG(
+        items: [LibraryItem], in root: URL, listedBy identities: LibraryStore.ScanIdentities? = nil
+    ) throws(LibraryStitchExportError) -> Data {
         guard (StitchLayout.minItems...StitchLayout.maxItems).contains(items.count) else { throw .invalidCount }
 
         let rootFD: Int32
@@ -47,9 +51,9 @@ public enum LibraryStitchExporter {
         for item in items {
             let bytes: Data
             do throws(LibraryStoreError) {
-                bytes = try LibraryStore.readBoundedLibraryFile(relativePath: item.relativePath, inRootFD: rootFD)
+                bytes = try LibraryStore.readBoundedLibraryFile(item, inRootFD: rootFD, listedBy: identities)
             } catch {
-                throw .unsafePath
+                throw error == .changed ? .changed : .unsafePath
             }
 
             let decoded: DecodedImage
@@ -85,13 +89,14 @@ public enum LibraryStitchExporter {
         }
     }
 
-    public static func export(
-        items: [LibraryItem], in root: URL, to destination: URL, lease: ExportLease = ExportLease()
+    package static func export(
+        items: [LibraryItem], in root: URL, listedBy identities: LibraryStore.ScanIdentities? = nil,
+        to destination: URL, lease: ExportLease = ExportLease()
     ) throws(LibraryStitchExportError) {
         guard destination.isFileURL else { throw .unsafePath }
         let name = destination.lastPathComponent
         guard !name.isEmpty, name != ".", name != "..", !name.contains("/") else { throw .unsafePath }
-        let pngData = try renderPNG(items: items, in: root)
+        let pngData = try renderPNG(items: items, in: root, listedBy: identities)
         // A lock or sleep during the render takes the permission back.
         let written = lease.whileValid {
             Result { () throws(FileSystemFailure) in

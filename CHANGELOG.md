@@ -22,7 +22,8 @@ Build 49.
 **Privacy**
 
 - Refuse Copy, Save, Print, Drag, Pin and slices while an area that hides pixels is being drawn. The canvas
-  showed it covered, but the exported image still had the pixels under it.
+  showed it covered, but the exported image still had the pixels under it. An automatic export and the Library
+  copy stop then too.
 - Find a phone number written with a typographic dash, and an address or number that Vision splits after a dot
   or reads together with the word beside it, when masking new captures automatically.
 - Keep nothing of a capture when screen access is withdrawn while its image is being prepared.

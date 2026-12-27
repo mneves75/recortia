@@ -135,16 +135,12 @@ public struct LibraryStore: Sendable {
         /// By path relative to the folder.
         fileprivate var rows: [String: Entry] = [:]
         package init() {}
-    }
 
-    /// Whether `item`, listed by the scan that returned `identities`, still names the file it showed.
-    package func isUnchanged(_ item: LibraryItem, in root: URL, since identities: ScanIdentities) -> Bool {
-        guard let row = identities.rows[item.relativePath], row.id == item.id,
-            let components = try? Self.validatedRelativeComponents(item.relativePath)
-        else { return false }
-        var info = stat()
-        let path = components.reduce(root) { $0.appendingPathComponent($1) }.path
-        return unsafe lstat(path, &info) == 0 && row.holds(info)
+        /// Whether `info` is of the file that the row of `item` showed.
+        fileprivate func shows(_ item: LibraryItem, in info: stat) -> Bool {
+            guard let row = rows[item.relativePath], row.id == item.id else { return false }
+            return row.holds(info)
+        }
     }
 
     package func scan(root: URL, identities: inout ScanIdentities) throws(LibraryStoreError) -> [LibraryItem] {
@@ -164,7 +160,10 @@ public struct LibraryStore: Sendable {
             scanDirectory(safeSub, names: names.sorted(), folderName: entry, into: &found)
         }
         // The newest come first, so a folder over the limit hides its oldest captures.
-        found.sort { $0.info.st_mtimespec.tv_sec > $1.info.st_mtimespec.tv_sec }
+        found.sort {
+            ($0.info.st_mtimespec.tv_sec, $0.info.st_mtimespec.tv_nsec)
+                > ($1.info.st_mtimespec.tv_sec, $1.info.st_mtimespec.tv_nsec)
+        }
         var next = ScanIdentities()
         let items = found.prefix(Self.maxItems).map { file in
             let previous = identities.rows[file.relativePath]
@@ -184,7 +183,7 @@ public struct LibraryStore: Sendable {
     /// via `ImageDecoder.decode` before downscaling. Safe to call off the main actor.
     public func loadThumbnail(for item: LibraryItem, in root: URL, maxPixelSize: Int = 360) -> CGImage? {
         guard maxPixelSize > 0, maxPixelSize <= 1024,
-            let data = try? Self.readBoundedLibraryFile(relativePath: item.relativePath, in: root),
+            let data = try? Self.readBoundedLibraryFile(item, in: root),
             let decoded = try? ImageDecoder.decode(data)
         else { return nil }
         let image = decoded.image
@@ -226,15 +225,19 @@ public struct LibraryStore: Sendable {
     /// directory descriptors and `openat` so neither a symlinked root nor a concurrent subfolder
     /// symlink swap can escape `root`. Rejects files exceeding `ImportLimits.maxCompressedBytes`
     /// or growing while reading.
-    static func readBoundedLibraryFile(relativePath: String, in root: URL) throws(LibraryStoreError) -> Data {
+    static func readBoundedLibraryFile(_ item: LibraryItem, in root: URL) throws(LibraryStoreError) -> Data {
         let rootFD = try openLibraryRoot(root)
         defer { close(rootFD) }
-        return try readBoundedLibraryFile(relativePath: relativePath, inRootFD: rootFD)
+        return try readBoundedLibraryFile(item, inRootFD: rootFD)
     }
 
-    /// Reads one regular file relative to an already pinned `rootFD`.
-    static func readBoundedLibraryFile(relativePath: String, inRootFD rootFD: Int32) throws(LibraryStoreError) -> Data {
-        let components = try validatedRelativeComponents(relativePath)
+    /// Reads one regular file relative to an already pinned `rootFD`. With `identities`, a file that is
+    /// no longer the one its row showed is `.changed`. The opened file is checked, so another one put
+    /// in its place later is never read.
+    static func readBoundedLibraryFile(
+        _ item: LibraryItem, inRootFD rootFD: Int32, listedBy identities: ScanIdentities? = nil
+    ) throws(LibraryStoreError) -> Data {
+        let components = try validatedRelativeComponents(item.relativePath)
 
         let dirFD: Int32
         let closesDirFD: Bool
@@ -256,11 +259,12 @@ public struct LibraryStore: Sendable {
         defer { if closesDirFD { close(dirFD) } }
 
         let leafFD = unsafe openat(dirFD, components.last!, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
-        guard leafFD >= 0 else { throw .unsafePath }
+        guard leafFD >= 0 else { throw identities != nil && errno == ENOENT ? .changed : .unsafePath }
         defer { close(leafFD) }
 
         var st = stat()
         guard unsafe fstat(leafFD, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else { throw .unsafePath }
+        if let identities, !identities.shows(item, in: st) { throw .changed }
         guard st.st_size > 0, st.st_size <= Int64(ImportLimits.maxCompressedBytes) else { throw .unsafePath }
 
         let targetCount = Int(st.st_size)
@@ -315,7 +319,8 @@ public struct LibraryStore: Sendable {
                 if firstError == nil { firstError = error }
                 continue
             }
-            if let identities, !isUnchanged(item, in: canonicalRoot, since: identities) {
+            var info = stat()
+            guard unsafe lstat(target.path, &info) == 0, identities?.shows(item, in: info) != false else {
                 if firstError == nil { firstError = .changed }
                 continue
             }
@@ -329,7 +334,8 @@ public struct LibraryStore: Sendable {
             if let trashedURL = resulting as URL? {
                 records.append(
                     LibraryTrashUndoRecord(
-                        originalRelativePath: item.relativePath, trashedURL: trashedURL, item: item))
+                        originalRelativePath: item.relativePath, trashedURL: trashedURL, inode: info.st_ino,
+                        item: item))
             }
         }
         return TrashOutcome(records: records, error: firstError)
@@ -348,8 +354,8 @@ public struct LibraryStore: Sendable {
             let components = try Self.validatedRelativeComponents(record.originalRelativePath)
             guard record.trashedURL.isFileURL else { throw .unsafePath }
             var srcStat = stat()
-            if unsafe lstat(record.trashedURL.path, &srcStat) != 0 {
-                // Item may already have been emptied from Trash; continue restoring remaining items.
+            guard unsafe lstat(record.trashedURL.path, &srcStat) == 0, srcStat.st_ino == record.inode else {
+                // Emptied from the Trash, where another file may have its name now; restore the others.
                 continue
             }
             guard (srcStat.st_mode & S_IFMT) == S_IFREG else { throw .unsafePath }
@@ -395,13 +401,14 @@ public struct LibraryStore: Sendable {
     }
 
     private func scanDirectory(_ dir: URL, names: [String], folderName: String?, into found: inout [Found]) {
+        let path = dir.path
         for name in names {
             guard !name.hasPrefix("."), name != ".", name != ".." else { continue }
             let ext = (name as NSString).pathExtension.lowercased()
             guard Self.allowedExtensions.contains(ext) else { continue }
-            let url = dir.appendingPathComponent(name)
             var st = stat()
-            guard unsafe lstat(url.path, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else { continue }
+            // Joined, not a URL per file: that took half the time of a long listing.
+            guard unsafe lstat("\(path)/\(name)", &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else { continue }
             found.append(
                 Found(
                     relativePath: folderName.map { "\($0)/\(name)" } ?? name, filename: name, folderName: folderName,

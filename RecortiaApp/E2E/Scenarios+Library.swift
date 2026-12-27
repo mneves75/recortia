@@ -110,7 +110,7 @@
             context.check(
                 "Undo Trash starts disabled",
                 try !E2EAccessibilityControl.isEnabled("library.undoTrash", in: frameView, context))
-            model.trashItems([savedA], in: root)
+            model.trashItems(model.items.filter { $0.relativePath == savedA.relativePath }, in: root)
             try context.require(
                 "trashing item leaves one item and enables Undo Trash",
                 await E2EWait.until { model.items.count == 1 && model.canUndoTrash })
@@ -205,23 +205,28 @@
 
             // Automatic Pin: access is withdrawn while the Library copy is still being rendered.
             harness.settings.update { $0.afterCapture = .pin }
-            gate.holdNextSnapshot = true
-            harness.app.perform(.captureRegion)
-            try context.require(
-                "the region for the pin is captured",
-                capture.commitRegion(
-                    E2EActions.desktopRect(SyntheticDesktop.notesWindow), on: harness.capture.display))
-            try context.require("the Library copy waits at the render", await E2EWait.until { gate.isWaiting })
-            harness.permission.isGranted = false
-            gate.release()
-            try context.require(
-                "the withdrawn capture's exports end", await E2EWait.until { harness.app.automaticExportsInFlight == 0 }
-            )
-            let after = try store.scan(root: root).count
-            context.check(
-                "a capture whose screen access was withdrawn is not saved to the Library", after == kept,
-                "\(after) of \(kept)")
-            harness.permission.isGranted = true
+            for closesPins in [false, true] {
+                let when = closesPins ? "and its pin closed" : "alone"
+                gate.holdNextSnapshot = true
+                harness.app.perform(.captureRegion)
+                try context.require(
+                    "the region for the pin is captured (\(when))",
+                    capture.commitRegion(
+                        E2EActions.desktopRect(SyntheticDesktop.notesWindow), on: harness.capture.display))
+                try context.require(
+                    "the Library copy waits at the render (\(when))", await E2EWait.until { gate.isWaiting })
+                harness.permission.isGranted = false
+                if closesPins { harness.features.quickActions.cancelAutomaticPin() }
+                gate.release()
+                try context.require(
+                    "the withdrawn capture's exports end (\(when))",
+                    await E2EWait.until { harness.app.automaticExportsInFlight == 0 })
+                let after = try store.scan(root: root).count
+                context.check(
+                    "a capture whose screen access was withdrawn is not saved to the Library (\(when))", after == kept,
+                    "\(after) of \(kept)")
+                harness.permission.isGranted = true
+            }
 
             // Both withdrawals happen while the Library copy is still being rendered.
             harness.settings.update { $0.afterCapture = .showQuickActions }

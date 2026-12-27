@@ -1357,13 +1357,14 @@ func fragmentRuns(_ boxes: [CGRect]) -> [[(index: Int, isGlued: Bool)]] {
 /// The joined line, then the other ways its gaps can be read, each only when it differs. Every extra
 /// reading costs one match pass and can only add masks.
 ///
-/// - Closed: Vision can split "ana@acme" from ".com.br", or "ana@acme." from "com.br", with a gap
-///   as wide as a word space.
+/// - Closed: Vision can split "ana@acme" from ".com.br" with a gap as wide as a word space.
+/// - Closed after a dot too: "ana@acme." from "com.br". A sentence can end there as well, and
+///   "git@example.org." joined to "status:ok" would read as something else than an address.
 /// - Open: two words can touch in Vision's boxes, and "ana@example.com" next to "Copy" reads as one
 ///   address with a wrong ending, or as none.
 func fragmentReadings(_ parts: [(text: String, isGlued: Bool)]) -> [(text: String, offsets: [Int])] {
     let dashes: Set<Character> = ["-", "‐", "‑", "‒", "–", "—"]
-    var closed = parts, open = parts
+    var closed = parts, closedAfterDot = parts, open = parts
     var followsAt = false
     for index in parts.indices.dropFirst() {
         open[index].isGlued = false
@@ -1372,12 +1373,17 @@ func fragmentReadings(_ parts: [(text: String, isGlued: Bool)]) -> [(text: Strin
         let continues =
             left == "@" || left.map(dashes.contains) == true || right == "@" || right == "."
             || right.map(dashes.contains) == true
-            || (left == "." && followsAt && right?.isLowercase == true)
         if continues { closed[index].isGlued = true }
+        if continues || (left == "." && followsAt && right?.isLowercase == true) {
+            closedAfterDot[index].isGlued = true
+        }
     }
-    let given = parts.map(\.isGlued)
-    return [joinFragments(parts)]
-        + [closed, open].filter { $0.map(\.isGlued) != given }.map(joinFragments)
+    var readings = [parts]
+    for reading in [closed, closedAfterDot, open]
+    where !readings.contains(where: { $0.map(\.isGlued) == reading.map(\.isGlued) }) {
+        readings.append(reading)
+    }
+    return readings.map(joinFragments)
 }
 
 /// Concatenates the fragments of a run, with a space unless a fragment is glued to the previous

@@ -540,15 +540,18 @@ captures separately before extrapolating to total traffic or interactive latency
 ## Defects found by reviewing the source of 0.29.1 (0.29.2)
 
 - **Unfinished cover:** Copy, Save, Print, Drag, Pin and slices are refused while an area that hides pixels is
-  being drawn (`unfinishedCoverRefusesExports`), and a copy whose image was still being made when one began
-  does not leave either (`coverDuringRenderStopsCopy`).
+  being drawn (`unfinishedCoverRefusesExports`). A copy whose image was still being made when one began does
+  not leave either, automatic or not (`coverDuringRenderStopsCopy`), nor does its Library copy
+  (`withdrawalRevokesLibraryCopy`).
 - **Memory:** a closed editor window, its controller and its model are released (`editor-release`).
 - **Library:** Trash, PDF and Stitch leave a file alone when it is no longer the one the list showed
-  (`libraryActionsSkipReplacedFiles`), and Undo keeps a capture whose name is taken
-  (`libraryUndoKeepsBlockedCapture`). An export whose permission ended writes nothing (`LibraryPDFExporterTests`,
+  (`libraryActionsSkipReplacedFiles`), also when it is replaced while an earlier page is drawn. Undo keeps a
+  capture whose name is taken (`libraryUndoKeepsBlockedCapture`) and leaves another file in the Trash alone
+  (`libraryUndoSkipsAnotherTrashedFile`). A capture that lost its screen access while it became a pin is not
+  saved, also when the pin was closed first (`library`). An export whose permission ended writes nothing (`LibraryPDFExporterTests`,
   `LibraryStitchExporterTests`).
 - **Automatic masking:** numbers with a typographic dash, and text that Vision splits or joins
-  (`SensitiveTextTests`, `fragmentReadingsSeparateTouchingItems`).
+  (`SensitiveTextTests`, `fragmentReadingsKeepNeighborsApart`).
 - **State machines:** a drag that leaves a partial file is reported (`LeftoverIsReported` in `DragOffer.tla`),
   and a lock ends every pin still being drawn and keeps the others (`LockKeepsPins` in `PinSlotLifecycle.tla`).
 - **Scrolling capture:** joins are marked where they are when the page has a fixed footer

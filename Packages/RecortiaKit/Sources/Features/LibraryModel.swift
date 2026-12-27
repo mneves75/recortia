@@ -314,11 +314,12 @@ public final class LibraryModel {
 
     public func exportPDF(_ targets: [LibraryItem], in root: URL, to destination: URL) async -> Bool {
         guard !targets.isEmpty else { return false }
-        return await export(targets, in: root) { lease throws(LibraryPDFExportError) in
-            try LibraryPDFExporter.export(items: targets, in: root, to: destination, lease: lease)
+        return await export { listed, lease throws(LibraryPDFExportError) in
+            try LibraryPDFExporter.export(items: targets, in: root, listedBy: listed, to: destination, lease: lease)
         } describe: { error in
             switch error {
             case .canceled: nil
+            case .changed: .filesChanged
             case .tooManyPages(let limit): .pdfTooManyPages(limit: limit)
             case .leftover(let name): .pdfLeftover(name: name)
             default: .pdfExportFailed
@@ -331,11 +332,12 @@ public final class LibraryModel {
             lastError = .stitchInvalidCount
             return false
         }
-        return await export(targets, in: root) { lease throws(LibraryStitchExportError) in
-            try LibraryStitchExporter.export(items: targets, in: root, to: destination, lease: lease)
+        return await export { listed, lease throws(LibraryStitchExportError) in
+            try LibraryStitchExporter.export(items: targets, in: root, listedBy: listed, to: destination, lease: lease)
         } describe: { error in
             switch error {
             case .canceled: nil
+            case .changed: .filesChanged
             case .invalidCount: .stitchInvalidCount
             case .budgetExceeded: .stitchBudgetExceeded
             case .leftover(let name): .stitchLeftover(name: name)
@@ -346,20 +348,17 @@ public final class LibraryModel {
 
     /// Runs `write` off the main actor. `describe` returns nil for an export that was stopped.
     private func export<Failure: Error>(
-        _ targets: [LibraryItem], in root: URL,
-        writing write: @escaping @Sendable (ExportLease) throws(Failure) -> Void,
+        writing write: @escaping @Sendable (LibraryStore.ScanIdentities, ExportLease) throws(Failure) -> Void,
         describe: (Failure) -> LibraryErrorNotice?
     ) async -> Bool {
-        guard targets.allSatisfy({ store.isUnchanged($0, in: root, since: identities) }) else {
-            reload(root: rootURL)
-            lastError = .filesChanged
-            return false
-        }
+        let listed = identities
         let lease = ExportLease()
         exports.append(lease)
         defer { exports.removeAll { $0 === lease } }
-        if let failure = await Self.failureOffMain({ () throws(Failure) in try write(lease) }) {
-            if let notice = describe(failure) { lastError = notice }
+        if let failure = await Self.failureOffMain({ () throws(Failure) in try write(listed, lease) }) {
+            guard let notice = describe(failure) else { return false }
+            if notice == .filesChanged { reload(root: rootURL) }
+            lastError = notice
             return false
         }
         lastError = nil

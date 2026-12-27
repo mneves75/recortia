@@ -55,7 +55,7 @@ extension EditorModel {
         return await environment.export.runAutomaticExports(
             plan, for: baseline,
             currentSession: { [weak self] in
-                guard let self, !self.isClosed, !Task.isCancelled else { return nil }
+                guard let self, !self.isClosed, !Task.isCancelled, !self.isDrawingCover else { return nil }
                 return self.session
             })
     }

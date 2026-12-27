@@ -62,6 +62,7 @@ extension EditorModel {
             .spotlight, .magnifier:
             gesture = .create(tool: tool, start: p, points: [p])
             updateDraft(tool: tool, start: p, points: [p], current: p, modifiers: modifiers)
+            if isDrawingCover { environment.export.revokeLibraryCopy(of: session.document.id) }
         }
     }
 

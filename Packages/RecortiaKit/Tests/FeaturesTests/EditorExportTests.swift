@@ -60,6 +60,8 @@ struct EditorExportTests {
         h.model.pointerDragged(to: Point(x: 200, y: 180))
         #expect(await h.model.export(.copy) == .failed(.maskingUnfinished))
         #expect(h.model.notice == .coverUnfinished)
+        let folder = URL(fileURLWithPath: "/tmp/recortia-tests")
+        #expect(await h.model.exportCarouselSlices(count: 2, to: folder) == .failed(.maskingUnfinished))
         await h.model.pin()
         #expect(h.exporter.snapshotCount == 0 && h.clipboard.writes.isEmpty && h.pins.pins.isEmpty)
 
@@ -67,12 +69,18 @@ struct EditorExportTests {
         #expect(await h.model.export(.copy) == .copied)
     }
 
-    @Test("A copy still being rendered writes nothing once a redaction is drawn over its image")
-    func coverDuringRenderStopsCopy() async {
+    @Test(
+        "A copy still being rendered writes nothing once a redaction is drawn over its image",
+        arguments: [false, true])
+    func coverDuringRenderStopsCopy(isAutomatic: Bool) async {
         let h = EditorHarness()
+        h.settings.update { $0.autoCopy = isAutomatic }
         let gate = Pending<Result<Void, ExportServiceError>>()
         h.exporter.pending = gate
-        let copy = Task { await h.model.export(.copy) }
+        let copy = Task { () -> ExportOutcome? in
+            guard isAutomatic else { return await h.model.export(.copy) }
+            return await h.model.runAutomaticExports(h.export.automaticExportPlan()).first
+        }
         await waitFor("snapshot suspended") { gate.waiterCount == 1 }
         h.model.selectTool(.redact)
         h.model.pointerDown(at: Point(x: 100, y: 100))
@@ -98,7 +106,7 @@ struct EditorExportTests {
         #expect(h.assets.released.count == 1)
     }
 
-    enum LibraryWithdrawal: CaseIterable { case redact, close, turnOff, move, reset, editPin }
+    enum LibraryWithdrawal: CaseIterable { case redact, beginCover, close, turnOff, move, reset, editPin }
 
     @Test("Every withdrawal stops an unwritten Library copy in the same turn", arguments: LibraryWithdrawal.allCases)
     func withdrawalRevokesLibraryCopy(_ withdrawal: LibraryWithdrawal) async throws {
@@ -114,6 +122,9 @@ struct EditorExportTests {
         case .redact:
             h.model.selectTool(.redact)
             h.drag((10, 10), (40, 30))
+        case .beginCover:
+            h.model.selectTool(.blur)
+            h.model.pointerDown(at: Point(x: 10, y: 10))
         case .close: h.model.close()
         case .turnOff: h.settings.update { $0.keepsLocalLibrary = false }
         case .move: h.settings.update { $0.libraryFolderBookmark = Data([2]) }

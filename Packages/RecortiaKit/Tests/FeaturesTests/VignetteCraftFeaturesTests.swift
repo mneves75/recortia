@@ -301,6 +301,24 @@ struct VignetteCraftFeaturesTests {
         #expect(try Data(contentsOf: taken) == Data([1]))
     }
 
+    @Test("Undo leaves another file alone that has the capture's name in the Trash by then")
+    func libraryUndoSkipsAnotherTrashedFile() throws {
+        let root = try makeLibraryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let capture = root.appendingPathComponent("a.png")
+        try Data([1]).write(to: capture)
+        let model = LibraryModel()
+        model.reload(root: root)
+        model.trashItems(model.items, in: root)
+        let trashed = try #require(model.undoStack.first?.first?.trashedURL)
+        defer { try? FileManager.default.removeItem(at: trashed) }
+        try Data([2]).write(to: trashed, options: .atomic)
+
+        model.undoLastTrash(in: root)
+        #expect(!FileManager.default.fileExists(atPath: capture.path) && !model.canUndoTrash)
+        #expect(try Data(contentsOf: trashed) == Data([2]))
+    }
+
     private func libraryPNG(width: Int = 32, height: Int = 24) throws -> Data {
         let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
         let ctx = try #require(

@@ -466,17 +466,19 @@ struct SensitiveTextSweepReviewTests {
         #expect(readings.first?.text == joinFragments(parts.map { (text: $0.0, isGlued: $0.1) }).text)
     }
 
-    @Test("Two words whose boxes touch are also read apart, so the text next to a secret cannot hide it")
-    func fragmentReadingsSeparateTouchingItems() throws {
+    @Test(
+        "The text next to a secret cannot hide it: boxes that touch are read apart, and a sentence can end at a dot",
+        arguments: [
+            ([("ana@example.com", false), ("Copiar", true)], "ana@example.com"),
+            ([("git", false), ("@example.design.", false), ("status:ok", false)], "git@example.design"),
+        ])
+    func fragmentReadingsKeepNeighborsApart(parts: [(String, Bool)], secret: String) throws {
         let matcher = try SensitiveTextMatcher.shared.get()
-        let readings = fragmentReadings([("Pedido 1", false), ("98765-4321", true), ("7", true)])
+        let readings = fragmentReadings(parts.map { (text: $0.0, isGlued: $0.1) })
         #expect(
             readings.contains { line in
-                matcher.matches(in: line.text).contains {
-                    (line.text as NSString).substring(with: $0.range) == "98765-4321"
-                }
+                matcher.matches(in: line.text).contains { (line.text as NSString).substring(with: $0.range) == secret }
             })
-        #expect(readings.first?.text == "Pedido 198765-43217", "the line as it was read stays first")
     }
 
     @Test("R05: a match that cannot be mapped onto the image fails the sweep")

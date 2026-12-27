@@ -227,7 +227,6 @@ public final class QuickActionsModel {
             return (exports, false, false)
         }
         guard let documentID = capture?.session.document.id, lostScreenAccess(for: documentID) else { return nil }
-        export.revokeLibraryCopy(of: documentID)
         discard()
         return (exports.filter { $0 != .failed(.staleDocument) }, true, false)
     }
@@ -481,6 +480,10 @@ public final class QuickActionsModel {
 
     private func discard() {
         guard let held = capture else { return }
+        // Closing the pins forgets the permission below, but the Library copy may still wait (PERM-02).
+        if lostScreenAccess(for: held.session.document.id) {
+            export.revokeLibraryCopy(of: held.session.document.id)
+        }
         reset()
         // An export or drag offer still running for this capture ends here; it finds no session.
         export.cancel(documentID: held.session.document.id)

@@ -38,7 +38,7 @@ A naive library implementation (such as storing `original.png` alongside a remov
 
 5. **One permission per copy (Amended 2026-12-22, 0.28.0).**
    - The write runs off the main actor, so checking a setting or a document just before it can be too late. Each copy holds one `ExportLease` from its capture (`ExportCoordinator.beginLibraryCopy`) until the write claims it. Nothing else permits the write, and nothing renews it.
-   - These withdraw it in the same main-actor turn: an edit or a close in any editor of that capture, including one opened from its thumbnail or pin; the Library turned off, moved or reset; a screen lock; and sleep.
+   - These withdraw it in the same main-actor turn: an edit, the start of an area that hides pixels (0.29.2) or a close in any editor of that capture, including one opened from its thumbnail or pin; the Library turned off, moved or reset; a screen lock; and sleep.
    - The masks of automatic redaction are part of the copy, which waits for them, so they do not withdraw it.
    - Closing the thumbnail does not withdraw it either. The capture's pixels stay in memory until the copy ends (`ExportCoordinator.afterLibraryCopy`, amended 2026-12-24).
    - Replacing the folder in Finder does not withdraw it. macOS resolves the bookmark by path first, so a folder put in the Library's place becomes the Library for this copy and the next ones, as in 0.27.0.
@@ -47,8 +47,8 @@ A naive library implementation (such as storing `original.png` alongside a remov
    - `LibraryArchive.tla` checks that no withdrawn copy is written (`NoWithdrawnWrite`).
 
 6. **The file shown is the file acted on (Amended 2026-12-27, 0.29.2).**
-   - Trash, PDF and Stitch act on a row only while its path still holds the file the listing showed: the same device, inode, size and modification time (`LibraryStore.isUnchanged`). Otherwise nothing happens to that file and the Library says so.
-   - Undo puts back what it can. A capture whose name is taken meanwhile stays in the Trash and stays in Undo.
+   - Trash, PDF and Stitch act on a row only while its path still holds the file the listing showed: the same device, inode, size and modification time (`LibraryStore.ScanIdentities`). PDF and Stitch check it on each file they open. Otherwise nothing happens to that file and the Library says so.
+   - Undo puts back what it can. A capture whose name is taken meanwhile stays in the Trash and stays in Undo. Another file that has the capture's name in the Trash by then is left alone.
    - PDF and Stitch hold one `ExportLease` per export. A screen lock and sleep withdraw it until the file is written.
    - A capture is filed under the app that owns the captured window. When no window was captured, it is filed under the app whose menu bar shows, read before the editor opens.
 

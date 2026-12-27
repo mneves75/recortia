@@ -245,7 +245,8 @@ Reference parity & 2026-11-30 security audit invariants (`docs/specs/reference-g
   for the request it shows (`presentedRequest`). Ask through `CancellableModalPrompt`: an answer that nothing
   has acted on when the screen locks counts as none.
 - **Review of the source of 0.29.1 (`0.29.2`):** every way out of the editor asks `outputRefusal()` first and
-  reads `outputSession`, so an unfinished cover refuses the export. Draw and hit-test a shape at `shownRect`,
+  reads `outputSession`, so an unfinished cover refuses the export. Automatic exports and the Library copy check
+  `isDrawingCover` themselves. Draw and hit-test a shape at `shownRect`,
   where the canvas shows it. An editor window's toolbar keeps its controller alive: set `toolbar = nil` when it
   closes (`editor-release`). Check screen access again after the capture is registered. The joins of a
   scrolling capture leave out `fixedEndLength`, the footer that is drawn once. Library reads go through
