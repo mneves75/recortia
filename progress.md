@@ -934,6 +934,10 @@ Branch `t3/liquid-glass-redesign` from `origin/main` `5d5afb6`. Spec and evidenc
   the one that reached the Trash, a click with a covering tool stopped the Library copy, a missing folder read
   as a plain failure, and the pin scenario depended on which render ended first. All four are fixed. The
   owner's limit of two review rounds is reached, so no reviewer has read the fixes of this round.
+- The missing folder and the click were each run once without their fix, and the tests failed on their own
+  assertions.
+- Final checks of the app code (`0330454`): 75 of 75 scenarios in each language on hosted Macs (run
+  52160061922), hosted CI (run 52160070336) and the full local gate all pass.
 - Known and left: a file swapped in the instant before Move to Trash can still be trashed, and Undo brings it
   back. A Library capture over 64 MiB is saved, but its thumbnail, PDF and Stitch refuse it.
 - Marcus waived the open release controls again after 0.29.1. The waiver covers 0.29.2 only.
