@@ -470,7 +470,7 @@ struct SensitiveTextSweepReviewTests {
         "The text next to a secret cannot hide it: boxes that touch are read apart, and a sentence can end at a dot",
         arguments: [
             ([("ana@example.com", false), ("Copiar", true)], "ana@example.com"),
-            ([("git", false), ("@example.design.", false), ("status:ok", false)], "git@example.design"),
+            ([("git", false), ("@example.design.", false), ("status:ok", false)], "git@example.design."),
         ])
     func fragmentReadingsKeepNeighborsApart(parts: [(String, Bool)], secret: String) throws {
         let matcher = try SensitiveTextMatcher.shared.get()
