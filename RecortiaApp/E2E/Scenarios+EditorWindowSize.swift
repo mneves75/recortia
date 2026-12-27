@@ -54,7 +54,8 @@
                     remains.controller == nil && remains.window == nil && remains.model == nil
                 }
                 context.check(
-                    "an editor \(togglesFocusMode ? "after Focus Mode" : "as it opened") is released when it closes", isGone,
+                    "an editor \(togglesFocusMode ? "after Focus Mode" : "as it opened") is released when it closes",
+                    isGone,
                     "controller kept: \(remains.controller != nil), window kept: \(remains.window != nil), "
                         + "model kept: \(remains.model != nil)")
             }
