@@ -199,7 +199,10 @@ public final class LibraryModel {
     @ObservationIgnored private var thumbnails: [UUID: Thumbnail] = [:]
     @ObservationIgnored private var readyOrder: [UUID] = []
     @ObservationIgnored private var thumbnailGeneration = 0
+    @ObservationIgnored private var activeThumbnailLoads = 0
+    @ObservationIgnored private var thumbnailWaiters: [(id: UUID, continuation: CheckedContinuation<Bool, Never>)] = []
     private static let thumbnailLimit = 48
+    private static let maxConcurrentThumbnails = 4
 
     public var cachedThumbnailCount: Int { thumbnails.count }
 
@@ -224,6 +227,46 @@ public final class LibraryModel {
         }
     }
 
+    private func acquireThumbnailSlot() async -> Bool {
+        if activeThumbnailLoads < Self.maxConcurrentThumbnails {
+            activeThumbnailLoads += 1
+            return true
+        }
+        let waiterID = UUID()
+        let acquired = await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+                if Task.isCancelled {
+                    continuation.resume(returning: false)
+                } else if activeThumbnailLoads < Self.maxConcurrentThumbnails {
+                    activeThumbnailLoads += 1
+                    continuation.resume(returning: true)
+                } else {
+                    thumbnailWaiters.append((waiterID, continuation))
+                }
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                guard let self, let index = self.thumbnailWaiters.firstIndex(where: { $0.id == waiterID }) else {
+                    return
+                }
+                self.thumbnailWaiters.remove(at: index).continuation.resume(returning: false)
+            }
+        }
+        if acquired && Task.isCancelled {
+            releaseThumbnailSlot()
+            return false
+        }
+        return acquired
+    }
+
+    private func releaseThumbnailSlot() {
+        if !thumbnailWaiters.isEmpty {
+            thumbnailWaiters.removeFirst().continuation.resume(returning: true)
+        } else {
+            activeThumbnailLoads = max(0, activeThumbnailLoads - 1)
+        }
+    }
+
     public func loadThumbnail(for item: LibraryItem, in root: URL) async -> CGImage? {
         let id = item.id
         guard !Task.isCancelled, root == rootURL, rows[id] == item else { return nil }
@@ -235,6 +278,22 @@ public final class LibraryModel {
             return rows[id] == nil || Task.isCancelled ? nil : result
         case nil:
             let generation = thumbnailGeneration
+            guard await acquireThumbnailSlot() else {
+                return nil
+            }
+            defer { releaseThumbnailSlot() }
+            guard !Task.isCancelled, thumbnailGeneration == generation, root == rootURL, rows[id] == item else {
+                return nil
+            }
+            if let existing = thumbnails[id] {
+                switch existing {
+                case .ready(let image):
+                    return image
+                case .loading(let task):
+                    let result = await task.value
+                    return rows[id] == nil || Task.isCancelled ? nil : result
+                }
+            }
             let task = Task.detached(priority: .userInitiated) { [store] in
                 Task.isCancelled ? nil : store.loadThumbnail(for: item, in: root)
             }

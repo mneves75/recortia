@@ -142,28 +142,14 @@ public struct LibraryStore: Sendable {
 
     /// Loads a bounded thumbnail for `item` inside `root` without following symlinks or blocking on
     /// FIFOs (ADR-015 §4). Validates format magic bytes, container structure, and `ImportLimits`
-    /// via `ImageDecoder.decode` before downscaling. Safe to call off the main actor.
+    /// via `ImageDecoder.decodeThumbnail`, streaming PNG scanlines directly into the thumbnail
+    /// raster instead of allocating a full-resolution RGBA buffer. Safe to call off the main actor.
     public func loadThumbnail(for item: LibraryItem, in root: URL, maxPixelSize: Int = 360) -> CGImage? {
         guard maxPixelSize > 0, maxPixelSize <= 1024,
             let data = try? Self.readBoundedLibraryFile(relativePath: item.relativePath, in: root),
-            let decoded = try? ImageDecoder.decode(data)
+            let decoded = try? ImageDecoder.decodeThumbnail(data, maxPixelSize: maxPixelSize)
         else { return nil }
-        let image = decoded.image
-        let maxSide = max(image.width, image.height)
-        guard maxSide > maxPixelSize else { return image }
-        let scale = Double(maxPixelSize) / Double(maxSide)
-        let targetWidth = max(1, Int((Double(image.width) * scale).rounded()))
-        let targetHeight = max(1, Int((Double(image.height) * scale).rounded()))
-        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
-        guard
-            let context = unsafe CGContext(
-                data: nil, width: targetWidth, height: targetHeight, bitsPerComponent: 8,
-                bytesPerRow: targetWidth * 4, space: colorSpace,
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue)
-        else { return nil }
-        context.interpolationQuality = .high
-        context.draw(image, in: CGRect(x: 0, y: 0, width: targetWidth, height: targetHeight))
-        return context.makeImage()
+        return decoded.image
     }
 
     /// Opens `root` directly with `O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC`

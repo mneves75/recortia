@@ -38,8 +38,10 @@ public enum LibraryStitchExporter {
         }
         defer { close(rootFD) }
 
-        var images: [CGImage] = []
-        images.reserveCapacity(items.count)
+        var sources: [Data] = []
+        sources.reserveCapacity(items.count)
+        var sizes: [PixelSize] = []
+        sizes.reserveCapacity(items.count)
         var cumulativePixels = 0
 
         for item in items {
@@ -50,28 +52,36 @@ public enum LibraryStitchExporter {
                 throw .unsafePath
             }
 
-            let decoded: DecodedImage
-            do {
-                decoded = try autoreleasepool {
-                    try ImageDecoder.decode(bytes)
-                }
+            let size: PixelSize
+            do throws(ImportError) {
+                size = try ImageHeader.pixelSize(bytes)
             } catch {
                 throw .unreadableItem
             }
 
-            let (itemPixels, itemOverflow) = decoded.image.width.multipliedReportingOverflow(by: decoded.image.height)
+            let (itemPixels, itemOverflow) = size.width.multipliedReportingOverflow(by: size.height)
             guard !itemOverflow else { throw .unreadableItem }
             let (nextTotal, totalOverflow) = cumulativePixels.addingReportingOverflow(itemPixels)
             guard !totalOverflow, nextTotal <= maxTotalSourcePixels else { throw .budgetExceeded }
             cumulativePixels = nextTotal
-            images.append(decoded.image)
+            sources.append(bytes)
+            sizes.append(size)
         }
 
+        var decodeFailed = false
         do {
             return try autoreleasepool {
-                try StitchRenderer.renderPNG(images: images)
+                try StitchRenderer.renderPNG(sizes: sizes) { index throws(StitchRenderError) in
+                    do throws(ImportError) {
+                        return try ImageDecoder.decode(sources[index]).image
+                    } catch {
+                        decodeFailed = true
+                        throw .renderFailed
+                    }
+                }
             }
         } catch let error as StitchRenderError {
+            if decodeFailed { throw .unreadableItem }
             switch error {
             case .layout(.invalidCount): throw .invalidCount
             case .layout(.invalidSize): throw .unreadableItem

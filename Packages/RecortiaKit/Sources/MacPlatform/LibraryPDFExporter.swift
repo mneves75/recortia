@@ -59,20 +59,25 @@ public enum LibraryPDFExporter {
 
         var cumulativePixels = 0
         for item in items {
-            let bytes = try readBoundedLibraryFile(item: item, rootFD: rootFD)
-            let decoded: DecodedImage
-            do {
-                decoded = try ImageDecoder.decode(bytes)
-            } catch {
-                throw .unreadableItem
-            }
-            let (pagePixels, overflow) = decoded.image.width.multipliedReportingOverflow(by: decoded.image.height)
-            guard !overflow else { throw .unreadableItem }
-            let (nextTotal, totalOverflow) = cumulativePixels.addingReportingOverflow(pagePixels)
-            guard !totalOverflow, nextTotal <= maxTotalPixels else { throw .encodeFailed }
-            cumulativePixels = nextTotal
+            let pageError: LibraryPDFExportError? = autoreleasepool {
+                let bytes: Data
+                do throws(LibraryPDFExportError) {
+                    bytes = try readBoundedLibraryFile(item: item, rootFD: rootFD)
+                } catch {
+                    return error
+                }
+                let decoded: DecodedImage
+                do {
+                    decoded = try ImageDecoder.decode(bytes)
+                } catch {
+                    return .unreadableItem
+                }
+                let (pagePixels, overflow) = decoded.image.width.multipliedReportingOverflow(by: decoded.image.height)
+                guard !overflow else { return .unreadableItem }
+                let (nextTotal, totalOverflow) = cumulativePixels.addingReportingOverflow(pagePixels)
+                guard !totalOverflow, nextTotal <= maxTotalPixels else { return .encodeFailed }
+                cumulativePixels = nextTotal
 
-            autoreleasepool {
                 let image = decoded.image
                 var mediaBox = CGRect(x: 0, y: 0, width: image.width, height: image.height)
                 let mediaBoxData = withUnsafeBytes(of: &mediaBox) { unsafe Data($0) } as CFData
@@ -82,7 +87,9 @@ public enum LibraryPDFExporter {
                 context.beginPDFPage(pageInfo as CFDictionary)
                 context.draw(image, in: mediaBox)
                 context.endPDFPage()
+                return nil
             }
+            if let pageError { throw pageError }
         }
 
         context.closePDF()

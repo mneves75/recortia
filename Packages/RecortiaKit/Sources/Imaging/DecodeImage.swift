@@ -51,6 +51,69 @@ public enum ImageDecoder {
         return try canonical(image, orientation: orientation)
     }
 
+    /// Decodes a bounded thumbnail directly without allocating the full-resolution RGBA buffer.
+    /// Enforces identical magic-byte, container-structure, `iCCP`, chunk-allowlist, animation,
+    /// inflation-bomb, and `ImportLimits` checks as `decode(_:)`.
+    public static func decodeThumbnail(_ data: Data, maxPixelSize: Int) throws(ImportError) -> DecodedImage {
+        guard maxPixelSize > 0 else { throw ImportError.invalidDimensions }
+        if ImportLimits.check(byteCount: data.count) != nil { throw ImportError.tooManyBytes }
+        guard let format = DecodeFormat.sniff(data) else { throw ImportError.unsupportedFormat }
+
+        let header: DecodeHeader
+        let decodable: Data
+        switch format {
+        case .png:
+            let layout = try DecodePNGStructure.layout(data)
+            if layout.header.isAnimated { throw ImportError.multiFrame }
+            if let direct = try DecodePNGDirect.decodeThumbnailIfEligible(
+                data, layout: layout, maxPixelSize: maxPixelSize)
+            {
+                return direct
+            }
+            try DecodePNGStructure.verifyImageData(data, layout: layout)
+            header = layout.header
+            decodable = DecodePNGStructure.decodableBytes(data, layout: layout)
+        case .jpeg:
+            header = try DecodeJPEGStructure.header(data)
+            decodable = data
+        }
+
+        let noCache = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let source = CGImageSourceCreateWithData(decodable as CFData, noCache) else { throw ImportError.corrupt }
+        guard (CGImageSourceGetType(source) as String?) == format.typeIdentifier else {
+            throw ImportError.unsupportedFormat
+        }
+        guard CGImageSourceGetCount(source) == 1 else { throw ImportError.multiFrame }
+        guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, noCache) as? [CFString: Any],
+            let width = properties[kCGImagePropertyPixelWidth] as? Int,
+            let height = properties[kCGImagePropertyPixelHeight] as? Int,
+            PixelSize(width: width, height: height) == header.pixelSize
+        else { throw ImportError.corrupt }
+
+        if max(width, height) <= maxPixelSize {
+            let orientation = (properties[kCGImagePropertyOrientation] as? Int).flatMap(DecodeOrientation.init) ?? .up
+            let decodeOptions =
+                [kCGImageSourceShouldCache: false, kCGImageSourceShouldCacheImmediately: false] as CFDictionary
+            guard let image = CGImageSourceCreateImageAtIndex(source, 0, decodeOptions),
+                image.width == width, image.height == height
+            else { throw ImportError.corrupt }
+            return try canonical(image, orientation: orientation)
+        }
+
+        let thumbOptions =
+            [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+                kCGImageSourceShouldCache: false,
+                kCGImageSourceShouldCacheImmediately: false,
+            ] as CFDictionary
+        guard let thumb = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOptions),
+            thumb.width > 0, thumb.height > 0, thumb.width <= maxPixelSize, thumb.height <= maxPixelSize
+        else { throw ImportError.corrupt }
+        return try canonical(thumb, orientation: .up)
+    }
+
     /// Converts a capture (or any in-memory image) to the canonical format after the same limits.
     public static func canonicalize(_ image: CGImage) throws(ImportError) -> DecodedImage {
         try checkDimensions(PixelSize(width: image.width, height: image.height))

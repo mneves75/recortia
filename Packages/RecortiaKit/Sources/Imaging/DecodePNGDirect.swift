@@ -23,6 +23,87 @@ enum DecodePNGDirect {
     static func decodeIfEligible(
         _ data: Data, layout: DecodePNGStructure.Layout
     ) throws(ImportError) -> DecodedImage? {
+        guard let prepared = try prepare(data, layout: layout) else { return nil }
+        let width = prepared.context.width
+        let height = prepared.context.height
+        guard let outBytes = RenderRaster.byteCount(width: width, height: height) else {
+            throw ImportError.invalidDimensions
+        }
+
+        let stripCap = prepared.context.stripCap
+        let sBase = UnsafeMutablePointer<UInt8>.allocate(capacity: stripCap)
+        defer { unsafe sBase.deallocate() }
+        var prevRow = [UInt8](repeating: 0, count: prepared.context.srcRowBytes)
+
+        guard let outRawMem = unsafe malloc(outBytes) else { throw ImportError.corrupt }
+        var ownershipTransferred = false
+        defer { if !ownershipTransferred { unsafe free(outRawMem) } }
+        let outBase = unsafe outRawMem.assumingMemoryBound(to: UInt8.self)
+
+        let ok = try unsafe runInflatePipeline(
+            data: data, imageData: layout.imageData, context: prepared.context,
+            sBase: sBase, prevRow: &prevRow, paletteLUT: prepared.paletteLUT,
+            sink: unsafe RowSink.full(outBase))
+
+        guard ok else { throw ImportError.corrupt }
+        ownershipTransferred = true
+        return try unsafe wrapCanonicalRGBA(outRawMem, byteCount: outBytes, width: width, height: height)
+    }
+
+    /// Single-pass validated streaming PNG thumbnail decoder for the same eligible 8-bit sRGB
+    /// images as `decodeIfEligible`. Inflates, verifies Adler-32/exact size/inflation-bomb cap/
+    /// filter bytes/palette indices, and box-averages scanlines straight into a small
+    /// `targetWidth × targetHeight` raster (~580 KiB peak for a 5K PNG vs ~59 MiB full decode).
+    static func decodeThumbnailIfEligible(
+        _ data: Data, layout: DecodePNGStructure.Layout, maxPixelSize: Int
+    ) throws(ImportError) -> DecodedImage? {
+        guard maxPixelSize > 0, let prepared = try prepare(data, layout: layout) else { return nil }
+        let width = prepared.context.width
+        let height = prepared.context.height
+        let maxSide = max(width, height)
+        if maxSide <= maxPixelSize {
+            return try decodeIfEligible(data, layout: layout)
+        }
+        let scale = Double(maxPixelSize) / Double(maxSide)
+        let targetWidth = min(width, min(maxPixelSize, max(1, Int((Double(width) * scale).rounded()))))
+        let targetHeight = min(height, min(maxPixelSize, max(1, Int((Double(height) * scale).rounded()))))
+        guard let outBytes = RenderRaster.byteCount(width: targetWidth, height: targetHeight) else {
+            throw ImportError.invalidDimensions
+        }
+
+        let stripCap = prepared.context.stripCap
+        let sBase = UnsafeMutablePointer<UInt8>.allocate(capacity: stripCap)
+        defer { unsafe sBase.deallocate() }
+        var prevRow = [UInt8](repeating: 0, count: prepared.context.srcRowBytes)
+
+        guard let outRawMem = unsafe malloc(outBytes) else { throw ImportError.corrupt }
+        var ownershipTransferred = false
+        defer { if !ownershipTransferred { unsafe free(outRawMem) } }
+        let outBase = unsafe outRawMem.assumingMemoryBound(to: UInt8.self)
+
+        var accumulator = ThumbnailAccumulator(
+            srcWidth: width, srcHeight: height, targetWidth: targetWidth, targetHeight: targetHeight)
+        let ok = try withUnsafeMutablePointer(to: &accumulator) { accPtr throws(ImportError) in
+            try unsafe runInflatePipeline(
+                data: data, imageData: layout.imageData, context: prepared.context,
+                sBase: sBase, prevRow: &prevRow, paletteLUT: prepared.paletteLUT,
+                sink: unsafe RowSink.thumbnail(outBase, accPtr))
+        }
+
+        guard ok, accumulator.curTY == targetHeight else { throw ImportError.corrupt }
+        ownershipTransferred = true
+        return try unsafe wrapCanonicalRGBA(
+            outRawMem, byteCount: outBytes, width: targetWidth, height: targetHeight)
+    }
+
+    private struct PreparedDecode {
+        let context: DecodeStreamContext
+        let paletteLUT: [UInt32]
+    }
+
+    private static func prepare(
+        _ data: Data, layout: DecodePNGStructure.Layout
+    ) throws(ImportError) -> PreparedDecode? {
         guard !layout.header.isAnimated, !layout.interlaced, layout.bitDepth == 8,
             !layout.hasColorOrTransparencyOverride
         else { return nil }
@@ -40,9 +121,9 @@ enum DecodePNGDirect {
         let size = layout.header.pixelSize
         let width = size.width
         let height = size.height
-        guard let expected = DecodePNGStructure.expectedInflatedSize(layout),
-            let outBytes = RenderRaster.byteCount(width: width, height: height)
-        else { throw ImportError.invalidDimensions }
+        guard let expected = DecodePNGStructure.expectedInflatedSize(layout) else {
+            throw ImportError.invalidDimensions
+        }
 
         let totalInput = layout.imageData.reduce(0) { $0 + $1.count }
         guard totalInput >= 6 else { throw ImportError.corrupt }
@@ -78,26 +159,17 @@ enum DecodePNGDirect {
         let srcRowBytes = width * bpp
         let stride = 1 + srcRowBytes
         let stripCap = max(stride, min(expected, 256 * 1024))
-        let sBase = UnsafeMutablePointer<UInt8>.allocate(capacity: stripCap)
-        defer { unsafe sBase.deallocate() }
-        var prevRow = [UInt8](repeating: 0, count: srcRowBytes)
-
-        guard let outRawMem = unsafe malloc(outBytes) else { throw ImportError.corrupt }
-        var ownershipTransferred = false
-        defer { if !ownershipTransferred { unsafe free(outRawMem) } }
-        let outBase = unsafe outRawMem.assumingMemoryBound(to: UInt8.self)
-
         let context = DecodeStreamContext(
             colorType: layout.colorType, width: width, height: height, bpp: bpp,
             srcRowBytes: srcRowBytes, stride: stride, stripCap: stripCap, expected: expected,
             paletteCount: paletteCount)
-        let ok = try unsafe runInflatePipeline(
-            data: data, imageData: layout.imageData, context: context,
-            sBase: sBase, outBase: outBase, prevRow: &prevRow, paletteLUT: paletteLUT)
+        return PreparedDecode(context: context, paletteLUT: paletteLUT)
+    }
 
-        guard ok else { throw ImportError.corrupt }
-        ownershipTransferred = true
-        let outData = unsafe Data(bytesNoCopy: outRawMem, count: outBytes, deallocator: .free)
+    private static func wrapCanonicalRGBA(
+        _ outRawMem: UnsafeMutableRawPointer, byteCount: Int, width: Int, height: Int
+    ) throws(ImportError) -> DecodedImage {
+        let outData = unsafe Data(bytesNoCopy: outRawMem, count: byteCount, deallocator: .free)
         guard let space = RenderRaster.colorSpace,
             let provider = CGDataProvider(data: outData as CFData),
             // `decode: nil` passes no pointer.
@@ -107,6 +179,151 @@ enum DecodePNGDirect {
                 decode: nil, shouldInterpolate: false, intent: .defaultIntent)
         else { throw ImportError.corrupt }
         return DecodedImage(image: image)
+    }
+
+    @unsafe private enum RowSink {
+        case full(UnsafeMutablePointer<UInt8>)
+        case thumbnail(UnsafeMutablePointer<UInt8>, UnsafeMutablePointer<ThumbnailAccumulator>)
+    }
+
+    private struct ThumbnailAccumulator {
+        let srcWidth: Int
+        let srcHeight: Int
+        let targetWidth: Int
+        let targetHeight: Int
+        let xEnd: [Int]
+        var rowAccum: [UInt64]
+        var curTY = 0
+        var bandStart = 0
+        var nextRowBoundary: Int
+
+        init(srcWidth: Int, srcHeight: Int, targetWidth: Int, targetHeight: Int) {
+            self.srcWidth = srcWidth
+            self.srcHeight = srcHeight
+            self.targetWidth = targetWidth
+            self.targetHeight = targetHeight
+            self.xEnd = (0..<targetWidth).map { tx in ((tx + 1) * srcWidth) / targetWidth }
+            self.rowAccum = [UInt64](repeating: 0, count: targetWidth * 4)
+            self.nextRowBoundary = srcHeight / targetHeight
+        }
+
+        mutating func consumeRow(
+            _ payload: UnsafePointer<UInt8>, rowIndex: Int, colorType: Int,
+            paletteCount: Int, lut: UnsafePointer<UInt32>, dstBase: UnsafeMutablePointer<UInt8>
+        ) -> Bool {
+            guard curTY < targetHeight else { return false }
+            let ok = unsafe accumulate(
+                payload, colorType: colorType, paletteCount: paletteCount, lut: lut)
+            guard ok else { return false }
+            if rowIndex + 1 == nextRowBoundary {
+                let rowSpan = UInt64(nextRowBoundary - bandStart)
+                let dstRow = unsafe dstBase + curTY * targetWidth * 4
+                var xStart = 0
+                for tx in 0..<targetWidth {
+                    let xe = xEnd[tx]
+                    let count = UInt64(xe - xStart) * rowSpan
+                    let half = count >> 1
+                    let base = tx * 4
+                    unsafe dstRow[base] = UInt8((rowAccum[base] + half) / count)
+                    unsafe dstRow[base + 1] = UInt8((rowAccum[base + 1] + half) / count)
+                    unsafe dstRow[base + 2] = UInt8((rowAccum[base + 2] + half) / count)
+                    unsafe dstRow[base + 3] = UInt8((rowAccum[base + 3] + half) / count)
+                    rowAccum[base] = 0
+                    rowAccum[base + 1] = 0
+                    rowAccum[base + 2] = 0
+                    rowAccum[base + 3] = 0
+                    xStart = xe
+                }
+                curTY += 1
+                bandStart = nextRowBoundary
+                nextRowBoundary = curTY < targetHeight ? ((curTY + 1) * srcHeight) / targetHeight : srcHeight
+            }
+            return true
+        }
+
+        private mutating func accumulate(
+            _ payload: UnsafePointer<UInt8>, colorType: Int, paletteCount: Int, lut: UnsafePointer<UInt32>
+        ) -> Bool {
+            var xStart = 0
+            switch colorType {
+            case 2:
+                for tx in 0..<targetWidth {
+                    let xe = xEnd[tx]
+                    var r: UInt64 = 0
+                    var g: UInt64 = 0
+                    var b: UInt64 = 0
+                    for x in xStart..<xe {
+                        let off = x * 3
+                        r &+= UInt64(unsafe payload[off])
+                        g &+= UInt64(unsafe payload[off + 1])
+                        b &+= UInt64(unsafe payload[off + 2])
+                    }
+                    let base = tx * 4
+                    rowAccum[base] &+= r
+                    rowAccum[base + 1] &+= g
+                    rowAccum[base + 2] &+= b
+                    rowAccum[base + 3] &+= UInt64(xe - xStart) * 255
+                    xStart = xe
+                }
+                return true
+            case 3:
+                let limit = UInt8(paletteCount)
+                let checksBounds = paletteCount < 256
+                for tx in 0..<targetWidth {
+                    let xe = xEnd[tx]
+                    var r: UInt64 = 0
+                    var g: UInt64 = 0
+                    var b: UInt64 = 0
+                    for x in xStart..<xe {
+                        let idx = unsafe payload[x]
+                        if checksBounds && idx >= limit { return false }
+                        let px = unsafe lut[Int(idx)]
+                        r &+= UInt64(px & 0xFF)
+                        g &+= UInt64((px >> 8) & 0xFF)
+                        b &+= UInt64((px >> 16) & 0xFF)
+                    }
+                    let base = tx * 4
+                    rowAccum[base] &+= r
+                    rowAccum[base + 1] &+= g
+                    rowAccum[base + 2] &+= b
+                    rowAccum[base + 3] &+= UInt64(xe - xStart) * 255
+                    xStart = xe
+                }
+                return true
+            case 6:
+                for tx in 0..<targetWidth {
+                    let xe = xEnd[tx]
+                    var r: UInt64 = 0
+                    var g: UInt64 = 0
+                    var b: UInt64 = 0
+                    var aSum: UInt64 = 0
+                    for x in xStart..<xe {
+                        let off = x * 4
+                        let a = Int(unsafe payload[off + 3])
+                        if a == 255 {
+                            r &+= UInt64(unsafe payload[off])
+                            g &+= UInt64(unsafe payload[off + 1])
+                            b &+= UInt64(unsafe payload[off + 2])
+                            aSum &+= 255
+                        } else if a > 0 {
+                            r &+= UInt64((Int(unsafe payload[off]) * a + 127) / 255)
+                            g &+= UInt64((Int(unsafe payload[off + 1]) * a + 127) / 255)
+                            b &+= UInt64((Int(unsafe payload[off + 2]) * a + 127) / 255)
+                            aSum &+= UInt64(a)
+                        }
+                    }
+                    let base = tx * 4
+                    rowAccum[base] &+= r
+                    rowAccum[base + 1] &+= g
+                    rowAccum[base + 2] &+= b
+                    rowAccum[base + 3] &+= aSum
+                    xStart = xe
+                }
+                return true
+            default:
+                return false
+            }
+        }
     }
 
     private struct DecodeStreamContext {
@@ -130,8 +347,7 @@ enum DecodePNGDirect {
 
     private static func runInflatePipeline(
         data: Data, imageData: [Range<Int>], context: DecodeStreamContext,
-        sBase: UnsafeMutablePointer<UInt8>, outBase: UnsafeMutablePointer<UInt8>,
-        prevRow: inout [UInt8], paletteLUT: [UInt32]
+        sBase: UnsafeMutablePointer<UInt8>, prevRow: inout [UInt8], paletteLUT: [UInt32], sink: RowSink
     ) throws(ImportError) -> Bool {
         var stream = unsafe z_stream()
         return try withUnsafeMutablePointer(to: &stream) { strm throws(ImportError) in
@@ -153,7 +369,7 @@ enum DecodePNGDirect {
                             if progress.streamEnded { throw ImportError.corrupt }
                             try unsafe feedIDATRange(
                                 range, dataBase: dataBase, strm: strm, context: context,
-                                sBase: sBase, outBase: outBase, pBase: pBase, lutPtr: lutPtr,
+                                sBase: sBase, pBase: pBase, lutPtr: lutPtr, sink: sink,
                                 progress: &progress)
                         }
                         return progress.streamEnded && progress.totalInflated == context.expected
@@ -167,9 +383,10 @@ enum DecodePNGDirect {
     private static func feedIDATRange(
         _ range: Range<Int>, dataBase: UnsafePointer<UInt8>, strm: UnsafeMutablePointer<z_stream>,
         context: DecodeStreamContext, sBase: UnsafeMutablePointer<UInt8>,
-        outBase: UnsafeMutablePointer<UInt8>, pBase: UnsafeMutablePointer<UInt8>,
-        lutPtr: UnsafePointer<UInt32>, progress: inout DecodeStreamProgress
+        pBase: UnsafePointer<UInt8>, lutPtr: UnsafePointer<UInt32>, sink: RowSink,
+        progress: inout DecodeStreamProgress
     ) throws(ImportError) {
+        let mutablePrev = unsafe UnsafeMutablePointer(mutating: pBase)
         var offset = range.lowerBound
         var dummyByte: UInt8 = 0
         while offset < range.upperBound {
@@ -202,8 +419,8 @@ enum DecodePNGDirect {
                     try applyInflateStatus(status, streamEnded: &progress.streamEnded)
                 }
                 try unsafe drainBufferedRows(
-                    context: context, sBase: sBase, outBase: outBase, pBase: pBase,
-                    lutPtr: lutPtr, progress: &progress)
+                    context: context, sBase: sBase, pBase: mutablePrev,
+                    lutPtr: lutPtr, sink: sink, progress: &progress)
             }
         }
     }
@@ -219,8 +436,8 @@ enum DecodePNGDirect {
 
     private static func drainBufferedRows(
         context: DecodeStreamContext, sBase: UnsafeMutablePointer<UInt8>,
-        outBase: UnsafeMutablePointer<UInt8>, pBase: UnsafeMutablePointer<UInt8>,
-        lutPtr: UnsafePointer<UInt32>, progress: inout DecodeStreamProgress
+        pBase: UnsafeMutablePointer<UInt8>, lutPtr: UnsafePointer<UInt32>, sink: RowSink,
+        progress: inout DecodeStreamProgress
     ) throws(ImportError) {
         var consumed = 0
         var currentPrev = unsafe pBase
@@ -234,20 +451,29 @@ enum DecodePNGDirect {
                     filter: filter, row: payload, prev: currentPrev,
                     byteCount: context.srcRowBytes, bpp: context.bpp)
             else { throw ImportError.corrupt }
-            let dstRow = unsafe outBase + progress.rowIndex * context.width * 4
-            switch context.colorType {
-            case 3:
+            switch unsafe sink {
+            case .full(let outBase):
+                let dstRow = unsafe outBase + progress.rowIndex * context.width * 4
+                switch context.colorType {
+                case 3:
+                    guard
+                        unsafe expandPaletteRow(
+                            payload, count: context.width, paletteCount: context.paletteCount,
+                            lut: lutPtr, into: dstRow)
+                    else { throw ImportError.corrupt }
+                case 2:
+                    unsafe expandRGB24Row(payload, width: context.width, into: dstRow)
+                case 6:
+                    unsafe expandRGBARow(payload, width: context.width, into: dstRow)
+                default:
+                    throw ImportError.corrupt
+                }
+            case .thumbnail(let dstBase, let accumulator):
                 guard
-                    unsafe expandPaletteRow(
-                        payload, count: context.width, paletteCount: context.paletteCount,
-                        lut: lutPtr, into: dstRow)
+                    unsafe accumulator.pointee.consumeRow(
+                        payload, rowIndex: progress.rowIndex, colorType: context.colorType,
+                        paletteCount: context.paletteCount, lut: lutPtr, dstBase: dstBase)
                 else { throw ImportError.corrupt }
-            case 2:
-                unsafe expandRGB24Row(payload, width: context.width, into: dstRow)
-            case 6:
-                unsafe expandRGBARow(payload, width: context.width, into: dstRow)
-            default:
-                throw ImportError.corrupt
             }
             unsafe currentPrev = payload
             consumed += context.stride
