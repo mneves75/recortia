@@ -256,12 +256,15 @@ private final class MaskingRun: SpecSystem {
             let expectedLineDocRect = Rect<DocumentSpace>(
                 x: Double(Self.expectedLine.x), y: Double(Self.expectedLine.y),
                 width: Double(Self.expectedLine.width), height: Double(Self.expectedLine.height))
-            let lineMask = try #require(
-                m.document.masks.first { mask in
-                    mask.id != coverID && mask.outputRect == expectedLineDocRect
-                        && Self.maskCovers(Self.expectedLine, in: [mask], assetID: assetID)
-                })
-            try #require(m.selection == [.mask(lineMask.id)])
+            try #require(m.selection.count == 1)
+            guard case .mask(let selectedID) = m.selection.first else {
+                Issue.record("expected selected replacement line mask, got \(m.selection)")
+                return []
+            }
+            let lineMask = try #require(m.document.masks.first { $0.id == selectedID })
+            try #require(
+                lineMask.id != coverID && lineMask.outputRect == expectedLineDocRect
+                    && Self.maskCovers(Self.expectedLine, in: [lineMask], assetID: assetID))
             textCoverIntact = true
             return [SpecStep("TextLinesLanded")]
 
