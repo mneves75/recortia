@@ -12,6 +12,7 @@ EXTENDS Naturals
 \* BUG closingTakesPixels breaks CopyKeepsItsPixels
 \* BUG pixelsStayBehind breaks NothingStaysBehind
 \* BUG failureStaysSilent breaks NoSilentLoss
+\* BUG lateWithdrawalHidesFailure breaks NoSilentLoss
 CONSTANTS Files, Writers, MaxReloads, Bugs
 
 VARIABLES disk, listed, revision, writers, unused, reloads, withdrawn
@@ -28,6 +29,7 @@ Init ==
     /\ unused = Files /\ reloads = 0
     /\ withdrawn = {}
 
+Told == IF "failureStaysSilent" \in Bugs THEN "lost" ELSE "reported"
 \* The copy no longer reads its pixels.
 Read(pixels) == IF pixels = "leaving" /\ "pixelsStayBehind" \notin Bugs THEN "none" ELSE pixels
 
@@ -48,10 +50,13 @@ Close(w) ==
 \* or sleep. Turning the Library on again gives nothing back. `withdrawn` is history: it records what
 \* the person did, never what the lease says, so it can judge the lease. Automatic masks belong to
 \* the copy, which waits for them, so they withdraw nothing.
+\* It can come after the write failed, while the folder is listed again: that failure still counts.
 Withdraw(w) ==
-    /\ writers[w].phase = "rendering" /\ w \notin withdrawn
+    /\ writers[w].phase = "rendering" \/ writers[w].lease = "failed"
+    /\ w \notin withdrawn
     /\ withdrawn' = withdrawn \cup {w}
-    /\ writers' = [writers EXCEPT ![w].lease = "revoked"]
+    /\ writers' = [writers EXCEPT ![w].lease =
+        IF @ = "active" THEN "revoked" ELSE IF "lateWithdrawalHidesFailure" \in Bugs THEN "lost" ELSE @]
     /\ UNCHANGED <<disk, listed, revision, unused, reloads>>
 
 Save(w) ==
@@ -69,11 +74,11 @@ Refuse(w) ==
         writers' = [writers EXCEPT ![w].phase = next, ![w].pixels = Read(@)]
     /\ UNCHANGED <<disk, listed, revision, unused, reloads, withdrawn>>
 \* The disk is full, or the folder is gone. The person hears of it: nothing else kept the capture.
+\* A failed write lists the folder first, a failed render has nothing to list.
 Fail(w) ==
     /\ writers[w].phase = "rendering" /\ writers[w].lease = "active"
-    /\ \E next \in {"saved", "idle"} :
-        writers' = [writers EXCEPT ![w].phase = next, ![w].pixels = Read(@),
-            ![w].lease = IF "failureStaysSilent" \in Bugs THEN "lost" ELSE "reported"]
+    /\ \/ writers' = [writers EXCEPT ![w].phase = "saved", ![w].pixels = Read(@), ![w].lease = "failed"]
+       \/ writers' = [writers EXCEPT ![w].phase = "idle", ![w].pixels = Read(@), ![w].lease = Told]
     /\ UNCHANGED <<disk, listed, revision, unused, reloads, withdrawn>>
 
 StartScan(w) ==
@@ -89,7 +94,8 @@ FinishScan(w) ==
     /\ writers[w].phase = "read"
     /\ IF writers[w].started = revision \/ "staleScanApplies" \in Bugs
        THEN /\ listed' = writers[w].seen /\ revision' = revision + 1
-            /\ writers' = [writers EXCEPT ![w].phase = "idle", ![w].started = 0, ![w].seen = {}]
+            /\ writers' = [writers EXCEPT ![w].phase = "idle", ![w].started = 0, ![w].seen = {},
+                ![w].lease = IF @ = "failed" THEN Told ELSE @]
        ELSE writers' = [writers EXCEPT ![w].phase = "saved"] /\ UNCHANGED <<listed, revision>>
     /\ UNCHANGED <<disk, unused, reloads, withdrawn>>
 \* The scan found another folder at the same path: forget the old rows, then scan again.

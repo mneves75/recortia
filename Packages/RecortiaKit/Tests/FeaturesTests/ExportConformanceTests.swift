@@ -233,7 +233,7 @@ private final class DragRun: SpecSystem {
         /// `changesNext`: the document changes before the app hears that the drag ended.
         case end(End, changesNext: Bool)
     }
-    enum End: String, CaseIterable { case dropped, abandoned, failed }
+    enum End: String, CaseIterable { case dropped, abandoned, failed, leftover }
 
     private let h: EditorHarness
     private let export: ExportCoordinator
@@ -274,9 +274,11 @@ private final class DragRun: SpecSystem {
             case .dragged, .alreadyCompleted(.dragged): "dragged"
             case .failed(.staleDocument): "stale"
             case .failed(.diskFull): "failed"
+            case .failed(.leftover): "leftover"
             case .canceled: "canceled"
             case let other?: "\(other)"
             }
+        state["warned"] = !sink.leftovers.isEmpty
         return state
     }
     var place: AnyHashable { [state, receiver != nil, isCanceled, isWithdrawn] as [AnyHashable] }
@@ -328,6 +330,7 @@ private final class DragRun: SpecSystem {
             return [step] + report()
         case .again:
             (offer, isCanceled, isWithdrawn, hasFile, outcome) = ("shown", false, false, false, nil)
+            sink.leftovers = []
             try await start()
             return [SpecStep("Again")]
         }
@@ -358,8 +361,11 @@ private final class HeldDragSink: DragSinkService {
         case .dropped: ends.resolve(.success(.delivered))
         case .abandoned: ends.resolve(.success(.canceledByUser))
         case .failed: ends.resolve(.failure(.diskFull))
+        case .leftover: ends.resolve(.failure(.leftover(name: "part.png")))
         }
     }
+    var leftovers: [String] = []
+    func reportLeftover(_ name: String) { leftovers.append(name) }
 }
 
 /// Whoever asked for the file. It claims the lease at once and writes when told.

@@ -583,6 +583,8 @@ final class FakeDragSink: DragSinkService {
         dismissCount += 1
         pending?.resolve(.canceledByUser)
     }
+
+    func reportLeftover(_ name: String) {}
 }
 
 @MainActor
@@ -658,6 +660,7 @@ final class FakeStitcher: ScrollStitchService {
     private(set) var direction = ScrollCaptureDirection.vertical
     private(set) var acceptedFrameCount = 0
     private(set) var outputSize = PixelSize(width: 0, height: 0)
+    var fixedEndLength = 0
     /// Mirrors `ScrollStitcher`'s stationarity threshold; the model still needs the target's
     /// confirmation to call an automatic capture complete.
     var stationaryFramesForEnd = ScrollStitcher.endOfPageStationaryFrames

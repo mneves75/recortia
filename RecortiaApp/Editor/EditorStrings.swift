@@ -256,6 +256,8 @@ enum EditorStrings {
         case .maskingInProgress:
             String(
                 localized: "Masking e-mail addresses and phone numbers. Try again when it finishes.", table: "Editor")
+        case .coverUnfinished:
+            String(localized: "Finish drawing the covered area, then try again.", table: "Editor")
         case .textRedactionInProgress:
             String(localized: "Finding the text to cover. Try again when it finishes.", table: "Editor")
         case .textLinesCovered(let count): String(localized: "Covered \(count) lines of text.", table: "Editor")

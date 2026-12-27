@@ -74,12 +74,39 @@ struct LibraryPDFExporterTests {
 
         // Export via POSIXFileSystem.save succeeds and refuses symlink destinations.
         let outPDF = root.appendingPathComponent("bundle.pdf")
+        // A lock while the pages were drawn: nothing is written.
+        let withdrawn = ExportLease()
+        withdrawn.revoke()
+        #expect(throws: LibraryPDFExportError.canceled) {
+            try LibraryPDFExporter.export(items: [item1, item2], in: root, to: outPDF, lease: withdrawn)
+        }
+        #expect(!FileManager.default.fileExists(atPath: outPDF.path))
         try LibraryPDFExporter.export(items: [item1, item2], in: root, to: outPDF)
         #expect(FileManager.default.fileExists(atPath: outPDF.path))
         let symlinkDest = root.appendingPathComponent("out-link.pdf")
         try FileManager.default.createSymbolicLink(at: symlinkDest, withDestinationURL: outPDF)
         #expect(throws: LibraryPDFExportError.unsafePath) {
             try LibraryPDFExporter.export(items: [item1], in: root, to: symlinkDest)
+        }
+
+        // The second capture was replaced after the list was read, and then its folder went.
+        var listed = LibraryStore.ScanIdentities()
+        let rows = try store.scan(root: root, identities: &listed)
+        let second = root.appendingPathComponent(item2.relativePath)
+        let bytes = try Data(contentsOf: second)
+        try FileManager.default.removeItem(at: second)
+        try bytes.write(to: second)
+        let ordered = try [item1, item2].map { item in
+            try #require(rows.first { $0.relativePath == item.relativePath })
+        }
+        for removesFolder in [false, true] {
+            if removesFolder { try FileManager.default.removeItem(at: second.deletingLastPathComponent()) }
+            #expect(throws: LibraryPDFExportError.changed) {
+                _ = try LibraryPDFExporter.renderPDF(items: ordered, in: root, listedBy: listed)
+            }
+            #expect(throws: LibraryStitchExportError.changed) {
+                _ = try LibraryStitchExporter.renderPNG(items: ordered, in: root, listedBy: listed)
+            }
         }
 
         // Corrupt non-PNG file in library must fail closed as `.unreadableItem`.

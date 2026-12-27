@@ -5,6 +5,16 @@
   "status": "beta_implemented_awaiting_manual_validation",
   "policy": "FR-01 through FR-14 implementation was approved on 2026-09-26; FR-15 GitHub upload and local test installation on 2026-10-01. No task is complete without recorded verification; other providers, FR-16, publishing and live-data access require separate authorization.",
   "current_candidate": {
+    "version": "0.29.2",
+    "app_version": "0.29.2",
+    "build": 49,
+    "date": "2026-12-27",
+    "branch": "fix/after-0-29-1",
+    "scope": "Defects a review of the whole source of 0.29.1 found: an export could leave while a redaction was still being drawn, closed editors stayed in memory, Library actions could reach a file other than the one shown, automatic masking missed some phone numbers and split text, and scrolling captures with a fixed footer marked their joins in the wrong place.",
+    "status": "candidate",
+    "verification": "See ACCEPTANCE_TESTS.md and progress.md (2026-12-27)."
+  },
+  "previous_release_0_29_1": {
     "version": "0.29.1",
     "app_version": "0.29.1",
     "build": 48,

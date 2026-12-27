@@ -64,8 +64,8 @@ public final class PinsModel {
     @ObservationIgnored private let settings: SettingsStore
     @ObservationIgnored private let exports: ExportCoordinator
     @ObservationIgnored private var rendering = 0
-    /// How often Close All ran: it also drops the pins that are still rendering.
-    @ObservationIgnored private var closings = 0
+    /// How often the pins still rendering were dropped.
+    @ObservationIgnored private var cancellations = 0
 
     public init(renderer: any RenderService, settings: SettingsStore, export: ExportCoordinator) {
         self.renderer = renderer
@@ -90,7 +90,7 @@ public final class PinsModel {
         // Close All runs meanwhile: the image is still allocated until then.
         rendering += 1
         defer { rendering -= 1 }
-        let closings = closings
+        let cancellations = cancellations
         let identity = session.requestIdentity()
         let image: CGImage
         do {
@@ -98,9 +98,8 @@ public final class PinsModel {
         } catch {
             throw .renderFailed
         }
-        guard closings == self.closings, let current = currentSession(), current.accepts(identity) else {
-            throw .staleDocument
-        }
+        guard cancellations == self.cancellations, let current = currentSession(), current.accepts(identity)
+        else { throw .staleDocument }
         let scale = session.document.assets.count == 1 ? session.document.assets.values.first?.pointPixelScale : nil
         return try insert(
             image, source: identity, displayScale: scale ?? 1, exportable: true, takesFocus: takesFocus,
@@ -160,8 +159,13 @@ public final class PinsModel {
     }
 
     public func closeAll() {
-        closings += 1
+        cancelRendering()
         remove { _ in true }
+    }
+
+    /// A pin that is still rendering never appears; the pins on screen stay.
+    public func cancelRendering() {
+        cancellations += 1
     }
 
     /// Whether an open pin currently holds a validated uploaded link for `documentID` (G-10).

@@ -58,6 +58,10 @@ public struct ScrollStitcher: Sendable {
     /// The stitched image's size, as assembled.
     public var outputSize: PixelSize { oriented(stitchedSize) }
 
+    /// Length along the scroll direction of the band fixed at the end of every view. The latest
+    /// join lies above it, not at the end of the previous stitch.
+    public var fixedEndLength: Int { bands?.bottom ?? 0 }
+
     private var transposes: Bool { direction == .horizontal }
 
     private func oriented(_ size: PixelSize) -> PixelSize {

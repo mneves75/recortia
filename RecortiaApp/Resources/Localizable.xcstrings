@@ -3496,18 +3496,18 @@
         }
       }
     },
-    "Recortia keeps no local screenshot history. Optional GitHub upload sends still captures only after separate setup and consent.": {
+    "Recortia keeps no copies of your captures unless you turn on the Library, which saves them in a folder you choose. Optional GitHub upload sends still captures only after separate setup and consent.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Recortia keeps no local screenshot history. Optional GitHub upload sends still captures only after separate setup and consent."
+            "value": "Recortia keeps no copies of your captures unless you turn on the Library, which saves them in a folder you choose. Optional GitHub upload sends still captures only after separate setup and consent."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "O Recortia não mantém um histórico local de capturas. O envio opcional ao GitHub envia capturas estáticas somente após configuração e consentimento separados."
+            "value": "O Recortia não guarda cópias das suas capturas, a menos que você ative a Biblioteca, que as salva em uma pasta escolhida por você. O envio opcional ao GitHub envia capturas estáticas somente após configuração e consentimento separados."
           }
         }
       }
@@ -6436,6 +6436,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Não foi possível restaurar os itens do Lixo."
+          }
+        }
+      }
+    },
+    "Some captures changed on disk. The list is up to date now; try again.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Algumas capturas mudaram no disco. A lista já está atualizada; tente de novo."
+          }
+        }
+      }
+    },
+    "Some captures stay in the Trash because another file now has their name. Rename that file, then undo again.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Algumas capturas continuam no Lixo porque outro arquivo agora tem o nome delas. Renomeie esse arquivo e desfaça de novo."
           }
         }
       }

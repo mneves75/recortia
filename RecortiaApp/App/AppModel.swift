@@ -128,7 +128,7 @@ final class AppModel: AppActions {
     private(set) var automaticExportsInFlight = 0
     /// Tracked pending automatic-export tasks so screen lock cancels waiting batches (SEC-07).
     @ObservationIgnored private var pendingAutomaticExports: [UUID: Task<Void, Never>] = [:]
-    /// Open With requests from their start until their refusals were reported.
+    /// Images being opened, from their start until their refusals were reported.
     private var openRequestsInFlight = 0
     /// State machine owning the quit-after-last-window decision token so a newer close,
     /// accepted capture, or final answer invalidates stale observation re-evaluations.
@@ -225,8 +225,7 @@ final class AppModel: AppActions {
             $0.libraryFolderBookmark = bookmark
             $0.keepsLocalLibrary = true
         }
-        libraryModel.reload(root: folder)
-        libraryWindow?.present(rootURL: folder)
+        if let libraryWindow { libraryWindow.present(rootURL: folder) } else { libraryModel.reload(root: folder) }
     }
 
     func showLibrary() {
@@ -249,42 +248,51 @@ final class AppModel: AppActions {
     /// export. The lease starts with the capture and is the only permission to write: an edit or a
     /// close in any editor of the capture, the Library turned off or moved, a screen lock and sleep
     /// each revoke it at once (`ExportCoordinator.beginLibraryCopy`). A copy that fails while it may
-    /// still write is reported: often nothing else keeps the capture.
+    /// still write is reported: often nothing else keeps the capture. `appName` is the application the
+    /// capture came from, read before anything of Recortia opened.
     private func archiveToLibraryIfEnabled(
-        for session: DocumentSession, editor: EditorModel?, masks: Bool,
-        ifAllowedBy permission: (any ScreenPermissionService)? = nil
+        for session: DocumentSession, from appName: String?, editor: EditorModel?, masks: Bool
     ) {
         guard settings.preferences.keepsLocalLibrary else { return }
         let root = resolvedLibraryFolder()
-        let organizeByApp = settings.preferences.libraryOrganizesByApp
-        let appName = NSWorkspace.shared.frontmostApplication?.localizedName
         let options = settings.exportOptions
-        let exporter = features.export
-        let lease = exporter.beginLibraryCopy(of: session.document.id)
+        let organizeByApp = settings.preferences.libraryOrganizesByApp
+        let lease = features.export.beginLibraryCopy(of: session.document.id)
         let id = UUID()
         automaticExportsInFlight += 1
         pendingAutomaticExports[id] = Task { [weak self] in
             defer {
-                exporter.endLibraryCopy(lease)
                 self?.pendingAutomaticExports.removeValue(forKey: id)
                 self?.automaticExportsInFlight -= 1
             }
-            let source = masks ? await editor?.autoRedactionSettled() : session
-            guard !lease.isRevoked, let source else { return }
-            do {
-                guard let root else { throw LibraryStoreError.invalidRoot }
-                let snapshot = try await exporter.makeSanitizedSnapshot(for: source, options: options)
-                guard let self, !lease.isRevoked, permission?.isGranted != false else { return }
-                try await self.libraryModel.archive(
-                    snapshot, in: root, appName: appName, organizeByApp: organizeByApp, lease: lease)
-            } catch {
-                // A capture whose screen access was withdrawn is reported as that, once.
-                guard !lease.isRevoked, permission?.isGranted != false, let self,
-                    let failure = ExportCoordinator.libraryCopyFailure(error)
-                else { return }
-                exporter.endLibraryCopy(lease)  // the message can stay up for long; the pixels need not
-                self.showMessage(.libraryCopy(failure), self.messageTarget(for: editor))
-            }
+            let failure = await self?.copyToLibrary(
+                under: lease, options: options, root: root, appName: appName, organizeByApp: organizeByApp
+            ) { masks ? await editor?.autoRedactionSettled() : session }
+            if let self, let failure { showMessage(.libraryCopy(failure), messageTarget(for: editor)) }
+        }
+    }
+
+    /// Returns what the person must hear about, once the copy no longer holds the capture's pixels.
+    private func copyToLibrary(
+        under lease: ExportLease, options: ExportOptions, root: URL?, appName: String?, organizeByApp: Bool,
+        source: () async -> DocumentSession?
+    ) async -> ExportFailure? {
+        let exporter = features.export
+        defer { exporter.endLibraryCopy(lease) }
+        guard let source = await source(), !lease.isRevoked else { return nil }
+        // An automatic pin that lost its screen access ends the capture and says so.
+        let isAllowed = { !lease.isRevoked && !self.features.quickActions.lostScreenAccess(for: source.document.id) }
+        do {
+            guard let root else { throw LibraryStoreError.invalidRoot }
+            let snapshot = try await exporter.makeSanitizedSnapshot(for: source, options: options)
+            guard isAllowed() else { return nil }
+            try await libraryModel.archive(
+                snapshot, in: root, appName: appName, organizeByApp: organizeByApp, lease: lease)
+            return nil
+        } catch let error as LibraryStoreError {
+            return ExportCoordinator.libraryCopyFailure(error)
+        } catch {
+            return isAllowed() ? ExportCoordinator.libraryCopyFailure(error) : nil
         }
     }
 
@@ -456,7 +464,8 @@ final class AppModel: AppActions {
             quitMachine.decide(
                 close: close,
                 keepsRunning: settings.preferences.keepsRunningInMenuBar,
-                isBusy: features.export.isBusy || automaticExportsInFlight > 0 || openRequestsInFlight > 0,
+                isBusy: features.export.isBusy || libraryModel.isExporting || automaticExportsInFlight > 0
+                    || openRequestsInFlight > 0,
                 hasWindow: AppPresence.shared.hasUserWindow,
                 isCapturing: features.capture.state.isActive || features.scroll.state.isActive
                     || scrollingCaptureStart != nil)
@@ -519,7 +528,9 @@ final class AppModel: AppActions {
     /// Imports a dropped or opened file; used by Open Image and by drop targets.
     func importImage(from source: ImportSource) {
         let importer = features.importer
+        openRequestsInFlight += 1
         Task {
+            defer { openRequestsInFlight -= 1 }
             if case .failure(let failure) = await importer.importImage(from: source) {
                 showMessage(.importFailure(failure), .app)
             }
@@ -649,9 +660,12 @@ final class AppModel: AppActions {
         features.quickActions.cancelTextCopy()
         quickActionsUI?.dismiss()
         editors.cancelRecognition()
+        captureMenu.dropPendingChoice()
         CancellableModalPrompt.dropUnreadAnswers()
         cancelPendingAutomaticExports()
         features.export.cancel()
+        features.pins.cancelRendering()
+        libraryModel.cancelExports()
     }
 
     /// Pre-builds the windows a capture shows (A-13 step 2) on a later main-actor turn, so launch
@@ -670,6 +684,7 @@ final class AppModel: AppActions {
         let followUp = CaptureFollowUp.decide(
             purpose: completion.purpose, preferences: settings.preferences,
             forcesMasking: settings.autoRedactsSensitiveTextEffective)
+        let appName = completion.windowOwner ?? Self.menuBarAppName()
         // Retire the old capture before the visibility observer can restore its suspended panels.
         quickActionsUI?.dismiss()
         switch followUp {
@@ -679,14 +694,22 @@ final class AppModel: AppActions {
             let toEditor = LatencySignposts.begin(.captureToEditor)
             let editor = openDocument?(completion.session, masks ? .maskSensitiveText : .none, nil)
             toEditor.end()
-            runAutomaticExports(plan, for: completion.session, editor: editor, masks: masks)
+            runAutomaticExports(plan, for: completion.session, from: appName, editor: editor, masks: masks)
         case .quickActions, .pin:
             let permission = followUp == .pin ? features.services.screenPermission : nil
             presentCapture(
-                completion.session, plan: features.export.automaticExportPlan(), pinningIfAllowedBy: permission)
+                completion.session, from: appName, plan: features.export.automaticExportPlan(),
+                pinningIfAllowedBy: permission)
         case .recognizeText:
             recognizeText?(completion.session)
         }
+    }
+
+    /// The application whose menu bar is showing: what the person was looking at, also while Recortia's
+    /// capture menu has the keyboard. Nil when that is Recortia.
+    private static func menuBarAppName() -> String? {
+        guard let app = NSWorkspace.shared.menuBarOwningApplication, app != .current else { return nil }
+        return app.localizedName
     }
 
     /// Cancels every pending automatic-export task (including batches waiting on masking or an
@@ -700,10 +723,10 @@ final class AppModel: AppActions {
 
     /// The thumbnail or pin shows after the automatic batch, on the same capture.
     private func presentCapture(
-        _ session: DocumentSession, plan: AutomaticExportPlan,
+        _ session: DocumentSession, from appName: String?, plan: AutomaticExportPlan,
         pinningIfAllowedBy permission: (any ScreenPermissionService)?
     ) {
-        archiveToLibraryIfEnabled(for: session, editor: nil, masks: false, ifAllowedBy: permission)
+        archiveToLibraryIfEnabled(for: session, from: appName, editor: nil, masks: false)
         let presentation = features.quickActions.schedulePresentation(
             session, after: plan, pinningIfAllowedBy: permission)
         let id = UUID()
@@ -757,9 +780,10 @@ final class AppModel: AppActions {
     /// land, and freshness is checked against its live session, so an edit made while the export
     /// renders, or closing the editor, keeps the earlier state from being sent.
     private func runAutomaticExports(
-        _ plan: AutomaticExportPlan, for session: DocumentSession, editor: EditorModel?, masks: Bool
+        _ plan: AutomaticExportPlan, for session: DocumentSession, from appName: String?, editor: EditorModel?,
+        masks: Bool
     ) {
-        archiveToLibraryIfEnabled(for: session, editor: editor, masks: masks)
+        archiveToLibraryIfEnabled(for: session, from: appName, editor: editor, masks: masks)
         guard !plan.isEmpty else { return }
         let export = features.export
         let id = UUID()

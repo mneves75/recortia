@@ -48,7 +48,65 @@ struct EditorExportTests {
         #expect(outcome.didWrite)
     }
 
-    enum LibraryWithdrawal: CaseIterable { case redact, close, turnOff, move, reset, editPin }
+    // Failure mode: Command-C during the drag of a redaction copied the pixels under it, while the
+    // canvas already showed them covered.
+    @Test(
+        "Nothing leaves the editor while an area that hides pixels is drawn",
+        arguments: [EditorTool.redact, .blur, .pixelate, .erase])
+    func unfinishedCoverRefusesExports(tool: EditorTool) async {
+        let h = EditorHarness()
+        h.model.selectTool(tool)
+        h.model.pointerDown(at: Point(x: 100, y: 100))
+        h.model.pointerDragged(to: Point(x: 200, y: 180))
+        #expect(await h.model.export(.copy) == .failed(.maskingUnfinished))
+        #expect(h.model.notice == .coverUnfinished)
+        let folder = URL(fileURLWithPath: "/tmp/recortia-tests")
+        #expect(await h.model.exportCarouselSlices(count: 2, to: folder) == .failed(.maskingUnfinished))
+        await h.model.pin()
+        #expect(h.exporter.snapshotCount == 0 && h.clipboard.writes.isEmpty && h.pins.pins.isEmpty)
+
+        h.model.pointerUp(at: Point(x: 200, y: 180))
+        #expect(await h.model.export(.copy) == .copied)
+    }
+
+    @Test(
+        "A copy still being rendered writes nothing once a redaction is drawn over its image",
+        arguments: [false, true])
+    func coverDuringRenderStopsCopy(isAutomatic: Bool) async {
+        let h = EditorHarness()
+        h.settings.update { $0.autoCopy = isAutomatic }
+        let gate = Pending<Result<Void, ExportServiceError>>()
+        h.exporter.pending = gate
+        let copy = Task { () -> ExportOutcome? in
+            guard isAutomatic else { return await h.model.export(.copy) }
+            return await h.model.runAutomaticExports(h.export.automaticExportPlan()).first
+        }
+        await waitFor("snapshot suspended") { gate.waiterCount == 1 }
+        h.model.selectTool(.redact)
+        h.model.pointerDown(at: Point(x: 100, y: 100))
+        h.model.pointerDragged(to: Point(x: 200, y: 180))
+        gate.resolve(.success(()))
+        #expect(await copy.value == .failed(.staleDocument))
+        #expect(h.clipboard.writes.isEmpty)
+    }
+
+    @Test("A background chosen while an image is read stays, and the image is let go")
+    func laterBackgroundWinsOverImport() async {
+        let h = EditorHarness()
+        let url = URL(fileURLWithPath: "/tmp/recortia-tests/bg-late.png")
+        h.input.files[url] = .success(Data([2]))
+        let gate = Pending<Void>()
+        h.input.pendingRead = gate
+        let importing = Task { await h.model.setBackgroundImage(from: .file(url)) }
+        await waitFor("image being read") { gate.waiterCount == 1 }
+        h.model.setBackground(.solid(.black))
+        gate.resolve(())
+        #expect(await importing.value == false)
+        #expect(h.model.document.presentation.background == .solid(.black))
+        #expect(h.assets.released.count == 1)
+    }
+
+    enum LibraryWithdrawal: CaseIterable { case edit, beginCover, close, turnOff, move, reset, editPin }
 
     @Test("Every withdrawal stops an unwritten Library copy in the same turn", arguments: LibraryWithdrawal.allCases)
     func withdrawalRevokesLibraryCopy(_ withdrawal: LibraryWithdrawal) async throws {
@@ -61,9 +119,15 @@ struct EditorExportTests {
         h.settings.update { $0.autoCopy.toggle() }
         #expect(!lease.isRevoked)
         switch withdrawal {
-        case .redact:
-            h.model.selectTool(.redact)
+        case .edit:
+            h.model.selectTool(.rectangle)
             h.drag((10, 10), (40, 30))
+        case .beginCover:
+            h.model.selectTool(.blur)
+            h.drag((10, 10), (10, 10))
+            #expect(!lease.isRevoked, "a click covers nothing")
+            h.model.pointerDown(at: Point(x: 10, y: 10))
+            h.model.pointerDragged(to: Point(x: 40, y: 30))
         case .close: h.model.close()
         case .turnOff: h.settings.update { $0.keepsLocalLibrary = false }
         case .move: h.settings.update { $0.libraryFolderBookmark = Data([2]) }

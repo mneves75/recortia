@@ -43,6 +43,7 @@ struct ScrollHorizontalTests {
         #expect(log.falseAccepts.isEmpty && log.pauses.isEmpty, "\(log.falseAccepts) \(log.pauses)")
         let expected = fixture.expectedHorizontalOutput(lastOffset: fixture.maxOffset)
         #expect(stitcher.outputSize == PixelSize(width: expected.width, height: expected.height))
+        #expect(stitcher.fixedEndLength == 32, "a join lies above the fixed columns at the end")
         #expect(expected.width > expected.height, "the result is wide")
         let output = try #require(ScrollHarness.rgba(try stitcher.assemble()))
         // Noise-free frames: bit-identical output rules out blending, resampling and flips.

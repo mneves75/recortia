@@ -300,8 +300,10 @@ public enum StitchLayout {
                 let topY = y + max(0, (rowHeight - item.height) / 2)
                 let rect = Rect<DocumentSpace>(
                     x: Double(x), y: Double(topY), width: Double(item.width), height: Double(item.height))
-                let radius = min(18.0, max(14.0, min(rect.width, rect.height) * 0.08))
-                let inset = min(radius + 8.0, min(rect.width, rect.height) / 2)
+                // At most a quarter of the short side, so the number never hides a small capture.
+                let side = min(rect.width, rect.height)
+                let radius = min(18.0, max(14.0, side * 0.08), side / 4)
+                let inset = radius + min(8.0, radius * 4 / 7)
                 let badgeCenter = Point<DocumentSpace>(x: rect.minX + inset, y: rect.minY + inset)
                 cells.append(Cell(index: item.index, frame: rect, badgeCenter: badgeCenter, badgeRadius: radius))
                 x += item.width + gap

@@ -22,7 +22,7 @@ class LocalizationTests(unittest.TestCase):
                 output.parent.mkdir(parents=True)
                 output.write_text(json.dumps({
                     "source": str(ROOT / "RecortiaApp/Editor/EditorStrings.swift"),
-                    "tables": {"Editor": [{"key": key}]},
+                    "tables": {"Editor": [{"key": key}]} if key else {},
                 }))
             return subprocess.run(
                 [sys.executable, str(CHECK), str(derived), "Recortia"],
@@ -60,6 +60,11 @@ class LocalizationTests(unittest.TestCase):
         result = self.run_check([("Release", "The image could not be copied.")])
         self.assertNotEqual(0, result.returncode)
         self.assertIn("no .stringsdata", result.stderr)
+
+    def test_artifacts_without_strings_fail(self):
+        result = self.run_check([("Debug", None)])
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("nothing was checked", result.stderr)
 
     def test_real_catalogs_pass_format_specifier_parity(self):
         result = subprocess.run(

@@ -15,6 +15,52 @@ On 2026-10-16 the repository history was squashed into one commit and the releas
 
 ## [Unreleased]
 
+## [0.29.2] - 2026-12-27
+
+Build 49.
+
+**Privacy**
+
+- Refuse Copy, Save, Print, Drag, Pin and slices while an area that hides pixels is being drawn. The canvas
+  showed it covered, but the exported image still had the pixels under it. An automatic export and the Library
+  copy stop then too.
+- Find a phone number written with a typographic dash, and an address or number that Vision splits after a dot
+  or reads together with the word beside it, when masking new captures automatically.
+- Keep nothing of a capture when screen access is withdrawn while its image is being prepared.
+
+**Editor**
+
+- Let go of an editor when its window closes. Every closed editor stayed in memory until Recortia quit.
+- Show Output Preview at the export scale chosen in Settings, and fit the whole framed image with Zoom to Fit.
+- Follow Shift, Option and Command while the pointer stands still during a drag.
+- Cancel a drag with Escape before it has moved anything, and with Return keep the shape where it was.
+- Keep a background chosen while an image for it is still being read.
+- Say that a framing recipe cannot be saved when a newer Recortia wrote the settings. It was lost at the next
+  start.
+- Tell VoiceOver that automatic masking is under way.
+- Keep the dark tint of a blurred background from replacing it where the capture is transparent.
+
+**Library**
+
+- Leave a file alone when it changed after the list was read. Move to Trash, PDF and Stitch took whatever file
+  had that name by then.
+- Clean up only the captures the search or folder filter shows.
+- Keep Undo for a capture whose name another file has taken, and say so.
+- List the newest captures when a folder holds more than 10,000. Some of them were missing.
+- Stop a PDF or Stitch export when the screen locks or the Mac goes to sleep, before it writes.
+- Report a copy that failed before a lock, also when the lock comes while the folder is listed again.
+- Name the app of a captured window in its folder, also when another app has the menu bar.
+- Shrink the number on a very small capture in a stitched image. It covered the capture.
+
+**Capture and pins**
+
+- Mark each join of a scrolling capture where it is when the page has a fixed footer.
+- Show no pin that was still being drawn when the screen locked or the Mac went to sleep.
+- Finish opening an image and writing a PDF or stitched image before Recortia quits after its last window.
+- Drop a choice in the Capture menu when the screen locks before it has started.
+- Report a partial file that one app's failed drag left behind, also when another app received the image.
+- Leave room for a message over the thumbnail of a very wide capture.
+
 ## [0.29.1] - 2026-12-26
 
 Build 48.

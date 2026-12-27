@@ -449,6 +449,16 @@
         }
       }
     },
+    "Recipes cannot change here: a newer version of Recortia saved your settings.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "As receitas não podem mudar aqui: uma versão mais nova do Recortia salvou seus ajustes."
+          }
+        }
+      }
+    },
     "Print…": {
       "localizations": {
         "en": {
@@ -1437,6 +1447,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Procurando o texto a cobrir. Tente de novo quando terminar."
+          }
+        }
+      }
+    },
+    "Finish drawing the covered area, then try again.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Termine de desenhar a área coberta e tente de novo."
           }
         }
       }

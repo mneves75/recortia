@@ -10,8 +10,11 @@
     final class SyntheticExportGate: ExportService {
         private let exporter: any ExportService
         var holdNextSnapshot = false
-        private var waiter: CheckedContinuation<Void, Never>?
-        var isWaiting: Bool { waiter != nil }
+        /// Holds every snapshot until `release`, also the ones that start meanwhile.
+        var holdsAllSnapshots = false
+        private var waiters: [CheckedContinuation<Void, Never>] = []
+        var isWaiting: Bool { !waiters.isEmpty }
+        var waitingCount: Int { waiters.count }
         private(set) var snapshotCount = 0
 
         init(exporter: any ExportService) { self.exporter = exporter }
@@ -20,9 +23,9 @@
             async throws(ExportServiceError) -> ShareSnapshot
         {
             snapshotCount += 1
-            if holdNextSnapshot {
+            if holdNextSnapshot || holdsAllSnapshots {
                 holdNextSnapshot = false
-                await withCheckedContinuation { waiter = $0 }
+                await withCheckedContinuation { waiters.append($0) }
             }
             return try await exporter.makeSnapshot(of: session, options: options, date: date)
         }
@@ -36,8 +39,9 @@
         }
 
         func release() {
-            waiter?.resume()
-            waiter = nil
+            holdsAllSnapshots = false
+            waiters.forEach { $0.resume() }
+            waiters = []
         }
     }
 

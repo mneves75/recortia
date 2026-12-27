@@ -120,6 +120,9 @@ public final class EditorModel {
     /// Observed: the canvas veil and export readiness follow it (`isPreviewReady`).
     var failedBaseKey: BaseKey?
     @ObservationIgnored var outputTask: Task<Void, Never>?
+    /// Counts the backgrounds the person chose, so an image that is still being read knows when it
+    /// is no longer the latest choice.
+    @ObservationIgnored var backgroundChoice = 0
     @ObservationIgnored var installedOutputKey: OutputKey?
     var failedOutputKey: OutputKey?
     /// The document state the native canvas last failed to draw; nil once it draws (NEW-01).

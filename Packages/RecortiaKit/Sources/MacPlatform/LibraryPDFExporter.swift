@@ -8,9 +8,13 @@ import class PDFKit.PDFDocument
 
 /// Errors from exporting sanitized local library captures as a multi-page PDF.
 public enum LibraryPDFExportError: Error, Equatable, Sendable {
+    /// The lease was revoked before the file was written.
+    case canceled
     case emptySelection
     case tooManyPages(limit: Int)
     case unsafePath
+    /// A file is not the one the list showed.
+    case changed
     case unreadableItem
     case encodeFailed
     case leftover(name: String)
@@ -34,7 +38,9 @@ public enum LibraryPDFExporter {
     public static let maxPages = 100
     public static let maxTotalPixels = 200_000_000
 
-    public static func renderPDF(items: [LibraryItem], in root: URL) throws(LibraryPDFExportError) -> Data {
+    static func renderPDF(
+        items: [LibraryItem], in root: URL, listedBy identities: LibraryStore.ScanIdentities? = nil
+    ) throws(LibraryPDFExportError) -> Data {
         guard !items.isEmpty else { throw .emptySelection }
         guard items.count <= maxPages else { throw .tooManyPages(limit: maxPages) }
 
@@ -59,7 +65,12 @@ public enum LibraryPDFExporter {
 
         var cumulativePixels = 0
         for item in items {
-            let bytes = try readBoundedLibraryFile(item: item, rootFD: rootFD)
+            let bytes: Data
+            do throws(LibraryStoreError) {
+                bytes = try LibraryStore.readBoundedLibraryFile(item, inRootFD: rootFD, listedBy: identities)
+            } catch {
+                throw error == .changed ? .changed : .unsafePath
+            }
             let decoded: DecodedImage
             do {
                 decoded = try ImageDecoder.decode(bytes)
@@ -93,16 +104,24 @@ public enum LibraryPDFExporter {
     /// Renders `items` to a metadata-free multi-page PDF and writes it to `destination` via
     /// `POSIXFileSystem.save` (matching `FileSink`'s volume-aware staging, symlink refusal, and
     /// `.leftover(name:)` reporting).
-    public static func export(items: [LibraryItem], in root: URL, to destination: URL) throws(LibraryPDFExportError) {
+    package static func export(
+        items: [LibraryItem], in root: URL, listedBy identities: LibraryStore.ScanIdentities? = nil,
+        to destination: URL, lease: ExportLease = ExportLease()
+    ) throws(LibraryPDFExportError) {
         guard destination.isFileURL else { throw .unsafePath }
         let name = destination.lastPathComponent
         guard !name.isEmpty, name != ".", name != "..", !name.contains("/") else { throw .unsafePath }
-        let pdfData = try renderPDF(items: items, in: root)
-        do throws(FileSystemFailure) {
-            _ = try POSIXFileSystem().save(
-                pdfData, in: destination.deletingLastPathComponent(), overwrite: true
-            ) { _ in [name] }
-        } catch {
+        let pdfData = try renderPDF(items: items, in: root, listedBy: identities)
+        // A lock or sleep during the render takes the permission back.
+        let written = lease.whileValid {
+            Result { () throws(FileSystemFailure) in
+                try POSIXFileSystem().save(
+                    pdfData, in: destination.deletingLastPathComponent(), overwrite: true
+                ) { _ in [name] }
+            }
+        }
+        guard let written else { throw .canceled }
+        if case .failure(let error) = written {
             if let leftover = error.leftover {
                 throw .leftover(name: leftover)
             }
@@ -118,13 +137,5 @@ public enum LibraryPDFExporter {
         document.documentAttributes = [:]
         guard let cleanData = document.dataRepresentation(), !cleanData.isEmpty else { throw .encodeFailed }
         return cleanData
-    }
-
-    private static func readBoundedLibraryFile(item: LibraryItem, rootFD: Int32) throws(LibraryPDFExportError) -> Data {
-        do throws(LibraryStoreError) {
-            return try LibraryStore.readBoundedLibraryFile(relativePath: item.relativePath, inRootFD: rootFD)
-        } catch {
-            throw .unsafePath
-        }
     }
 }
