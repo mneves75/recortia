@@ -312,47 +312,48 @@ public final class LibraryModel {
     public func loadThumbnail(for item: LibraryItem, in root: URL) async -> CGImage? {
         let id = item.id
         guard !Task.isCancelled, root == rootURL, rows[id] == item else { return nil }
-        switch thumbnails[id] {
+        if let existing = thumbnails[id] {
+            return await resolveThumbnailEntry(existing, id: id)
+        }
+        let generation = thumbnailGeneration
+        guard await acquireThumbnailSlot() else { return nil }
+        defer { releaseThumbnailSlot() }
+        guard !Task.isCancelled, thumbnailGeneration == generation, root == rootURL, rows[id] == item else {
+            return nil
+        }
+        if let existing = thumbnails[id] {
+            return await resolveThumbnailEntry(existing, id: id)
+        }
+        let task = Task { [operations] in
+            Task.isCancelled ? nil : await operations.loadThumbnail(item, root)
+        }
+        thumbnails[id] = .loading(task)
+        let result = await task.value
+        return storeThumbnailResult(result, id: id, generation: generation)
+    }
+
+    private func resolveThumbnailEntry(_ entry: Thumbnail, id: UUID) async -> CGImage? {
+        switch entry {
         case .ready(let image):
             return image
         case .loading(let task):
             let result = await task.value
             return rows[id] == nil || Task.isCancelled ? nil : result
-        case nil:
-            let generation = thumbnailGeneration
-            guard await acquireThumbnailSlot() else {
-                return nil
-            }
-            defer { releaseThumbnailSlot() }
-            guard !Task.isCancelled, thumbnailGeneration == generation, root == rootURL, rows[id] == item else {
-                return nil
-            }
-            if let existing = thumbnails[id] {
-                switch existing {
-                case .ready(let image):
-                    return image
-                case .loading(let task):
-                    let result = await task.value
-                    return rows[id] == nil || Task.isCancelled ? nil : result
-                }
-            }
-            let task = Task { [operations] in
-                Task.isCancelled ? nil : await operations.loadThumbnail(item, root)
-            }
-            thumbnails[id] = .loading(task)
-            let result = await task.value
-            guard thumbnailGeneration == generation, rows[id] != nil else { return nil }
-            guard let result else {
-                thumbnails[id] = nil
-                return nil
-            }
-            if readyOrder.count == thumbnailLimit {
-                thumbnails[readyOrder.removeFirst()] = nil
-            }
-            readyOrder.append(id)
-            thumbnails[id] = .ready(result)
-            return Task.isCancelled ? nil : result
         }
+    }
+
+    private func storeThumbnailResult(_ result: CGImage?, id: UUID, generation: Int) -> CGImage? {
+        guard thumbnailGeneration == generation, rows[id] != nil else { return nil }
+        guard let result else {
+            thumbnails[id] = nil
+            return nil
+        }
+        if readyOrder.count == thumbnailLimit {
+            thumbnails[readyOrder.removeFirst()] = nil
+        }
+        readyOrder.append(id)
+        thumbnails[id] = .ready(result)
+        return Task.isCancelled ? nil : result
     }
 
     // A disconnected volume can return at the same path. Retry only on the original folder.

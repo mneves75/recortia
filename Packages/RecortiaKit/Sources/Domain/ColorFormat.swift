@@ -28,61 +28,88 @@ public enum ColorFormat: String, Hashable, Sendable, Codable, CaseIterable {
 extension RGBA {
     /// This colour as `format` text.
     public func formatted(_ format: ColorFormat) -> String {
-        var alpha: String? { isOpaque ? nil : Self.decimal(Double(a) / 255, digits: 3) }
-        func unit(_ byte: UInt8) -> String { Self.decimal(Double(byte) / 255, digits: 3) }
+        let alpha = isOpaque ? nil : Self.decimal(Double(a) / 255, digits: 3)
         switch format {
         case .hex:
             return isOpaque ? hex : hex + String(format: "%02X", a)
         case .cssRGB:
             return alpha.map { "rgba(\(r), \(g), \(b), \($0))" } ?? "rgb(\(r), \(g), \(b))"
-        case .cssHSL, .hsb:
-            let red = Double(r), green = Double(g), blue = Double(b)
-            let high = max(red, green, blue), low = min(red, green, blue)
-            let range = high - low
-            let sector: Double
-            if range == 0 {
-                sector = 0
-            } else if high == red {
-                sector = (green - blue) / range + (green < blue ? 6 : 0)
-            } else if high == green {
-                sector = (blue - red) / range + 2
-            } else {
-                sector = (red - green) / range + 4
-            }
-            let hue = Self.decimal(sector * 60, digits: 2)
-            func percent(_ value: Double) -> String { Self.decimal(value * 100, digits: 2) + "%" }
-            if format == .hsb {
-                let saturation = high == 0 ? 0 : range / high
-                let opacity = isOpaque ? "" : ", " + percent(Double(a) / 255)
-                return "\(hue)°, \(percent(saturation)), \(percent(high / 255))\(opacity)"
-            }
-            let sum = high + low
-            let saturation = range == 0 ? 0 : range / min(sum, 510 - sum)
-            return "hsl(\(hue) \(percent(saturation)) \(percent(sum / 510))\(alpha.map { " / \($0)" } ?? ""))"
+        case .cssHSL:
+            return formattedHSL(alpha: alpha)
+        case .hsb:
+            return formattedHSB()
         case .normalizedRGB:
-            return ([r, g, b].map(unit) + (alpha.map { [$0] } ?? [])).joined(separator: ", ")
+            return ([r, g, b].map(Self.unitDecimal) + (alpha.map { [$0] } ?? [])).joined(separator: ", ")
         case .swiftUI:
             let opacity = alpha.map { ", opacity: \($0)" } ?? ""
-            return "Color(red: \(unit(r)), green: \(unit(g)), blue: \(unit(b))\(opacity))"
+            return
+                "Color(red: \(Self.unitDecimal(r)), green: \(Self.unitDecimal(g)), blue: \(Self.unitDecimal(b))\(opacity))"
         case .uiKit:
-            return "UIColor(red: \(unit(r)), green: \(unit(g)), blue: \(unit(b)), alpha: \(alpha ?? "1"))"
+            return
+                "UIColor(red: \(Self.unitDecimal(r)), green: \(Self.unitDecimal(g)), blue: \(Self.unitDecimal(b)), alpha: \(alpha ?? "1"))"
         case .appKit:
-            return "NSColor(srgbRed: \(unit(r)), green: \(unit(g)), blue: \(unit(b)), alpha: \(alpha ?? "1"))"
+            return
+                "NSColor(srgbRed: \(Self.unitDecimal(r)), green: \(Self.unitDecimal(g)), blue: \(Self.unitDecimal(b)), alpha: \(alpha ?? "1"))"
         case .android:
             return String(format: "0x%02X%02X%02X%02X", a, r, g, b)
         case .oklch:
-            let lab = OKLab(self)
-            let chroma = Self.decimal((lab.a * lab.a + lab.b * lab.b).squareRoot(), digits: 4)
-            // An achromatic colour has no hue (CSS calls it powerless); 0 keeps the string stable.
-            var hue = "0"
-            if chroma != "0" {
-                let degrees = atan2(lab.b, lab.a) * 180 / .pi
-                hue = Self.decimal(degrees < 0 ? degrees + 360 : degrees, digits: 2)
-                if hue == "360" { hue = "0" }
-            }
-            let lightness = Self.decimal(lab.lightness * 100, digits: 2)
-            return "oklch(\(lightness)% \(chroma) \(hue)\(alpha.map { " / \($0)" } ?? ""))"
+            return formattedOKLCH(alpha: alpha)
         }
+    }
+
+    private static func unitDecimal(_ byte: UInt8) -> String {
+        decimal(Double(byte) / 255, digits: 3)
+    }
+
+    private static func percentDecimal(_ value: Double) -> String {
+        decimal(value * 100, digits: 2) + "%"
+    }
+
+    private var hueMetrics: (hue: String, high: Double, low: Double, range: Double) {
+        let red = Double(r), green = Double(g), blue = Double(b)
+        let high = max(red, green, blue), low = min(red, green, blue)
+        let range = high - low
+        let sector: Double
+        if range == 0 {
+            sector = 0
+        } else if high == red {
+            sector = (green - blue) / range + (green < blue ? 6 : 0)
+        } else if high == green {
+            sector = (blue - red) / range + 2
+        } else {
+            sector = (red - green) / range + 4
+        }
+        return (Self.decimal(sector * 60, digits: 2), high, low, range)
+    }
+
+    private func formattedHSB() -> String {
+        let metrics = hueMetrics
+        let saturation = metrics.high == 0 ? 0 : metrics.range / metrics.high
+        let opacity = isOpaque ? "" : ", " + Self.percentDecimal(Double(a) / 255)
+        return
+            "\(metrics.hue)°, \(Self.percentDecimal(saturation)), \(Self.percentDecimal(metrics.high / 255))\(opacity)"
+    }
+
+    private func formattedHSL(alpha: String?) -> String {
+        let metrics = hueMetrics
+        let sum = metrics.high + metrics.low
+        let saturation = metrics.range == 0 ? 0 : metrics.range / min(sum, 510 - sum)
+        let suffix = alpha.map { " / \($0)" } ?? ""
+        return "hsl(\(metrics.hue) \(Self.percentDecimal(saturation)) \(Self.percentDecimal(sum / 510))\(suffix))"
+    }
+
+    private func formattedOKLCH(alpha: String?) -> String {
+        let lab = OKLab(self)
+        let chroma = Self.decimal((lab.a * lab.a + lab.b * lab.b).squareRoot(), digits: 4)
+        // An achromatic colour has no hue (CSS calls it powerless); 0 keeps the string stable.
+        var hue = "0"
+        if chroma != "0" {
+            let degrees = atan2(lab.b, lab.a) * 180 / .pi
+            hue = Self.decimal(degrees < 0 ? degrees + 360 : degrees, digits: 2)
+            if hue == "360" { hue = "0" }
+        }
+        let lightness = Self.decimal(lab.lightness * 100, digits: 2)
+        return "oklch(\(lightness)% \(chroma) \(hue)\(alpha.map { " / \($0)" } ?? ""))"
     }
 
     /// `value` rounded half away from zero to at most `digits` decimals, trailing zeros dropped,
