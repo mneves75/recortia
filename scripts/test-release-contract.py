@@ -40,43 +40,68 @@ class ReleaseFixture:
         self.write_tool("xcodebuild", "#!/bin/sh\n"
                         f"if [ \"$1\" = -version ]; then printf '{STABLE_XCODE}'; "
                         "else touch archive-reached; exit 89; fi\n")
-        self.write_tool("git", f"#!{sys.executable}\n" + '''import pathlib, shutil, sys
-root = pathlib.Path(__file__).resolve().parent.parent
-args = sys.argv[1:]
-if args[:2] == ['rev-parse', 'HEAD']:
-    print('a' * 40)
-elif args[0] == 'ls-remote':
-    # A pattern matches any ref ending in it; without refs/heads/main only a lookalike answers.
-    ref = 'refs/remotes/x/refs/heads/main' if (root / 'no-remote-main').exists() else 'refs/heads/main'
-    print('c' * 40 + '\t' + ref)
-elif args[:2] == ['rev-parse', '--verify']:
-    # The tracking ref the fetch wrote; main moving after ls-remote leaves another commit there.
-    if (root / 'fetched-main').exists():
-        print(('d' if (root / 'moved-main').exists() else 'c') * 40)
-    else:
-        sys.exit(1)
-elif args[0] == 'show':
-    print('MARKETING_VERSION: 0.12.2\\nCURRENT_PROJECT_VERSION: 21')
-elif args[0] == 'describe':
-    print('v0.12.2')
-elif args[0] == 'cat-file':
-    print((root / 'tag-type').read_text().strip() if (root / 'tag-type').exists() else 'tag')
-elif args[0] == 'fetch':
-    # Only an explicit refspec refreshes the fully qualified tracking ref the gate reads. Git's
-    # fetch falls back to another advertised name when refs/heads/main is absent (DP-07), so it
-    # succeeds in the no-remote-main fixture too.
-    if args[-1] == '+refs/heads/main:refs/remotes/origin/main':
-        (root / 'fetched-main').touch()
-elif args[0] == 'merge-base':
-    # A shorthand such as origin/main can resolve to a local tag or branch, or a stale tracking ref.
-    exact = args[-1] == 'c' * 40 or (args[-1] == 'refs/remotes/origin/main' and (root / 'fetched-main').exists())
-    sys.exit(1 if (root / 'off-main').exists() or not exact else 0)
-elif args[:2] == ['worktree', 'add']:
-    target = pathlib.Path(args[-2])
-    shutil.copytree(root / 'gate', target)
-elif args[0] == '-C' and args[2:4] == ['worktree', 'remove']:
-    sys.exit(1 if (root / 'fail-cleanup').exists() else 0)
-''')
+        self.write_tool("git", """#!/bin/sh
+root="$(cd "$(dirname "$0")/.." && pwd)"
+case "$1" in
+  rev-parse)
+    if [ "$2" = "HEAD" ]; then
+      printf '%040d\\n' 0 | tr 0 a
+    elif [ "$2" = "--verify" ]; then
+      if [ -f "$root/fetched-main" ]; then
+        if [ -f "$root/moved-main" ]; then
+          printf '%040d\\n' 0 | tr 0 d
+        else
+          printf '%040d\\n' 0 | tr 0 c
+        fi
+      else
+        exit 1
+      fi
+    fi
+    ;;
+  ls-remote)
+    if [ -f "$root/no-remote-main" ]; then
+      printf '%s\\trefs/remotes/x/refs/heads/main\\n' "$(printf '%040d' 0 | tr 0 c)"
+    else
+      printf '%s\\trefs/heads/main\\n' "$(printf '%040d' 0 | tr 0 c)"
+    fi
+    ;;
+  show)
+    printf 'MARKETING_VERSION: 0.12.2\\nCURRENT_PROJECT_VERSION: 21\\n'
+    ;;
+  describe)
+    echo v0.12.2
+    ;;
+  cat-file)
+    if [ -f "$root/tag-type" ]; then tr -d ' \\n' < "$root/tag-type"; echo; else echo tag; fi
+    ;;
+  fetch)
+    for last in "$@"; do :; done
+    [ "$last" = "+refs/heads/main:refs/remotes/origin/main" ] && : > "$root/fetched-main"
+    exit 0
+    ;;
+  merge-base)
+    for last in "$@"; do :; done
+    c40="$(printf '%040d' 0 | tr 0 c)"
+    if [ -f "$root/off-main" ]; then exit 1; fi
+    if [ "$last" = "$c40" ]; then exit 0; fi
+    if [ "$last" = "refs/remotes/origin/main" ] && [ -f "$root/fetched-main" ]; then exit 0; fi
+    exit 1
+    ;;
+  worktree)
+    if [ "$2" = "add" ]; then
+      prev=""
+      target=""
+      for arg in "$@"; do prev="$target"; target="$arg"; done
+      cp -R "$root/gate" "$prev"
+    fi
+    ;;
+  -C)
+    if [ "$3" = "worktree" ] && [ "$4" = "remove" ]; then
+      [ -f "$root/fail-cleanup" ] && exit 1 || exit 0
+    fi
+    ;;
+esac
+""")
         (root / "gate/scripts").mkdir(parents=True)
         gate = root / "gate/scripts/check.sh"
         gate.write_text("#!/bin/sh\ntouch gate-reached\nexit 23\n")
