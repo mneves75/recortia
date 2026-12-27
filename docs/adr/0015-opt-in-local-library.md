@@ -38,7 +38,7 @@ A naive library implementation (such as storing `original.png` alongside a remov
 
 5. **One permission per copy (Amended 2026-12-22, 0.28.0).**
    - The write runs off the main actor, so checking a setting or a document just before it can be too late. Each copy holds one `ExportLease` from its capture (`ExportCoordinator.beginLibraryCopy`) until the write claims it. Nothing else permits the write, and nothing renews it.
-   - These withdraw it in the same main-actor turn: an edit, the start of an area that hides pixels (0.29.2) or a close in any editor of that capture, including one opened from its thumbnail or pin; the Library turned off, moved or reset; a screen lock; and sleep.
+   - These withdraw it in the same main-actor turn: an edit, an area that hides pixels as soon as it is more than a click (0.29.2), or a close in any editor of that capture, including one opened from its thumbnail or pin; the Library turned off, moved or reset; a screen lock; and sleep.
    - The masks of automatic redaction are part of the copy, which waits for them, so they do not withdraw it.
    - Closing the thumbnail does not withdraw it either. The capture's pixels stay in memory until the copy ends (`ExportCoordinator.afterLibraryCopy`, amended 2026-12-24).
    - Replacing the folder in Finder does not withdraw it. macOS resolves the bookmark by path first, so a folder put in the Library's place becomes the Library for this copy and the next ones, as in 0.27.0.

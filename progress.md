@@ -930,6 +930,10 @@ Branch `t3/liquid-glass-redesign` from `origin/main` `5d5afb6`. Spec and evidenc
   Trash that the list had never shown. The app refuses that now, and the scenario uses the listed row.
 - Listing 50,000 files took 0.56 s of processor time with a URL per file and 0.25 s without. A refresh still
   runs on the main actor.
+- The second round said not to ship `10855a5` either. Undo remembered the file that was looked at instead of
+  the one that reached the Trash, a click with a covering tool stopped the Library copy, a missing folder read
+  as a plain failure, and the pin scenario depended on which render ended first. All four are fixed. The
+  owner's limit of two review rounds is reached, so no reviewer has read the fixes of this round.
 - Known and left: a file swapped in the instant before Move to Trash can still be trashed, and Undo brings it
   back. A Library capture over 64 MiB is saved, but its thumbnail, PDF and Stitch refuse it.
 - Marcus waived the open release controls again after 0.29.1. The waiver covers 0.29.2 only.

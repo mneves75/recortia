@@ -203,18 +203,21 @@
                 "\((try? store.scan(root: root).count) ?? -1) of \(before + 2)")
             let kept = before + 2
 
-            // Automatic Pin: access is withdrawn while the Library copy is still being rendered.
-            harness.settings.update { $0.afterCapture = .pin }
+            // Automatic Pin: access is withdrawn while the Library copy is still being rendered. The
+            // automatic copy waits too, so the pin after it is still on its way.
+            harness.settings.update { ($0.afterCapture, $0.autoCopy) = (.pin, true) }
             for closesPins in [false, true] {
                 let when = closesPins ? "and its pin closed" : "alone"
-                gate.holdNextSnapshot = true
+                gate.holdsAllSnapshots = true
                 harness.app.perform(.captureRegion)
                 try context.require(
                     "the region for the pin is captured (\(when))",
                     capture.commitRegion(
                         E2EActions.desktopRect(SyntheticDesktop.notesWindow), on: harness.capture.display))
                 try context.require(
-                    "the Library copy waits at the render (\(when))", await E2EWait.until { gate.isWaiting })
+                    "the Library copy waits at the render, before the pin (\(when))",
+                    await E2EWait.until { gate.waitingCount == 2 }
+                        && harness.features.quickActions.isPreparingAutomaticPin)
                 harness.permission.isGranted = false
                 if closesPins { harness.features.quickActions.cancelAutomaticPin() }
                 gate.release()
@@ -229,7 +232,7 @@
             }
 
             // Both withdrawals happen while the Library copy is still being rendered.
-            harness.settings.update { $0.afterCapture = .showQuickActions }
+            harness.settings.update { ($0.afterCapture, $0.autoCopy) = (.showQuickActions, false) }
             func checkWithdrawn(_ reason: String, by withdraw: () async throws -> Void) async throws {
                 gate.holdNextSnapshot = true
                 harness.app.perform(.captureRegion)

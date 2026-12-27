@@ -89,7 +89,7 @@ struct LibraryPDFExporterTests {
             try LibraryPDFExporter.export(items: [item1], in: root, to: symlinkDest)
         }
 
-        // The second capture was replaced after the list was read.
+        // The second capture was replaced after the list was read, and then its folder went.
         var listed = LibraryStore.ScanIdentities()
         let rows = try store.scan(root: root, identities: &listed)
         let second = root.appendingPathComponent(item2.relativePath)
@@ -99,11 +99,14 @@ struct LibraryPDFExporterTests {
         let ordered = try [item1, item2].map { item in
             try #require(rows.first { $0.relativePath == item.relativePath })
         }
-        #expect(throws: LibraryPDFExportError.changed) {
-            _ = try LibraryPDFExporter.renderPDF(items: ordered, in: root, listedBy: listed)
-        }
-        #expect(throws: LibraryStitchExportError.changed) {
-            _ = try LibraryStitchExporter.renderPNG(items: ordered, in: root, listedBy: listed)
+        for removesFolder in [false, true] {
+            if removesFolder { try FileManager.default.removeItem(at: second.deletingLastPathComponent()) }
+            #expect(throws: LibraryPDFExportError.changed) {
+                _ = try LibraryPDFExporter.renderPDF(items: ordered, in: root, listedBy: listed)
+            }
+            #expect(throws: LibraryStitchExportError.changed) {
+                _ = try LibraryStitchExporter.renderPNG(items: ordered, in: root, listedBy: listed)
+            }
         }
 
         // Corrupt non-PNG file in library must fail closed as `.unreadableItem`.

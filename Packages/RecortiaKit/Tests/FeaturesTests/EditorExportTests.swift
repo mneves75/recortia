@@ -124,7 +124,10 @@ struct EditorExportTests {
             h.drag((10, 10), (40, 30))
         case .beginCover:
             h.model.selectTool(.blur)
+            h.drag((10, 10), (10, 10))
+            #expect(!lease.isRevoked, "a click covers nothing")
             h.model.pointerDown(at: Point(x: 10, y: 10))
+            h.model.pointerDragged(to: Point(x: 40, y: 30))
         case .close: h.model.close()
         case .turnOff: h.settings.update { $0.keepsLocalLibrary = false }
         case .move: h.settings.update { $0.libraryFolderBookmark = Data([2]) }

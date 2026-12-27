@@ -62,7 +62,6 @@ extension EditorModel {
             .spotlight, .magnifier:
             gesture = .create(tool: tool, start: p, points: [p])
             updateDraft(tool: tool, start: p, points: [p], current: p, modifiers: modifiers)
-            if isDrawingCover { environment.export.revokeLibraryCopy(of: session.document.id) }
         }
     }
 
@@ -101,6 +100,7 @@ extension EditorModel {
             gesture = .create(tool: tool, start: start, points: nextPoints)
         }
         updateDraft(tool: tool, start: start, points: nextPoints, current: p, modifiers: modifiers)
+        if isDrawingCover { environment.export.revokeLibraryCopy(of: session.document.id) }
     }
 
     private func dragMove(
@@ -251,8 +251,18 @@ extension EditorModel {
 
     /// An area that will hide pixels is being drawn; the document does not have it yet.
     var isDrawingCover: Bool {
-        guard case .create(let tool, _, _) = gesture else { return false }
-        return [.redact, .blur, .pixelate, .erase].contains(tool)
+        guard case .create(let tool, _, _) = gesture, case .region(_, let rect) = draft else { return false }
+        return [.redact, .blur, .pixelate, .erase].contains(tool) && areaToCover(rect) != nil
+    }
+
+    /// The part of the canvas that an area effect drawn as `rect` applies to; nil for a click.
+    private func areaToCover(_ rect: Rect<DocumentSpace>) -> Rect<DocumentSpace>? {
+        isClick(rect) ? nil : rect.intersection(document.canvasRect)
+    }
+
+    private func isClick(_ rect: Rect<DocumentSpace>) -> Bool {
+        let slop = viewport.documentLength(Self.clickSlop)
+        return rect.width < slop && rect.height < slop
     }
 
     /// Commits the progress so far and retires this drag before an independent edit can land.
@@ -477,7 +487,7 @@ extension EditorModel {
         let slop = viewport.documentLength(Self.clickSlop)
         let square = modifiers.contains(.shift)
         let rect = EditorGeometry.constrainedRect(from: start, to: end, square: square)
-        let isClick = rect.width < slop && rect.height < slop
+        let isClick = isClick(rect)
         let created: EditorItemID?
         switch tool {
         case .arrow, .line:
@@ -492,7 +502,7 @@ extension EditorModel {
             if !isClick, !crop.isEmpty { setCrop(crop) }
             return
         case .redact, .blur, .pixelate, .erase, .spotlight, .magnifier:
-            created = commitAreaEffect(tool: tool, rect: rect, isClick: isClick)
+            created = commitAreaEffect(tool: tool, rect: rect)
         default:
             return
         }
@@ -550,8 +560,8 @@ extension EditorModel {
         return .annotation(stroke.id)
     }
 
-    private func commitAreaEffect(tool: EditorTool, rect: Rect<DocumentSpace>, isClick: Bool) -> EditorItemID? {
-        guard !isClick, let area = rect.intersection(document.canvasRect) else { return nil }
+    private func commitAreaEffect(tool: EditorTool, rect: Rect<DocumentSpace>) -> EditorItemID? {
+        guard let area = areaToCover(rect) else { return nil }
         switch tool {
         case .redact:
             return redactsTextOnly ? addTextRedaction(covering: area) : addRedaction(covering: area)

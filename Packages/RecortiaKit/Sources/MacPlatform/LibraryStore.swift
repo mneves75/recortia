@@ -238,17 +238,18 @@ public struct LibraryStore: Sendable {
         _ item: LibraryItem, inRootFD rootFD: Int32, listedBy identities: ScanIdentities? = nil
     ) throws(LibraryStoreError) -> Data {
         let components = try validatedRelativeComponents(item.relativePath)
+        let notThere: LibraryStoreError = identities == nil ? .unsafePath : .changed
 
         let dirFD: Int32
         let closesDirFD: Bool
         if components.count == 2 {
             let subFD = unsafe openat(
                 rootFD, components[0], O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
-            guard subFD >= 0 else { throw .unsafePath }
+            guard subFD >= 0 else { throw notThere }
             var subStat = stat()
             guard unsafe fstat(subFD, &subStat) == 0, (subStat.st_mode & S_IFMT) == S_IFDIR else {
                 close(subFD)
-                throw .unsafePath
+                throw notThere
             }
             dirFD = subFD
             closesDirFD = true
@@ -259,11 +260,11 @@ public struct LibraryStore: Sendable {
         defer { if closesDirFD { close(dirFD) } }
 
         let leafFD = unsafe openat(dirFD, components.last!, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
-        guard leafFD >= 0 else { throw identities != nil && errno == ENOENT ? .changed : .unsafePath }
+        guard leafFD >= 0 else { throw notThere }
         defer { close(leafFD) }
 
         var st = stat()
-        guard unsafe fstat(leafFD, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else { throw .unsafePath }
+        guard unsafe fstat(leafFD, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else { throw notThere }
         if let identities, !identities.shows(item, in: st) { throw .changed }
         guard st.st_size > 0, st.st_size <= Int64(ImportLimits.maxCompressedBytes) else { throw .unsafePath }
 
@@ -331,7 +332,9 @@ public struct LibraryStore: Sendable {
                 if firstError == nil { firstError = .trashFailed }
                 continue
             }
-            if let trashedURL = resulting as URL? {
+            // Read where it is now: another file can have taken the path since the check above, and Undo
+            // must bring back the one that was moved.
+            if let trashedURL = resulting as URL?, unsafe lstat(trashedURL.path, &info) == 0 {
                 records.append(
                     LibraryTrashUndoRecord(
                         originalRelativePath: item.relativePath, trashedURL: trashedURL, inode: info.st_ino,
