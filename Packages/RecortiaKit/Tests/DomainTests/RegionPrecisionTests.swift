@@ -208,4 +208,45 @@ struct RegionPrecisionTests {
         let older = try JSONDecoder().decode(Preferences.self, from: JSONSerialization.data(withJSONObject: object))
         #expect(older.regionAspect == .free)
     }
+
+    @Test("Property (200 SplitMix64 seeds): negative-origin displays never escape bounds on nudge or fit")
+    func multiDisplayNegativeOriginProperty() {
+        struct SplitMix64: RandomNumberGenerator {
+            var state: UInt64
+            mutating func next() -> UInt64 {
+                state &+= 0x9E37_79B9_7F4A_7C15
+                var z = state
+                z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+                z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+                return z ^ (z >> 31)
+            }
+        }
+        let aspects: [SelectionAspect] = [.free, .square, .fourByThree, .threeByTwo, .sixteenByNine]
+        let directions: [NudgeDirection] = [.left, .right, .up, .down]
+        for seed in 0..<200 {
+            var rng = SplitMix64(state: UInt64(seed) &+ 0xD15F_0001)
+            let bx = Double(Int.random(in: -2560...1440, using: &rng))
+            let by = Double(Int.random(in: -1440...900, using: &rng))
+            let bw = Double(Int.random(in: 320...2560, using: &rng))
+            let bh = Double(Int.random(in: 240...1600, using: &rng))
+            let bounds = Rect<DisplaySpace>(x: bx, y: by, width: bw, height: bh)
+            let aspect = aspects[Int.random(in: 0..<aspects.count, using: &rng)]
+            let rx = bx + Double.random(in: 0...(bw - 40), using: &rng)
+            let ry = by + Double.random(in: 0...(bh - 40), using: &rng)
+            let rw = Double.random(in: 10...(bx + bw - rx), using: &rng)
+            let rh = Double.random(in: 10...(by + bh - ry), using: &rng)
+            var current = RegionPrecision.fitted(
+                Rect(x: rx, y: ry, width: rw, height: rh), to: aspect, within: bounds, minimumSide: 8)
+            for _ in 0..<8 {
+                let dir = directions[Int.random(in: 0..<directions.count, using: &rng)]
+                let keys = SelectionKeys(
+                    shift: (rng.next() & 1) == 1, option: (rng.next() & 2) == 2)
+                current = RegionPrecision.nudged(
+                    current, dir, keys: keys, aspect: aspect, within: bounds, minimumSide: 8)
+                #expect(current.minX >= bounds.minX - 1e-6 && current.minY >= bounds.minY - 1e-6)
+                #expect(current.maxX <= bounds.maxX + 1e-6 && current.maxY <= bounds.maxY + 1e-6)
+                #expect(current.width >= 8 - 1e-6 && current.height >= 8 - 1e-6)
+            }
+        }
+    }
 }

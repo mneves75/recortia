@@ -36,6 +36,13 @@ public struct LibraryStore: Sendable {
         let inode: ino_t
         let birthSeconds: Int
         let birthNanoseconds: Int
+
+        package init(device: dev_t, inode: ino_t, birthSeconds: Int, birthNanoseconds: Int) {
+            self.device = device
+            self.inode = inode
+            self.birthSeconds = birthSeconds
+            self.birthNanoseconds = birthNanoseconds
+        }
     }
 
     package func rootIdentity(at root: URL) -> RootIdentity? {

@@ -141,4 +141,28 @@ struct LibraryStoreTests {
         let scanned = try store.scan(root: cleanRoot)
         #expect(scanned.map(\.relativePath) == ["Safari/kept.png"])
     }
+
+    @Test("Consecutive scans keep unchanged IDs and replace IDs on same-name replacement (ADR-015)")
+    func scanIdentityTracksReplacementSeparately() throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LibraryStore()
+        var identities = LibraryStore.ScanIdentities()
+        let file = root.appendingPathComponent("capture.png")
+        try Data([0x89, 0x50, 0x4E, 0x47, 1]).write(to: file)
+
+        let first = try store.scan(root: root, identities: &identities)
+        let second = try store.scan(root: root, identities: &identities)
+        #expect(first.count == 1 && second.count == 1)
+        #expect(first[0].id == second[0].id, "unchanged file must preserve its row ID")
+
+        // Atomic same-name replacement via a fresh inode must get a new row ID.
+        let replacement = root.appendingPathComponent("replacement.tmp")
+        try Data([0x89, 0x50, 0x4E, 0x47, 2]).write(to: replacement)
+        try FileManager.default.removeItem(at: file)
+        try FileManager.default.moveItem(at: replacement, to: file)
+        let third = try store.scan(root: root, identities: &identities)
+        #expect(third.count == 1)
+        #expect(third[0].id != first[0].id, "replaced file must receive a fresh row ID")
+    }
 }

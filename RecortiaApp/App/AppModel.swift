@@ -250,9 +250,18 @@ final class AppModel: AppActions {
     /// close in any editor of the capture, the Library turned off or moved, a screen lock and sleep
     /// each revoke it at once (`ExportCoordinator.beginLibraryCopy`). A copy that fails while it may
     /// still write is reported: often nothing else keeps the capture.
+    private final class LibraryCopyPermissionState {
+        var permissionDeniedReported = false
+    }
+
+    static func shouldReportLibraryCopyFailure(leaseRevoked: Bool, permissionDeniedReported: Bool) -> Bool {
+        !leaseRevoked && !permissionDeniedReported
+    }
+
     private func archiveToLibraryIfEnabled(
         for session: DocumentSession, editor: EditorModel?, masks: Bool,
-        ifAllowedBy permission: (any ScreenPermissionService)? = nil
+        ifAllowedBy permission: (any ScreenPermissionService)? = nil,
+        permissionState: LibraryCopyPermissionState = LibraryCopyPermissionState()
     ) {
         guard settings.preferences.keepsLocalLibrary else { return }
         let root = resolvedLibraryFolder()
@@ -278,8 +287,13 @@ final class AppModel: AppActions {
                 try await self.libraryModel.archive(
                     snapshot, in: root, appName: appName, organizeByApp: organizeByApp, lease: lease)
             } catch {
-                // A capture whose screen access was withdrawn is reported as that, once.
-                guard !lease.isRevoked, permission?.isGranted != false, let self,
+                // Suppress a duplicate failure alert only when the lease was revoked or the
+                // permission denial alert for this same capture was actually reported.
+                guard
+                    Self.shouldReportLibraryCopyFailure(
+                        leaseRevoked: lease.isRevoked,
+                        permissionDeniedReported: permissionState.permissionDeniedReported),
+                    let self,
                     let failure = ExportCoordinator.libraryCopyFailure(error)
                 else { return }
                 exporter.endLibraryCopy(lease)  // the message can stay up for long; the pixels need not
@@ -703,7 +717,9 @@ final class AppModel: AppActions {
         _ session: DocumentSession, plan: AutomaticExportPlan,
         pinningIfAllowedBy permission: (any ScreenPermissionService)?
     ) {
-        archiveToLibraryIfEnabled(for: session, editor: nil, masks: false, ifAllowedBy: permission)
+        let permissionState = LibraryCopyPermissionState()
+        archiveToLibraryIfEnabled(
+            for: session, editor: nil, masks: false, ifAllowedBy: permission, permissionState: permissionState)
         let presentation = features.quickActions.schedulePresentation(
             session, after: plan, pinningIfAllowedBy: permission)
         let id = UUID()
@@ -719,6 +735,7 @@ final class AppModel: AppActions {
                 presentation.cancel()
             }
             if !Task.isCancelled, outcome.permissionDenied {
+                permissionState.permissionDeniedReported = true
                 self?.showMessage(.capture(.permissionDenied), .app)
             }
             // Always route outcomes: `.canceled` stays silent while ADR-006 post-commit

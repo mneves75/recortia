@@ -43,12 +43,49 @@ public final class LibraryModel {
     public private(set) var undoStack: [[LibraryTrashUndoRecord]] = []
     public private(set) var lastError: LibraryErrorNotice?
 
+    /// Injectable file/thumbnail operations for package tests (`LibraryConformanceTests`).
+    package struct LibraryOperations: Sendable {
+        var rootIdentity: @MainActor (URL) -> LibraryStore.RootIdentity?
+        var save:
+            @Sendable (ShareSnapshot, URL, String?, Bool, ExportLease) async -> Result<LibraryItem, LibraryStoreError>
+        var scanSync: @MainActor (URL, LibraryStore.ScanIdentities) -> Scan?
+        var scanAsync: @Sendable (URL, LibraryStore.ScanIdentities) async -> Scan?
+        var loadThumbnail: @Sendable (LibraryItem, URL) async -> CGImage?
+
+        static var live: LibraryOperations {
+            let store = LibraryStore()
+            return LibraryOperations(
+                rootIdentity: { store.rootIdentity(at: $0) },
+                save: { snapshot, root, appName, organizeByApp, lease in
+                    await LibraryModel.saveOffMain(
+                        snapshot, in: root, appName: appName, organizeByApp: organizeByApp, lease: lease)
+                },
+                scanSync: { LibraryModel.scan($0, identities: $1) },
+                scanAsync: { await LibraryModel.scanOffMain($0, identities: $1) },
+                loadThumbnail: { item, root in
+                    await Task.detached(priority: .userInitiated) {
+                        Task.isCancelled ? nil : store.loadThumbnail(for: item, in: root)
+                    }.value
+                })
+        }
+    }
+
     @ObservationIgnored private let store = LibraryStore()
+    @ObservationIgnored private let operations: LibraryOperations
+    @ObservationIgnored private let thumbnailLimit: Int
     @ObservationIgnored private var identities = LibraryStore.ScanIdentities()
     @ObservationIgnored private var rootIdentity: LibraryStore.RootIdentity?
     private static let maxUndoBatches = 20
 
-    public init() {}
+    public init() {
+        self.operations = .live
+        self.thumbnailLimit = 48
+    }
+
+    package init(operations: LibraryOperations, thumbnailLimit: Int = 48) {
+        self.operations = operations
+        self.thumbnailLimit = thumbnailLimit
+    }
 
     public private(set) var folders: [LibraryFolderSummary] = []
     public private(set) var unfiledCount = 0
@@ -109,9 +146,9 @@ public final class LibraryModel {
     }
 
     public func reload(root: URL?) {
-        let identity = root.flatMap { store.rootIdentity(at: $0) }
+        let identity = root.flatMap { operations.rootIdentity($0) }
         if rootURL != root || (identity != nil && identity != rootIdentity) { adopt(root, identity) }
-        if let root { apply(Self.scan(root, identities: identities)) }
+        if let root { apply(operations.scanSync(root, identities)) }
     }
 
     /// Starts over on `root` with nothing listed: rows, selection and Undo belong to the old folder.
@@ -134,13 +171,12 @@ public final class LibraryModel {
         _ snapshot: ShareSnapshot, in root: URL, appName: String?, organizeByApp: Bool,
         lease: ExportLease = ExportLease()
     ) async throws(LibraryStoreError) {
-        if rootURL != root { adopt(root, store.rootIdentity(at: root)) }
-        let saved = await Self.saveOffMain(
-            snapshot, in: root, appName: appName, organizeByApp: organizeByApp, lease: lease)
+        if rootURL != root { adopt(root, operations.rootIdentity(root)) }
+        let saved = await operations.save(snapshot, root, appName, organizeByApp, lease)
         // A folder chosen during the write lists its own files.
         while rootURL == root {
             let started = revision
-            let result = await Self.scanOffMain(root, identities: identities)
+            let result = await operations.scanAsync(root, identities)
             guard revision == started else { continue }
             if let result, result.root != rootIdentity {
                 adopt(root, result.root)
@@ -157,7 +193,9 @@ public final class LibraryModel {
     /// (`LibraryArchive.tla`).
     @ObservationIgnored private var revision = 0
 
-    private typealias Scan = (root: LibraryStore.RootIdentity?, items: [LibraryItem], next: LibraryStore.ScanIdentities)
+    package typealias Scan = (
+        root: LibraryStore.RootIdentity?, items: [LibraryItem], next: LibraryStore.ScanIdentities
+    )
 
     private func apply(_ scan: Scan?) {
         revision += 1
@@ -201,10 +239,14 @@ public final class LibraryModel {
     @ObservationIgnored private var thumbnailGeneration = 0
     @ObservationIgnored private var activeThumbnailLoads = 0
     @ObservationIgnored private var thumbnailWaiters: [(id: UUID, continuation: CheckedContinuation<Bool, Never>)] = []
-    private static let thumbnailLimit = 48
     private static let maxConcurrentThumbnails = 4
 
     public var cachedThumbnailCount: Int { thumbnails.count }
+
+    package func hasCachedThumbnail(for id: UUID) -> Bool {
+        if case .ready = thumbnails[id] { return true }
+        return false
+    }
 
     /// Cancels in-flight thumbnail decodes and drops cached bitmaps (e.g. when the Library window
     /// closes) while keeping the scanned rows so reopening reloads only what becomes visible.
@@ -294,8 +336,8 @@ public final class LibraryModel {
                     return rows[id] == nil || Task.isCancelled ? nil : result
                 }
             }
-            let task = Task.detached(priority: .userInitiated) { [store] in
-                Task.isCancelled ? nil : store.loadThumbnail(for: item, in: root)
+            let task = Task { [operations] in
+                Task.isCancelled ? nil : await operations.loadThumbnail(item, root)
             }
             thumbnails[id] = .loading(task)
             let result = await task.value
@@ -304,7 +346,7 @@ public final class LibraryModel {
                 thumbnails[id] = nil
                 return nil
             }
-            if readyOrder.count == Self.thumbnailLimit {
+            if readyOrder.count == thumbnailLimit {
                 thumbnails[readyOrder.removeFirst()] = nil
             }
             readyOrder.append(id)

@@ -82,4 +82,68 @@ struct ExportLeaseTests {
         #expect(lease.whileValid { 1 } == 1)
         #expect(lease.whileValid { 2 } == nil)
     }
+
+    @Test("Property (200 SplitMix64 seeds): randomized claim, fail, and revoke sequences obey lease invariants")
+    func randomizedLeaseStateTransitions() {
+        struct SplitMix64: RandomNumberGenerator {
+            var state: UInt64
+            mutating func next() -> UInt64 {
+                state &+= 0x9E37_79B9_7F4A_7C15
+                var z = state
+                z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+                z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+                return z ^ (z >> 31)
+            }
+        }
+        struct Boom: Error {}
+
+        for seed in 0..<200 {
+            var rng = SplitMix64(state: UInt64(seed) &+ 0xEA5E_0001)
+            let lease = ExportLease()
+            var expectedCommitted = false
+            var expectedRevoked = false
+
+            for _ in 0..<16 {
+                switch Int.random(in: 0...3, using: &rng) {
+                case 0:
+                    let rev = lease.revoke()
+                    #expect(rev == (!expectedCommitted && !expectedRevoked))
+                    if !expectedCommitted { expectedRevoked = true }
+                case 1:
+                    let out = lease.whileValid { 42 }
+                    if expectedCommitted || expectedRevoked {
+                        #expect(out == nil)
+                    } else {
+                        #expect(out == 42)
+                        expectedCommitted = true
+                    }
+                case 2:
+                    let revokeInside = (rng.next() & 1) == 1
+                    let out: Int?? = try? lease.whileValid {
+                        if revokeInside {
+                            #expect(lease.revoke())
+                            expectedRevoked = true
+                        }
+                        throw Boom()
+                    }
+                    #expect(out == nil)
+                default:
+                    let revokeInside = (rng.next() & 1) == 1
+                    let out = lease.whileValid { () -> Int in
+                        if revokeInside { _ = lease.revoke() }
+                        return 7
+                    }
+                    if expectedCommitted || expectedRevoked {
+                        #expect(out == nil)
+                    } else {
+                        #expect(out == 7)
+                        expectedCommitted = true
+                    }
+                }
+                #expect(lease.isCommitted == expectedCommitted)
+                #expect(lease.isRevoked == expectedRevoked)
+                #expect(!(lease.isCommitted && lease.isRevoked))
+            }
+        }
+    }
 }
