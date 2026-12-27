@@ -253,9 +253,12 @@ private final class MaskingRun: SpecSystem {
             await drain(4)
             try #require(!m.document.masks.contains { $0.id == coverID })
             try #require(m.notice == .textLinesCovered(1))
+            let expectedLineDocRect = Rect<DocumentSpace>(
+                x: Double(Self.expectedLine.x), y: Double(Self.expectedLine.y),
+                width: Double(Self.expectedLine.width), height: Double(Self.expectedLine.height))
             let lineMask = try #require(
                 m.document.masks.first { mask in
-                    mask.id != coverID && mask.outputRect == Self.expectedLine.asRect
+                    mask.id != coverID && mask.outputRect == expectedLineDocRect
                         && Self.maskCovers(Self.expectedLine, in: [mask], assetID: assetID)
                 })
             try #require(m.selection == [.mask(lineMask.id)])
