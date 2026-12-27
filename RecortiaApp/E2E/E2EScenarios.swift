@@ -64,6 +64,9 @@
                 id: "editor-window-size", title: "Editors open at one consistent size",
                 run: EditorWindowSizeScenarios.consistentSize),
             E2EScenario(
+                id: "editor-release", title: "A closed editor is let go",
+                run: EditorWindowSizeScenarios.release),
+            E2EScenario(
                 id: "editor-zoom", title: "Wheel zoom acts on mouse wheels only",
                 run: EditorZoomScenarios.zoom),
             E2EScenario(

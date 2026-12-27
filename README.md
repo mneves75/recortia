@@ -4,10 +4,10 @@ A native, local-first macOS screenshot utility: capture, annotate, redact for re
 and share from the menu bar. Nothing leaves your Mac unless you turn on the optional GitHub
 upload. The local Library saves sanitized captures only when you enable it.
 
-The latest published version is **0.29.1** (build 48;
-[0.29.1 release](https://github.com/mneves75/recortia/releases/tag/v0.29.1)). A Library copy that
-fails is reported, Library copies are always PNG, and a locked screen also stops what was asked for a
-moment before it. The physical checks listed under
+The latest published version is **0.29.2** (build 49;
+[0.29.2 release](https://github.com/mneves75/recortia/releases/tag/v0.29.2)). Nothing leaves the
+editor while a redaction is still being drawn, a closed editor frees its memory, and the Library acts
+only on the files it showed. The physical checks listed under
 [Known limitations](#known-limitations) have not run.
 What changed in each version is in [CHANGELOG.md](CHANGELOG.md). Qualification and local
 installation records are in [BACKLOG.json](BACKLOG.json).
@@ -19,8 +19,8 @@ app.
 
 Recortia requires macOS 26 or later on Apple Silicon.
 
-Download `Recortia-0.29.1.dmg` from the
-[0.29.1 release](https://github.com/mneves75/recortia/releases/tag/v0.29.1), open it and drag
+Download `Recortia-0.29.2.dmg` from the
+[0.29.2 release](https://github.com/mneves75/recortia/releases/tag/v0.29.2), open it and drag
 Recortia to Applications. To update, install a newer DMG the same way; there is no in-app updater
 yet.
 

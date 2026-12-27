@@ -94,7 +94,7 @@ extension EditorModel {
     }
 
     /// Closing while recognition runs: it is cancelled and the cover stays.
-    func cancelTextRedaction() {
+    func closeTextRedaction() {
         guard textRedaction != nil else { return }
         settleTextRedaction()
     }

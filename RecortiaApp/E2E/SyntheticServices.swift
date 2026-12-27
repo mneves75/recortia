@@ -360,6 +360,8 @@
             panel?.close()
             panel = nil
         }
+
+        func reportLeftover(_ name: String) {}
     }
 
     /// Records link requests and opens nothing.

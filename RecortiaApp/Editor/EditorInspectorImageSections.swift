@@ -540,6 +540,10 @@ private struct FramingRecipesControls: View {
         case .limitReached: String(localized: "Delete a recipe before saving another.", table: "Editor")
         case .invalidFraming: String(localized: "This framing cannot be saved as a recipe.", table: "Editor")
         case .unavailable: String(localized: "This recipe is no longer available.", table: "Editor")
+        case .notSaved:
+            String(
+                localized: "Recipes cannot change here: a newer version of Recortia saved your settings.",
+                table: "Editor")
         }
     }
 }

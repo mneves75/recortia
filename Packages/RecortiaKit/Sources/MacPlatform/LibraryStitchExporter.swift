@@ -6,8 +6,12 @@ import Imaging
 
 /// Errors from stitching multiple sanitized local library captures into one PNG sheet.
 public enum LibraryStitchExportError: Error, Equatable, Sendable {
+    /// The lease was revoked before the file was written.
+    case canceled
     case invalidCount
     case unsafePath
+    /// A file is not the one the list showed.
+    case changed
     case unreadableItem
     case budgetExceeded
     case encodeFailed
@@ -33,7 +37,9 @@ public enum LibraryStitchExporter {
 
     public static let maxTotalSourcePixels = 160_000_000
 
-    public static func renderPNG(items: [LibraryItem], in root: URL) throws(LibraryStitchExportError) -> Data {
+    static func renderPNG(
+        items: [LibraryItem], in root: URL, listedBy identities: LibraryStore.ScanIdentities? = nil
+    ) throws(LibraryStitchExportError) -> Data {
         guard (StitchLayout.minItems...StitchLayout.maxItems).contains(items.count) else { throw .invalidCount }
 
         let rootFD: Int32
@@ -52,9 +58,9 @@ public enum LibraryStitchExporter {
         for item in items {
             let fd: Int32
             do throws(LibraryStoreError) {
-                fd = try LibraryStore.openPinnedLibraryFile(relativePath: item.relativePath, inRootFD: rootFD)
+                fd = try LibraryStore.openPinnedLibraryFile(item, inRootFD: rootFD, listedBy: identities)
             } catch {
-                throw .unsafePath
+                throw error == .changed ? .changed : .unsafePath
             }
             let sizeResult: Result<(PixelSize, LibraryStore.PinnedFileStamp), LibraryStitchExportError> =
                 autoreleasepool {
@@ -128,17 +134,24 @@ public enum LibraryStitchExporter {
         }
     }
 
-    public static func export(items: [LibraryItem], in root: URL, to destination: URL) throws(LibraryStitchExportError)
-    {
+    package static func export(
+        items: [LibraryItem], in root: URL, listedBy identities: LibraryStore.ScanIdentities? = nil,
+        to destination: URL, lease: ExportLease = ExportLease()
+    ) throws(LibraryStitchExportError) {
         guard destination.isFileURL else { throw .unsafePath }
         let name = destination.lastPathComponent
         guard !name.isEmpty, name != ".", name != "..", !name.contains("/") else { throw .unsafePath }
-        let pngData = try renderPNG(items: items, in: root)
-        do throws(FileSystemFailure) {
-            _ = try POSIXFileSystem().save(
-                pngData, in: destination.deletingLastPathComponent(), overwrite: true
-            ) { _ in [name] }
-        } catch {
+        let pngData = try renderPNG(items: items, in: root, listedBy: identities)
+        // A lock or sleep during the render takes the permission back.
+        let written = lease.whileValid {
+            Result { () throws(FileSystemFailure) in
+                try POSIXFileSystem().save(
+                    pngData, in: destination.deletingLastPathComponent(), overwrite: true
+                ) { _ in [name] }
+            }
+        }
+        guard let written else { throw .canceled }
+        if case .failure(let error) = written {
             if let leftover = error.leftover {
                 throw .leftover(name: leftover)
             }

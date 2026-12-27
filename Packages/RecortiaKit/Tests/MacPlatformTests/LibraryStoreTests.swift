@@ -39,8 +39,7 @@ struct LibraryStoreTests {
         #expect(trashOutcome.records.count == 1)
         #expect(try store.scan(root: root).isEmpty)
 
-        let restoredCount = try store.restore(trashOutcome.records, in: root)
-        #expect(restoredCount == 1)
+        #expect(try store.restore(trashOutcome.records, in: root).isEmpty)
         let afterRestore = try store.scan(root: root)
         #expect(afterRestore.count == 1)
         #expect(afterRestore.first?.relativePath == saved.relativePath)
@@ -94,8 +93,7 @@ struct LibraryStoreTests {
         #expect(FileManager.default.fileExists(atPath: secretOutside.path))
         #expect(partialOutcome.records.map(\.originalRelativePath) == ["valid-atomic.png"])
         #expect(!FileManager.default.fileExists(atPath: validURL.path))
-        let partialRestored = try store.restore(partialOutcome.records, in: root)
-        #expect(partialRestored == 1)
+        #expect(try store.restore(partialOutcome.records, in: root).isEmpty)
         #expect(FileManager.default.fileExists(atPath: validURL.path))
 
         // SEC-43: loadThumbnail must reject non-PNG/JPEG payloads (e.g. GIF89a renamed .png) fail-closed.

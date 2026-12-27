@@ -272,6 +272,9 @@ def main(argv: list[str]) -> int:
         print("\n".join(sorted(set(mismatched))), file=sys.stderr)
     if missing or mismatched:
         return 1
+    if checked == 0:
+        print(f"localization: the .stringsdata for {target} name no string, so nothing was checked", file=sys.stderr)
+        return 1
     print(f"localization: {checked} extracted strings all have pt-BR translations and matching format specifiers")
     return 0
 

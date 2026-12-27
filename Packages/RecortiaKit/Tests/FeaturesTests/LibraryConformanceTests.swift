@@ -320,8 +320,10 @@ private final class ArchiveRun: SpecSystem {
                     out.append(.refuse("w1"))
                 }
             case "started":
+                if !withdrawn.contains("w1") && ws.lease == "failed" { out.append(.withdraw("w1")) }
                 out.append(.readFolder("w1"))
             case "read":
+                if !withdrawn.contains("w1") && ws.lease == "failed" { out.append(.withdraw("w1")) }
                 out.append(.finishScan("w1"))
                 if ws.started == observedRevision && reloads < Self.maxReloads {
                     out.append(.adopt("w1"))
@@ -401,10 +403,12 @@ private final class ArchiveRun: SpecSystem {
 
         case .withdraw(let w):
             withdrawn.insert(w)
-            if let docID = docIDs[w] { h.export.revokeLibraryCopy(of: docID) }
-            let lease = try #require(leases[w])
-            try #require(lease.isRevoked)
-            writers[w]?.lease = "revoked"
+            if writers[w]?.lease == "active" {
+                if let docID = docIDs[w] { h.export.revokeLibraryCopy(of: docID) }
+                let lease = try #require(leases[w])
+                try #require(lease.isRevoked)
+                writers[w]?.lease = "revoked"
+            }
             return [SpecStep("Withdraw", w)]
 
         case .save(let w):
@@ -451,7 +455,7 @@ private final class ArchiveRun: SpecSystem {
             try #require(scanWaiters[w] != nil)
             h.export.endLibraryCopy(lease)
             writers[w]?.phase = "saved"
-            writers[w]?.lease = "reported"
+            writers[w]?.lease = "failed"
             let failedState = state
             writers[w]?.phase = "started"
             writers[w]?.started = observedRevision
@@ -482,13 +486,14 @@ private final class ArchiveRun: SpecSystem {
                 switch ws.lease {
                 case "claimed": try #require(err == nil)
                 case "revoked": try #require(err == .canceled)
-                case "reported": try #require(err == .writeFailed(.diskFull))
+                case "failed", "reported": try #require(err == .writeFailed(.diskFull))
                 default: break
                 }
                 try #require(observedListed == ws.seen)
                 writers[w]?.phase = "idle"
                 writers[w]?.started = 0
                 writers[w]?.seen = []
+                if ws.lease == "failed" { writers[w]?.lease = "reported" }
             } else {
                 nextScanWriters.append(w)
                 waiter.resolve((currentRootID, items, LibraryStore.ScanIdentities()))

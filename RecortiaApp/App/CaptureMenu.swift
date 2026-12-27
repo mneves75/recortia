@@ -19,6 +19,7 @@ final class CaptureMenuPresenter: NSObject {
     private let focus: Focus
     private var isPresenting = false
     private var didChoose = false
+    private var pendingChoice: Task<Void, Never>?
 
     init(actions: any AppActions, focus: Focus = Focus()) {
         self.actions = actions
@@ -58,6 +59,11 @@ final class CaptureMenuPresenter: NSObject {
         guard let raw = sender.representedObject as? String, let command = AppCommand(rawValue: raw) else { return }
         didChoose = true
         // After the menu closes, so the capture UI does not open under the menu's tracking loop.
-        Task { @MainActor [weak actions] in actions?.perform(command) }
+        pendingChoice = Task { @MainActor [weak actions] in
+            if !Task.isCancelled { actions?.perform(command) }
+        }
     }
+
+    /// The screen locked, or the Mac is going to sleep, before the chosen capture could start.
+    func dropPendingChoice() { pendingChoice?.cancel() }
 }

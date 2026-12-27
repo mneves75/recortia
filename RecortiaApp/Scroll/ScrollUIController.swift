@@ -123,9 +123,8 @@ final class ScrollUIController: NSObject, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         guard let closed = notification.object as? NSWindow else { return }
-        closed.toolbar = nil
         closed.contentViewController = nil
-        closed.delegate = nil
+        closed.toolbar = nil
         if closed === review {
             review = nil
             AppPresence.shared.setNeedsRefresh()
@@ -153,9 +152,8 @@ final class ScrollUIController: NSObject, NSWindowDelegate {
         // The review ended another way (Accept, cancel): an open discard question has no answer.
         if let review {
             for sheet in review.sheets { review.endSheet(sheet, returnCode: .abort) }
-            review.toolbar = nil
             review.contentViewController = nil
-            review.delegate = nil
+            review.toolbar = nil
             review.orderOut(nil)
         }
         AppPresence.shared.setNeedsRefresh()

@@ -40,7 +40,11 @@ extension EditorModel {
         environment.settings.preferences.annotationPalette ?? SavedAnnotationPalette()
     }
 
-    private var canChangeAnnotationPalette: Bool {
+    private var canChangeAnnotationPalette: Bool { canKeepPreferences }
+
+    /// False when a change to the saved colors or recipes would be gone after a restart: a newer
+    /// Recortia wrote the settings, and this one leaves them as they are.
+    var canKeepPreferences: Bool {
         guard !isClosed else { return false }
         if case .unsupportedSchema = environment.settings.loadIssue { return false }
         return true

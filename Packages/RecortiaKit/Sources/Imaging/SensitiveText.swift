@@ -263,7 +263,7 @@ public struct SensitiveTextMatcher: Sendable {
             case .atEmail: return hasAt
             case .lostAtEmail: return hasLostAtTail
             case .phone: return hasHighUnicode || asciiDigits >= 8
-            case .phoneHyphen: return hasHyphen && (hasHighUnicode || asciiDigits >= 8)
+            case .phoneHyphen: return (hasHyphen || hasHighUnicode) && (hasHighUnicode || asciiDigits >= 8)
             case .phonePlus: return hasPlus && (hasHighUnicode || asciiDigits >= 8)
             case .paymentCard: return asciiDigits >= 13
             case .credentialUnderscore: return hasUnderscore
@@ -547,9 +547,9 @@ public struct SensitiveTextMatcher: Sendable {
             source:
                 #"\#(leftEdge)(?:\+?55\#(sep)?)?\(?0?\#(areaCode)\)?\#(sep)?(?:9\#(sep)?\d{4}|[2-8]\d{3})\#(sep)?\d{4}\#(rightEdge)"#,
             refinement: .none, preFilter: .phone, maximumUTF16Length: 2 * 21),
-        // Brazilian mobile without area code: 90765-4321.
+        // Brazilian mobile without area code: 90765-4321, with any dash.
         Pattern(
-            name: "phone-br-local", kind: .phone, source: #"\#(leftEdge)9\#(sep)?\d{4}-\d{4}\#(rightEdge)"#,
+            name: "phone-br-local", kind: .phone, source: #"\#(leftEdge)9\#(sep)?\d{4}[\-‐-—]\d{4}\#(rightEdge)"#,
             refinement: .none, preFilter: .phoneHyphen, maximumUTF16Length: 2 * 11),
         // North America: (415) 555-0132, 415-555-0199, +1 415 555 0199.
         Pattern(
@@ -1373,22 +1373,36 @@ func fragmentRuns(_ boxes: [CGRect]) -> [[(index: Int, isGlued: Bool)]] {
     return runs
 }
 
-/// The joined line, then, when a word-sized gap fell next to "@", a dot or a hyphen, the same line
-/// with those gaps closed. Vision can split "ana@acme" from ".com.br" with a gap as wide as a word
-/// space; reading both forms costs a second match pass and can only add masks.
+/// The joined line, then the other ways its gaps can be read, each only when it differs. Every extra
+/// reading costs one match pass and can only add masks.
+///
+/// - Closed: Vision can split "ana@acme" from ".com.br" with a gap as wide as a word space.
+/// - Closed after a dot too: "ana@acme." from "com.br". A sentence can end there as well, and
+///   "git@example.org." joined to "status:ok" would read as something else than an address.
+/// - Open: two words can touch in Vision's boxes, and "ana@example.com" next to "Copy" reads as one
+///   address with a wrong ending, or as none.
 func fragmentReadings(_ parts: [(text: String, isGlued: Bool)]) -> [(text: String, offsets: [Int])] {
     let dashes: Set<Character> = ["-", "‐", "‑", "‒", "–", "—"]
-    var closed = parts
-    for index in parts.indices.dropFirst() where !parts[index].isGlued {
+    var closed = parts, closedAfterDot = parts, open = parts
+    var followsAt = false
+    for index in parts.indices.dropFirst() {
+        open[index].isGlued = false
         let left = parts[index - 1].text.last, right = parts[index].text.first
+        followsAt = followsAt || parts[index - 1].text.contains("@")
         let continues =
             left == "@" || left.map(dashes.contains) == true || right == "@" || right == "."
             || right.map(dashes.contains) == true
         if continues { closed[index].isGlued = true }
+        if continues || (left == "." && followsAt && right?.isLowercase == true) {
+            closedAfterDot[index].isGlued = true
+        }
     }
-    let spaced = joinFragments(parts)
-    guard closed.map(\.isGlued) != parts.map(\.isGlued) else { return [spaced] }
-    return [spaced, joinFragments(closed)]
+    var readings = [parts]
+    for reading in [closed, closedAfterDot, open]
+    where !readings.contains(where: { $0.map(\.isGlued) == reading.map(\.isGlued) }) {
+        readings.append(reading)
+    }
+    return readings.map(joinFragments)
 }
 
 /// Concatenates the fragments of a run, with a space unless a fragment is glued to the previous

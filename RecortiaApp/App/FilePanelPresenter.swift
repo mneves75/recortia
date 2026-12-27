@@ -94,7 +94,7 @@ enum FilePanelPresenter {
 
 /// Bridges an AppKit completion-handler modal prompt to structured concurrency so cancelling the
 /// enclosing task dismisses the prompt and resumes with `.abort`. So does an answer nobody has acted on
-/// when the screen locks or the Mac goes to sleep: the export it allows would start unseen. A prompt that
+/// when the screen locks or the Mac goes to sleep: what it allows would start unseen. A prompt that
 /// stays open through the lock takes its answer afterwards.
 @MainActor
 final class CancellableModalPrompt {

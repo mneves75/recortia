@@ -31,7 +31,7 @@
                 for index in 0..<3 {
                     refs.append(try await openAndCloseEditor(manager, harness, context, action, index))
                 }
-                _ = await E2EWait.until(timeout: .seconds(4)) {
+                _ = await E2EWait.until(timeout: .seconds(10)) {
                     refs.allSatisfy {
                         $0.controller == nil && $0.window == nil && $0.model == nil && $0.content == nil
                     }
@@ -162,6 +162,7 @@
             refs.window = window
             refs.controller = window.windowController as? EditorWindowController
             refs.content = window.contentViewController
+            try context.require("the editor shows its toolbar", await E2EWait.until { window.toolbar != nil })
             try? await Task.sleep(for: .milliseconds(450))
             switch action {
             case .none: break

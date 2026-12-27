@@ -312,6 +312,7 @@ struct MaskingAdmissionTests {
                 model.setShowsOutputPreview(false)
                 model.setShowsOutputPreview(true)
             },
+            Step(name: "scheduleOutputRender", expectation: .refused) { model.scheduleOutputRender() },
             Step(name: "recognizeText", expectation: .explains) {
                 await model.recognizeText()
                 model.dismissNotice()

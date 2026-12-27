@@ -912,9 +912,40 @@ Branch `t3/liquid-glass-redesign` from `origin/main` `5d5afb6`. Spec and evidenc
   failed every time. They now wait until the export needs the test or is over, and all 11 pass with the same
   delay. The app did not change.
 
-## 2026-12-27 — 0.30.0 source candidate (memory, streaming imaging, formal verification, CI speedups)
+## 2026-12-27 — 0.29.2 (defects found by reviewing the source of 0.29.1)
 
-- Branch `t3/4ed84bf9` (from `4979ded`); full plan and measured ledger live in
+- The whole source was read for defects, area by area, and each one was checked in the code before it was
+  fixed. The list is in `CHANGELOG.md`.
+- Every closed editor stayed in memory. A temporary scenario on hosted Macs showed it on the 0.29.1 code: 12 of
+  12 closed editors were still there (run 52148208516). `editor-release` now checks it for good.
+- An independent review (`gpt-6.3-astra`, read-only) said not to ship the first version (`a301d10`), with nine
+  findings. One was new in 0.29.2: a capture that lost its screen access could be saved to the Library when its
+  pin was closed first. All nine are addressed in `7085210`.
+- Each new test was run once without its fix, all fixes taken out together, and each failed on its own
+  assertion. The closed pin has no permanent package test, because its function is too small under the owner's
+  rule: a temporary one failed without the fix, and the `library` scenario now does the same steps.
+- Pruning: `withdrawalRevokesLibraryCopy` drew a redaction to stand for any edit. The new rule about covers made
+  it pass without the rule about edits, so it now draws a rectangle and fails without that rule.
+- The first hosted run of all scenarios failed in `library` (run 52152235071): the scenario moved a row to the
+  Trash that the list had never shown. The app refuses that now, and the scenario uses the listed row.
+- Listing 50,000 files took 0.56 s of processor time with a URL per file and 0.25 s without. A refresh still
+  runs on the main actor.
+- The second round said not to ship `10855a5` either. Undo remembered the file that was looked at instead of
+  the one that reached the Trash, a click with a covering tool stopped the Library copy, a missing folder read
+  as a plain failure, and the pin scenario depended on which render ended first. All four are fixed. The
+  owner's limit of two review rounds is reached, so no reviewer has read the fixes of this round.
+- The missing folder and the click were each run once without their fix, and the tests failed on their own
+  assertions.
+- Final checks of the app code (`0330454`): 75 of 75 scenarios in each language on hosted Macs (run
+  52160061922), hosted CI (run 52160070336) and the full local gate all pass.
+- Known and left: a file swapped in the instant before Move to Trash can still be trashed, and Undo brings it
+  back. A Library capture over 64 MiB is saved, but its thumbnail, PDF and Stitch refuse it.
+- Marcus waived the open release controls again after 0.29.1. The waiver covers 0.29.2 only.
+
+## 2026-12-27 — 0.30.0 source candidate (build 50; memory, streaming imaging, formal verification, CI speedups)
+
+- Branch `t3/4ed84bf9` (originally from `4979ded`, now integrating `0.29.2` build `49` at
+  `ea2dec3`); full plan and measured ledger live in
   `docs/specs/hillclimb-2026-12-27/{plan.md,decision.tsv,pruned-tests.md,rules-or-model-audit.md}`.
 - Track 1 (`0d24426`): broke editor toolbar retain cycle and released closed editor, pin, Settings,
   Onboarding, scrolling review, and Library windows; permanent `window-release` E2E went from 15
@@ -940,10 +971,10 @@ Branch `t3/liquid-glass-redesign` from `origin/main` `5d5afb6`. Spec and evidenc
   upgraded `EditorMaskingLifecycle.tla` and all conformance drivers to real `SpecTrace.explore`
   checks, upgraded `LibraryStoreTests` to a 200-seed sweep, hardened `Scenarios+WindowRelease` /
   `Scenarios+Library` / `Scenarios+CaptureVisibility`, and corrected ledger descriptions.
-- Round 2 `gpt-6.3-astra` review fixes on top of `f82d6ce`: blocked stale Library destructive and
-  export actions while `reloadOffMain` is in flight (`isReloading` + `activeReloadCount` + UI
-  disabling + suspended-scan same-name replacement regression test), fixed `FakeSensitiveText.answer`
-  lazy post-suspension capture and verified exact cover-mask replacement (`coverID` removed,
+- Round 2 `gpt-6.3-astra` review fixes (`ff5e34e`): blocked stale Library destructive and export
+  actions while `reloadOffMain` is in flight (`isReloading` + `activeReloadCount` + UI disabling +
+  suspended-scan same-name replacement regression test), fixed `FakeSensitiveText.answer` lazy
+  post-suspension capture and verified exact cover-mask replacement (`coverID` removed,
   `.textLinesCovered(1)`, selected line mask) in `EditorMaskingConformanceTests`, switched
   `LibraryConcurrencyTests` to deterministic `waiterCount == 1` + `#require(gate.resolve(...))`,
   added `PinnedFileStamp` (`size`/`mtime`/`ctime`) pre/post-read validation in `LibraryStore` and
@@ -951,8 +982,14 @@ Branch `t3/liquid-glass-redesign` from `origin/main` `5d5afb6`. Spec and evidenc
   `[.capture(.permissionDenied)]` in `Scenarios+Library`, and corrected memory-bound/ledger text.
   Signed dry run on `f82d6ce` passed (`Recortia-0.30.0-dev-20261227T194152Z-3854.dmg`, SHA-256
   `02cc392d8348562636d8d68e1d417e06ff2488b13286ca554122fa205b37ede4`; artifact trashed after recording).
+- Merge of `ea2dec3` (`0.29.2`, build `49`) into `0.30.0` (build `50`) plus fixes for the three
+  hosted regressions caught on `f82d6ce`/`ff5e34e`: nested `$0` in `LibraryConcurrencyTests`,
+  re-fetching the reopened onboarding window in `Scenarios+Shell`, and clearing
+  `contentViewController` before `toolbar` without clearing `delegate`/`self.window` inside
+  `windowWillClose` (`EditorWindowManager`, `SettingsWindowController`, `OnboardingView`,
+  `ScrollUIController`).
 - Local console was locked during verification (`CGSSessionScreenIsLocked: True`), so full
   bilingual E2E runs on hosted Macs via `e2e.yml`. Local heavy builds are also paused until 18:30
-  `-03:00` per peer coordination. Source candidate `0.30.0` (build 49) is awaiting hosted CI/E2E,
+  `-03:00` per peer coordination. Source candidate `0.30.0` (build 50) is awaiting hosted CI/E2E,
   local gate after pause, exact-SHA scanner logs, and final `mneves-security` gate before merge or
   release.

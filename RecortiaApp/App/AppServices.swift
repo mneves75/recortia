@@ -67,9 +67,15 @@ private actor StitchEngine {
 
     init(direction: ScrollCaptureDirection) { stitcher = ScrollStitcher(direction: direction) }
 
-    func append(_ frame: CGImage, elapsed: Duration) -> (ScrollAppendResult, Int, PixelSize, Bool) {
+    /// The result, and the stitcher as it was right after it.
+    func append(_ frame: CGImage, elapsed: Duration) -> (ScrollAppendResult, ScrollStitchProgress) {
         let result = stitcher.append(frame, elapsed: elapsed)
-        return (result, stitcher.acceptedFrameCount, stitcher.outputSize, stitcher.endOfPageDetected)
+        return (
+            result,
+            ScrollStitchProgress(
+                acceptedFrameCount: stitcher.acceptedFrameCount, outputSize: stitcher.outputSize,
+                fixedEndLength: stitcher.fixedEndLength, endOfPageDetected: stitcher.endOfPageDetected)
+        )
     }
 
     func preview(maxLength: Int) -> CGImage? { stitcher.preview(maxLength: maxLength) }
@@ -77,27 +83,33 @@ private actor StitchEngine {
     func assemble() throws -> CGImage { try stitcher.assemble() }
 }
 
+private struct ScrollStitchProgress {
+    var acceptedFrameCount = 0
+    var outputSize = PixelSize(width: 0, height: 0)
+    var fixedEndLength = 0
+    var endOfPageDetected = false
+}
+
 final class LiveStitcher: ScrollStitchService {
     private var engine = StitchEngine(direction: .vertical)
-    private(set) var acceptedFrameCount = 0
-    private(set) var outputSize = PixelSize(width: 0, height: 0)
-    private(set) var endOfPageDetected = false
+    private var progress = ScrollStitchProgress()
+
+    var acceptedFrameCount: Int { progress.acceptedFrameCount }
+    var outputSize: PixelSize { progress.outputSize }
+    var fixedEndLength: Int { progress.fixedEndLength }
+    var endOfPageDetected: Bool { progress.endOfPageDetected }
 
     func reset(direction: ScrollCaptureDirection) {
         engine = StitchEngine(direction: direction)
-        acceptedFrameCount = 0
-        outputSize = PixelSize(width: 0, height: 0)
-        endOfPageDetected = false
+        progress = ScrollStitchProgress()
     }
 
     func append(_ frame: CGImage, elapsed: Duration) async -> ScrollAppendResult {
         let current = engine
-        let (result, count, size, ended) = await current.append(frame, elapsed: elapsed)
+        let (result, latest) = await current.append(frame, elapsed: elapsed)
         // A reset during the await replaced the engine; its counters no longer apply.
         guard current === engine else { return result }
-        acceptedFrameCount = count
-        outputSize = size
-        endOfPageDetected = ended
+        progress = latest
         return result
     }
 

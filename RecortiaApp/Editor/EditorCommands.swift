@@ -73,6 +73,8 @@ final class EditorCommands: ObservableObject {
     private(set) weak var keyEditor: EditorWindowController?
     @Published private var revision = 0
     private var windowObservers: [any NSObjectProtocol] = []
+    /// The observation of the key editor; an older one ends at its next change.
+    private var menuObservation = 0
     private var presenceLoop: ObservationLoop?
 
     init() {
@@ -101,13 +103,14 @@ final class EditorCommands: ObservableObject {
     func editorBecameKey(_ editor: EditorWindowController) {
         keyEditor = editor
         changed()
-        observeMenuState(of: editor)
+        menuObservation += 1
+        observeMenuState(of: editor, as: menuObservation)
     }
 
     /// Republishes whenever the key editor changes what a command shows: whether Arrange can act
     /// (selection, text input, masking), the checked tool, Zoom to Selection, the output preview,
     /// whether an export can start, and the inspector tab.
-    private func observeMenuState(of editor: EditorWindowController) {
+    private func observeMenuState(of editor: EditorWindowController, as observation: Int) {
         withObservationTracking {
             let model = editor.model
             _ = model.canArrangeSelection
@@ -120,9 +123,10 @@ final class EditorCommands: ObservableObject {
             _ = editor.panes.chosenInspectorTab
         } onChange: { [weak self, weak editor] in
             Task { @MainActor in
-                guard let self, let editor, self.keyEditor === editor else { return }
+                guard let self, let editor, self.keyEditor === editor, self.menuObservation == observation
+                else { return }
                 self.changed()
-                self.observeMenuState(of: editor)
+                self.observeMenuState(of: editor, as: observation)
             }
         }
     }

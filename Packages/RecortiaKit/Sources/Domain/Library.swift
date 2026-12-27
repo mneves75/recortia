@@ -59,11 +59,14 @@ public enum LibraryViewMode: String, CaseIterable, Hashable, Sendable {
 public struct LibraryTrashUndoRecord: Hashable, Sendable {
     public let originalRelativePath: String
     public let trashedURL: URL
+    /// Moving a file to the Trash keeps it; another file that gets the same name there has its own.
+    public let inode: UInt64
     public let item: LibraryItem
 
-    public init(originalRelativePath: String, trashedURL: URL, item: LibraryItem) {
+    public init(originalRelativePath: String, trashedURL: URL, inode: UInt64, item: LibraryItem) {
         self.originalRelativePath = originalRelativePath
         self.trashedURL = trashedURL
+        self.inode = inode
         self.item = item
     }
 }

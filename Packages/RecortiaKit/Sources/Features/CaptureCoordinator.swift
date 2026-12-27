@@ -15,6 +15,14 @@ public struct CaptureCompletion: Sendable {
     public let requestID: RequestID
     public let session: DocumentSession
     public let purpose: CapturePurpose
+    /// The application a captured window belongs to; nil for a region or a display.
+    public let windowOwner: String?
+}
+
+extension CaptureTarget {
+    fileprivate var windowOwner: String? {
+        if case .window(let window) = self, !window.ownerName.isEmpty { window.ownerName } else { nil }
+    }
 }
 
 /// Pure region-selection rules shared by the coordinator and the overlay (FR-02).
@@ -633,14 +641,14 @@ public final class CaptureCoordinator {
             assets.release(info.id)
             return
         }
-        if let frozenDisplay {
-            do throws(CaptureError) {
-                try verifyFrozenDisplay(frozenDisplay)
-            } catch {
-                assets.release(info.id)
-                handle(error)
-                return
-            }
+        do throws(CaptureError) {
+            // Screen access can go while the image is being prepared.
+            guard permission.isGranted else { throw .permissionDenied }
+            if let frozenDisplay { try verifyFrozenDisplay(frozenDisplay) }
+        } catch {
+            assets.release(info.id)
+            handle(error)
+            return
         }
 
         if case .region(let rect, let display) = target {
@@ -652,7 +660,7 @@ public final class CaptureCoordinator {
                 document: Document(
                     capture: info, windowBackground: preferences.windowCaptureBackground,
                     defaultFraming: preferences.defaultFraming)),
-            purpose: purpose)
+            purpose: purpose, windowOwner: target.windowOwner)
         apply(.captureSucceeded)
         if let mode {
             diagnostics?.record(

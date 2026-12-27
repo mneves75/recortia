@@ -39,7 +39,8 @@ extension EditorModel {
     var currentOutputKey: OutputKey {
         let prefs = environment.settings.preferences
         let scale = ExportCoordinator.resolvedExportScale(
-            baseScale: 1, document: session.document, downscalesRetina: prefs.downscalesRetinaExports)
+            baseScale: prefs.defaultExportScale, document: session.document,
+            downscalesRetina: prefs.downscalesRetinaExports)
         return OutputKey(document: session.document, privacyEpoch: session.privacyEpoch, scale: scale)
     }
 
@@ -137,7 +138,9 @@ extension EditorModel {
         }
     }
 
-    func scheduleOutputRender() {
+    /// Renders the output again when it no longer is what an export would write: after an edit, and
+    /// after an export setting changed.
+    public func scheduleOutputRender() {
         guard !isClosed, admitsAction(), showsOutputPreview, outputTask == nil else { return }
         let key = currentOutputKey
         guard key != installedOutputKey, key != failedOutputKey else { return }

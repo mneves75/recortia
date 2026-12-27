@@ -342,6 +342,8 @@ struct QuickActionsView: View {
     }
 
     static let maxThumbnail = CGSize(width: 240, height: 160)
+    /// Room for a message over the thumbnail of a very wide capture.
+    private static let messageHeight: CGFloat = 64
 
     private var thumbnailSize: CGSize {
         guard let preview = capture.preview, preview.width > 0, preview.height > 0 else { return Self.maxThumbnail }
@@ -358,6 +360,7 @@ struct QuickActionsView: View {
                 .mediaCardBorder(cornerRadius: DesignTokens.Radius.card)
                 .shadow(color: .black.opacity(0.16), radius: 8, y: 3)
                 .frame(width: Self.maxThumbnail.width)
+                .frame(minHeight: Self.messageHeight)
                 .overlay(alignment: .bottom) {
                     if let status {
                         Text(status)

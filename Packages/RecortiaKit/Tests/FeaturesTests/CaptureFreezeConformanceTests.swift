@@ -192,7 +192,9 @@ private final class FreezeRun: SpecSystem {
         }
         // The crop of a still is made off the main actor.
         for _ in 0..<2000 where coordinator.state == .capturing { try await Task.sleep(for: .milliseconds(1)) }
-        try #require(captured == before + (hasLateRead && !waitsForRead ? 0 : 1))
+        // Without screen access nothing is captured, even when the pixels were already read.
+        let isRefused = !permission.isGranted || (hasLateRead && !waitsForRead)
+        try #require(captured == before + (isRefused ? 0 : 1))
         return steps
     }
 }

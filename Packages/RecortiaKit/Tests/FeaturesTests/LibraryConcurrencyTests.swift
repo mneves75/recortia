@@ -70,7 +70,7 @@ struct LibraryConcurrencyTests {
         let activeTasks = (0..<4).map { idx in Task { await model.loadThumbnail(for: items[idx], in: root) } }
         await waitFor("4 active thumbnail waiters") {
             box.lock.withLock { box.active == 4 }
-                && (0..<4).allSatisfy { box.lock.withLock { box.gates["shot-\($0).png"] }?.waiterCount == 1 }
+                && (0..<4).allSatisfy { idx in box.lock.withLock { box.gates["shot-\(idx).png"] }?.waiterCount == 1 }
         }
         #expect(box.lock.withLock { box.active == 4 && box.peakActive == 4 })
 
@@ -92,7 +92,7 @@ struct LibraryConcurrencyTests {
             try #require(gate.resolve(sample))
         }
         await waitFor("2 uncancelled queued callers promoted") {
-            [6, 7].allSatisfy { box.lock.withLock { box.gates["shot-\($0).png"] }?.waiterCount == 1 }
+            [6, 7].allSatisfy { idx in box.lock.withLock { box.gates["shot-\(idx).png"] }?.waiterCount == 1 }
         }
         #expect(box.lock.withLock { box.gates["shot-4.png"] == nil && box.gates["shot-5.png"] == nil })
         #expect(box.lock.withLock { box.peakActive == 4 })
@@ -115,7 +115,7 @@ struct LibraryConcurrencyTests {
         let reuseTasks = (8..<12).map { idx in Task { await model.loadThumbnail(for: items[idx], in: root) } }
         await waitFor("4 reused thumbnail waiters") {
             box.lock.withLock { box.active == 4 }
-                && (8..<12).allSatisfy { box.lock.withLock { box.gates["shot-\($0).png"] }?.waiterCount == 1 }
+                && (8..<12).allSatisfy { idx in box.lock.withLock { box.gates["shot-\(idx).png"] }?.waiterCount == 1 }
         }
         #expect(box.lock.withLock { box.active == 4 && box.peakActive == 4 })
         for idx in 8..<12 {

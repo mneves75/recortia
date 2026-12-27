@@ -299,9 +299,8 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         guard let closed = notification.object as? NSWindow, closed === window else { return }
-        closed.toolbar = nil
         closed.contentViewController = nil
-        closed.delegate = nil
+        closed.toolbar = nil
         window = nil
     }
 

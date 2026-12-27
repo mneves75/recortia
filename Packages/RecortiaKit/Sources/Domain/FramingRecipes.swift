@@ -13,6 +13,8 @@ public struct FramingRecipes: Hashable, Sendable, Codable {
         case limitReached
         case invalidFraming
         case unavailable
+        /// The settings on this Mac cannot be changed, so the recipe would be lost.
+        case notSaved
     }
 
     public static let limit = 12

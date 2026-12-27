@@ -14,8 +14,8 @@ struct PinSlotConformanceTests {
         try await SpecTrace.explore(
             try PinRun(), against: "PinSlotLifecycle",
             actions: [
-                "Render", "Rendered", "Add", "ChangeMasks", "Close", "CloseAll", "KeepOnTop", "ClickThrough",
-                "Unlock", "Reopen", "Registered",
+                "Render", "Rendered", "Add", "ChangeMasks", "Close", "CloseAll", "Lock", "KeepOnTop",
+                "ClickThrough", "Unlock", "Reopen", "Registered",
             ])
     }
 }
@@ -27,14 +27,14 @@ private final class PinRun: SpecSystem {
     enum Move: Hashable {
         case render(Int), rendered(Int, Bool), add(Int)
         case close(Int), keepOnTop(Int, Bool), clickThrough(Int, Bool), reopen(Int)
-        case changeMasks, closeAll, unlock, registered
+        case changeMasks, closeAll, lock, unlock, registered
     }
 
     /// What only the test knows about a pin, from its request on.
     private struct Request {
         let id: Int
         let masks: Int
-        let closings: Int
+        var closings: Int
         let pixels: Int
     }
 
@@ -112,7 +112,7 @@ private final class PinRun: SpecSystem {
     }
 
     var moves: [Move] {
-        var moves: [Move] = [.changeMasks, .closeAll, .unlock, .render(1), .render(2), .add(1), .add(2)]
+        var moves: [Move] = [.changeMasks, .closeAll, .lock, .unlock, .render(1), .render(2), .add(1), .add(2)]
         moves += renders.indices.flatMap { [.rendered($0, true), .rendered($0, false)] }
         for index in pins.indices {
             moves += [.close(index), .keepOnTop(index, true), .keepOnTop(index, false)]
@@ -161,6 +161,11 @@ private final class PinRun: SpecSystem {
             closings += 1
             try fillOtherPlaces()
             return [SpecStep("CloseAll")]
+        case .lock:
+            model.cancelRendering()
+            closings += 1
+            for pin in pins { requests[pin.pin.id]?.closings = closings }
+            return [SpecStep("Lock")]
         case .unlock:
             model.unlockAll()
             return [SpecStep("Unlock")]

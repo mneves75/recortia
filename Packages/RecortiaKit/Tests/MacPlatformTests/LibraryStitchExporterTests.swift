@@ -54,6 +54,12 @@ struct LibraryStitchExporterTests {
         }
 
         let outURL = root.appendingPathComponent("stitched.png")
+        let withdrawn = ExportLease()
+        withdrawn.revoke()
+        #expect(throws: LibraryStitchExportError.canceled) {
+            try LibraryStitchExporter.export(items: [item1, item2], in: root, to: outURL, lease: withdrawn)
+        }
+        #expect(!FileManager.default.fileExists(atPath: outURL.path))
         try LibraryStitchExporter.export(items: [item1, item2], in: root, to: outURL)
         let written = try Data(contentsOf: outURL)
         let chunks = try ContainerInspector.pngChunkTypes(written)
@@ -149,12 +155,14 @@ struct LibraryStitchExporterTests {
     func pinnedFileStampRejectsSameSizeRewrite() throws {
         let root = try TestSupport.makeTemporaryDirectory()
         defer { TestSupport.removeDirectory(root) }
-        let fileURL = root.appendingPathComponent("pinned.bin")
+        let fileURL = root.appendingPathComponent("pinned.png")
         try Data("abcd".utf8).write(to: fileURL)
+        let item = LibraryItem(
+            relativePath: "pinned.png", filename: "pinned.png", folderName: nil, createdAt: Date(), byteCount: 4)
 
         let rootFD = try LibraryStore.openLibraryRoot(root)
         defer { close(rootFD) }
-        let leafFD = try LibraryStore.openPinnedLibraryFile(relativePath: "pinned.bin", inRootFD: rootFD)
+        let leafFD = try LibraryStore.openPinnedLibraryFile(item, inRootFD: rootFD)
         defer { close(leafFD) }
 
         let first = try LibraryStore.readPinnedLibraryFileWithStamp(leafFD)

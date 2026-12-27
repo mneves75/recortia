@@ -110,7 +110,7 @@
             context.check(
                 "Undo Trash starts disabled",
                 try !E2EAccessibilityControl.isEnabled("library.undoTrash", in: frameView, context))
-            model.trashItems([savedA], in: root)
+            model.trashItems(model.items.filter { $0.relativePath == savedA.relativePath }, in: root)
             try context.require(
                 "trashing item leaves one item and enables Undo Trash",
                 await E2EWait.until { model.items.count == 1 && model.canUndoTrash })
@@ -203,37 +203,45 @@
                 "\((try? store.scan(root: root).count) ?? -1) of \(before + 2)")
             let kept = before + 2
 
-            // Automatic Pin: access is withdrawn while the Library copy is still being rendered.
-            harness.settings.update { $0.afterCapture = .pin }
-            let pinMessagesBefore = harness.messages.values.count
-            let firstPinsBefore = Set(harness.features.pins.pins.map(\.id))
-            gate.holdNextSnapshot = true
-            harness.app.perform(.captureRegion)
-            try context.require(
-                "the region for the pin is captured",
-                capture.commitRegion(
-                    E2EActions.desktopRect(SyntheticDesktop.notesWindow), on: harness.capture.display))
-            try context.require("the Library copy waits at the render", await E2EWait.until { gate.isWaiting })
-            harness.permission.isGranted = false
-            gate.release()
-            try context.require(
-                "the withdrawn capture's exports end", await E2EWait.until { harness.app.automaticExportsInFlight == 0 }
-            )
-            let after = try store.scan(root: root).count
-            let pinMessages = Array(harness.messages.values.dropFirst(pinMessagesBefore))
-            context.check(
-                "a capture whose screen access was withdrawn is not saved to the Library", after == kept,
-                "\(after) of \(kept)")
-            context.check(
-                "a withdrawn automatic pin reports screen permission denial once",
-                pinMessages == [.capture(.permissionDenied)], "\(pinMessages)")
-            for pin in harness.features.pins.pins where !firstPinsBefore.contains(pin.id) {
-                harness.features.pins.close(pin.id)
+            // Automatic Pin: access is withdrawn while the Library copy is still being rendered. The
+            // automatic copy waits too, so the pin after it is still on its way.
+            harness.settings.update { ($0.afterCapture, $0.autoCopy) = (.pin, true) }
+            for closesPins in [false, true] {
+                let when = closesPins ? "and its pin closed" : "alone"
+                let pinMessagesBefore = harness.messages.values.count
+                gate.holdsAllSnapshots = true
+                harness.app.perform(.captureRegion)
+                try context.require(
+                    "the region for the pin is captured (\(when))",
+                    capture.commitRegion(
+                        E2EActions.desktopRect(SyntheticDesktop.notesWindow), on: harness.capture.display))
+                try context.require(
+                    "the Library copy waits at the render, before the pin (\(when))",
+                    await E2EWait.until { gate.waitingCount == 2 }
+                        && harness.features.quickActions.isPreparingAutomaticPin)
+                harness.permission.isGranted = false
+                if closesPins { harness.features.quickActions.cancelAutomaticPin() }
+                gate.release()
+                try context.require(
+                    "the withdrawn capture's exports end (\(when))",
+                    await E2EWait.until { harness.app.automaticExportsInFlight == 0 })
+                let after = try store.scan(root: root).count
+                context.check(
+                    "a capture whose screen access was withdrawn is not saved to the Library (\(when))", after == kept,
+                    "\(after) of \(kept)")
+                if !closesPins {
+                    let pinMessages = Array(harness.messages.values.dropFirst(pinMessagesBefore))
+                    context.check(
+                        "a withdrawn automatic pin reports screen permission denial once",
+                        pinMessages == [.capture(.permissionDenied)], "\(pinMessages)")
+                }
+                gate.holdsAllSnapshots = false
+                harness.permission.isGranted = true
             }
-            harness.permission.isGranted = true
 
             // Automatic Pin: if access flips only after pinning completes, the Library copy must
             // still surface the permission denial instead of silently disappearing.
+            harness.settings.update { ($0.afterCapture, $0.autoCopy) = (.pin, false) }
             let latePinMessagesBefore = harness.messages.values.count
             let pinsBefore = Set(harness.features.pins.pins.map(\.id))
             gate.holdNextSnapshot = true
@@ -263,7 +271,7 @@
             harness.permission.isGranted = true
 
             // Both withdrawals happen while the Library copy is still being rendered.
-            harness.settings.update { $0.afterCapture = .showQuickActions }
+            harness.settings.update { ($0.afterCapture, $0.autoCopy) = (.showQuickActions, false) }
             func checkWithdrawn(_ reason: String, by withdraw: () async throws -> Void) async throws {
                 gate.holdNextSnapshot = true
                 harness.app.perform(.captureRegion)

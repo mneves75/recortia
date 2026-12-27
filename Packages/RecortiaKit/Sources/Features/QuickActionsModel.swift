@@ -96,6 +96,12 @@ public final class QuickActionsModel {
 
     public var isPreparingAutomaticPin: Bool { automaticPinPermission != nil }
 
+    /// `documentID` is still becoming an automatic pin and its screen access is gone: nothing of it may
+    /// be kept (PERM-02), and its presentation is about to end with `permissionDenied`.
+    public func lostScreenAccess(for documentID: DocumentID) -> Bool {
+        capture?.session.document.id == documentID && automaticPinPermission?.isGranted == false
+    }
+
     /// Receives the session for Open in Editor; the editor then owns its pixels.
     @ObservationIgnored public var onOpenInEditor: ((DocumentSession) -> Void)?
 
@@ -220,10 +226,7 @@ public final class QuickActionsModel {
             discard()
             return (exports, false, false)
         }
-        guard automaticPinPermission?.isGranted == false else { return nil }
-        if let docID = capture?.session.document.id {
-            export.revokeLibraryCopy(of: docID)
-        }
+        guard let documentID = capture?.session.document.id, lostScreenAccess(for: documentID) else { return nil }
         discard()
         return (exports.filter { $0 != .failed(.staleDocument) }, true, false)
     }
@@ -477,6 +480,10 @@ public final class QuickActionsModel {
 
     private func discard() {
         guard let held = capture else { return }
+        // Closing the pins forgets the permission below, but the Library copy may still wait (PERM-02).
+        if lostScreenAccess(for: held.session.document.id) {
+            export.revokeLibraryCopy(of: held.session.document.id)
+        }
         reset()
         // An export or drag offer still running for this capture ends here; it finds no session.
         export.cancel(documentID: held.session.document.id)

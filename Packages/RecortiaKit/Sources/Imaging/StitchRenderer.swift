@@ -43,8 +43,6 @@ public enum StitchRenderer {
             raster.fill(raster.bounds, with: Self.canvasFill)
             try raster.withTopLeftContext { (context: CGContext) throws(RenderError) in
                 context.interpolationQuality = .high
-                var badges: [Annotation] = []
-                badges.reserveCapacity(plan.cells.count)
                 for cell in plan.cells {
                     let stepError: StitchRenderError? = autoreleasepool {
                         let image: CGImage
@@ -63,13 +61,6 @@ public enum StitchRenderer {
                         context.setLineWidth(1)
                         context.stroke(frame.insetBy(dx: 0.5, dy: 0.5))
                         context.restoreGState()
-                        let badgeStyle = Annotation.Style(
-                            stroke: Self.badgeFill, fill: Self.badgeFill,
-                            lineWidth: max(3.5, cell.badgeRadius / 4.0), opacity: 1, contrastOutline: true)
-                        badges.append(
-                            Annotation(
-                                kind: .step(center: cell.badgeCenter, number: cell.index + 1, style: .filled),
-                                style: badgeStyle))
                         return nil
                     }
                     if let stepError {
@@ -77,7 +68,20 @@ public enum StitchRenderer {
                         return
                     }
                 }
-                try AnnotationRenderer.draw(badges, in: context)
+                for cell in plan.cells {
+                    let badge = Annotation(
+                        kind: .step(center: Point(x: 0, y: 0), number: cell.index + 1, style: .filled),
+                        style: Annotation.Style(
+                            stroke: Self.badgeFill, fill: Self.badgeFill, lineWidth: max(3.5, cell.badgeRadius / 4),
+                            opacity: 1, contrastOutline: true))
+                    context.saveGState()
+                    context.translateBy(x: cell.badgeCenter.x, y: cell.badgeCenter.y)
+                    // A step has a smallest size, so a smaller badge is that one scaled down.
+                    let shrink = min(1, cell.badgeRadius / badge.stepRadius)
+                    context.scaleBy(x: shrink, y: shrink)
+                    try AnnotationRenderer.draw([badge], in: context)
+                    context.restoreGState()
+                }
             }
         } catch {
             throw failure ?? .renderFailed

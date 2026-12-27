@@ -109,6 +109,29 @@ struct Track4CleanRoomImagingTests {
         #expect(d1.presentation.validSavedFraming == nil, "blurredCapture must stay excluded from UserDefaults framing")
     }
 
+    @Test("The shadow leaves the blurred backdrop inside the card as it is", arguments: [0.0, 12])
+    func blurredCaptureSurvivesShadow(cornerRadius: Double) async throws {
+        // A window capture with a transparent margin, where the backdrop shows through.
+        var window = try RenderRaster(width: 160, height: 120)
+        window.fill(PixelRect(x: 20, y: 10, width: 120, height: 100), with: RGBA(r: 220, g: 40, b: 40))
+        let store = ImageStore()
+        let asset = await store.insert(
+            try ImageDecoder.canonicalize(#require(window.makeImage())), origin: .imported)
+        var pixels: [[UInt8]] = []
+        for shadow in [nil, Presentation.Shadow(radius: 8, offsetY: 4, opacity: 0.5)] {
+            var document = Document(asset: asset)
+            document.presentation = Presentation(
+                background: .blurredCapture, padding: 32, cornerRadius: cornerRadius, shadow: shadow)
+            let output = try await PrivacyRenderer(store: store).render(document, scale: 1)
+            let raster = try RenderRaster(image: output)
+            // In the margin, well inside the card.
+            let start = (92 * raster.width + 46) * 4
+            pixels.append(Array(raster.bytes[start..<start + 4]))
+        }
+        #expect(pixels[0] == pixels[1], "\(pixels)")
+        #expect(pixels[0][3] > 60, "the backdrop is there at all")
+    }
+
     @Test("BoundarySnap tightens a rough padded selection onto a high-contrast UI card")
     func boundarySnapTightensCard() throws {
         var raster = try RenderRaster(width: 400, height: 300)

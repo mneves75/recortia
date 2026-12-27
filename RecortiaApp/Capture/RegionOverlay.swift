@@ -532,9 +532,10 @@ final class RegionSelectionView: NSView {
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard isDragging, held == nil, anchor != nil else { return }
+        guard isDragging else { return }
         let raw = eventPoint(from: event)
         if frozenImage != nil { magnifierPointer = raw }
+        guard held == nil, anchor != nil else { return redraw() }
         pointerLeftDisplay = !ScreenChoice.containsInclusive(bounds, raw)
         pointer = localPoint(raw)
         keys = Self.keys(event.modifierFlags)

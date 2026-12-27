@@ -40,6 +40,8 @@ enum RenderEngine {
         var framing = document.presentation
         framing.border = nil
         framing.watermark = nil
+        // Without an aspect ratio there is no spare room for these to place the content in.
+        if framing.aspect == .free { (framing.balancesContent, framing.alignment) = (true, .center) }
         let presented = !framing.isPlain
         try checkBudget(
             document, sources: sources, outputSize: size, map: map, presented: presented, drawsCallouts: true,
@@ -1081,6 +1083,8 @@ enum RenderEngine {
         context.clip(to: rect)
         context.interpolationQuality = .high
         DrawingPrimitives.drawUpright(blurred, in: drawRect, context)
+        // The card's interior is redrawn with `.copy`, which would leave only the scrim there.
+        context.setBlendMode(.normal)
         context.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.14))
         context.fill(rect)
         context.restoreGState()
