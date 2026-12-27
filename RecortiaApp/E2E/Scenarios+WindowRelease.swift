@@ -60,28 +60,40 @@
             // 3. SettingsWindowController releases its closed NSWindow and tab hierarchy.
             let settingsController = SettingsWindowController(model: harness.app)
             settingsController.show()
-            weak var settingsWindowRef: NSWindow? = NSApp.windows.first {
-                $0.toolbarStyle == .preference && $0.isVisible
+            weak var settingsWindowRef: NSWindow?
+            do {
+                let settingsWindow = try context.unwrap(
+                    "settings window is visible",
+                    NSApp.windows.first { $0.toolbarStyle == .preference && $0.isVisible })
+                settingsWindowRef = settingsWindow
+                // Wait a turn so SwiftUI toolbar/tab views materialize.
+                try? await Task.sleep(for: .milliseconds(250))
+                settingsWindow.close()
             }
-            // Wait a turn so SwiftUI toolbar/tab views materialize.
-            try? await Task.sleep(for: .milliseconds(250))
-            settingsWindowRef?.close()
-            _ = await E2EWait.until(timeout: .seconds(2)) { settingsWindowRef == nil }
+            let settingsReleased = await withExtendedLifetime(settingsController) {
+                await E2EWait.until(timeout: .seconds(2)) { settingsWindowRef == nil }
+            }
             context.check(
-                "closed settings window is released", settingsWindowRef == nil,
+                "closed settings window is released", settingsReleased && settingsWindowRef == nil,
                 "settingsWindow \(settingsWindowRef == nil ? "gone" : "ALIVE")")
 
             // 4. OnboardingWindowController releases its window when closed via window.close().
             let onboardingController = OnboardingWindowController()
             onboardingController.show(onboarding: harness.app.onboarding, shortcutStatus: harness.app.shortcutStatus)
-            weak var onboardingWindowRef: NSWindow? = NSApp.windows.first {
-                $0.identifier?.rawValue == "recortia.onboarding"
+            weak var onboardingWindowRef: NSWindow?
+            do {
+                let onboardingWindow = try context.unwrap(
+                    "onboarding window is visible",
+                    NSApp.windows.first { $0.identifier?.rawValue == "recortia.onboarding" && $0.isVisible })
+                onboardingWindowRef = onboardingWindow
+                try? await Task.sleep(for: .milliseconds(250))
+                onboardingWindow.close()
             }
-            try? await Task.sleep(for: .milliseconds(250))
-            onboardingWindowRef?.close()
-            _ = await E2EWait.until(timeout: .seconds(2)) { onboardingWindowRef == nil }
+            let onboardingReleased = await withExtendedLifetime(onboardingController) {
+                await E2EWait.until(timeout: .seconds(2)) { onboardingWindowRef == nil }
+            }
             context.check(
-                "closed onboarding window is released", onboardingWindowRef == nil,
+                "closed onboarding window is released", onboardingReleased && onboardingWindowRef == nil,
                 "onboardingWindow \(onboardingWindowRef == nil ? "gone" : "ALIVE")")
 
             // 5. ScrollUIController review window releases its hosted content when closed.
@@ -93,12 +105,14 @@
                 try? await Task.sleep(for: .milliseconds(150))
                 review.close()
             }
-            _ = await E2EWait.until(timeout: .seconds(2)) { reviewWindowRef == nil }
+            let reviewReleased = await withExtendedLifetime(scrollController) {
+                await E2EWait.until(timeout: .seconds(2)) { reviewWindowRef == nil }
+            }
             context.check(
-                "closed scroll review window is released", reviewWindowRef == nil,
+                "closed scroll review window is released", reviewReleased && reviewWindowRef == nil,
                 "reviewWindow \(reviewWindowRef == nil ? "gone" : "ALIVE")")
 
-            // 6. LibraryWindowController drops cached thumbnails on close while preserving rows.
+            // 6. LibraryWindowController drops cached thumbnails and hosted SwiftUI graph on close.
             let libRoot = harness.output.workDirectory.appending(
                 path: "library-release-e2e", directoryHint: .isDirectory)
             try FileManager.default.createDirectory(at: libRoot, withIntermediateDirectories: true)
@@ -111,16 +125,31 @@
             let libraryModel = LibraryModel()
             let libraryController = LibraryWindowController(
                 model: libraryModel, onChooseFolder: {}, onOpenInEditor: { _ in }, onRevealInFinder: { _ in })
-            libraryModel.reload(root: libRoot)
-            try context.require("library scanned sample item", libraryModel.items.count == 1)
-            let loadedThumb = await libraryModel.loadThumbnail(for: libraryModel.items[0], in: libRoot)
+            libraryController.present(rootURL: libRoot)
+            let libraryWindow = try context.unwrap("library window", libraryController.window)
+            try context.require(
+                "library scanned sample item", await E2EWait.until { libraryModel.items.count == 1 })
+            var loadedThumbWasNonNil = false
+            do {
+                let loadedThumb = await libraryModel.loadThumbnail(for: libraryModel.items[0], in: libRoot)
+                loadedThumbWasNonNil = loadedThumb != nil
+            }
             context.check(
-                "library cached thumbnail before close", loadedThumb != nil && libraryModel.cachedThumbnailCount == 1)
-            libraryController.window?.close()
+                "library cached thumbnail before close",
+                loadedThumbWasNonNil && libraryModel.cachedThumbnailCount == 1)
+            weak var libraryHostRef = libraryWindow.contentViewController
+            try context.require("library hosted view controller exists", libraryHostRef != nil)
+            try? await Task.sleep(for: .milliseconds(200))
+            libraryWindow.close()
+            let hostReleased = await withExtendedLifetime(libraryController) {
+                await E2EWait.until(timeout: .seconds(2)) { libraryHostRef == nil }
+            }
             context.check(
-                "closing library clears cached thumbnails and keeps rows",
-                libraryModel.cachedThumbnailCount == 0 && libraryModel.items.count == 1,
-                "cached=\(libraryModel.cachedThumbnailCount), items=\(libraryModel.items.count)")
+                "closing library releases hosted view, clears thumbnails, and keeps rows",
+                hostReleased && libraryHostRef == nil && libraryModel.cachedThumbnailCount == 0
+                    && libraryModel.items.count == 1,
+                "host=\(libraryHostRef == nil ? "gone" : "ALIVE"), cached=\(libraryModel.cachedThumbnailCount), "
+                    + "items=\(libraryModel.items.count)")
         }
 
         @inline(never)

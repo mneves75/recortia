@@ -283,7 +283,15 @@ final class AppModel: AppActions {
             do {
                 guard let root else { throw LibraryStoreError.invalidRoot }
                 let snapshot = try await exporter.makeSanitizedSnapshot(for: source, options: options)
-                guard let self, !lease.isRevoked, permission?.isGranted != false else { return }
+                guard let self, !lease.isRevoked else { return }
+                if permission?.isGranted == false {
+                    exporter.revokeLibraryCopy(of: session.document.id)
+                    if !permissionState.permissionDeniedReported {
+                        permissionState.permissionDeniedReported = true
+                        self.showMessage(.capture(.permissionDenied), .app)
+                    }
+                    return
+                }
                 try await self.libraryModel.archive(
                     snapshot, in: root, appName: appName, organizeByApp: organizeByApp, lease: lease)
             } catch {
@@ -734,7 +742,7 @@ final class AppModel: AppActions {
             } onCancel: {
                 presentation.cancel()
             }
-            if !Task.isCancelled, outcome.permissionDenied {
+            if !Task.isCancelled, outcome.permissionDenied, !permissionState.permissionDeniedReported {
                 permissionState.permissionDeniedReported = true
                 self?.showMessage(.capture(.permissionDenied), .app)
             }

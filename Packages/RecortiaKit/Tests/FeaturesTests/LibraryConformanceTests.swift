@@ -9,103 +9,31 @@ import Testing
 @Suite("LibraryModel follows LibraryThumbnail.tla and LibraryArchive.tla (ADR-015)")
 @MainActor
 struct LibraryConformanceTests {
-    @Test("Thumbnail requests, retires, late completions, and cache eviction conform to LibraryThumbnail.tla")
+    @Test("Thumbnail requests, retires, late completions, cache eviction, and resets explore LibraryThumbnail.tla")
     func thumbnails() async throws {
-        // Scenario 1: concurrent requests, retire before completion, late completion dropped, eviction at limit 2.
-        do {
-            let run = try ThumbnailRun()
-            var lines = [TraceLine(action: nil, params: [], state: run.state)]
-            let steps: [ThumbnailRun.Move] = [
-                .request("a"),
-                .request("b"),
-                .retire("a"),
-                .complete("a", true),
-                .complete("b", true),
-                .request("c"),
-                .complete("c", true),
-                .retire("b"),
-                .retire("c"),
-            ]
-            for move in steps { lines += try await run.trace(move) }
-            try await SpecTrace.check(lines, against: "LibraryThumbnail")
-        }
-
-        // Scenario 2: failed decode clears pending without caching; retry succeeds; limit=2 evicts oldest.
-        do {
-            let run = try ThumbnailRun()
-            var lines = [TraceLine(action: nil, params: [], state: run.state)]
-            let steps: [ThumbnailRun.Move] = [
-                .request("a"),
-                .complete("a", false),
-                .request("a"),
-                .complete("a", true),
-                .request("b"),
-                .complete("b", true),
-                .request("c"),
-                .complete("c", true),
-            ]
-            #expect(run.cachedCount == 0)
-            for move in steps { lines += try await run.trace(move) }
-            #expect(run.cachedCount == 2)
-            try await SpecTrace.check(lines, against: "LibraryThumbnail")
-        }
+        try await SpecTrace.explore(
+            try ThumbnailRun(), against: "LibraryThumbnail",
+            actions: ["Request", "Retire", "Complete", "Again"])
     }
 
-    @Test("Library copies, withdrawals, stale scans, adoptions, and reloads conform to LibraryArchive.tla")
+    @Test("Library copies, withdrawals, stale scans, adoptions, and reloads explore LibraryArchive.tla")
     func archive() async throws {
-        // Scenario 1: w1 saves + scans; w2 starts, closes mid-copy, gets withdrawn and refused; w1 finishes.
-        do {
-            let run = ArchiveRun()
-            var lines = [TraceLine(action: nil, params: [], state: run.state)]
-            let steps: [ArchiveRun.Move] = [
-                .capture("w1", "a"),
-                .capture("w2", "b"),
-                .save("w1"),
-                .startScan("w1"),
-                .readFolder("w1"),
-                .close("w2"),
-                .withdraw("w2"),
-                .refuse("w2"),
-                .finishScan("w1"),
-                .startScan("w2"),
-                .readFolder("w2"),
-                .finishScan("w2"),
-            ]
-            for move in steps { lines += try await run.trace(move) }
-            try await SpecTrace.check(lines, against: "LibraryArchive")
-        }
+        try await SpecTrace.explore(
+            ArchiveRun(mode: .singleWriterFull), against: "LibraryArchive",
+            actions: [
+                "Capture", "Close", "Withdraw", "Save", "Refuse", "Fail",
+                "StartScan", "ReadFolder", "FinishScan", "Adopt", "Next", "Again",
+            ])
+    }
 
-        // Scenario 2: stale scan after Reload retries instead of bringing back a trashed row; Fail + Adopt.
-        do {
-            let run = ArchiveRun()
-            var lines = [TraceLine(action: nil, params: [], state: run.state)]
-            let steps: [ArchiveRun.Move] = [
-                .capture("w1", "a"),
-                .save("w1"),
-                .startScan("w1"),
-                .readFolder("w1"),
-                .finishScan("w1"),
-                .capture("w2", "b"),
-                .save("w2"),
-                .startScan("w2"),
-                .readFolder("w2"),
-                .reload("a"),
-                .finishScan("w2"),
-                .startScan("w2"),
-                .readFolder("w2"),
-                .adopt("w2"),
-                .startScan("w2"),
-                .readFolder("w2"),
-                .finishScan("w2"),
-                .capture("w1", "c"),
-                .fail("w1"),
-                .startScan("w1"),
-                .readFolder("w1"),
-                .finishScan("w1"),
-            ]
-            for move in steps { lines += try await run.trace(move) }
-            try await SpecTrace.check(lines, against: "LibraryArchive")
-        }
+    @Test("Two concurrent Library writers interleave captures, withdrawals, saves, and stale scans")
+    func archiveConcurrentWriters() async throws {
+        try await SpecTrace.explore(
+            ArchiveRun(mode: .twoWriterConcurrency), against: "LibraryArchive",
+            actions: [
+                "Capture", "Withdraw", "Save", "Refuse",
+                "StartScan", "ReadFolder", "FinishScan", "Again",
+            ])
     }
 }
 
@@ -115,29 +43,28 @@ private final class WeakBox<T: AnyObject> {
 }
 
 @MainActor
-private final class ThumbnailRun {
+private final class ThumbnailRun: SpecSystem {
     enum Move: Hashable {
         case request(String)
         case retire(String)
         case complete(String, Bool)
+        case again
     }
 
+    private static let allNames = ["a", "b", "c"]
     private let root = URL(fileURLWithPath: "/tmp/recortia-thumb-conformance")
     private let rootID = LibraryStore.RootIdentity(device: 1, inode: 100, birthSeconds: 1, birthNanoseconds: 0)
     private let sampleImage: CGImage
     private let box = WeakBox<ThumbnailRun>()
     private let model: LibraryModel
     private var allItems: [String: LibraryItem] = [:]
-    private var live: Set<String> = ["a", "b", "c"]
+    private var diskLive: Set<String> = Set(allNames)
     private var pending: [String: Pending<CGImage?>] = [:]
-    private var ready: Set<String> = []
     private var tasks: [String: Task<CGImage?, Never>] = [:]
-
-    var cachedCount: Int { model.cachedThumbnailCount }
 
     init() throws {
         sampleImage = try #require(makeImage(width: 4, height: 4))
-        for name in ["a", "b", "c"] {
+        for name in Self.allNames {
             allItems[name] = LibraryItem(
                 relativePath: "\(name).png", filename: "\(name).png", folderName: nil,
                 createdAt: Date(timeIntervalSince1970: 100), byteCount: 16)
@@ -149,7 +76,7 @@ private final class ThumbnailRun {
             save: { _, _, _, _, _ in .failure(.canceled) },
             scanSync: { _, next in
                 guard let run = box.value else { return nil }
-                return (rootID, run.live.sorted().compactMap { run.allItems[$0] }, next)
+                return (rootID, run.diskLive.sorted().compactMap { run.allItems[$0] }, next)
             },
             scanAsync: { _, next in (rootID, [], next) },
             loadThumbnail: { item, _ in
@@ -168,12 +95,47 @@ private final class ThumbnailRun {
         model.reload(root: root)
     }
 
-    var state: [String: Any] {
-        ["live": live.sorted(), "pending": pending.keys.sorted(), "ready": ready.sorted()]
+    private var observedLive: Set<String> {
+        Set(model.items.map { $0.filename.replacingOccurrences(of: ".png", with: "") })
     }
 
-    func trace(_ move: Move) async throws -> [TraceLine] {
-        let step: SpecStep
+    private var observedReady: Set<String> {
+        Set(Self.allNames.filter { model.hasCachedThumbnail(for: allItems[$0]!.id) })
+    }
+
+    var state: [String: AnyHashable] {
+        [
+            "live": observedLive.sorted(),
+            "pending": pending.keys.sorted(),
+            "ready": observedReady.sorted(),
+        ]
+    }
+
+    var place: AnyHashable {
+        [observedLive.sorted(), pending.keys.sorted(), observedReady.sorted()] as [AnyHashable]
+    }
+
+    var moves: [Move] {
+        let live = observedLive
+        let ready = observedReady
+        if live.isEmpty && pending.isEmpty { return [.again] }
+        var out: [Move] = []
+        for id in Self.allNames {
+            if live.contains(id) && !ready.contains(id) && pending[id] == nil {
+                out.append(.request(id))
+            }
+            if live.contains(id) {
+                out.append(.retire(id))
+            }
+            if pending[id] != nil {
+                out.append(.complete(id, true))
+                out.append(.complete(id, false))
+            }
+        }
+        return out
+    }
+
+    func make(_ move: Move) async throws -> [SpecStep] {
         switch move {
         case .request(let id):
             guard let item = allItems[id] else { return [] }
@@ -181,29 +143,31 @@ private final class ThumbnailRun {
             pending[id] = waiter
             tasks[id] = Task { [model, root] in await model.loadThumbnail(for: item, in: root) }
             await drain(16)
-            step = SpecStep("Request", id)
+            return [SpecStep("Request", id)]
         case .retire(let id):
-            live.remove(id)
-            ready.remove(id)
+            diskLive.remove(id)
             model.reload(root: root)
-            step = SpecStep("Retire", id)
+            try #require(!observedLive.contains(id) && !observedReady.contains(id))
+            return [SpecStep("Retire", id)]
         case .complete(let id, let ok):
             guard let waiter = pending.removeValue(forKey: id) else { return [] }
+            let wasLive = observedLive.contains(id)
             waiter.resolve(ok ? sampleImage : nil)
-            _ = await tasks.removeValue(forKey: id)?.value
-            if ok && live.contains(id) {
-                ready = live.filter { model.hasCachedThumbnail(for: allItems[$0]!.id) }
-                #expect(ready.count <= 2)
-                #expect(ready.count == model.cachedThumbnailCount)
-            }
-            step = SpecStep("Complete", id, ok)
+            let returned = await tasks.removeValue(forKey: id)?.value
+            try #require((returned != nil) == (ok && wasLive))
+            try #require(observedReady.count <= 2)
+            return [SpecStep("Complete", id, ok)]
+        case .again:
+            diskLive = Set(Self.allNames)
+            model.reload(root: root)
+            try #require(observedLive == Set(Self.allNames) && observedReady.isEmpty)
+            return [SpecStep("Again")]
         }
-        return [TraceLine(action: step.action, params: step.params, state: state)]
     }
 }
 
 @MainActor
-private final class ArchiveRun {
+private final class ArchiveRun: SpecSystem {
     enum Move: Hashable {
         case capture(String, String)
         case close(String)
@@ -215,7 +179,8 @@ private final class ArchiveRun {
         case readFolder(String)
         case finishScan(String)
         case adopt(String)
-        case reload(String)
+        case reload(String?)
+        case again
     }
 
     private struct WriterState: Hashable {
@@ -225,8 +190,26 @@ private final class ArchiveRun {
         var pixels = "none"
         var started = 0
         var seen: Set<String> = []
+
+        var json: [String: AnyHashable] {
+            [
+                "phase": phase,
+                "lease": lease,
+                "file": file,
+                "pixels": pixels,
+                "started": started,
+                "seen": seen.sorted(),
+            ]
+        }
     }
 
+    enum Mode { case singleWriterFull, twoWriterConcurrency }
+
+    private static let allFiles = ["a", "b", "c"]
+    private static let writerNames = ["w1", "w2"]
+    private static let maxReloads = 1
+
+    private let mode: Mode
     private let h = EditorHarness()
     private let rootA = URL(fileURLWithPath: "/tmp/recortia-archive-a")
     private let rootID1 = LibraryStore.RootIdentity(device: 1, inode: 1, birthSeconds: 1, birthNanoseconds: 0)
@@ -234,11 +217,10 @@ private final class ArchiveRun {
     private var currentRootID: LibraryStore.RootIdentity
     private let box = WeakBox<ArchiveRun>()
     private let model: LibraryModel
+    private var baselineRevision = 0
     private var disk: Set<String> = []
-    private var listed: Set<String> = []
-    private var revision = 0
     private var reloads = 0
-    private var unused: Set<String> = ["a", "b", "c"]
+    private var unused: Set<String> = Set(allFiles)
     private var withdrawn: Set<String> = []
     private var writers: [String: WriterState] = ["w1": WriterState(), "w2": WriterState()]
     private var leases: [String: ExportLease] = [:]
@@ -248,7 +230,8 @@ private final class ArchiveRun {
     private var nextScanWriters: [String] = []
     private var archiveTasks: [String: Task<LibraryStoreError?, Never>] = [:]
 
-    init() {
+    init(mode: Mode) {
+        self.mode = mode
         currentRootID = rootID1
         let box = self.box
         let ops = LibraryModel.LibraryOperations(
@@ -289,14 +272,98 @@ private final class ArchiveRun {
         model = LibraryModel(operations: ops)
         box.value = self
         model.reload(root: rootA)
+        baselineRevision = model.currentRevision
     }
 
-    var state: [String: Any] {
-        ["disk": disk.sorted(), "listed": listed.sorted()]
+    private var observedListed: Set<String> {
+        Set(model.items.map { $0.filename.replacingOccurrences(of: ".png", with: "") })
     }
 
-    func trace(_ move: Move) async throws -> [TraceLine] {
-        let step: SpecStep
+    private var observedRevision: Int { model.currentRevision - baselineRevision }
+
+    var state: [String: AnyHashable] {
+        var writerJSON: [String: AnyHashable] = [:]
+        for name in Self.writerNames { writerJSON[name] = writers[name]!.json }
+        return [
+            "disk": disk.sorted(),
+            "listed": observedListed.sorted(),
+            "revision": observedRevision,
+            "reloads": reloads,
+            "withdrawn": withdrawn.sorted(),
+            "unused": unused.sorted(),
+            "writers": writerJSON,
+        ]
+    }
+
+    var place: AnyHashable { state }
+
+    var moves: [Move] {
+        var out: [Move] = []
+        let allIdle = Self.writerNames.allSatisfy { writers[$0]!.phase == "idle" }
+        if allIdle && (unused.count < Self.allFiles.count || !disk.isEmpty || reloads > 0) {
+            out.append(.again)
+        }
+        switch mode {
+        case .singleWriterFull:
+            if unused.count == 3, writers["w1"]!.phase == "idle" {
+                out.append(.capture("w1", "a"))
+            }
+            let ws = writers["w1"]!
+            if ws.pixels == "kept" { out.append(.close("w1")) }
+            switch ws.phase {
+            case "rendering":
+                if !withdrawn.contains("w1") { out.append(.withdraw("w1")) }
+                if leases["w1"]?.isRevoked == false {
+                    out.append(.save("w1"))
+                    out.append(.fail("w1"))
+                } else if leases["w1"]?.isRevoked == true {
+                    out.append(.refuse("w1"))
+                }
+            case "started":
+                out.append(.readFolder("w1"))
+            case "read":
+                out.append(.finishScan("w1"))
+                if ws.started == observedRevision && reloads < Self.maxReloads {
+                    out.append(.adopt("w1"))
+                }
+            default:
+                break
+            }
+            if reloads < Self.maxReloads {
+                out.append(.reload(observedListed.sorted().first))
+            }
+        case .twoWriterConcurrency:
+            let w1Phase = writers["w1"]!.phase
+            if unused.count == 3, w1Phase == "idle" {
+                out.append(.capture("w1", "a"))
+            } else if unused.count == 2, writers["w2"]!.phase == "idle",
+                w1Phase == "rendering" || w1Phase == "read"
+            {
+                out.append(.capture("w2", "b"))
+            }
+            for w in Self.writerNames {
+                let ws = writers[w]!
+                switch ws.phase {
+                case "rendering":
+                    if !withdrawn.contains(w) { out.append(.withdraw(w)) }
+                    if leases[w]?.isRevoked == false {
+                        out.append(.save(w))
+                    } else if leases[w]?.isRevoked == true {
+                        out.append(.refuse(w))
+                    }
+                case "started":
+                    out.append(.readFolder(w))
+                case "read":
+                    out.append(.finishScan(w))
+                default:
+                    break
+                }
+            }
+        }
+        return out
+    }
+
+    func make(_ move: Move) async throws -> [SpecStep] {
         switch move {
         case .capture(let w, let f):
             let docID = DocumentID()
@@ -319,22 +386,27 @@ private final class ArchiveRun {
                 }
             }
             await drain(16)
-            step = SpecStep("Capture", w, f)
+            try #require(saveWaiters[w] != nil && !lease.isRevoked)
+            return [SpecStep("Capture", w, f)]
+
         case .close(let w):
-            var ws = writers[w]!
             if let docID = docIDs[w] {
                 h.export.afterLibraryCopy(of: docID) { [weak self] in
                     self?.writers[w]?.pixels = "none"
                 }
             }
-            ws.pixels = ws.phase == "rendering" ? "leaving" : "none"
-            writers[w] = ws
-            step = SpecStep("Close", w)
+            let isRendering = writers[w]?.phase == "rendering"
+            writers[w]?.pixels = isRendering ? "leaving" : "none"
+            return [SpecStep("Close", w)]
+
         case .withdraw(let w):
             withdrawn.insert(w)
             if let docID = docIDs[w] { h.export.revokeLibraryCopy(of: docID) }
+            let lease = try #require(leases[w])
+            try #require(lease.isRevoked)
             writers[w]?.lease = "revoked"
-            step = SpecStep("Withdraw", w)
+            return [SpecStep("Withdraw", w)]
+
         case .save(let w):
             let ws = writers[w]!, lease = leases[w]!, waiter = saveWaiters.removeValue(forKey: w)!
             let item = LibraryItem(
@@ -345,41 +417,58 @@ private final class ArchiveRun {
             nextScanWriters.append(w)
             waiter.resolve(.success(item))
             await drain(16)
+            try #require(scanWaiters[w] != nil)
+            h.export.endLibraryCopy(lease)
             writers[w]?.phase = "saved"
             writers[w]?.lease = "claimed"
-            if writers[w]?.pixels == "leaving" { writers[w]?.pixels = "none" }
-            h.export.endLibraryCopy(lease)
-            step = SpecStep("Save", w)
+            let savedState = state
+            writers[w]?.phase = "started"
+            writers[w]?.started = observedRevision
+            writers[w]?.seen = []
+            return [SpecStep("Save", w, state: savedState), SpecStep("StartScan", w)]
+
         case .refuse(let w):
             let lease = leases[w]!, waiter = saveWaiters.removeValue(forKey: w)!
             try #require(lease.isRevoked)
             nextScanWriters.append(w)
             waiter.resolve(.failure(.canceled))
             await drain(16)
-            writers[w]?.phase = "saved"
-            if writers[w]?.pixels == "leaving" { writers[w]?.pixels = "none" }
+            try #require(scanWaiters[w] != nil)
             h.export.endLibraryCopy(lease)
-            step = SpecStep("Refuse", w)
+            writers[w]?.phase = "saved"
+            let refusedState = state
+            writers[w]?.phase = "started"
+            writers[w]?.started = observedRevision
+            writers[w]?.seen = []
+            return [SpecStep("Refuse", w, state: refusedState), SpecStep("StartScan", w)]
+
         case .fail(let w):
             let lease = leases[w]!, waiter = saveWaiters.removeValue(forKey: w)!
             try #require(ExportCoordinator.libraryCopyFailure(LibraryStoreError.writeFailed(.diskFull)) == .diskFull)
             nextScanWriters.append(w)
             waiter.resolve(.failure(.writeFailed(.diskFull)))
             await drain(16)
+            try #require(scanWaiters[w] != nil)
+            h.export.endLibraryCopy(lease)
             writers[w]?.phase = "saved"
             writers[w]?.lease = "reported"
-            if writers[w]?.pixels == "leaving" { writers[w]?.pixels = "none" }
-            h.export.endLibraryCopy(lease)
-            step = SpecStep("Fail", w)
+            let failedState = state
+            writers[w]?.phase = "started"
+            writers[w]?.started = observedRevision
+            writers[w]?.seen = []
+            return [SpecStep("Fail", w, state: failedState), SpecStep("StartScan", w)]
+
         case .startScan(let w):
             writers[w]?.phase = "started"
-            writers[w]?.started = revision
+            writers[w]?.started = observedRevision
             writers[w]?.seen = []
-            step = SpecStep("StartScan", w)
+            return [SpecStep("StartScan", w)]
+
         case .readFolder(let w):
             writers[w]?.phase = "read"
             writers[w]?.seen = disk
-            step = SpecStep("ReadFolder", w)
+            return [SpecStep("ReadFolder", w)]
+
         case .finishScan(let w):
             let ws = writers[w]!, waiter = scanWaiters.removeValue(forKey: w)!
             let items = ws.seen.sorted().map { name in
@@ -387,11 +476,16 @@ private final class ArchiveRun {
                     relativePath: "\(name).png", filename: "\(name).png", folderName: nil,
                     createdAt: Date(timeIntervalSince1970: 10), byteCount: 1)
             }
-            if ws.started == revision {
-                listed = ws.seen
-                revision += 1
+            if ws.started == observedRevision {
                 waiter.resolve((currentRootID, items, LibraryStore.ScanIdentities()))
-                _ = await archiveTasks.removeValue(forKey: w)?.value
+                let err = await archiveTasks.removeValue(forKey: w)?.value ?? nil
+                switch ws.lease {
+                case "claimed": try #require(err == nil)
+                case "revoked": try #require(err == .canceled)
+                case "reported": try #require(err == .writeFailed(.diskFull))
+                default: break
+                }
+                try #require(observedListed == ws.seen)
                 writers[w]?.phase = "idle"
                 writers[w]?.started = 0
                 writers[w]?.seen = []
@@ -399,30 +493,57 @@ private final class ArchiveRun {
                 nextScanWriters.append(w)
                 waiter.resolve((currentRootID, items, LibraryStore.ScanIdentities()))
                 await drain(16)
+                try #require(scanWaiters[w] != nil)
                 writers[w]?.phase = "saved"
+                let retryState = state
+                writers[w]?.phase = "started"
+                writers[w]?.started = observedRevision
+                writers[w]?.seen = []
+                return [SpecStep("FinishScan", w, state: retryState), SpecStep("StartScan", w)]
             }
-            step = SpecStep("FinishScan", w)
+            return [SpecStep("FinishScan", w)]
+
         case .adopt(let w):
             let waiter = scanWaiters.removeValue(forKey: w)!
             reloads += 1
             let otherID = currentRootID == rootID1 ? rootID2 : rootID1
-            listed = []
-            revision += 1
+            currentRootID = otherID
             nextScanWriters.append(w)
             waiter.resolve((otherID, [], LibraryStore.ScanIdentities()))
-            currentRootID = otherID
             await drain(16)
+            try #require(observedListed.isEmpty && scanWaiters[w] != nil)
             writers[w]?.phase = "saved"
-            step = SpecStep("Adopt", w)
+            let adoptState = state
+            writers[w]?.phase = "started"
+            writers[w]?.started = observedRevision
+            writers[w]?.seen = []
+            return [SpecStep("Adopt", w, state: adoptState), SpecStep("StartScan", w)]
+
         case .reload(let removed):
             reloads += 1
-            if !removed.isEmpty { disk.remove(removed) }
-            listed = disk
-            revision += 1
+            if let removed { disk.remove(removed) }
             model.reload(root: rootA)
-            // Reload lives inside Next in LibraryArchive.tla because its parameter ranges over `listed`.
-            step = SpecStep("Next")
+            try #require(observedListed == disk)
+            return [SpecStep("Next")]
+
+        case .again:
+            for task in archiveTasks.values { task.cancel() }
+            archiveTasks.removeAll()
+            saveWaiters.removeAll()
+            scanWaiters.removeAll()
+            nextScanWriters.removeAll()
+            leases.removeAll()
+            docIDs.removeAll()
+            disk.removeAll()
+            withdrawn.removeAll()
+            unused = Set(Self.allFiles)
+            reloads = 0
+            writers = ["w1": WriterState(), "w2": WriterState()]
+            let otherID = currentRootID == rootID1 ? rootID2 : rootID1
+            currentRootID = otherID
+            model.reload(root: rootA)
+            baselineRevision = model.currentRevision
+            return [SpecStep("Again")]
         }
-        return [TraceLine(action: step.action, params: step.params, state: state)]
     }
 }

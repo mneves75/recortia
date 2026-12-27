@@ -22,7 +22,9 @@ struct LibraryView: View {
         }
         .frame(minWidth: 680, minHeight: 440)
         .onAppear {
-            model.reload(root: model.rootURL)
+            if let root = model.rootURL {
+                Task { await model.reloadOffMain(root: root) }
+            }
         }
     }
 
@@ -229,7 +231,7 @@ struct LibraryView: View {
             .keyboardShortcut("z", modifiers: .command)
             .accessibilityIdentifier("library.undoTrash")
             Button {
-                model.reload(root: root)
+                Task { await model.reloadOffMain(root: root) }
             } label: {
                 Label("Refresh", systemImage: "arrow.clockwise")
             }

@@ -205,6 +205,8 @@
 
             // Automatic Pin: access is withdrawn while the Library copy is still being rendered.
             harness.settings.update { $0.afterCapture = .pin }
+            let pinMessagesBefore = harness.messages.values.count
+            let firstPinsBefore = Set(harness.features.pins.pins.map(\.id))
             gate.holdNextSnapshot = true
             harness.app.perform(.captureRegion)
             try context.require(
@@ -218,9 +220,45 @@
                 "the withdrawn capture's exports end", await E2EWait.until { harness.app.automaticExportsInFlight == 0 }
             )
             let after = try store.scan(root: root).count
+            let pinMessages = harness.messages.values.dropFirst(pinMessagesBefore).map(\.title)
             context.check(
                 "a capture whose screen access was withdrawn is not saved to the Library", after == kept,
                 "\(after) of \(kept)")
+            context.check(
+                "a withdrawn automatic pin reports screen permission denial once",
+                pinMessages.count == 1, "\(pinMessages)")
+            for pin in harness.features.pins.pins where !firstPinsBefore.contains(pin.id) {
+                harness.features.pins.close(pin.id)
+            }
+            harness.permission.isGranted = true
+
+            // Automatic Pin: if access flips only after pinning completes, the Library copy must
+            // still surface the permission denial instead of silently disappearing.
+            let latePinMessagesBefore = harness.messages.values.count
+            let pinsBefore = Set(harness.features.pins.pins.map(\.id))
+            gate.holdNextSnapshot = true
+            harness.app.perform(.captureRegion)
+            try context.require(
+                "the late-withdrawal region for the pin is captured",
+                capture.commitRegion(
+                    E2EActions.desktopRect(SyntheticDesktop.notesWindow), on: harness.capture.display))
+            try context.require(
+                "the late-withdrawal pin appears",
+                await E2EWait.until { harness.features.pins.pins.count > pinsBefore.count })
+            try context.require(
+                "the late-withdrawal Library copy waits at the render", await E2EWait.until { gate.isWaiting })
+            harness.permission.isGranted = false
+            gate.release()
+            try context.require(
+                "the late-withdrawal exports end", await E2EWait.until { harness.app.automaticExportsInFlight == 0 })
+            let latePinMessages = harness.messages.values.dropFirst(latePinMessagesBefore).map(\.title)
+            context.check(
+                "a Library copy dropped by late permission loss after Pin reports denial once",
+                latePinMessages.count == 1 && (try store.scan(root: root).count) == kept,
+                "\(latePinMessages)")
+            for pin in harness.features.pins.pins where !pinsBefore.contains(pin.id) {
+                harness.features.pins.close(pin.id)
+            }
             harness.permission.isGranted = true
 
             // Both withdrawals happen while the Library copy is still being rendered.

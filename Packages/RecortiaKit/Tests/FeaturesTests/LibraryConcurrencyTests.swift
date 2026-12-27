@@ -27,8 +27,129 @@ struct LibraryConcurrencyTests {
         return data as Data
     }
 
-    @Test("Concurrent thumbnail loads finish cleanly even when half are cancelled mid-flight")
-    func concurrentLoadsAndCancellationDoNotDeadlockOrLeakSlots() async throws {
+    @Test("Bounded 4-slot queue enforces peak concurrency, handles queued/active cancellations, and reuses all 4 slots")
+    func controlledQueueAndCancellationReuseAllSlots() async throws {
+        let root = URL(fileURLWithPath: "/tmp/recortia-lib-controlled")
+        let rootID = LibraryStore.RootIdentity(device: 1, inode: 77, birthSeconds: 1, birthNanoseconds: 0)
+        let items = (0..<12).map { index in
+            LibraryItem(
+                relativePath: "shot-\(index).png", filename: "shot-\(index).png", folderName: nil,
+                createdAt: Date(timeIntervalSince1970: Double(index)), byteCount: 100)
+        }
+        let sample = try #require(makeImage(width: 4, height: 4))
+        final class GateBox: @unchecked Sendable {
+            let lock = NSLock()
+            var gates: [String: Pending<CGImage?>] = [:]
+            var active = 0
+            var peakActive = 0
+            var started: [String] = []
+        }
+        let box = GateBox()
+        let ops = LibraryModel.LibraryOperations(
+            rootIdentity: { _ in rootID },
+            save: { _, _, _, _, _ in .failure(.canceled) },
+            scanSync: { _, next in (rootID, items, next) },
+            scanAsync: { _, next in (rootID, items, next) },
+            loadThumbnail: { item, _ in
+                let gate = box.lock.withLock { () -> Pending<CGImage?> in
+                    let g = box.gates[item.filename] ?? Pending<CGImage?>()
+                    box.gates[item.filename] = g
+                    box.active += 1
+                    box.peakActive = max(box.peakActive, box.active)
+                    box.started.append(item.filename)
+                    return g
+                }
+                let out = await gate.wait()
+                box.lock.withLock { box.active -= 1 }
+                return out
+            })
+        let model = LibraryModel(operations: ops)
+        model.reload(root: root)
+
+        // Start 4 active loads and verify they all enter the loader concurrently.
+        let activeTasks = (0..<4).map { idx in Task { await model.loadThumbnail(for: items[idx], in: root) } }
+        await drain(16)
+        #expect(box.lock.withLock { box.active == 4 && box.peakActive == 4 })
+
+        // Enqueue 4 more callers; none may enter until a slot frees.
+        let queuedTasks = (4..<8).map { idx in Task { await model.loadThumbnail(for: items[idx], in: root) } }
+        await drain(16)
+        #expect(box.lock.withLock { box.active == 4 && box.peakActive == 4 && box.started.count == 4 })
+
+        // Cancel 2 queued callers and 2 active callers separately.
+        queuedTasks[0].cancel()
+        queuedTasks[1].cancel()
+        activeTasks[0].cancel()
+        activeTasks[1].cancel()
+        await drain(16)
+
+        // Resolve the 4 active gates; the 2 non-cancelled queued callers (6 and 7) must take the freed slots.
+        for idx in 0..<4 {
+            let gate = box.lock.withLock { box.gates["shot-\(idx).png"] }
+            gate?.resolve(sample)
+        }
+        await drain(24)
+        #expect(box.lock.withLock { box.peakActive == 4 })
+        #expect(await activeTasks[0].value == nil)
+        #expect(await activeTasks[1].value == nil)
+        #expect(await activeTasks[2].value != nil)
+        #expect(await activeTasks[3].value != nil)
+        #expect(await queuedTasks[0].value == nil)
+        #expect(await queuedTasks[1].value == nil)
+
+        for idx in 4..<8 {
+            let gate = box.lock.withLock { box.gates["shot-\(idx).png"] }
+            gate?.resolve(sample)
+        }
+        #expect(await queuedTasks[2].value != nil)
+        #expect(await queuedTasks[3].value != nil)
+        #expect(box.lock.withLock { box.active == 0 && box.peakActive == 4 })
+
+        // Reuse all 4 slots simultaneously with items 8..11.
+        let reuseTasks = (8..<12).map { idx in Task { await model.loadThumbnail(for: items[idx], in: root) } }
+        await drain(16)
+        #expect(box.lock.withLock { box.active == 4 && box.peakActive == 4 })
+        for idx in 8..<12 {
+            let gate = box.lock.withLock { box.gates["shot-\(idx).png"] }
+            gate?.resolve(sample)
+        }
+        for task in reuseTasks { #expect(await task.value != nil) }
+        #expect(box.lock.withLock { box.active == 0 && box.peakActive == 4 })
+    }
+
+    @Test("clearThumbnails rejects late results for both initiating and coalesced callers")
+    func coalescedCallerRespectsGenerationInvalidation() async throws {
+        let root = URL(fileURLWithPath: "/tmp/recortia-lib-coalesce")
+        let rootID = LibraryStore.RootIdentity(device: 1, inode: 88, birthSeconds: 1, birthNanoseconds: 0)
+        let item = LibraryItem(
+            relativePath: "shared.png", filename: "shared.png", folderName: nil,
+            createdAt: Date(timeIntervalSince1970: 10), byteCount: 64)
+        let sample = try #require(makeImage(width: 4, height: 4))
+        let gate = Pending<CGImage?>()
+        let ops = LibraryModel.LibraryOperations(
+            rootIdentity: { _ in rootID },
+            save: { _, _, _, _, _ in .failure(.canceled) },
+            scanSync: { _, next in (rootID, [item], next) },
+            scanAsync: { _, next in (rootID, [item], next) },
+            loadThumbnail: { _, _ in await gate.wait() })
+        let model = LibraryModel(operations: ops)
+        model.reload(root: root)
+
+        let first = Task { await model.loadThumbnail(for: item, in: root) }
+        await drain(12)
+        let second = Task { await model.loadThumbnail(for: item, in: root) }
+        await drain(12)
+
+        model.clearThumbnails()
+        gate.resolve(sample)
+
+        #expect(await first.value == nil)
+        #expect(await second.value == nil)
+        #expect(model.cachedThumbnailCount == 0)
+    }
+
+    @Test("Real-disk thumbnail loads succeed and reload after clearThumbnails")
+    func diskSmokeLoadAndClear() async throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("recortia-lib-conc-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -36,7 +157,7 @@ struct LibraryConcurrencyTests {
 
         let store = LibraryStore()
         let png = try Self.makePNG(width: 400, height: 240)
-        for i in 0..<12 {
+        for i in 0..<4 {
             let snap = ShareSnapshot(
                 documentID: DocumentID(), revision: 1, privacyEpoch: 1, format: .png,
                 pixelSize: PixelSize(width: 400, height: 240), bytes: png,
@@ -46,23 +167,17 @@ struct LibraryConcurrencyTests {
 
         let model = LibraryModel()
         model.reload(root: root)
-        #expect(model.items.count == 12)
-
-        // Launch all 12 thumbnail loads concurrently and cancel every even one immediately.
-        var tasks: [Task<CGImage?, Never>] = []
-        for (index, item) in model.items.enumerated() {
-            let task = Task { await model.loadThumbnail(for: item, in: root) }
-            if index.isMultiple(of: 2) { task.cancel() }
-            tasks.append(task)
+        #expect(model.items.count == 4)
+        let results = await withTaskGroup(of: Bool.self) { group in
+            for item in model.items {
+                group.addTask { await model.loadThumbnail(for: item, in: root) != nil }
+            }
+            var ok = 0
+            for await loaded in group where loaded { ok += 1 }
+            return ok
         }
-        var oddImages = 0
-        for (index, task) in tasks.enumerated() {
-            let image = await task.value
-            if !index.isMultiple(of: 2), image != nil { oddImages += 1 }
-        }
-        #expect(oddImages == 6)
+        #expect(results == 4)
 
-        // Clear and reload one cancelled item to prove no concurrency slot was leaked.
         model.clearThumbnails()
         #expect(model.cachedThumbnailCount == 0)
         let reloaded = await model.loadThumbnail(for: model.items[0], in: root)

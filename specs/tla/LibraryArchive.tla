@@ -106,12 +106,20 @@ Reload(removed) ==
     /\ revision' = revision + 1
     /\ UNCHANGED <<writers, unused, withdrawn>>
 
+Again ==
+    /\ \A w \in Writers : writers[w].phase = "idle"
+    /\ disk' = {} /\ listed' = {} /\ revision' = 0
+    /\ writers' = [w \in Writers |-> Idle]
+    /\ unused' = Files /\ reloads' = 0
+    /\ withdrawn' = {}
+
 Next ==
     \/ \E w \in Writers :
         \/ \E f \in Files : Capture(w, f)
         \/ Close(w) \/ Withdraw(w) \/ Save(w) \/ Refuse(w) \/ Fail(w)
         \/ StartScan(w) \/ ReadFolder(w) \/ FinishScan(w) \/ Adopt(w)
     \/ \E removed \in SUBSET listed : Reload(removed)
+    \/ Again
     \/ UNCHANGED vars
 Spec == Init /\ [][Next]_vars
 

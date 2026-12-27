@@ -221,6 +221,9 @@ public final class QuickActionsModel {
             return (exports, false, false)
         }
         guard automaticPinPermission?.isGranted == false else { return nil }
+        if let docID = capture?.session.document.id {
+            export.revokeLibraryCopy(of: docID)
+        }
         discard()
         return (exports.filter { $0 != .failed(.staleDocument) }, true, false)
     }

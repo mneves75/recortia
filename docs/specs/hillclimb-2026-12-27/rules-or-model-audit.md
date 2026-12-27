@@ -25,7 +25,7 @@ Follow-up to [rules-or-model.md](../hillclimb-2026-12-24/rules-or-model.md). Eva
 |---|---|
 | Checking editor/window leaks after refactors | Permanent bilingual E2E scenario `window-release` (`0d24426`) |
 | Checking `LibraryThumbnail`, `LibraryArchive`, and `EditorMaskingLifecycle` match TLA+ specs | `everystate conform` Swift conformance tests + `verify-tla.py` (14/14 specs, 0 unverified hand-checks) (`aaf1c9c`) |
-| Measuring 5K PNG thumbnail and 12-frame stitch RAM deltas | Explicit regression guards in `ThumbnailAndStitchTests.swift` + `LibraryConcurrencyTests.swift` (`fb66b6e`) |
+| Measuring 5K PNG thumbnail and 12-frame stitch RAM deltas | Verified by one-off release benchmark recorded in `decision.tsv` (`T2-01..03`; not executed as RSS assertions in CI). Functional/SEC-43/EXIF/concurrency guards live in `ThumbnailAndStitchTests.swift`, `LibraryStitchExporterTests.swift`, and `LibraryConcurrencyTests.swift` |
 | Detecting slow static scans or serial script suites | Pre-compiled regex scans (`17.0x`) + parallel `test-doctor.py` (`5.9x` suite speedup) (`de3bf7c`) |
 | Enforcing `0.29.1` Library-copy error reporting after permission flip | Deterministic `LibraryCopyPermissionState.permissionDeniedReported` + `shouldReportLibraryCopyFailure` regression (`aaf1c9c`) |
 | Keeping `EditorInspectorView.swift` navigable | Split 2,105 LOC monolith into 5 cohesive section files (`EditorInspector{View,FormatSections,Controls,PixelSections,ImageSections}.swift`) |

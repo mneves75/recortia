@@ -96,6 +96,54 @@ struct LibraryStitchExporterTests {
         }
     }
 
+    @Test("LibraryStitchExporter handles non-square JPEGs with EXIF orientations 5-8 without metadata")
+    func stitchHandlesEXIFOrientations5Through8() throws {
+        let root = try TestSupport.makeTemporaryDirectory()
+        defer { TestSupport.removeDirectory(root) }
+
+        func jpegBytes(width: Int, height: Int, orientation: Int) throws -> Data {
+            let colorSpace = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+            let ctx = try #require(
+                CGContext(
+                    data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                    space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            ctx.setFillColor(CGColor(srgbRed: 0.2, green: 0.5, blue: 0.8, alpha: 1))
+            ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+            let image = try #require(ctx.makeImage())
+            let data = NSMutableData()
+            let dest = try #require(CGImageDestinationCreateWithData(data, "public.jpeg" as CFString, 1, nil))
+            let props: [CFString: Any] = [
+                kCGImagePropertyOrientation: orientation,
+                kCGImageDestinationLossyCompressionQuality: 0.9,
+            ]
+            CGImageDestinationAddImage(dest, image, props as CFDictionary)
+            try #require(CGImageDestinationFinalize(dest))
+            return data as Data
+        }
+
+        let items = try [5, 6, 7, 8].map { orientation -> LibraryItem in
+            let name = "exif-\(orientation).jpg"
+            let bytes = try jpegBytes(width: 160, height: 80, orientation: orientation)
+            try bytes.write(to: root.appendingPathComponent(name))
+            return LibraryItem(
+                relativePath: name, filename: name, folderName: nil, createdAt: Date(),
+                byteCount: Int64(bytes.count))
+        }
+
+        let expectedPlan = try StitchLayout.arrange(
+            sizes: Array(repeating: PixelSize(width: 80, height: 160), count: 4))
+        let stitched = try LibraryStitchExporter.renderPNG(items: items, in: root)
+        let chunks = try ContainerInspector.pngChunkTypes(stitched)
+        let allowed: Set<String> = ["IHDR", "PLTE", "tRNS", "sRGB", "iCCP", "gAMA", "cHRM", "IDAT", "IEND"]
+        #expect(chunks.first == "IHDR" && chunks.last == "IEND")
+        #expect(Set(chunks).isSubset(of: allowed))
+        #expect(ContainerInspector.propertyKeys(stitched).isDisjoint(with: ["{Exif}", "{TIFF}", "{GPS}", "{IPTC}"]))
+        let source = try #require(CGImageSourceCreateWithData(stitched as CFData, nil))
+        let props = try #require(CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any])
+        #expect(props[kCGImagePropertyPixelWidth] as? Int == expectedPlan.canvasSize.width)
+        #expect(props[kCGImagePropertyPixelHeight] as? Int == expectedPlan.canvasSize.height)
+    }
+
     @Test("DiagnosticsLog.revealableFileURL reveals only regular non-symlink diagnostics files")
     func revealableLogRejectsSymlink() async throws {
         let root = try TestSupport.makeTemporaryDirectory()

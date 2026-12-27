@@ -4,9 +4,10 @@
 \* (EditorModel+AutoRedaction.swift, EditorModel+TextRedaction.swift, EditorModel+Export.swift,
 \* EditorModel+Recognition.swift).
 \*
-\* Per EditorModel+Recognition.swift, screen lock stops text-only redaction (keeping its full
-\* cover) and cancels pending automatic exports, while automatic masking finishes locally so the
-\* fresh capture stays protected (and nothing exports until the lock clears or masking succeeds).
+\* Automatic redaction (`autoState`) and text-only redaction (`textRunning`) are tracked separately
+\* so text-only redaction can start after automatic masking fails while closing still drops a failed
+\* capture. Screen lock stops text-only redaction (keeping its full cover) and cancels pending
+\* automatic exports, while automatic masking finishes locally so the fresh capture stays protected.
 
 \* Defects this spec must catch. The configuration plants none; verify-tla.py plants each one.
 \* BUG exportWhileMasking breaks NeverExportUnmasked
@@ -16,106 +17,120 @@
 CONSTANT Bugs
 
 VARIABLES
-    mode,             \* idle, runningAuto, runningTextOnly, done, failed, closed
-    screenLocked,     \* TRUE after lock/sleep interrupts pending masking
-    exportWaiter,     \* none, waiting, admitted, refused
-    keptAtClose,      \* none, kept, dropped
-    lastOpenMode,     \* mode immediately before Close
-    textCoverIntact   \* TRUE while a drawn text-only redaction retains full coverage
-vars == <<mode, screenLocked, exportWaiter, keptAtClose, lastOpenMode, textCoverIntact>>
+    autoState,          \* none, running, done, failed
+    textRunning,        \* TRUE while a drawn text-only redaction waits for recognition
+    closed,             \* TRUE after Close until Again
+    screenLocked,       \* TRUE after lock/sleep interrupts pending masking
+    exportWaiter,       \* none, waiting, admitted, refused
+    keptAtClose,        \* none, kept, dropped
+    closedAuto,         \* autoState immediately before Close
+    closedTextRunning,  \* textRunning immediately before Close
+    textCoverIntact     \* TRUE while a drawn text-only redaction retains full coverage
+vars == <<autoState, textRunning, closed, screenLocked, exportWaiter, keptAtClose, closedAuto, closedTextRunning, textCoverIntact>>
+
+IsPending == autoState = "running" \/ textRunning
 
 Init ==
-    /\ mode = "idle"
+    /\ autoState = "none"
+    /\ textRunning = FALSE
+    /\ closed = FALSE
     /\ screenLocked = FALSE
     /\ exportWaiter = "none"
     /\ keptAtClose = "none"
-    /\ lastOpenMode = "idle"
+    /\ closedAuto = "none"
+    /\ closedTextRunning = FALSE
     /\ textCoverIntact = TRUE
 
 StartAuto ==
-    /\ mode = "idle"
-    /\ mode' = "runningAuto"
+    /\ ~closed /\ autoState = "none" /\ ~textRunning
+    /\ autoState' = "running"
     /\ screenLocked' = FALSE
     /\ exportWaiter' = "none"
-    /\ UNCHANGED <<keptAtClose, lastOpenMode, textCoverIntact>>
+    /\ UNCHANGED <<textRunning, closed, keptAtClose, closedAuto, closedTextRunning, textCoverIntact>>
 
+\* Allowed from none, done, and failed (matching EditorModel+TextRedaction.swift).
 StartTextOnly ==
-    /\ mode \in {"idle", "done"}
-    /\ mode' = "runningTextOnly"
+    /\ ~closed /\ ~IsPending
+    /\ textRunning' = TRUE
     /\ screenLocked' = FALSE
     /\ exportWaiter' = "none"
     /\ textCoverIntact' = TRUE
-    /\ UNCHANGED <<keptAtClose, lastOpenMode>>
+    /\ UNCHANGED <<autoState, closed, keptAtClose, closedAuto, closedTextRunning>>
 
 RequestExportWait ==
-    /\ mode = "runningAuto" /\ exportWaiter = "none"
+    /\ ~closed /\ autoState = "running" /\ exportWaiter = "none"
     /\ exportWaiter' = IF "exportWhileMasking" \in Bugs THEN "admitted" ELSE "waiting"
-    /\ UNCHANGED <<mode, screenLocked, keptAtClose, lastOpenMode, textCoverIntact>>
+    /\ UNCHANGED <<autoState, textRunning, closed, screenLocked, keptAtClose, closedAuto, closedTextRunning, textCoverIntact>>
 
 RequestManualExport ==
-    /\ mode \in {"idle", "runningAuto", "runningTextOnly", "done", "failed"}
+    /\ ~closed
     /\ exportWaiter' =
-        IF mode \in {"runningAuto", "runningTextOnly"} /\ "exportWhileMasking" \notin Bugs
+        IF IsPending /\ "exportWhileMasking" \notin Bugs
         THEN "refused"
         ELSE "admitted"
-    /\ UNCHANGED <<mode, screenLocked, keptAtClose, lastOpenMode, textCoverIntact>>
+    /\ UNCHANGED <<autoState, textRunning, closed, screenLocked, keptAtClose, closedAuto, closedTextRunning, textCoverIntact>>
 
 AutoLanded ==
-    /\ mode = "runningAuto"
-    /\ mode' = "done"
+    /\ ~closed /\ autoState = "running" /\ ~textRunning
+    /\ autoState' = "done"
     /\ exportWaiter' = IF exportWaiter = "waiting" THEN "admitted" ELSE exportWaiter
-    /\ UNCHANGED <<screenLocked, keptAtClose, lastOpenMode, textCoverIntact>>
+    /\ UNCHANGED <<textRunning, closed, screenLocked, keptAtClose, closedAuto, closedTextRunning, textCoverIntact>>
 
 AutoFail ==
-    /\ mode = "runningAuto"
-    /\ mode' = "failed"
+    /\ ~closed /\ autoState = "running" /\ ~textRunning
+    /\ autoState' = "failed"
     /\ exportWaiter' = IF exportWaiter = "waiting" THEN "refused" ELSE exportWaiter
-    /\ UNCHANGED <<screenLocked, keptAtClose, lastOpenMode, textCoverIntact>>
+    /\ UNCHANGED <<textRunning, closed, screenLocked, keptAtClose, closedAuto, closedTextRunning, textCoverIntact>>
 
 TextLinesLanded ==
-    /\ mode = "runningTextOnly"
-    /\ mode' = "done"
+    /\ ~closed /\ textRunning
+    /\ textRunning' = FALSE
     /\ textCoverIntact' = TRUE
-    /\ UNCHANGED <<screenLocked, exportWaiter, keptAtClose, lastOpenMode>>
+    /\ UNCHANGED <<autoState, closed, screenLocked, exportWaiter, keptAtClose, closedAuto, closedTextRunning>>
 
 TextKeepCover ==
-    /\ mode = "runningTextOnly"
-    /\ mode' = "done"
+    /\ ~closed /\ textRunning
+    /\ textRunning' = FALSE
     /\ textCoverIntact' = IF "dropTextCoverOnFailure" \in Bugs THEN FALSE ELSE TRUE
-    /\ UNCHANGED <<screenLocked, exportWaiter, keptAtClose, lastOpenMode>>
+    /\ UNCHANGED <<autoState, closed, screenLocked, exportWaiter, keptAtClose, closedAuto, closedTextRunning>>
 
 Lock ==
-    /\ mode \in {"runningAuto", "runningTextOnly"}
+    /\ ~closed /\ IsPending
     /\ screenLocked' = TRUE
-    /\ mode' =
-        IF mode = "runningTextOnly" /\ "lockLeavesTextRedactionRunning" \notin Bugs
-        THEN "done"
-        ELSE mode
+    /\ textRunning' =
+        IF textRunning /\ "lockLeavesTextRedactionRunning" \notin Bugs
+        THEN FALSE
+        ELSE textRunning
     /\ exportWaiter' = IF exportWaiter = "waiting" THEN "refused" ELSE exportWaiter
     /\ textCoverIntact' =
-        IF mode = "runningTextOnly" /\ "dropTextCoverOnFailure" \in Bugs THEN FALSE ELSE TRUE
-    /\ UNCHANGED <<keptAtClose, lastOpenMode>>
+        IF textRunning /\ "dropTextCoverOnFailure" \in Bugs THEN FALSE ELSE textCoverIntact
+    /\ UNCHANGED <<autoState, closed, keptAtClose, closedAuto, closedTextRunning>>
 
 Close ==
-    /\ mode # "closed"
-    /\ lastOpenMode' = mode
+    /\ ~closed
+    /\ closedAuto' = autoState
+    /\ closedTextRunning' = textRunning
     /\ keptAtClose' =
-        IF mode \in {"idle", "done"}
-           \/ (mode = "failed" /\ "keepFailedCaptureOnClose" \in Bugs)
+        IF ~IsPending /\ (autoState # "failed" \/ "keepFailedCaptureOnClose" \in Bugs)
         THEN "kept"
         ELSE "dropped"
-    /\ mode' = "closed"
+    /\ closed' = TRUE
+    /\ autoState' = IF autoState = "running" THEN "failed" ELSE autoState
+    /\ textRunning' = FALSE
     /\ exportWaiter' = IF exportWaiter = "waiting" THEN "refused" ELSE exportWaiter
     /\ textCoverIntact' = TRUE
     /\ UNCHANGED <<screenLocked>>
 
 Again ==
-    /\ mode = "closed"
-    /\ mode' = "idle"
+    /\ closed
+    /\ autoState' = "none"
+    /\ textRunning' = FALSE
+    /\ closed' = FALSE
     /\ screenLocked' = FALSE
     /\ exportWaiter' = "none"
     /\ keptAtClose' = "none"
-    /\ lastOpenMode' = "idle"
+    /\ closedAuto' = "none"
+    /\ closedTextRunning' = FALSE
     /\ textCoverIntact' = TRUE
 
 Next ==
@@ -127,13 +142,13 @@ Next ==
 Spec == Init /\ [][Next]_vars
 
 NeverExportUnmasked ==
-    exportWaiter = "admitted" => mode \in {"idle", "done", "failed", "closed"}
+    exportWaiter = "admitted" => (closed \/ ~IsPending)
 
 LockStopsTextRedaction ==
-    screenLocked => mode # "runningTextOnly"
+    screenLocked => ~textRunning
 
 KeptOnCloseMatchesMasking ==
-    keptAtClose = "kept" => lastOpenMode \in {"idle", "done"}
+    keptAtClose = "kept" => (~closedTextRunning /\ closedAuto \in {"none", "done"})
 
 TextRedactionCoversWholeArea ==
     textCoverIntact = TRUE

@@ -20,19 +20,9 @@ struct EditorWindowSizingTests {
 
     @Test("Property (200 SplitMix64 seeds): initialContentSize always fits visibleFrame and respects minimum")
     func sizingClampProperty() {
-        struct SplitMix64: RandomNumberGenerator {
-            var state: UInt64
-            mutating func next() -> UInt64 {
-                state &+= 0x9E37_79B9_7F4A_7C15
-                var z = state
-                z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
-                z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
-                return z ^ (z >> 31)
-            }
-        }
         let minSize = EditorWindowSizing.minimumContentSize
         for seed in 0..<200 {
-            var rng = SplitMix64(state: UInt64(seed) &+ 0x512E_0001)
+            var rng = SplitMix64(seed: UInt64(seed) &+ 0x512E_0001)
             let vw = Double.random(in: 900...6016, using: &rng)
             let vh = Double.random(in: 600...3384, using: &rng)
             let visible = Size<DesktopSpace>(width: vw, height: vh)

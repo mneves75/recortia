@@ -26,54 +26,114 @@ private final class MaskingRun: SpecSystem {
         case autoLanded, autoFail, textLinesLanded, textKeepCover, lock, close, again
     }
 
+    private enum AutoPhase: String, Hashable { case none, running, done, failed }
+    private enum WaiterState: String, Hashable { case none, waiting, admitted, refused }
+    private enum CloseKept: String, Hashable { case none, kept, dropped }
+
     private struct Boom: Error {}
 
+    private static let coverRect = Rect<DocumentSpace>(x: 0, y: 0, width: 6, height: 6)
+    private static let expectedSourceArea = PixelRect(x: 0, y: 0, width: 6, height: 6)
+    private static let expectedLine = PixelRect(x: 1, y: 1, width: 3, height: 2)
+
     private var harness = EditorHarness()
-    private var mode = "idle"
     private var screenLocked = false
-    private var exportWaiter = "none"
-    private var keptAtClose = "none"
-    private var lastOpenMode = "idle"
+    private var exportWaiter: WaiterState = .none
+    private var keptAtClose: CloseKept = .none
+    private var closedAuto: AutoPhase = .none
+    private var closedTextRunning = false
     private var textCoverIntact = true
     private var pendingAuto: Pending<Void>?
     private var pendingText: Pending<Void>?
+    private var textAssetID: AssetID?
     private var batchTask: Task<[ExportOutcome], Never>?
     private var model: EditorModel?
 
+    private var observedAuto: AutoPhase {
+        guard let m = model else { return closedAuto }
+        switch m.autoRedaction {
+        case .off: return .none
+        case .pending: return .running
+        case .done: return .done
+        case .failed: return .failed
+        }
+    }
+
+    private var observedTextRunning: Bool {
+        guard let m = model else { return false }
+        return m.textRedaction != nil
+    }
+
+    private var observedClosed: Bool {
+        model?.isClosed ?? (keptAtClose != .none)
+    }
+
+    private var isPending: Bool { observedAuto == .running || observedTextRunning }
+
     var state: [String: AnyHashable] {
         [
-            "mode": mode,
+            "autoState": observedAuto.rawValue,
+            "textRunning": observedTextRunning,
+            "closed": observedClosed,
             "screenLocked": screenLocked,
-            "exportWaiter": exportWaiter,
-            "keptAtClose": keptAtClose,
-            "lastOpenMode": lastOpenMode,
+            "exportWaiter": exportWaiter.rawValue,
+            "keptAtClose": keptAtClose.rawValue,
+            "closedAuto": closedAuto.rawValue,
+            "closedTextRunning": closedTextRunning,
             "textCoverIntact": textCoverIntact,
         ]
     }
 
     var place: AnyHashable {
-        [mode, screenLocked, exportWaiter, keptAtClose, lastOpenMode, textCoverIntact] as [AnyHashable]
+        [
+            observedAuto.rawValue, observedTextRunning, observedClosed, screenLocked,
+            exportWaiter.rawValue, keptAtClose.rawValue, closedAuto.rawValue, closedTextRunning, textCoverIntact,
+        ] as [AnyHashable]
     }
 
     var moves: [Move] {
-        switch mode {
-        case "idle":
-            return [.startAuto, .startTextOnly, .requestManualExport, .close]
-        case "runningAuto":
-            var out: [Move] = [.autoLanded, .autoFail, .lock, .close]
-            if exportWaiter == "none" { out = [.requestExportWait, .requestManualExport] + out }
-            return out
-        case "runningTextOnly":
-            return [.requestManualExport, .textLinesLanded, .textKeepCover, .lock, .close]
-        case "done":
-            return [.startTextOnly, .requestManualExport, .close]
-        case "failed":
-            return [.requestManualExport, .close]
-        case "closed":
-            return [.again]
-        default:
-            return []
+        if observedClosed { return [.again] }
+        var out: [Move] = []
+        if observedAuto == .none && !observedTextRunning { out.append(.startAuto) }
+        if !isPending { out.append(.startTextOnly) }
+        if observedAuto == .running && exportWaiter == .none { out.append(.requestExportWait) }
+        out.append(.requestManualExport)
+        if observedAuto == .running && !observedTextRunning {
+            out.append(.autoLanded)
+            out.append(.autoFail)
         }
+        if observedTextRunning {
+            out.append(.textLinesLanded)
+            out.append(.textKeepCover)
+        }
+        if isPending { out.append(.lock) }
+        out.append(.close)
+        return out
+    }
+
+    private static func maskCovers(_ pixelRect: PixelRect, in masks: [SecureMask], assetID: AssetID) -> Bool {
+        let docRect = pixelRect.asRect
+        return masks.contains { mask in
+            guard mask.fill.isOpaque else { return false }
+            let coversDoc =
+                mask.outputRect.minX <= docRect.minX && mask.outputRect.minY <= docRect.minY
+                && mask.outputRect.maxX >= docRect.maxX && mask.outputRect.maxY >= docRect.maxY
+            let coversSource =
+                mask.sourceRegions[assetID]?.contains {
+                    $0.x <= pixelRect.x && $0.y <= pixelRect.y
+                        && $0.maxX >= pixelRect.maxX && $0.maxY >= pixelRect.maxY
+                } == true
+            return coversDoc && coversSource
+        }
+    }
+
+    private func ensureOpenModel() -> EditorModel {
+        if let model { return model }
+        harness = EditorHarness()
+        let m = EditorModel(
+            session: EditorFixtures.session(), environment: harness.model.environment, autoRedacts: false)
+        model = m
+        return m
     }
 
     func make(_ move: Move) async throws -> [SpecStep] {
@@ -82,6 +142,7 @@ private final class MaskingRun: SpecSystem {
             let p = Pending<Void>()
             pendingAuto = p
             harness = EditorHarness()
+            harness.settings.update { $0.autoCopy = true }
             harness.sensitiveText.pending = p
             harness.sensitiveText.regions = []
             harness.sensitiveText.error = nil
@@ -89,56 +150,60 @@ private final class MaskingRun: SpecSystem {
                 session: EditorFixtures.session(), environment: harness.model.environment, autoRedacts: true)
             model = m
             await drain(16)
-            try #require(m.isMaskingPending && m.autoRedaction == AutoRedaction.pending && !m.isKeptOnClose)
-            mode = "runningAuto"
+            try #require(m.isMaskingPending && m.autoRedaction == .pending && !m.isKeptOnClose)
             screenLocked = false
-            exportWaiter = "none"
+            exportWaiter = .none
             return [SpecStep("StartAuto")]
 
         case .startTextOnly:
             let p = Pending<Void>()
             pendingText = p
-            if model == nil {
-                harness = EditorHarness()
-                model = EditorModel(
-                    session: EditorFixtures.session(), environment: harness.model.environment, autoRedacts: false)
-            }
-            let m = model!
+            let m = ensureOpenModel()
             harness.sensitiveText.pending = p
             harness.sensitiveText.error = nil
             harness.sensitiveText.lines = []
             m.setRedactsTextOnly(true)
-            let created = m.addTextRedaction(covering: Rect(x: 0, y: 0, width: 6, height: 6))
-            try #require(created != nil && m.isMaskingPending && m.document.masks.count >= 1)
+            let created = m.addTextRedaction(covering: Self.coverRect)
+            guard case .mask(let maskID) = created,
+                let cover = m.document.masks.first(where: { $0.id == maskID }),
+                let assetID = cover.sourceRegions.keys.first
+            else {
+                Issue.record("expected created text-only cover mask")
+                return []
+            }
+            textAssetID = assetID
+            try #require(Self.maskCovers(Self.expectedSourceArea, in: m.document.masks, assetID: assetID))
+            try #require(m.isMaskingPending && m.textRedaction != nil)
             await drain(16)
-            mode = "runningTextOnly"
             screenLocked = false
-            exportWaiter = "none"
-            textCoverIntact = true
+            exportWaiter = .none
+            textCoverIntact = Self.maskCovers(Self.expectedSourceArea, in: m.document.masks, assetID: assetID)
             return [SpecStep("StartTextOnly")]
 
         case .requestExportWait:
             guard let m = model else { return [] }
             let plan = harness.export.automaticExportPlan()
+            try #require(!plan.isEmpty)
+            let writesBefore = harness.clipboard.writes.count
             batchTask = Task { await m.runAutomaticExports(plan) }
             await drain(16)
-            exportWaiter = "waiting"
+            try #require(harness.clipboard.writes.count == writesBefore)
+            exportWaiter = .waiting
             return [SpecStep("RequestExportWait")]
 
         case .requestManualExport:
-            if model == nil {
-                harness = EditorHarness()
-                model = EditorModel(
-                    session: EditorFixtures.session(), environment: harness.model.environment, autoRedacts: false)
-            }
-            let m = model!
-            if mode == "runningAuto" || mode == "runningTextOnly" {
-                let outcome = await m.export(.copy)
+            let m = ensureOpenModel()
+            let wasPending = m.isMaskingPending
+            let writesBefore = harness.clipboard.writes.count
+            let outcome = await m.export(.copy)
+            if wasPending {
                 try #require(outcome == .failed(.maskingUnfinished))
-                exportWaiter = "refused"
+                try #require(harness.clipboard.writes.count == writesBefore)
+                exportWaiter = .refused
             } else {
-                try #require(!m.isMaskingPending)
-                exportWaiter = "admitted"
+                try #require(outcome.didWrite)
+                try #require(harness.clipboard.writes.count == writesBefore + 1)
+                exportWaiter = .admitted
             }
             return [SpecStep("RequestManualExport")]
 
@@ -150,12 +215,12 @@ private final class MaskingRun: SpecSystem {
             p.resolve(())
             await drain(24)
             if let task = batchTask {
-                _ = await task.value
+                let res = await task.value
                 batchTask = nil
-                exportWaiter = "admitted"
+                try #require(!res.isEmpty && res.allSatisfy(\.didWrite))
+                if exportWaiter == .waiting { exportWaiter = .admitted }
             }
             try #require(m.autoRedaction == .done && m.isKeptOnClose)
-            mode = "done"
             return [SpecStep("AutoLanded")]
 
         case .autoFail:
@@ -168,90 +233,91 @@ private final class MaskingRun: SpecSystem {
                 let res = await task.value
                 batchTask = nil
                 try #require(res == [.failed(.maskingUnfinished)])
-                exportWaiter = "refused"
+                if exportWaiter == .waiting { exportWaiter = .refused }
             }
             try #require(m.autoRedaction == .failed && !m.isKeptOnClose)
-            mode = "failed"
             return [SpecStep("AutoFail")]
 
         case .textLinesLanded:
-            guard let m = model, let p = pendingText else { return [] }
+            guard let m = model, let p = pendingText, let assetID = textAssetID else { return [] }
             pendingText = nil
-            harness.sensitiveText.lines = [PixelRect(x: 1, y: 1, width: 3, height: 2)]
+            harness.sensitiveText.lines = [Self.expectedLine]
             harness.sensitiveText.error = nil
             p.resolve(())
             await drain(24)
-            try #require(!m.isMaskingPending && !m.document.masks.isEmpty)
-            mode = "done"
-            textCoverIntact = true
+            let covered = Self.maskCovers(Self.expectedLine, in: m.document.masks, assetID: assetID)
+            try #require(!m.isMaskingPending && covered)
+            textCoverIntact = covered
             return [SpecStep("TextLinesLanded")]
 
         case .textKeepCover:
-            guard let m = model, let p = pendingText else { return [] }
+            guard let m = model, let p = pendingText, let assetID = textAssetID else { return [] }
             pendingText = nil
-            let countBefore = m.document.masks.count
             harness.sensitiveText.lines = []
             harness.sensitiveText.error = nil
             p.resolve(())
             await drain(24)
-            try #require(!m.isMaskingPending && m.document.masks.count == countBefore)
-            mode = "done"
-            textCoverIntact = true
+            let covered = Self.maskCovers(Self.expectedSourceArea, in: m.document.masks, assetID: assetID)
+            try #require(!m.isMaskingPending && covered)
+            textCoverIntact = covered
             return [SpecStep("TextKeepCover")]
 
         case .lock:
             guard let m = model else { return [] }
-            let wasAuto = mode == "runningAuto"
-            let masksBefore = m.document.masks.count
+            let wasAuto = m.autoRedaction == .pending
+            let wasText = m.textRedaction != nil
             m.cancelRecognition()
             if wasAuto {
-                // Automatic masking keeps running locally (EditorModel+Recognition.swift), while
-                // the caller (AppModel.stopUnattendedWork) cancels any waiting automatic export.
+                // Automatic masking finishes locally while caller cancels waiting automatic exports.
                 if let task = batchTask {
                     task.cancel()
-                    _ = await task.value
+                    let res = await task.value
                     batchTask = nil
-                    exportWaiter = "refused"
+                    try #require(res.allSatisfy { !$0.didWrite })
+                    if exportWaiter == .waiting { exportWaiter = .refused }
                 }
                 try #require(m.autoRedaction == .pending && !m.isKeptOnClose)
-            } else {
+            }
+            if wasText, let assetID = textAssetID {
                 pendingText = nil
-                try #require(!m.isMaskingPending && m.document.masks.count == masksBefore)
-                mode = "done"
-                textCoverIntact = true
+                let covered = Self.maskCovers(Self.expectedSourceArea, in: m.document.masks, assetID: assetID)
+                try #require(m.textRedaction == nil && covered)
+                textCoverIntact = covered
             }
             screenLocked = true
             return [SpecStep("Lock")]
 
         case .close:
-            lastOpenMode = mode
-            if let m = model {
-                let kept = m.closeKeepingDocument()
-                let shouldKeep = mode == "idle" || mode == "done"
-                try #require((kept != nil) == shouldKeep)
-                keptAtClose = shouldKeep ? "kept" : "dropped"
-                model = nil
-            } else {
-                keptAtClose = "kept"
-            }
+            let m = ensureOpenModel()
+            let preAuto = observedAuto
+            let preText = observedTextRunning
+            closedAuto = preAuto
+            closedTextRunning = preText
+            let kept = m.closeKeepingDocument()
+            let shouldKeep = !preText && preAuto != .running && preAuto != .failed
+            try #require((kept != nil) == shouldKeep)
+            keptAtClose = kept != nil ? .kept : .dropped
             if let task = batchTask {
-                _ = await task.value
+                let res = await task.value
                 batchTask = nil
-                exportWaiter = "refused"
+                try #require(res.allSatisfy { !$0.didWrite })
+                if exportWaiter == .waiting { exportWaiter = .refused }
             }
             pendingAuto = nil
             pendingText = nil
-            mode = "closed"
+            textAssetID = nil
             textCoverIntact = true
             return [SpecStep("Close")]
 
         case .again:
-            mode = "idle"
+            model = nil
             screenLocked = false
-            exportWaiter = "none"
-            keptAtClose = "none"
-            lastOpenMode = "idle"
+            exportWaiter = .none
+            keptAtClose = .none
+            closedAuto = .none
+            closedTextRunning = false
             textCoverIntact = true
+            textAssetID = nil
             return [SpecStep("Again")]
         }
     }

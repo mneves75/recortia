@@ -230,13 +230,6 @@ enum ArchitectureBoundaryScanner {
     static let importPattern =
         #"(?m)^\s*(?:@\w+\s+)*(?:(?:public|package|internal|fileprivate|private)\s+)?(?:@\w+\s+)*import\s+"#
         + #"(?:(?:typealias|struct|class|enum|protocol|let|var|func)\s+)?([A-Za-z_][A-Za-z0-9_]*)"#
-    static let forbiddenTokenRules: [(label: String, pattern: String)] = [
-        ("fatalError(", #"\bfatalError\s*\("#),
-        ("preconditionFailure(", #"\bpreconditionFailure\s*\("#),
-        ("try!", #"\btry!"#),
-        ("NSScreen.main", #"\bNSScreen\s*\.\s*main\b"#),
-    ]
-
     private static let importRegex = try! NSRegularExpression(pattern: importPattern)
     private static let compiledForbiddenRules: [(label: String, hint: String, regex: NSRegularExpression)] = [
         ("fatalError(", "fatalError", try! NSRegularExpression(pattern: #"\bfatalError\s*\("#)),

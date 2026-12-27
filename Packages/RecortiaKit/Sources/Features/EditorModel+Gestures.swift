@@ -378,10 +378,8 @@ extension EditorModel {
             let index = document.annotations.firstIndex(where: { $0.id == id })
         else { return false }
         switch document.annotations[index].kind {
-        case .arrow(let start, let end, let control, let head):
-            try resizeArrow(
-                &document.annotations[index], start: start, end: end, control: control, head: head, handle: handle,
-                to: p)
+        case .arrow:
+            try resizeArrow(&document.annotations[index], handle: handle, to: p)
             return true
         case .line(let start, let end):
             document.annotations[index].kind =
@@ -392,10 +390,8 @@ extension EditorModel {
         }
     }
 
-    private func resizeArrow(
-        _ annotation: inout Annotation, start: Point<DocumentSpace>, end: Point<DocumentSpace>,
-        control: Point<DocumentSpace>?, head: Annotation.ArrowHead?, handle: EditorHandle, to p: Point<DocumentSpace>
-    ) throws {
+    private func resizeArrow(_ annotation: inout Annotation, handle: EditorHandle, to p: Point<DocumentSpace>) throws {
+        guard case .arrow(let start, let end, let control, let head) = annotation.kind else { return }
         var changed = annotation
         if handle == .bend {
             guard control != nil else { return }

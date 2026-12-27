@@ -26,28 +26,12 @@ enum DecodePNGDirect {
         guard let prepared = try prepare(data, layout: layout) else { return nil }
         let width = prepared.context.width
         let height = prepared.context.height
-        guard let outBytes = RenderRaster.byteCount(width: width, height: height) else {
-            throw ImportError.invalidDimensions
+        return try unsafe runDirectDecode(
+            data: data, imageData: layout.imageData, prepared: prepared, width: width, height: height
+        ) {
+            outBase, body throws(ImportError) in
+            try unsafe body(unsafe RowSink.full(outBase))
         }
-
-        let stripCap = prepared.context.stripCap
-        let sBase = UnsafeMutablePointer<UInt8>.allocate(capacity: stripCap)
-        defer { unsafe sBase.deallocate() }
-        var prevRow = [UInt8](repeating: 0, count: prepared.context.srcRowBytes)
-
-        guard let outRawMem = unsafe malloc(outBytes) else { throw ImportError.corrupt }
-        var ownershipTransferred = false
-        defer { if !ownershipTransferred { unsafe free(outRawMem) } }
-        let outBase = unsafe outRawMem.assumingMemoryBound(to: UInt8.self)
-
-        let ok = try unsafe runInflatePipeline(
-            data: data, imageData: layout.imageData, context: prepared.context,
-            sBase: sBase, prevRow: &prevRow, paletteLUT: prepared.paletteLUT,
-            sink: unsafe RowSink.full(outBase))
-
-        guard ok else { throw ImportError.corrupt }
-        ownershipTransferred = true
-        return try unsafe wrapCanonicalRGBA(outRawMem, byteCount: outBytes, width: width, height: height)
     }
 
     /// Single-pass validated streaming PNG thumbnail decoder for the same eligible 8-bit sRGB
@@ -67,13 +51,32 @@ enum DecodePNGDirect {
         let scale = Double(maxPixelSize) / Double(maxSide)
         let targetWidth = min(width, min(maxPixelSize, max(1, Int((Double(width) * scale).rounded()))))
         let targetHeight = min(height, min(maxPixelSize, max(1, Int((Double(height) * scale).rounded()))))
-        guard let outBytes = RenderRaster.byteCount(width: targetWidth, height: targetHeight) else {
+        var accumulator = ThumbnailAccumulator(
+            srcWidth: width, srcHeight: height, targetWidth: targetWidth, targetHeight: targetHeight)
+        let decoded = try unsafe runDirectDecode(
+            data: data, imageData: layout.imageData, prepared: prepared, width: targetWidth, height: targetHeight
+        ) { outBase, body throws(ImportError) in
+            let ok = try withUnsafeMutablePointer(to: &accumulator) { accPtr throws(ImportError) in
+                try unsafe body(unsafe RowSink.thumbnail(outBase, accPtr))
+            }
+            return ok && accumulator.targetRow == targetHeight
+        }
+        return decoded
+    }
+
+    private static func runDirectDecode(
+        data: Data, imageData: [Range<Int>], prepared: PreparedDecode, width: Int, height: Int,
+        invoke: (
+            UnsafeMutablePointer<UInt8>,
+            (RowSink) throws(ImportError) -> Bool
+        ) throws(ImportError) -> Bool
+    ) throws(ImportError) -> DecodedImage {
+        guard let outBytes = RenderRaster.byteCount(width: width, height: height) else {
             throw ImportError.invalidDimensions
         }
 
-        let stripCap = prepared.context.stripCap
-        let sBase = UnsafeMutablePointer<UInt8>.allocate(capacity: stripCap)
-        defer { unsafe sBase.deallocate() }
+        let stripBase = UnsafeMutablePointer<UInt8>.allocate(capacity: prepared.context.stripCap)
+        defer { unsafe stripBase.deallocate() }
         var prevRow = [UInt8](repeating: 0, count: prepared.context.srcRowBytes)
 
         guard let outRawMem = unsafe malloc(outBytes) else { throw ImportError.corrupt }
@@ -81,19 +84,16 @@ enum DecodePNGDirect {
         defer { if !ownershipTransferred { unsafe free(outRawMem) } }
         let outBase = unsafe outRawMem.assumingMemoryBound(to: UInt8.self)
 
-        var accumulator = ThumbnailAccumulator(
-            srcWidth: width, srcHeight: height, targetWidth: targetWidth, targetHeight: targetHeight)
-        let ok = try withUnsafeMutablePointer(to: &accumulator) { accPtr throws(ImportError) in
+        let ok = try unsafe invoke(outBase) { sink throws(ImportError) in
             try unsafe runInflatePipeline(
-                data: data, imageData: layout.imageData, context: prepared.context,
-                sBase: sBase, prevRow: &prevRow, paletteLUT: prepared.paletteLUT,
-                sink: unsafe RowSink.thumbnail(outBase, accPtr))
+                data: data, imageData: imageData, context: prepared.context,
+                stripBase: stripBase, prevRow: &prevRow, paletteLUT: prepared.paletteLUT,
+                sink: sink)
         }
 
-        guard ok, accumulator.curTY == targetHeight else { throw ImportError.corrupt }
+        guard ok else { throw ImportError.corrupt }
         ownershipTransferred = true
-        return try unsafe wrapCanonicalRGBA(
-            outRawMem, byteCount: outBytes, width: targetWidth, height: targetHeight)
+        return try unsafe wrapCanonicalRGBA(outRawMem, byteCount: outBytes, width: width, height: height)
     }
 
     private struct PreparedDecode {
@@ -193,7 +193,7 @@ enum DecodePNGDirect {
         let targetHeight: Int
         let xEnd: [Int]
         var rowAccum: [UInt64]
-        var curTY = 0
+        var targetRow = 0
         var bandStart = 0
         var nextRowBoundary: Int
 
@@ -211,17 +211,17 @@ enum DecodePNGDirect {
             _ payload: UnsafePointer<UInt8>, rowIndex: Int, colorType: Int,
             paletteCount: Int, lut: UnsafePointer<UInt32>, dstBase: UnsafeMutablePointer<UInt8>
         ) -> Bool {
-            guard curTY < targetHeight else { return false }
+            guard targetRow < targetHeight else { return false }
             let ok = unsafe accumulate(
                 payload, colorType: colorType, paletteCount: paletteCount, lut: lut)
             guard ok else { return false }
             if rowIndex + 1 == nextRowBoundary {
                 let rowSpan = UInt64(nextRowBoundary - bandStart)
-                let dstRow = unsafe dstBase + curTY * targetWidth * 4
+                let dstRow = unsafe dstBase + targetRow * targetWidth * 4
                 var xStart = 0
                 for tx in 0..<targetWidth {
-                    let xe = xEnd[tx]
-                    let count = UInt64(xe - xStart) * rowSpan
+                    let sourceColumnEnd = xEnd[tx]
+                    let count = UInt64(sourceColumnEnd - xStart) * rowSpan
                     let half = count >> 1
                     let base = tx * 4
                     unsafe dstRow[base] = UInt8((rowAccum[base] + half) / count)
@@ -232,11 +232,11 @@ enum DecodePNGDirect {
                     rowAccum[base + 1] = 0
                     rowAccum[base + 2] = 0
                     rowAccum[base + 3] = 0
-                    xStart = xe
+                    xStart = sourceColumnEnd
                 }
-                curTY += 1
+                targetRow += 1
                 bandStart = nextRowBoundary
-                nextRowBoundary = curTY < targetHeight ? ((curTY + 1) * srcHeight) / targetHeight : srcHeight
+                nextRowBoundary = targetRow < targetHeight ? ((targetRow + 1) * srcHeight) / targetHeight : srcHeight
             }
             return true
         }
@@ -248,11 +248,11 @@ enum DecodePNGDirect {
             switch colorType {
             case 2:
                 for tx in 0..<targetWidth {
-                    let xe = xEnd[tx]
+                    let sourceColumnEnd = xEnd[tx]
                     var r: UInt64 = 0
                     var g: UInt64 = 0
                     var b: UInt64 = 0
-                    for x in xStart..<xe {
+                    for x in xStart..<sourceColumnEnd {
                         let off = x * 3
                         r &+= UInt64(unsafe payload[off])
                         g &+= UInt64(unsafe payload[off + 1])
@@ -262,21 +262,20 @@ enum DecodePNGDirect {
                     rowAccum[base] &+= r
                     rowAccum[base + 1] &+= g
                     rowAccum[base + 2] &+= b
-                    rowAccum[base + 3] &+= UInt64(xe - xStart) * 255
-                    xStart = xe
+                    rowAccum[base + 3] &+= UInt64(sourceColumnEnd - xStart) * 255
+                    xStart = sourceColumnEnd
                 }
                 return true
             case 3:
-                let limit = UInt8(paletteCount)
                 let checksBounds = paletteCount < 256
                 for tx in 0..<targetWidth {
-                    let xe = xEnd[tx]
+                    let sourceColumnEnd = xEnd[tx]
                     var r: UInt64 = 0
                     var g: UInt64 = 0
                     var b: UInt64 = 0
-                    for x in xStart..<xe {
+                    for x in xStart..<sourceColumnEnd {
                         let idx = unsafe payload[x]
-                        if checksBounds && idx >= limit { return false }
+                        if checksBounds && Int(idx) >= paletteCount { return false }
                         let px = unsafe lut[Int(idx)]
                         r &+= UInt64(px & 0xFF)
                         g &+= UInt64((px >> 8) & 0xFF)
@@ -286,18 +285,18 @@ enum DecodePNGDirect {
                     rowAccum[base] &+= r
                     rowAccum[base + 1] &+= g
                     rowAccum[base + 2] &+= b
-                    rowAccum[base + 3] &+= UInt64(xe - xStart) * 255
-                    xStart = xe
+                    rowAccum[base + 3] &+= UInt64(sourceColumnEnd - xStart) * 255
+                    xStart = sourceColumnEnd
                 }
                 return true
             case 6:
                 for tx in 0..<targetWidth {
-                    let xe = xEnd[tx]
+                    let sourceColumnEnd = xEnd[tx]
                     var r: UInt64 = 0
                     var g: UInt64 = 0
                     var b: UInt64 = 0
                     var aSum: UInt64 = 0
-                    for x in xStart..<xe {
+                    for x in xStart..<sourceColumnEnd {
                         let off = x * 4
                         let a = Int(unsafe payload[off + 3])
                         if a == 255 {
@@ -317,7 +316,7 @@ enum DecodePNGDirect {
                     rowAccum[base + 1] &+= g
                     rowAccum[base + 2] &+= b
                     rowAccum[base + 3] &+= aSum
-                    xStart = xe
+                    xStart = sourceColumnEnd
                 }
                 return true
             default:
@@ -347,7 +346,7 @@ enum DecodePNGDirect {
 
     private static func runInflatePipeline(
         data: Data, imageData: [Range<Int>], context: DecodeStreamContext,
-        sBase: UnsafeMutablePointer<UInt8>, prevRow: inout [UInt8], paletteLUT: [UInt32], sink: RowSink
+        stripBase: UnsafeMutablePointer<UInt8>, prevRow: inout [UInt8], paletteLUT: [UInt32], sink: RowSink
     ) throws(ImportError) -> Bool {
         var stream = unsafe z_stream()
         return try withUnsafeMutablePointer(to: &stream) { strm throws(ImportError) in
@@ -369,7 +368,7 @@ enum DecodePNGDirect {
                             if progress.streamEnded { throw ImportError.corrupt }
                             try unsafe feedIDATRange(
                                 range, dataBase: dataBase, strm: strm, context: context,
-                                sBase: sBase, pBase: pBase, lutPtr: lutPtr, sink: sink,
+                                stripBase: stripBase, pBase: pBase, lutPtr: lutPtr, sink: sink,
                                 progress: &progress)
                         }
                         return progress.streamEnded && progress.totalInflated == context.expected
@@ -382,7 +381,7 @@ enum DecodePNGDirect {
 
     private static func feedIDATRange(
         _ range: Range<Int>, dataBase: UnsafePointer<UInt8>, strm: UnsafeMutablePointer<z_stream>,
-        context: DecodeStreamContext, sBase: UnsafeMutablePointer<UInt8>,
+        context: DecodeStreamContext, stripBase: UnsafeMutablePointer<UInt8>,
         pBase: UnsafePointer<UInt8>, lutPtr: UnsafePointer<UInt32>, sink: RowSink,
         progress: inout DecodeStreamProgress
     ) throws(ImportError) {
@@ -410,7 +409,7 @@ enum DecodePNGDirect {
                     }
                     try applyInflateStatus(status, streamEnded: &progress.streamEnded)
                 } else {
-                    unsafe strm.pointee.next_out = sBase + progress.buffered
+                    unsafe strm.pointee.next_out = stripBase + progress.buffered
                     unsafe strm.pointee.avail_out = UInt32(maxWrite)
                     let status = unsafe inflate(strm, Z_NO_FLUSH)
                     let produced = maxWrite - Int(unsafe strm.pointee.avail_out)
@@ -419,7 +418,7 @@ enum DecodePNGDirect {
                     try applyInflateStatus(status, streamEnded: &progress.streamEnded)
                 }
                 try unsafe drainBufferedRows(
-                    context: context, sBase: sBase, pBase: mutablePrev,
+                    context: context, stripBase: stripBase, pBase: mutablePrev,
                     lutPtr: lutPtr, sink: sink, progress: &progress)
             }
         }
@@ -435,7 +434,7 @@ enum DecodePNGDirect {
     }
 
     private static func drainBufferedRows(
-        context: DecodeStreamContext, sBase: UnsafeMutablePointer<UInt8>,
+        context: DecodeStreamContext, stripBase: UnsafeMutablePointer<UInt8>,
         pBase: UnsafeMutablePointer<UInt8>, lutPtr: UnsafePointer<UInt32>, sink: RowSink,
         progress: inout DecodeStreamProgress
     ) throws(ImportError) {
@@ -443,7 +442,7 @@ enum DecodePNGDirect {
         var currentPrev = unsafe pBase
         while progress.buffered - consumed >= context.stride {
             guard progress.rowIndex < context.height else { throw ImportError.corrupt }
-            let rowStart = unsafe sBase + consumed
+            let rowStart = unsafe stripBase + consumed
             let filter = unsafe rowStart[0]
             let payload = unsafe rowStart + 1
             guard
@@ -483,7 +482,7 @@ enum DecodePNGDirect {
             _ = unsafe memcpy(pBase, currentPrev, context.srcRowBytes)
             let remaining = progress.buffered - consumed
             if remaining > 0 {
-                _ = unsafe memmove(sBase, sBase + consumed, remaining)
+                _ = unsafe memmove(stripBase, stripBase + consumed, remaining)
             }
             progress.buffered = remaining
         }

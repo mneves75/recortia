@@ -96,37 +96,6 @@
             checkSpaces("back at the normal level")
 
             await E2EPanelProbe.check(.pinOnTop, context)
-
-            // 0.29.1 regressions: Library copy error suppression tracks whether denial was actually
-            // reported for this capture, and CancellableModalPrompt drops unread answers on lock.
-            context.check(
-                "Library copy failure is suppressed only when revoked or permission denial was reported",
-                AppModel.shouldReportLibraryCopyFailure(leaseRevoked: false, permissionDeniedReported: false)
-                    && !AppModel.shouldReportLibraryCopyFailure(leaseRevoked: true, permissionDeniedReported: false)
-                    && !AppModel.shouldReportLibraryCopyFailure(leaseRevoked: false, permissionDeniedReported: true))
-            let prompt = CancellableModalPrompt()
-            var deliverAnswer: (@MainActor (NSApplication.ModalResponse) -> Void)?
-            let promptTask = Task {
-                await prompt.run(
-                    begin: { deliverAnswer = $0 },
-                    dismiss: {})
-            }
-            try? await Task.sleep(for: .milliseconds(20))
-            deliverAnswer?(.alertFirstButtonReturn)
-            // Lock arrives before the awaiting task acts on the answer: must become .abort.
-            CancellableModalPrompt.dropUnreadAnswers()
-            let droppedResponse = await promptTask.value
-            context.check(
-                "unread modal prompt answer is dropped when screen locks before consumption",
-                droppedResponse == .abort, "response=\(droppedResponse.rawValue)")
-            let cancelledTask = Task {
-                await CancellableModalPrompt().run(begin: { _ in }, dismiss: {})
-            }
-            cancelledTask.cancel()
-            let cancelledResponse = await cancelledTask.value
-            context.check(
-                "cancelled modal prompt returns abort even with no lock interruption",
-                cancelledResponse == .abort, "response=\(cancelledResponse.rawValue)")
         }
 
         /// Window › Unlock All Pins in the app's menu bar, brought up to date as opening the menu would.

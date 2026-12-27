@@ -186,8 +186,9 @@ public struct LibraryStore: Sendable {
         return try readBoundedLibraryFile(relativePath: relativePath, inRootFD: rootFD)
     }
 
-    /// Reads one regular file relative to an already pinned `rootFD`.
-    static func readBoundedLibraryFile(relativePath: String, inRootFD rootFD: Int32) throws(LibraryStoreError) -> Data {
+    /// Opens one regular file relative to an already pinned `rootFD` without following symlinks
+    /// and verifies `fstat` regular-file type and `ImportLimits.maxCompressedBytes`.
+    static func openPinnedLibraryFile(relativePath: String, inRootFD rootFD: Int32) throws(LibraryStoreError) -> Int32 {
         let components = try validatedRelativeComponents(relativePath)
 
         let dirFD: Int32
@@ -211,8 +212,21 @@ public struct LibraryStore: Sendable {
 
         let leafFD = unsafe openat(dirFD, components.last!, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         guard leafFD >= 0 else { throw .unsafePath }
-        defer { close(leafFD) }
 
+        var st = stat()
+        guard unsafe fstat(leafFD, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG,
+            st.st_size > 0, st.st_size <= Int64(ImportLimits.maxCompressedBytes)
+        else {
+            close(leafFD)
+            throw .unsafePath
+        }
+        return leafFD
+    }
+
+    /// Rewinds and reads the exact bounded contents of an already pinned regular file descriptor,
+    /// rejecting concurrent size growth or replacement.
+    static func readPinnedLibraryFile(_ leafFD: Int32) throws(LibraryStoreError) -> Data {
+        guard lseek(leafFD, 0, SEEK_SET) == 0 else { throw .unsafePath }
         var st = stat()
         guard unsafe fstat(leafFD, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else { throw .unsafePath }
         guard st.st_size > 0, st.st_size <= Int64(ImportLimits.maxCompressedBytes) else { throw .unsafePath }
@@ -238,6 +252,13 @@ public struct LibraryStore: Sendable {
         }
         guard readOK else { throw .unsafePath }
         return data
+    }
+
+    /// Reads one regular file relative to an already pinned `rootFD`.
+    static func readBoundedLibraryFile(relativePath: String, inRootFD rootFD: Int32) throws(LibraryStoreError) -> Data {
+        let leafFD = try openPinnedLibraryFile(relativePath: relativePath, inRootFD: rootFD)
+        defer { close(leafFD) }
+        return try readPinnedLibraryFile(leafFD)
     }
 
     public struct TrashOutcome: Equatable, Sendable {

@@ -23,10 +23,10 @@
 ## Track Checklist
 
 - [x] Track 0: Preflight, handoff, SIM history, hillclimb ledger
-- [ ] Track 1: Window retain cycle & leak fixes + permanent `window-release` E2E (red-first -> green)
-- [ ] Track 2: Streaming direct PNG thumbnails (>100x peak RAM reduction), streaming stitch/PDF, `ab.py` measurements
-- [ ] Track 3: Hosted CI SPM cache, static regex scan speedups (31s -> <0.5s), Python script test speedups
-- [ ] Track 4: `LibraryConformanceTests`, `EditorMaskingLifecycle.tla` + conformance, `0.29.1` audit + regressions, SplitMix64 property tests
-- [ ] Track 5: `cccc` hotspot decomposition, `EditorInspectorView.swift` split, `mneves-prune-tests`, two-way deterministic-vs-LLM audit
-- [ ] Track 6: Full local check, release build, bilingual E2E, scanners, `gpt-6.3-astra` review, version bump `0.30.0` (49) + docs, `mneves-security` gate
-- [ ] Track 7: PR, hosted CI/E2E, merge, `v0.30.0` tag & notarized release (if eligible), cleanup, `relembra`, `fleet-lessons`, `self-learning-agent`, Feynman report + OpenBot
+- [x] Track 1: Window retain cycle & leak fixes + permanent `window-release` E2E (red-first -> green; 15 leaks -> 0)
+- [x] Track 2: Streaming direct PNG thumbnails (actual: 50.4× delta `phys_footprint` / 206× pixel buffer on 5K metadata-free PNG, 11.4× EXIF fallback vs. >100× stretch goal), streaming 2-pass pinned-FD stitch (actual: -28.4% peak RAM on 12×1440p + 1-file ≤64 MiB compressed cap; standalone `ab.py` scenarios not added to frozen `docs/specs/performance-2026-11/ab.py`), per-page PDF `autoreleasepool`
+- [x] Track 3: Hosted CI SPM cache, static regex scan speedups (actual: 31.0s -> 1.82s, 17.0× vs. <0.5s stretch goal), Python script test speedups (86.52s -> 14.68s, 5.9×)
+- [x] Track 4: `LibraryConformanceTests` (`SpecTrace.explore`), `EditorMaskingLifecycle.tla` + conformance, `0.29.1` audit + regressions, 4×200-seed SplitMix64 property tests (800 cases)
+- [x] Track 5: `cccc` hotspot decomposition (sum 9194->9064, max 49->39), `EditorInspectorView.swift` split (2105 LOC -> 5 files, max 812), `mneves-prune-tests`, two-way deterministic-vs-LLM audit
+- [ ] Track 6: Round 1 review fixes, full local check, release build, signed dry run, version bump `0.30.0` (49) + docs, Round 2 `gpt-6.3-astra` review, `mneves-security` gate
+- [ ] Track 7: PR, hosted CI + bilingual hosted E2E (`e2e.yml`), merge, `v0.30.0` tag & notarized release (if eligible), cleanup, `relembra`, `fleet-lessons`, `self-learning-agent`, Feynman report + OpenBot

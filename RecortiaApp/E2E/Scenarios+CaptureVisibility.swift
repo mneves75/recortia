@@ -492,6 +492,30 @@
             try context.require(
                 "screen-lock interruption restores the existing editor", await E2EWait.until { window.isVisible })
 
+            // 0.29.1 regression: CancellableModalPrompt drops unread answers on screen lock and
+            // returns .abort on task cancellation without waiting for a lock event.
+            let prompt = CancellableModalPrompt()
+            var deliverAnswer: (@MainActor (NSApplication.ModalResponse) -> Void)?
+            let promptTask = Task {
+                await prompt.run(begin: { deliverAnswer = $0 }, dismiss: {})
+            }
+            try context.require(
+                "modal prompt began waiting for answer", await E2EWait.until { deliverAnswer != nil })
+            deliverAnswer?(.alertFirstButtonReturn)
+            CancellableModalPrompt.dropUnreadAnswers()
+            let droppedResponse = await promptTask.value
+            context.check(
+                "unread modal prompt answer is dropped when screen locks before consumption",
+                droppedResponse == .abort, "response=\(droppedResponse.rawValue)")
+            let cancelledTask = Task {
+                await CancellableModalPrompt().run(begin: { _ in }, dismiss: {})
+            }
+            cancelledTask.cancel()
+            let cancelledResponse = await cancelledTask.value
+            context.check(
+                "cancelled modal prompt returns abort even with no lock interruption",
+                cancelledResponse == .abort, "response=\(cancelledResponse.rawValue)")
+
             let hidden = NSWindow(
                 contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
             hidden.isReleasedWhenClosed = false

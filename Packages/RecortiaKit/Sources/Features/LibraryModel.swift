@@ -145,10 +145,32 @@ public final class LibraryModel {
         }
     }
 
+    /// Synchronous refresh used by single-turn mutations (`trashItems`, `undoLastTrash`,
+    /// `LibraryArchive.tla`'s atomic `Reload`) and tests. UI open/refresh uses `reloadOffMain`.
     public func reload(root: URL?) {
         let identity = root.flatMap { operations.rootIdentity($0) }
         if rootURL != root || (identity != nil && identity != rootIdentity) { adopt(root, identity) }
         if let root { apply(operations.scanSync(root, identities)) }
+    }
+
+    /// Off-main directory listing for opening and refreshing the Library window (ADR-015).
+    /// Retries on stale revision and adopts a replaced folder root identity without blocking UI.
+    public func reloadOffMain(root: URL?) async {
+        let identity = root.flatMap { operations.rootIdentity($0) }
+        if rootURL != root || (identity != nil && identity != rootIdentity) { adopt(root, identity) }
+        guard let root else { return }
+        while rootURL == root {
+            let started = revision
+            let result = await operations.scanAsync(root, identities)
+            guard rootURL == root else { return }
+            guard revision == started else { continue }
+            if let result, result.root != rootIdentity {
+                adopt(root, result.root)
+                continue
+            }
+            apply(result)
+            break
+        }
     }
 
     /// Starts over on `root` with nothing listed: rows, selection and Undo belong to the old folder.
@@ -192,6 +214,7 @@ public final class LibraryModel {
     /// could bring back a trashed row or replace the identity of an unchanged file
     /// (`LibraryArchive.tla`).
     @ObservationIgnored private var revision = 0
+    package var currentRevision: Int { revision }
 
     package typealias Scan = (
         root: LibraryStore.RootIdentity?, items: [LibraryItem], next: LibraryStore.ScanIdentities
@@ -311,18 +334,18 @@ public final class LibraryModel {
 
     public func loadThumbnail(for item: LibraryItem, in root: URL) async -> CGImage? {
         let id = item.id
+        let generation = thumbnailGeneration
         guard !Task.isCancelled, root == rootURL, rows[id] == item else { return nil }
         if let existing = thumbnails[id] {
-            return await resolveThumbnailEntry(existing, id: id)
+            return await resolveThumbnailEntry(existing, id: id, generation: generation)
         }
-        let generation = thumbnailGeneration
         guard await acquireThumbnailSlot() else { return nil }
         defer { releaseThumbnailSlot() }
         guard !Task.isCancelled, thumbnailGeneration == generation, root == rootURL, rows[id] == item else {
             return nil
         }
         if let existing = thumbnails[id] {
-            return await resolveThumbnailEntry(existing, id: id)
+            return await resolveThumbnailEntry(existing, id: id, generation: generation)
         }
         let task = Task { [operations] in
             Task.isCancelled ? nil : await operations.loadThumbnail(item, root)
@@ -332,13 +355,13 @@ public final class LibraryModel {
         return storeThumbnailResult(result, id: id, generation: generation)
     }
 
-    private func resolveThumbnailEntry(_ entry: Thumbnail, id: UUID) async -> CGImage? {
+    private func resolveThumbnailEntry(_ entry: Thumbnail, id: UUID, generation: Int) async -> CGImage? {
         switch entry {
         case .ready(let image):
-            return image
+            return thumbnailGeneration == generation && rows[id] != nil && !Task.isCancelled ? image : nil
         case .loading(let task):
             let result = await task.value
-            return rows[id] == nil || Task.isCancelled ? nil : result
+            return thumbnailGeneration == generation && rows[id] != nil && !Task.isCancelled ? result : nil
         }
     }
 

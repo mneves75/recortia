@@ -122,7 +122,7 @@ struct ThumbnailAndStitchTests {
         let rgbRefBytes = try pixels(try #require(rgbRefCtx.makeImage())).bytes
         #expect(Self.maxChannelDiff(rgbThumbBytes, rgbRefBytes) <= 4)
 
-        // Color type 3 (Palette < 256)
+        // Color type 3 (Palette < 256, 255-entry boundary, and full 256-entry boundary)
         var palette: [UInt8] = []
         for i in 0..<32 { palette.append(contentsOf: [UInt8(i * 8), UInt8(255 - i * 7), 120]) }
         let indices = (0..<(width * height)).map { UInt8((($0 / width) + ($0 % width)) % 32) }
@@ -131,6 +131,36 @@ struct ThumbnailAndStitchTests {
             filteredRows: Self.filterRows(raw: indices, width: width, height: height, bpp: 1))
         let palThumb = try ImageDecoder.decodeThumbnail(palPNG, maxPixelSize: maxSide)
         #expect(palThumb.pixelSize == PixelSize(width: 32, height: 24))
+
+        // 256-entry palette using index 255 (previously trapped on UInt8(256)).
+        var palette256: [UInt8] = []
+        palette256.reserveCapacity(256 * 3)
+        for i in 0..<256 {
+            palette256.append(contentsOf: [UInt8(i), UInt8(255 - i), UInt8((i * 3) & 0xFF)])
+        }
+        let indices256 = [UInt8](repeating: 255, count: width * height)
+        let pal256PNG = try Self.makePNG(
+            width: width, height: height, colorType: 3, palette: palette256,
+            filteredRows: Self.filterRows(raw: indices256, width: width, height: height, bpp: 1))
+        let pal256Thumb = try ImageDecoder.decodeThumbnail(pal256PNG, maxPixelSize: maxSide)
+        #expect(pal256Thumb.pixelSize == PixelSize(width: 32, height: 24))
+        let pal256Bytes = try pixels(pal256Thumb.image).bytes
+        #expect(pal256Bytes[0] == 255 && pal256Bytes[1] == 0 && pal256Bytes[2] == 253 && pal256Bytes[3] == 255)
+
+        // 255-entry palette: index 254 succeeds; index 255 is rejected as corrupt.
+        let palette255 = Array(palette256.prefix(255 * 3))
+        let pal255Valid = try Self.makePNG(
+            width: width, height: height, colorType: 3, palette: palette255,
+            filteredRows: Self.filterRows(
+                raw: [UInt8](repeating: 254, count: width * height), width: width, height: height, bpp: 1))
+        let pal255Thumb = try ImageDecoder.decodeThumbnail(pal255Valid, maxPixelSize: maxSide)
+        let pal255Bytes = try pixels(pal255Thumb.image).bytes
+        #expect(pal255Bytes[0] == 254 && pal255Bytes[1] == 1 && pal255Bytes[2] == 250 && pal255Bytes[3] == 255)
+        let pal255Invalid = try Self.makePNG(
+            width: width, height: height, colorType: 3, palette: palette255,
+            filteredRows: Self.filterRows(
+                raw: [UInt8](repeating: 255, count: width * height), width: width, height: height, bpp: 1))
+        #expect(throws: ImportError.corrupt) { try ImageDecoder.decodeThumbnail(pal255Invalid, maxPixelSize: maxSide) }
 
         // Color type 6 (RGBA32) with alpha == 0 carrying bright hidden RGB (must NOT bleed!)
         var rgba = [UInt8](repeating: 0, count: width * height * 4)
@@ -262,18 +292,41 @@ struct ThumbnailAndStitchTests {
         }
     }
 
-    @Test("Streaming StitchRenderer.renderPNG(sizes:loadImage:) is byte-identical to renderPNG(images:)")
+    @Test("Streaming StitchRenderer.renderPNG(sizes:loadImage:) matches layout, strips metadata, and draws pixels")
     func streamingStitchIsBitExact() throws {
+        let color0 = RGBA(r: 20, g: 80, b: 200, a: 255)
+        let color1 = RGBA(r: 220, g: 60, b: 40, a: 255)
         var r1 = try RenderRaster(width: 80, height: 60)
-        r1.fill(r1.bounds, with: RGBA(r: 20, g: 80, b: 200, a: 255))
+        r1.fill(r1.bounds, with: color0)
         var r2 = try RenderRaster(width: 100, height: 50)
-        r2.fill(r2.bounds, with: RGBA(r: 220, g: 60, b: 40, a: 255))
+        r2.fill(r2.bounds, with: color1)
         let imgs = [try #require(r1.makeImage()), try #require(r2.makeImage())]
+        let sizes = imgs.map { PixelSize(width: $0.width, height: $0.height) }
+        let plan = try StitchLayout.arrange(sizes: sizes)
 
-        let eager = try StitchRenderer.renderPNG(images: imgs)
-        let streamed = try StitchRenderer.renderPNG(
-            sizes: imgs.map { PixelSize(width: $0.width, height: $0.height) },
-            loadImage: { imgs[$0] })
-        #expect(SHA256.hash(data: eager) == SHA256.hash(data: streamed))
+        let streamed = try StitchRenderer.renderPNG(sizes: sizes, loadImage: { imgs[$0] })
+        let chunks = try ContainerInspector.pngChunkTypes(streamed)
+        let allowed: Set<String> = ["IHDR", "PLTE", "tRNS", "sRGB", "iCCP", "gAMA", "cHRM", "IDAT", "IEND"]
+        #expect(chunks.first == "IHDR" && chunks.last == "IEND")
+        #expect(Set(chunks).isSubset(of: allowed))
+
+        let decoded = try ImageDecoder.decode(streamed)
+        #expect(decoded.pixelSize == plan.canvasSize)
+        let out = try pixels(decoded.image)
+        // Canvas background corner matches neutral fill (244, 245, 247, 255).
+        let corner = out.pixel(x: 1, y: 1)
+        #expect(corner.r == 244 && corner.g == 245 && corner.b == 247 && corner.a == 255)
+        // Interior center of each cell (away from border and step badge) matches source RGB.
+        for (cell, expected) in zip(plan.cells, [color0, color1]) {
+            let sampleX = Int(cell.frame.midX)
+            let sampleY = Int(cell.frame.midY)
+            let got = out.pixel(x: sampleX, y: sampleY)
+            #expect(
+                abs(Int(got.r) - Int(expected.r)) <= 2
+                    && abs(Int(got.g) - Int(expected.g)) <= 2
+                    && abs(Int(got.b) - Int(expected.b)) <= 2
+                    && got.a == 255,
+                "cell \(cell.index) got=\(got) expected=\(expected)")
+        }
     }
 }

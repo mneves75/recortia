@@ -211,20 +211,10 @@ struct RegionPrecisionTests {
 
     @Test("Property (200 SplitMix64 seeds): negative-origin displays never escape bounds on nudge or fit")
     func multiDisplayNegativeOriginProperty() {
-        struct SplitMix64: RandomNumberGenerator {
-            var state: UInt64
-            mutating func next() -> UInt64 {
-                state &+= 0x9E37_79B9_7F4A_7C15
-                var z = state
-                z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
-                z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
-                return z ^ (z >> 31)
-            }
-        }
         let aspects: [SelectionAspect] = [.free, .square, .fourByThree, .threeByTwo, .sixteenByNine]
         let directions: [NudgeDirection] = [.left, .right, .up, .down]
         for seed in 0..<200 {
-            var rng = SplitMix64(state: UInt64(seed) &+ 0xD15F_0001)
+            var rng = ReviewRandom(seed: UInt64(seed) &+ 0xD15F_0001)
             let bx = Double(Int.random(in: -2560...1440, using: &rng))
             let by = Double(Int.random(in: -1440...900, using: &rng))
             let bw = Double(Int.random(in: 320...2560, using: &rng))
