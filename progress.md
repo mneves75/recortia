@@ -911,3 +911,35 @@ Branch `t3/liquid-glass-redesign` from `origin/main` `5d5afb6`. Spec and evidenc
   back within 16 main-actor turns. With that hop slowed by 1 ms, three of the 11 comparisons with the specs
   failed every time. They now wait until the export needs the test or is over, and all 11 pass with the same
   delay. The app did not change.
+
+## 2026-12-27 — 0.30.0 source candidate (memory, streaming imaging, formal verification, CI speedups)
+
+- Branch `t3/4ed84bf9` (from `4979ded`); full plan and measured ledger live in
+  `docs/specs/hillclimb-2026-12-27/{plan.md,decision.tsv,pruned-tests.md,rules-or-model-audit.md}`.
+- Track 1 (`0d24426`): broke editor toolbar retain cycle and released closed editor, pin, Settings,
+  Onboarding, scrolling review, and Library windows; permanent `window-release` E2E went from 15
+  leaks to 0 (`26014 ms` vs `43146 ms`).
+- Track 2 (`fb66b6e`): streaming `DecodePNGDirect.decodeThumbnailIfEligible` cut 5K metadata-free
+  PNG `phys_footprint` delta from 58.61 MiB to 1.16 MiB (50.4×; 206× pixel buffer; 377.7 ms vs
+  919.6 ms), EXIF fallback from 115.05 MiB to 10.13 MiB (11.4×), and 12×1440p stitch peak RAM from
+  530.6 MiB to 379.7 MiB (-28.4%, identical SHA-256).
+- Track 3 (`de3bf7c`): cached SPM checkouts in CI `package-tests`, sped static regex scans from
+  31.0 s to 1.82 s (17.0×), and sped the 11-suite Python script gate from 86.52 s to 14.68 s (5.9×).
+- Track 4 (`aaf1c9c`): added `EditorMaskingLifecycle.tla`, Library/masking conformance drivers,
+  `0.29.1` `LibraryCopyPermissionState` regression fix, and seeded SplitMix64 property tests.
+- Track 5 (`2d01583`): decomposed 12 complexity hotspots (`cccc` cognitive sum 9,194 → 9,064, max
+  49 → 39), split `EditorInspectorView.swift` (2,105 LOC → 5 files, max 812 LOC), audited 1,143
+  `@Test` functions via `mneves-prune-tests`, and wrote `rules-or-model-audit.md`.
+- Round 1 `gpt-6.3-astra` two-axis review fixes (`3a926b6`): eliminated the P0 `UInt8(paletteCount)`
+  trap on 256-entry PNGs, added `ImageHeader.canonicalPixelSize` + single-file pinned-FD streaming
+  in `LibraryStitchExporter` (fixing EXIF 5–8 and capping compressed input RAM to ≤64 MiB), fixed
+  late automatic-Pin Library permission loss (`NoSilentLoss`), validated thumbnail generation across
+  coalesced callers, moved Library open/refresh off-main (`reloadOffMain`) and released its hosted
+  `contentViewController` on close, upgraded `EditorMaskingLifecycle.tla` and all conformance
+  drivers to real `SpecTrace.explore` checks, upgraded `LibraryStoreTests` to a 200-seed sweep,
+  hardened `Scenarios+WindowRelease` / `Scenarios+Library` / `Scenarios+CaptureVisibility`, and
+  corrected ledger descriptions.
+- Local console was locked during verification (`CGSSessionScreenIsLocked: True`), so full
+  bilingual E2E runs on hosted Macs via `e2e.yml`. Source candidate `0.30.0` (build 49) is awaiting
+  final local/hosted gates, Round 2 review, and `mneves-security` production gate before merge or
+  release.
