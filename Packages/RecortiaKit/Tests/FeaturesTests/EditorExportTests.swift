@@ -106,7 +106,7 @@ struct EditorExportTests {
         #expect(h.assets.released.count == 1)
     }
 
-    enum LibraryWithdrawal: CaseIterable { case redact, beginCover, close, turnOff, move, reset, editPin }
+    enum LibraryWithdrawal: CaseIterable { case edit, beginCover, close, turnOff, move, reset, editPin }
 
     @Test("Every withdrawal stops an unwritten Library copy in the same turn", arguments: LibraryWithdrawal.allCases)
     func withdrawalRevokesLibraryCopy(_ withdrawal: LibraryWithdrawal) async throws {
@@ -119,8 +119,8 @@ struct EditorExportTests {
         h.settings.update { $0.autoCopy.toggle() }
         #expect(!lease.isRevoked)
         switch withdrawal {
-        case .redact:
-            h.model.selectTool(.redact)
+        case .edit:
+            h.model.selectTool(.rectangle)
             h.drag((10, 10), (40, 30))
         case .beginCover:
             h.model.selectTool(.blur)
