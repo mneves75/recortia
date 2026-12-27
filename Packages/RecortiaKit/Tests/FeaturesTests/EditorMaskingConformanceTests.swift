@@ -46,6 +46,7 @@ private final class MaskingRun: SpecSystem {
     private var pendingAuto: Pending<Void>?
     private var pendingText: Pending<Void>?
     private var textAssetID: AssetID?
+    private var textCoverMaskID: MaskID?
     private var batchTask: Task<[ExportOutcome], Never>?
     private var model: EditorModel?
 
@@ -149,7 +150,7 @@ private final class MaskingRun: SpecSystem {
             let m = EditorModel(
                 session: EditorFixtures.session(), environment: harness.model.environment, autoRedacts: true)
             model = m
-            await drain(16)
+            await waitFor("auto pending waiter") { p.waiterCount == 1 }
             try #require(m.isMaskingPending && m.autoRedaction == .pending && !m.isKeptOnClose)
             screenLocked = false
             exportWaiter = .none
@@ -172,12 +173,13 @@ private final class MaskingRun: SpecSystem {
                 return []
             }
             textAssetID = assetID
+            textCoverMaskID = maskID
             try #require(Self.maskCovers(Self.expectedSourceArea, in: m.document.masks, assetID: assetID))
             try #require(m.isMaskingPending && m.textRedaction != nil)
-            await drain(16)
+            await waitFor("text pending waiter") { p.waiterCount == 1 }
             screenLocked = false
             exportWaiter = .none
-            textCoverIntact = Self.maskCovers(Self.expectedSourceArea, in: m.document.masks, assetID: assetID)
+            textCoverIntact = Self.maskCovers(Self.expectedSourceArea, in: [cover], assetID: assetID)
             return [SpecStep("StartTextOnly")]
 
         case .requestExportWait:
@@ -212,7 +214,7 @@ private final class MaskingRun: SpecSystem {
             pendingAuto = nil
             harness.sensitiveText.regions = []
             harness.sensitiveText.error = nil
-            p.resolve(())
+            try #require(p.resolve(()))
             await drain(24)
             if let task = batchTask {
                 let res = await task.value
@@ -227,7 +229,7 @@ private final class MaskingRun: SpecSystem {
             guard let m = model, let p = pendingAuto else { return [] }
             pendingAuto = nil
             harness.sensitiveText.error = Boom()
-            p.resolve(())
+            try #require(p.resolve(()))
             await drain(24)
             if let task = batchTask {
                 let res = await task.value
@@ -239,26 +241,41 @@ private final class MaskingRun: SpecSystem {
             return [SpecStep("AutoFail")]
 
         case .textLinesLanded:
-            guard let m = model, let p = pendingText, let assetID = textAssetID else { return [] }
+            guard let m = model, let p = pendingText, let assetID = textAssetID, let coverID = textCoverMaskID else {
+                return []
+            }
             pendingText = nil
+            textCoverMaskID = nil
             harness.sensitiveText.lines = [Self.expectedLine]
             harness.sensitiveText.error = nil
-            p.resolve(())
-            await drain(24)
-            let covered = Self.maskCovers(Self.expectedLine, in: m.document.masks, assetID: assetID)
-            try #require(!m.isMaskingPending && covered)
-            textCoverIntact = covered
+            try #require(p.resolve(()))
+            await waitFor("text redaction settled") { !m.isMaskingPending }
+            await drain(4)
+            try #require(!m.document.masks.contains { $0.id == coverID })
+            try #require(m.notice == .textLinesCovered(1))
+            let lineMask = try #require(
+                m.document.masks.first { mask in
+                    mask.id != coverID && mask.outputRect == Self.expectedLine.asRect
+                        && Self.maskCovers(Self.expectedLine, in: [mask], assetID: assetID)
+                })
+            try #require(m.selection == [.mask(lineMask.id)])
+            textCoverIntact = true
             return [SpecStep("TextLinesLanded")]
 
         case .textKeepCover:
-            guard let m = model, let p = pendingText, let assetID = textAssetID else { return [] }
+            guard let m = model, let p = pendingText, let assetID = textAssetID, let coverID = textCoverMaskID else {
+                return []
+            }
             pendingText = nil
+            textCoverMaskID = nil
             harness.sensitiveText.lines = []
             harness.sensitiveText.error = nil
-            p.resolve(())
-            await drain(24)
-            let covered = Self.maskCovers(Self.expectedSourceArea, in: m.document.masks, assetID: assetID)
-            try #require(!m.isMaskingPending && covered)
+            try #require(p.resolve(()))
+            await waitFor("text redaction settled") { !m.isMaskingPending }
+            await drain(4)
+            let cover = try #require(m.document.masks.first { $0.id == coverID })
+            let covered = Self.maskCovers(Self.expectedSourceArea, in: [cover], assetID: assetID)
+            try #require(covered && m.notice == .textRedactionKeptArea)
             textCoverIntact = covered
             return [SpecStep("TextKeepCover")]
 
@@ -278,9 +295,11 @@ private final class MaskingRun: SpecSystem {
                 }
                 try #require(m.autoRedaction == .pending && !m.isKeptOnClose)
             }
-            if wasText, let assetID = textAssetID {
+            if wasText, let assetID = textAssetID, let coverID = textCoverMaskID {
                 pendingText = nil
-                let covered = Self.maskCovers(Self.expectedSourceArea, in: m.document.masks, assetID: assetID)
+                textCoverMaskID = nil
+                let cover = try #require(m.document.masks.first { $0.id == coverID })
+                let covered = Self.maskCovers(Self.expectedSourceArea, in: [cover], assetID: assetID)
                 try #require(m.textRedaction == nil && covered)
                 textCoverIntact = covered
             }
@@ -306,6 +325,7 @@ private final class MaskingRun: SpecSystem {
             pendingAuto = nil
             pendingText = nil
             textAssetID = nil
+            textCoverMaskID = nil
             textCoverIntact = true
             return [SpecStep("Close")]
 
@@ -318,6 +338,7 @@ private final class MaskingRun: SpecSystem {
             closedTextRunning = false
             textCoverIntact = true
             textAssetID = nil
+            textCoverMaskID = nil
             return [SpecStep("Again")]
         }
     }

@@ -29,11 +29,14 @@ Source candidate; build 49.
   palette (including 256-entry indexed PNGs), and inflation-bomb checks. Bound concurrent Library
   thumbnail decoding to 4 slots and validate generation across coalesced callers.
 - Switch Library stitch to two-pass streaming over pinned file descriptors and canonical EXIF
-  dimensions (supporting EXIF orientations 5–8, cutting 12×1440p stitch peak RAM by 28.4%, and
-  bounding compressed input memory to a single file instead of up to 768 MiB). Add per-page
-  `autoreleasepool` scoping in `LibraryPDFExporter`.
-- Refresh the Library window off the main actor (`reloadOffMain`) with stale-revision retry and
-  folder-identity checks.
+  dimensions (supporting EXIF orientations 5–8, cutting 12×1440p stitch peak RAM by 28.4%, streaming
+  one pinned file at a time — ≤64 MiB read buffer, with at most one transient chunk-strip copy in
+  `DecodeContainerHeaders.decodableBytes` when withheld ancillary chunks are removed, vs. up to
+  768 MiB for 12 retained files — and checking pinned `size`/`mtime`/`ctime` across both passes).
+  Add per-page `autoreleasepool` scoping in `LibraryPDFExporter`.
+- Refresh the Library window off the main actor (`reloadOffMain`) with stale-revision retry,
+  folder-identity checks, and action guards (`isReloading`) that disable destructive and export
+  actions until the fresh scan applies.
 - Fix the `0.29.1` Library-copy silent-drop edge cases: report real copy failures whenever
   screen-permission denial was not already shown for that capture, revoke the Library lease
   immediately on permission loss in automatic Pin, and report permission denial once on late

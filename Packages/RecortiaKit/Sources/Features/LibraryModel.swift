@@ -42,6 +42,8 @@ public final class LibraryModel {
     }
     public private(set) var undoStack: [[LibraryTrashUndoRecord]] = []
     public private(set) var lastError: LibraryErrorNotice?
+    public private(set) var isReloading = false
+    @ObservationIgnored private var activeReloadCount = 0
 
     /// Injectable file/thumbnail operations for package tests (`LibraryConformanceTests`).
     package struct LibraryOperations: Sendable {
@@ -129,10 +131,10 @@ public final class LibraryModel {
         selectedItems = ids.isEmpty ? [] : filteredItems.filter { ids.contains($0.id) }
     }
 
-    public var canUndoTrash: Bool { !undoStack.isEmpty }
+    public var canUndoTrash: Bool { !isReloading && !undoStack.isEmpty }
 
     public var canStitchSelection: Bool {
-        (StitchLayout.minItems...StitchLayout.maxItems).contains(selectedItems.count)
+        !isReloading && (StitchLayout.minItems...StitchLayout.maxItems).contains(selectedItems.count)
     }
 
     public func toggleSelection(_ id: UUID, extending: Bool) {
@@ -159,6 +161,12 @@ public final class LibraryModel {
         let identity = root.flatMap { operations.rootIdentity($0) }
         if rootURL != root || (identity != nil && identity != rootIdentity) { adopt(root, identity) }
         guard let root else { return }
+        activeReloadCount += 1
+        isReloading = true
+        defer {
+            activeReloadCount -= 1
+            isReloading = activeReloadCount > 0
+        }
         while rootURL == root {
             let started = revision
             let result = await operations.scanAsync(root, identities)
@@ -390,7 +398,7 @@ public final class LibraryModel {
     }
 
     public func trashItems(_ targets: [LibraryItem], in root: URL) {
-        guard !targets.isEmpty, isCurrentFolder(root) else { return }
+        guard !isReloading, !targets.isEmpty, isCurrentFolder(root) else { return }
         do {
             let outcome = try store.trash(targets, in: root)
             if !outcome.records.isEmpty {
@@ -409,12 +417,13 @@ public final class LibraryModel {
     }
 
     public func trashOlderThan(_ age: LibraryCleanupAge, in root: URL, now: Date = Date()) {
+        guard !isReloading else { return }
         let aged = LibraryStore.itemsOlderThan(age, from: items, now: now)
         trashItems(aged, in: root)
     }
 
     public func undoLastTrash(in root: URL) {
-        guard let batch = undoStack.last, isCurrentFolder(root) else { return }
+        guard !isReloading, let batch = undoStack.last, isCurrentFolder(root) else { return }
         do {
             _ = try store.restore(batch, in: root)
             undoStack.removeLast()
@@ -429,7 +438,7 @@ public final class LibraryModel {
     }
 
     public func exportPDF(_ targets: [LibraryItem], in root: URL, to destination: URL) async -> Bool {
-        guard !targets.isEmpty else { return false }
+        guard !isReloading, !targets.isEmpty else { return false }
         let error: LibraryPDFExportError? = await Self.exportPDFOffMain(targets, in: root, to: destination)
         if let error {
             switch error {
@@ -459,6 +468,7 @@ public final class LibraryModel {
     }
 
     public func stitchSelected(_ targets: [LibraryItem], in root: URL, to destination: URL) async -> Bool {
+        guard !isReloading else { return false }
         guard (StitchLayout.minItems...StitchLayout.maxItems).contains(targets.count) else {
             lastError = .stitchInvalidCount
             return false

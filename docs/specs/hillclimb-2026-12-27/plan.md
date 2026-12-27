@@ -24,7 +24,7 @@
 
 - [x] Track 0: Preflight, handoff, SIM history, hillclimb ledger
 - [x] Track 1: Window retain cycle & leak fixes + permanent `window-release` E2E (red-first -> green; 15 leaks -> 0)
-- [x] Track 2: Streaming direct PNG thumbnails (actual: 50.4× delta `phys_footprint` / 206× pixel buffer on 5K metadata-free PNG, 11.4× EXIF fallback vs. >100× stretch goal), streaming 2-pass pinned-FD stitch (actual: -28.4% peak RAM on 12×1440p + 1-file ≤64 MiB compressed cap; standalone `ab.py` scenarios not added to frozen `docs/specs/performance-2026-11/ab.py`), per-page PDF `autoreleasepool`
+- [x] Track 2: Streaming direct PNG thumbnails (actual: 50.4× delta `phys_footprint` / 206× pixel buffer on 5K metadata-free PNG, 11.4× EXIF fallback vs. >100× stretch goal), streaming 2-pass pinned-FD stitch (actual: -28.4% peak RAM on 12×1440p + single-file streaming ≤64 MiB read buffer with at most one transient chunk-strip copy when ancillary chunks are removed + `size`/`mtime`/`ctime` stamp check; standalone `ab.py` scenarios not added to frozen `docs/specs/performance-2026-11/ab.py`), per-page PDF `autoreleasepool`
 - [x] Track 3: Hosted CI SPM cache, static regex scan speedups (actual: 31.0s -> 1.82s, 17.0× vs. <0.5s stretch goal), Python script test speedups (86.52s -> 14.68s, 5.9×)
 - [x] Track 4: `LibraryConformanceTests` (`SpecTrace.explore`), `EditorMaskingLifecycle.tla` + conformance, `0.29.1` audit + regressions, 4×200-seed SplitMix64 property tests (800 cases)
 - [x] Track 5: `cccc` hotspot decomposition (sum 9194->9064, max 49->39), `EditorInspectorView.swift` split (2105 LOC -> 5 files, max 812), `mneves-prune-tests`, two-way deterministic-vs-LLM audit

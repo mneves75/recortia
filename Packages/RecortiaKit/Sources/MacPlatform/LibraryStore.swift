@@ -223,13 +223,33 @@ public struct LibraryStore: Sendable {
         return leafFD
     }
 
+    package struct PinnedFileStamp: Equatable, Sendable {
+        let size: Int64
+        let mtimeSeconds: Int
+        let mtimeNanoseconds: Int
+        let ctimeSeconds: Int
+        let ctimeNanoseconds: Int
+
+        init(_ st: stat) {
+            self.size = st.st_size
+            self.mtimeSeconds = st.st_mtimespec.tv_sec
+            self.mtimeNanoseconds = st.st_mtimespec.tv_nsec
+            self.ctimeSeconds = st.st_ctimespec.tv_sec
+            self.ctimeNanoseconds = st.st_ctimespec.tv_nsec
+        }
+    }
+
     /// Rewinds and reads the exact bounded contents of an already pinned regular file descriptor,
-    /// rejecting concurrent size growth or replacement.
-    static func readPinnedLibraryFile(_ leafFD: Int32) throws(LibraryStoreError) -> Data {
+    /// rejecting concurrent size growth, replacement, or in-place rewrite (`size`/`mtime`/`ctime`).
+    static func readPinnedLibraryFileWithStamp(
+        _ leafFD: Int32, expectedStamp: PinnedFileStamp? = nil
+    ) throws(LibraryStoreError) -> (data: Data, stamp: PinnedFileStamp) {
         guard lseek(leafFD, 0, SEEK_SET) == 0 else { throw .unsafePath }
         var st = stat()
         guard unsafe fstat(leafFD, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else { throw .unsafePath }
         guard st.st_size > 0, st.st_size <= Int64(ImportLimits.maxCompressedBytes) else { throw .unsafePath }
+        let stamp = PinnedFileStamp(st)
+        if let expectedStamp, expectedStamp != stamp { throw .unsafePath }
 
         let targetCount = Int(st.st_size)
         var data = Data(count: targetCount)
@@ -251,7 +271,17 @@ public struct LibraryStore: Sendable {
             return tail == 0
         }
         guard readOK else { throw .unsafePath }
-        return data
+        var after = stat()
+        guard unsafe fstat(leafFD, &after) == 0, (after.st_mode & S_IFMT) == S_IFREG,
+            PinnedFileStamp(after) == stamp
+        else { throw .unsafePath }
+        return (data, stamp)
+    }
+
+    /// Rewinds and reads the exact bounded contents of an already pinned regular file descriptor,
+    /// rejecting concurrent size growth or replacement.
+    static func readPinnedLibraryFile(_ leafFD: Int32) throws(LibraryStoreError) -> Data {
+        try readPinnedLibraryFileWithStamp(leafFD).data
     }
 
     /// Reads one regular file relative to an already pinned `rootFD`.

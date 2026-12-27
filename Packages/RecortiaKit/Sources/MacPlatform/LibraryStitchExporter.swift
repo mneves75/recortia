@@ -28,6 +28,7 @@ public enum LibraryStitchExporter {
     private struct PinnedSource {
         let fd: Int32
         let canonicalSize: PixelSize
+        let stamp: LibraryStore.PinnedFileStamp
     }
 
     public static let maxTotalSourcePixels = 160_000_000
@@ -55,23 +56,25 @@ public enum LibraryStitchExporter {
             } catch {
                 throw .unsafePath
             }
-            let sizeResult: Result<PixelSize, LibraryStitchExportError> = autoreleasepool {
-                let bytes: Data
-                do throws(LibraryStoreError) {
-                    bytes = try LibraryStore.readPinnedLibraryFile(fd)
-                } catch {
-                    return .failure(.unsafePath)
+            let sizeResult: Result<(PixelSize, LibraryStore.PinnedFileStamp), LibraryStitchExportError> =
+                autoreleasepool {
+                    let read: (data: Data, stamp: LibraryStore.PinnedFileStamp)
+                    do throws(LibraryStoreError) {
+                        read = try LibraryStore.readPinnedLibraryFileWithStamp(fd)
+                    } catch {
+                        return .failure(.unsafePath)
+                    }
+                    do throws(ImportError) {
+                        return .success((try ImageHeader.canonicalPixelSize(read.data), read.stamp))
+                    } catch {
+                        return .failure(.unreadableItem)
+                    }
                 }
-                do throws(ImportError) {
-                    return .success(try ImageHeader.canonicalPixelSize(bytes))
-                } catch {
-                    return .failure(.unreadableItem)
-                }
-            }
             let size: PixelSize
+            let stamp: LibraryStore.PinnedFileStamp
             switch sizeResult {
             case .success(let value):
-                size = value
+                (size, stamp) = value
             case .failure(let error):
                 close(fd)
                 throw error
@@ -88,7 +91,7 @@ public enum LibraryStitchExporter {
                 throw .budgetExceeded
             }
             cumulativePixels = nextTotal
-            pinned.append(PinnedSource(fd: fd, canonicalSize: size))
+            pinned.append(PinnedSource(fd: fd, canonicalSize: size, stamp: stamp))
         }
 
         var loadError: LibraryStitchExportError?
@@ -97,7 +100,9 @@ public enum LibraryStitchExporter {
                 try StitchRenderer.renderPNG(sizes: pinned.map(\.canonicalSize)) { index throws(StitchRenderError) in
                     let bytes: Data
                     do throws(LibraryStoreError) {
-                        bytes = try LibraryStore.readPinnedLibraryFile(pinned[index].fd)
+                        bytes = try LibraryStore.readPinnedLibraryFileWithStamp(
+                            pinned[index].fd, expectedStamp: pinned[index].stamp
+                        ).data
                     } catch {
                         loadError = .unsafePath
                         throw .renderFailed

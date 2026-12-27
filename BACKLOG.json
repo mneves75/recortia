@@ -10,9 +10,9 @@
     "build": 49,
     "date": "2026-12-27",
     "branch": "t3/4ed84bf9",
-    "scope": "Window retain-cycle fixes and window-release E2E, streaming PNG thumbnails and pinned-FD EXIF-aware Library stitch, off-main Library refresh, 0.29.1 Pin Library-copy NoSilentLoss fix, EditorMaskingLifecycle.tla and SpecTrace.explore conformance drivers, 4x200-seed property tests, EditorInspectorView split, complexity refactoring, and CI/script test speedups.",
+    "scope": "Window retain-cycle fixes and window-release E2E, streaming PNG thumbnails and pinned-FD EXIF-aware Library stitch (single-file streaming with size/mtime/ctime stamp validation), off-main Library refresh with reload action guards, 0.29.1 Pin Library-copy NoSilentLoss fix, EditorMaskingLifecycle.tla and SpecTrace.explore conformance drivers, 4x200-seed property tests, EditorInspectorView split, complexity refactoring, and CI/script test speedups.",
     "status": "source_candidate",
-    "verification": "See progress.md (2026-12-27) and docs/specs/hillclimb-2026-12-27/decision.tsv. Published release remains 0.29.1 until merge, tagging, and notarization complete."
+    "verification": "See progress.md (2026-12-27) and docs/specs/hillclimb-2026-12-27/decision.tsv. Signed dry run passed on f82d6ce (SHA-256 02cc392d8348562636d8d68e1d417e06ff2488b13286ca554122fa205b37ede4). Round 2 review fixes applied; awaiting hosted CI/E2E, scanner logs, and final mneves-security gate. Published release remains 0.29.1 until merge, tagging, and notarization complete."
   },
   "current_candidate": {
     "version": "0.29.1",

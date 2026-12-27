@@ -932,14 +932,27 @@ Branch `t3/liquid-glass-redesign` from `origin/main` `5d5afb6`. Spec and evidenc
   `@Test` functions via `mneves-prune-tests`, and wrote `rules-or-model-audit.md`.
 - Round 1 `gpt-6.3-astra` two-axis review fixes (`3a926b6`): eliminated the P0 `UInt8(paletteCount)`
   trap on 256-entry PNGs, added `ImageHeader.canonicalPixelSize` + single-file pinned-FD streaming
-  in `LibraryStitchExporter` (fixing EXIF 5–8 and capping compressed input RAM to ≤64 MiB), fixed
-  late automatic-Pin Library permission loss (`NoSilentLoss`), validated thumbnail generation across
-  coalesced callers, moved Library open/refresh off-main (`reloadOffMain`) and released its hosted
-  `contentViewController` on close, upgraded `EditorMaskingLifecycle.tla` and all conformance
-  drivers to real `SpecTrace.explore` checks, upgraded `LibraryStoreTests` to a 200-seed sweep,
-  hardened `Scenarios+WindowRelease` / `Scenarios+Library` / `Scenarios+CaptureVisibility`, and
-  corrected ledger descriptions.
+  in `LibraryStitchExporter` (fixing EXIF 5–8 and streaming one pinned file at a time: ≤64 MiB read
+  buffer, with at most one transient chunk-strip copy when withheld ancillary chunks are removed,
+  vs. up to 768 MiB for 12 retained files), fixed late automatic-Pin Library permission loss
+  (`NoSilentLoss`), validated thumbnail generation across coalesced callers, moved Library
+  open/refresh off-main (`reloadOffMain`) and released its hosted `contentViewController` on close,
+  upgraded `EditorMaskingLifecycle.tla` and all conformance drivers to real `SpecTrace.explore`
+  checks, upgraded `LibraryStoreTests` to a 200-seed sweep, hardened `Scenarios+WindowRelease` /
+  `Scenarios+Library` / `Scenarios+CaptureVisibility`, and corrected ledger descriptions.
+- Round 2 `gpt-6.3-astra` review fixes on top of `f82d6ce`: blocked stale Library destructive and
+  export actions while `reloadOffMain` is in flight (`isReloading` + `activeReloadCount` + UI
+  disabling + suspended-scan same-name replacement regression test), fixed `FakeSensitiveText.answer`
+  lazy post-suspension capture and verified exact cover-mask replacement (`coverID` removed,
+  `.textLinesCovered(1)`, selected line mask) in `EditorMaskingConformanceTests`, switched
+  `LibraryConcurrencyTests` to deterministic `waiterCount == 1` + `#require(gate.resolve(...))`,
+  added `PinnedFileStamp` (`size`/`mtime`/`ctime`) pre/post-read validation in `LibraryStore` and
+  `LibraryStitchExporter` with a same-size in-place rewrite test, asserted exact
+  `[.capture(.permissionDenied)]` in `Scenarios+Library`, and corrected memory-bound/ledger text.
+  Signed dry run on `f82d6ce` passed (`Recortia-0.30.0-dev-20261227T194152Z-3854.dmg`, SHA-256
+  `02cc392d8348562636d8d68e1d417e06ff2488b13286ca554122fa205b37ede4`; artifact trashed after recording).
 - Local console was locked during verification (`CGSSessionScreenIsLocked: True`), so full
-  bilingual E2E runs on hosted Macs via `e2e.yml`. Source candidate `0.30.0` (build 49) is awaiting
-  final local/hosted gates, Round 2 review, and `mneves-security` production gate before merge or
+  bilingual E2E runs on hosted Macs via `e2e.yml`. Local heavy builds are also paused until 18:30
+  `-03:00` per peer coordination. Source candidate `0.30.0` (build 49) is awaiting hosted CI/E2E,
+  local gate after pause, exact-SHA scanner logs, and final `mneves-security` gate before merge or
   release.

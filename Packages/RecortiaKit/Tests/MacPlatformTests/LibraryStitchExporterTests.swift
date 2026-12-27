@@ -1,4 +1,5 @@
 import CoreGraphics
+import Darwin
 import Domain
 import Foundation
 import ImageIO
@@ -142,6 +143,39 @@ struct LibraryStitchExporterTests {
         let props = try #require(CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any])
         #expect(props[kCGImagePropertyPixelWidth] as? Int == expectedPlan.canvasSize.width)
         #expect(props[kCGImagePropertyPixelHeight] as? Int == expectedPlan.canvasSize.height)
+    }
+
+    @Test("readPinnedLibraryFileWithStamp accepts unchanged files and rejects same-size in-place rewrites")
+    func pinnedFileStampRejectsSameSizeRewrite() throws {
+        let root = try TestSupport.makeTemporaryDirectory()
+        defer { TestSupport.removeDirectory(root) }
+        let fileURL = root.appendingPathComponent("pinned.bin")
+        try Data("abcd".utf8).write(to: fileURL)
+
+        let rootFD = try LibraryStore.openLibraryRoot(root)
+        defer { close(rootFD) }
+        let leafFD = try LibraryStore.openPinnedLibraryFile(relativePath: "pinned.bin", inRootFD: rootFD)
+        defer { close(leafFD) }
+
+        let first = try LibraryStore.readPinnedLibraryFileWithStamp(leafFD)
+        #expect(first.data == Data("abcd".utf8))
+        let second = try LibraryStore.readPinnedLibraryFileWithStamp(leafFD, expectedStamp: first.stamp)
+        #expect(second.data == Data("abcd".utf8))
+
+        let writeFD = open(fileURL.path, O_WRONLY)
+        try #require(writeFD >= 0)
+        defer { close(writeFD) }
+        let replacement = Array("wxyz".utf8)
+        let written = replacement.withUnsafeBytes { raw -> Int in
+            pwrite(writeFD, raw.baseAddress, raw.count, 0)
+        }
+        try #require(written == replacement.count)
+        let future = Date().addingTimeInterval(2)
+        try FileManager.default.setAttributes([.modificationDate: future], ofItemAtPath: fileURL.path)
+
+        #expect(throws: LibraryStoreError.unsafePath) {
+            _ = try LibraryStore.readPinnedLibraryFileWithStamp(leafFD, expectedStamp: first.stamp)
+        }
     }
 
     @Test("DiagnosticsLog.revealableFileURL reveals only regular non-symlink diagnostics files")

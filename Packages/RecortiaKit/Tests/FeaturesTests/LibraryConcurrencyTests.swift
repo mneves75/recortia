@@ -68,7 +68,10 @@ struct LibraryConcurrencyTests {
 
         // Start 4 active loads and verify they all enter the loader concurrently.
         let activeTasks = (0..<4).map { idx in Task { await model.loadThumbnail(for: items[idx], in: root) } }
-        await drain(16)
+        await waitFor("4 active thumbnail waiters") {
+            box.lock.withLock { box.active == 4 }
+                && (0..<4).allSatisfy { box.lock.withLock { box.gates["shot-\($0).png"] }?.waiterCount == 1 }
+        }
         #expect(box.lock.withLock { box.active == 4 && box.peakActive == 4 })
 
         // Enqueue 4 more callers; none may enter until a slot frees.
@@ -85,10 +88,13 @@ struct LibraryConcurrencyTests {
 
         // Resolve the 4 active gates; the 2 non-cancelled queued callers (6 and 7) must take the freed slots.
         for idx in 0..<4 {
-            let gate = box.lock.withLock { box.gates["shot-\(idx).png"] }
-            gate?.resolve(sample)
+            let gate = try #require(box.lock.withLock { box.gates["shot-\(idx).png"] })
+            try #require(gate.resolve(sample))
         }
-        await drain(24)
+        await waitFor("2 uncancelled queued callers promoted") {
+            [6, 7].allSatisfy { box.lock.withLock { box.gates["shot-\($0).png"] }?.waiterCount == 1 }
+        }
+        #expect(box.lock.withLock { box.gates["shot-4.png"] == nil && box.gates["shot-5.png"] == nil })
         #expect(box.lock.withLock { box.peakActive == 4 })
         #expect(await activeTasks[0].value == nil)
         #expect(await activeTasks[1].value == nil)
@@ -97,9 +103,9 @@ struct LibraryConcurrencyTests {
         #expect(await queuedTasks[0].value == nil)
         #expect(await queuedTasks[1].value == nil)
 
-        for idx in 4..<8 {
-            let gate = box.lock.withLock { box.gates["shot-\(idx).png"] }
-            gate?.resolve(sample)
+        for idx in [6, 7] {
+            let gate = try #require(box.lock.withLock { box.gates["shot-\(idx).png"] })
+            try #require(gate.resolve(sample))
         }
         #expect(await queuedTasks[2].value != nil)
         #expect(await queuedTasks[3].value != nil)
@@ -107,11 +113,14 @@ struct LibraryConcurrencyTests {
 
         // Reuse all 4 slots simultaneously with items 8..11.
         let reuseTasks = (8..<12).map { idx in Task { await model.loadThumbnail(for: items[idx], in: root) } }
-        await drain(16)
+        await waitFor("4 reused thumbnail waiters") {
+            box.lock.withLock { box.active == 4 }
+                && (8..<12).allSatisfy { box.lock.withLock { box.gates["shot-\($0).png"] }?.waiterCount == 1 }
+        }
         #expect(box.lock.withLock { box.active == 4 && box.peakActive == 4 })
         for idx in 8..<12 {
-            let gate = box.lock.withLock { box.gates["shot-\(idx).png"] }
-            gate?.resolve(sample)
+            let gate = try #require(box.lock.withLock { box.gates["shot-\(idx).png"] })
+            try #require(gate.resolve(sample))
         }
         for task in reuseTasks { #expect(await task.value != nil) }
         #expect(box.lock.withLock { box.active == 0 && box.peakActive == 4 })
@@ -136,16 +145,88 @@ struct LibraryConcurrencyTests {
         model.reload(root: root)
 
         let first = Task { await model.loadThumbnail(for: item, in: root) }
-        await drain(12)
+        await waitFor("first thumbnail waiting") { gate.waiterCount == 1 }
         let second = Task { await model.loadThumbnail(for: item, in: root) }
         await drain(12)
 
         model.clearThumbnails()
-        gate.resolve(sample)
+        try #require(gate.resolve(sample))
 
         #expect(await first.value == nil)
         #expect(await second.value == nil)
         #expect(model.cachedThumbnailCount == 0)
+    }
+
+    @Test("reloadOffMain blocks stale destructive and export actions until the fresh scan applies")
+    func reloadOffMainBlocksStaleActionsDuringSameNameReplacement() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("recortia-lib-reload-guard-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let fileURL = root.appendingPathComponent("shot.png")
+        let pdfDest = root.appendingPathComponent("out.pdf")
+        let stitchDest = root.appendingPathComponent("stitch.png")
+        let oldDate = Date(timeIntervalSince1970: 1_700_000_000)
+        let now = oldDate.addingTimeInterval(10 * 86_400)
+        try Self.makePNG(width: 40, height: 30).write(to: fileURL)
+        try FileManager.default.setAttributes(
+            [.creationDate: oldDate, .modificationDate: oldDate], ofItemAtPath: fileURL.path)
+
+        let store = LibraryStore()
+        let rootID = try #require(store.rootIdentity(at: root))
+        let scanGate = Pending<LibraryModel.Scan?>()
+        var savedIdentities = LibraryStore.ScanIdentities()
+        let ops = LibraryModel.LibraryOperations(
+            rootIdentity: { store.rootIdentity(at: $0) },
+            save: { _, _, _, _, _ in .failure(.canceled) },
+            scanSync: { dir, identities in
+                var next = identities
+                guard let scanned = try? store.scan(root: dir, identities: &next) else { return nil }
+                savedIdentities = next
+                return (store.rootIdentity(at: dir), scanned, next)
+            },
+            scanAsync: { _, _ in await scanGate.wait() },
+            loadThumbnail: { _, _ in nil })
+        let model = LibraryModel(operations: ops)
+        model.reload(root: root)
+        let oldItem = try #require(model.items.first)
+        #expect(!model.isReloading)
+
+        // Replace shot.png atomically with a fresh capture while a reload scan is suspended.
+        try Self.makePNG(width: 60, height: 40).write(to: fileURL, options: .atomic)
+        try FileManager.default.setAttributes(
+            [.creationDate: now, .modificationDate: now], ofItemAtPath: fileURL.path)
+
+        let reloadTask = Task { await model.reloadOffMain(root: root) }
+        await waitFor("scanAsync suspended") { scanGate.waiterCount == 1 }
+        #expect(model.isReloading)
+        #expect(!model.canUndoTrash && !model.canStitchSelection)
+
+        model.trashOlderThan(.sevenDays, in: root, now: now)
+        #expect(FileManager.default.fileExists(atPath: fileURL.path))
+        #expect(model.undoStack.isEmpty)
+
+        model.trashItems([oldItem], in: root)
+        #expect(FileManager.default.fileExists(atPath: fileURL.path))
+        #expect(model.undoStack.isEmpty)
+
+        #expect(await model.exportPDF([oldItem], in: root, to: pdfDest) == false)
+        #expect(await model.stitchSelected([oldItem, oldItem], in: root, to: stitchDest) == false)
+
+        var nextIdentities = savedIdentities
+        let freshItems = try store.scan(root: root, identities: &nextIdentities)
+        try #require(scanGate.resolve((rootID, freshItems, nextIdentities)))
+        await reloadTask.value
+
+        #expect(!model.isReloading)
+        #expect(model.items.count == 1)
+        #expect(model.items[0].id != oldItem.id)
+
+        // After the fresh scan lands, cleanup sees the replacement's current date and keeps it.
+        model.trashOlderThan(.sevenDays, in: root, now: now)
+        #expect(FileManager.default.fileExists(atPath: fileURL.path))
+        #expect(model.items.count == 1)
     }
 
     @Test("Real-disk thumbnail loads succeed and reload after clearThumbnails")

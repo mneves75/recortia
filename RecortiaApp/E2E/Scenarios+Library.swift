@@ -220,13 +220,13 @@
                 "the withdrawn capture's exports end", await E2EWait.until { harness.app.automaticExportsInFlight == 0 }
             )
             let after = try store.scan(root: root).count
-            let pinMessages = harness.messages.values.dropFirst(pinMessagesBefore).map(\.title)
+            let pinMessages = Array(harness.messages.values.dropFirst(pinMessagesBefore))
             context.check(
                 "a capture whose screen access was withdrawn is not saved to the Library", after == kept,
                 "\(after) of \(kept)")
             context.check(
                 "a withdrawn automatic pin reports screen permission denial once",
-                pinMessages.count == 1, "\(pinMessages)")
+                pinMessages == [.capture(.permissionDenied)], "\(pinMessages)")
             for pin in harness.features.pins.pins where !firstPinsBefore.contains(pin.id) {
                 harness.features.pins.close(pin.id)
             }
@@ -251,11 +251,11 @@
             gate.release()
             try context.require(
                 "the late-withdrawal exports end", await E2EWait.until { harness.app.automaticExportsInFlight == 0 })
-            let latePinMessages = harness.messages.values.dropFirst(latePinMessagesBefore).map(\.title)
+            let latePinMessages = Array(harness.messages.values.dropFirst(latePinMessagesBefore))
             let lateAfter = try store.scan(root: root).count
             context.check(
                 "a Library copy dropped by late permission loss after Pin reports denial once",
-                latePinMessages.count == 1 && lateAfter == kept,
+                latePinMessages == [.capture(.permissionDenied)] && lateAfter == kept,
                 "\(latePinMessages)")
             for pin in harness.features.pins.pins where !pinsBefore.contains(pin.id) {
                 harness.features.pins.close(pin.id)
