@@ -244,6 +244,12 @@ Reference parity & 2026-11-30 security audit invariants (`docs/specs/reference-g
   is being matched (`NoStepDuringMatch`): the end of the match sends the next one. The overlay commits only
   for the request it shows (`presentedRequest`). Ask through `CancellableModalPrompt`: an answer that nothing
   has acted on when the screen locks counts as none.
+- **Review of the source of 0.29.1 (`0.29.2`):** every way out of the editor asks `outputRefusal()` first and
+  reads `outputSession`, so an unfinished cover refuses the export. Draw and hit-test a shape at `shownRect`,
+  where the canvas shows it. An editor window's toolbar keeps its controller alive: set `toolbar = nil` when it
+  closes (`editor-release`). Check screen access again after the capture is registered. The joins of a
+  scrolling capture leave out `fixedEndLength`, the footer that is drawn once. Library reads go through
+  `ImportLimits.maxCompressedBytes` (64 MiB): a larger PNG is saved, but its thumbnail, PDF and Stitch refuse it.
 - **2026-12-07 AppKit menu-bar & window management (`0.21.0`):** `StatusBarController` owns the
   menu-bar icon in AppKit (`NSStatusBar.system.statusItem`, `.removalAllowed`, KVO synced with
   `showsMenuBarIcon`, screen-space `RunLoop.main` pop-up for fullscreen Spaces) rather than SwiftUI

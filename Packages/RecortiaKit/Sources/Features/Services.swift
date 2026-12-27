@@ -192,6 +192,8 @@ public protocol DragSinkService: AnyObject {
     func deliver(_ snapshot: ShareSnapshot, lease: ExportLease) async throws(SinkError) -> DragDeliveryOutcome
     /// Withdraws a pending offer (its lease was revoked); `deliver` then returns `.canceledByUser`.
     func dismiss()
+    /// Tells the person about a partial file that the outcome of the export does not name.
+    func reportLeftover(_ name: String)
 }
 
 @MainActor
@@ -255,6 +257,8 @@ public protocol ScrollStitchService: AnyObject {
     var acceptedFrameCount: Int { get }
     /// The stitched image's size, as assembled (wide for a horizontal stitch).
     var outputSize: PixelSize { get }
+    /// Length along the scroll direction of the band fixed at the end of every view, such as a footer.
+    var fixedEndLength: Int { get }
     /// True once content was accepted and the latest frames kept arriving unchanged: the page
     /// stopped moving, which in automatic mode means it ended.
     var endOfPageDetected: Bool { get }

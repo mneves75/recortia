@@ -225,8 +225,7 @@ struct VignetteCraftFeaturesTests {
         }
         #expect(!model.canUndoTrash)
         #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("a.png").path))
-        let restored = try LibraryStore().restore(batch, in: original)
-        #expect(restored == 1)
+        #expect(try LibraryStore().restore(batch, in: original).isEmpty)
         #expect(try Data(contentsOf: original.appendingPathComponent("a.png")) == Data([1]))
     }
 
@@ -249,6 +248,57 @@ struct VignetteCraftFeaturesTests {
         model.undoLastTrash(in: root)
         #expect(model.lastError == nil)
         #expect(model.items.map(\.filename) == ["good.png"])
+    }
+
+    // Failure mode: the list was read when the window opened, so an action on a row reached
+    // whatever file had that name by then.
+    @Test("A file that replaced a listed capture is neither trashed nor exported")
+    func libraryActionsSkipReplacedFiles() async throws {
+        let root = try makeLibraryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appendingPathComponent("a.png")
+        try libraryPNG().write(to: file)
+        let model = LibraryModel()
+        model.reload(root: root)
+        let listed = try #require(model.items.first)
+        // Another app's attribute on the same file changes nothing the person saw.
+        try FileManager.default.setAttributes([.posixPermissions: 0o640], ofItemAtPath: file.path)
+        let pdf = root.appendingPathComponent("out.pdf")
+        #expect(await model.exportPDF([listed], in: root, to: pdf))
+
+        let replacement = try libraryPNG(width: 40)
+        try FileManager.default.removeItem(at: file)
+        try replacement.write(to: file)
+        try FileManager.default.removeItem(at: pdf)
+        #expect(await model.exportPDF([listed], in: root, to: pdf) == false)
+        #expect(model.lastError == .filesChanged)
+        #expect(!FileManager.default.fileExists(atPath: pdf.path))
+        model.trashItems([listed], in: root)
+        #expect(model.lastError == .filesChanged && !model.canUndoTrash)
+        #expect(try Data(contentsOf: file) == replacement)
+    }
+
+    @Test("Undo keeps a capture whose name is taken, and restores it once the name is free")
+    func libraryUndoKeepsBlockedCapture() throws {
+        let root = try makeLibraryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let taken = root.appendingPathComponent("taken.png")
+        try Data([1]).write(to: taken)
+        try Data([2]).write(to: root.appendingPathComponent("free.png"))
+        let model = LibraryModel()
+        model.reload(root: root)
+        model.trashItems(model.items, in: root)
+        try Data([3]).write(to: taken)
+
+        model.undoLastTrash(in: root)
+        #expect(model.lastError == .restoreNameTaken && model.canUndoTrash)
+        #expect(try Data(contentsOf: taken) == Data([3]))
+        #expect(Set(model.items.map(\.filename)) == ["free.png", "taken.png"])
+
+        try FileManager.default.removeItem(at: taken)
+        model.undoLastTrash(in: root)
+        #expect(model.lastError == nil && !model.canUndoTrash)
+        #expect(try Data(contentsOf: taken) == Data([1]))
     }
 
     private func libraryPNG(width: Int = 32, height: Int = 24) throws -> Data {

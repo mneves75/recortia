@@ -85,6 +85,7 @@ struct ScrollSessionModelEndingTests {
     @Test("Stop while a frame is being stitched settles it into one consistent review", .timeLimit(.minutes(1)))
     func stopDuringAppendKeepsReviewConsistent() async throws {
         let h = ScrollHarness()
+        h.stitcher.fixedEndLength = 10
         await h.startCollecting()
         await Self.deliverFrames(h, 1)
         h.stitcher.holdAppends = true
@@ -99,7 +100,7 @@ struct ScrollSessionModelEndingTests {
         #expect(h.stitcher.acceptedFrameCount == 2)
         #expect(h.model.acceptedFrames == 2)
         #expect(h.model.outputSize == h.stitcher.outputSize)
-        #expect(h.model.seams == [100], "the seam where the settled frame joined is marked")
+        #expect(h.model.seams == [90], "the seam where the settled frame joined, above the fixed footer")
         let assembled = try await h.stitcher.assemble()
         #expect(assembled.height == h.model.outputSize.height)
         #expect(h.model.partialReason == nil)

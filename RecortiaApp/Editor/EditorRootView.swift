@@ -114,7 +114,7 @@ struct EditorNoticePresentation {
         case .exported(let outcome): persists(outcome)
         case .noTextFound, .recognitionLanguagesUnavailable, .textCopied, .recognitionDiscarded,
             .recognitionInvalidated, .noQRCodeFound, .payloadCopied, .colorCopied, .previewNotReady, .pinned,
-            .pinsInvalidated, .undoHistoryTrimmed, .maskingInProgress, .autoTrimNoChange:
+            .pinsInvalidated, .undoHistoryTrimmed, .maskingInProgress, .coverUnfinished, .autoTrimNoChange:
             false
         }
     }

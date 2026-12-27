@@ -119,6 +119,7 @@
             .canceledByUser
         }
         func dismiss() {}
+        func reportLeftover(_ name: String) {}
         func resolveFolder(bookmark: Data) -> URL? { nil }
         func writePlainText(_ text: String) -> Bool { false }
         func open(_ url: URL) -> Bool { false }

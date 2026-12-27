@@ -60,14 +60,31 @@ extension EditorModel {
             })
     }
 
+    /// Why the image may not leave the editor now, told to the person; nil when it may.
+    private func outputRefusal() -> ExportFailure? {
+        guard admitsAction(explaining: true) else { return .maskingUnfinished }
+        // The canvas already shows the cover, but the document gets it when the pointer is released.
+        guard !isDrawingCover else {
+            post(.coverUnfinished)
+            return .maskingUnfinished
+        }
+        guard isPreviewReady else {
+            post(.previewFailed)
+            return .renderFailed
+        }
+        return nil
+    }
+
+    /// The session for the check after a render, before anything is written (R2-D12b): nil when the
+    /// image may no longer leave the editor.
+    private var outputSession: DocumentSession? {
+        isClosed || !isPreviewReady || isDrawingCover ? nil : session
+    }
+
     @discardableResult
     public func export(_ request: EditorExportRequest) async -> ExportOutcome {
         guard !isClosed else { return .failed(.staleDocument) }
-        guard admitsAction(explaining: true) else { return .failed(.maskingUnfinished) }
-        guard isPreviewReady else {
-            post(.previewFailed)
-            return .failed(.renderFailed)
-        }
+        if let refusal = outputRefusal() { return .failed(refusal) }
         let action: ExportAction
         switch request {
         case .copy:
@@ -89,12 +106,7 @@ extension EditorModel {
         }
         let revision = session.revision
         let outcome = await environment.export.export(
-            action, session: session,
-            currentSession: { [weak self] in
-                // Rechecked after the render, before the sink commits (R2-D12b).
-                guard let self, !self.isClosed, self.isPreviewReady else { return nil }
-                return self.session
-            })
+            action, session: session, currentSession: { [weak self] in self?.outputSession })
         guard !isClosed else { return outcome }
         if outcome == .failed(.staleDocument), !isPreviewReady {
             post(.previewFailed)
@@ -141,18 +153,10 @@ extension EditorModel {
     @discardableResult
     public func exportCarouselSlices(count: Int, to folder: URL) async -> ExportOutcome {
         guard !isClosed else { return .canceled }
-        guard admitsAction(explaining: true) else { return .canceled }
-        guard isPreviewReady else {
-            post(.previewFailed)
-            return .failed(.renderFailed)
-        }
+        if let refusal = outputRefusal() { return .failed(refusal) }
         let revision = session.revision
         let outcome = await environment.export.exportCarouselSlices(
-            of: session, sliceCount: count, to: folder,
-            currentSession: { [weak self] in
-                guard let self, !self.isClosed, self.isPreviewReady else { return nil }
-                return self.session
-            })
+            of: session, sliceCount: count, to: folder, currentSession: { [weak self] in self?.outputSession })
         if case .saved = outcome, session.revision == revision { session.markSaved() }
         if outcome != .canceled { post(.exported(outcome)) }
         return outcome
@@ -160,20 +164,9 @@ extension EditorModel {
 
     /// Pins a sanitized render of the current document.
     public func pin() async {
-        guard !isClosed else { return }
-        guard admitsAction(explaining: true) else { return }
-        guard isPreviewReady else {
-            post(.previewFailed)
-            return
-        }
+        guard !isClosed, outputRefusal() == nil else { return }
         do {
-            try await environment.pins.pin(
-                session,
-                currentSession: { [weak self] in
-                    // Rechecked after the render, before the pin is inserted (R2-D12b).
-                    guard let self, !self.isClosed, self.isPreviewReady else { return nil }
-                    return self.session
-                })
+            try await environment.pins.pin(session, currentSession: { [weak self] in self?.outputSession })
             post(.pinned)
         } catch {
             post(error == .staleDocument && !isPreviewReady ? .previewFailed : .pinFailed(error))
@@ -201,7 +194,7 @@ extension EditorModel {
         textEditing = nil
         isClosed = true
         cancelAutoRedaction()
-        cancelTextRedaction()
+        closeTextRedaction()
         resumeExportSlotWaiters()
         waitingNotice = nil
         environment.export.cancel(documentID: session.document.id)

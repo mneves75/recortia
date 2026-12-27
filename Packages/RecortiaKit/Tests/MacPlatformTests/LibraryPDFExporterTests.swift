@@ -74,6 +74,13 @@ struct LibraryPDFExporterTests {
 
         // Export via POSIXFileSystem.save succeeds and refuses symlink destinations.
         let outPDF = root.appendingPathComponent("bundle.pdf")
+        // A lock while the pages were drawn: nothing is written.
+        let withdrawn = ExportLease()
+        withdrawn.revoke()
+        #expect(throws: LibraryPDFExportError.canceled) {
+            try LibraryPDFExporter.export(items: [item1, item2], in: root, to: outPDF, lease: withdrawn)
+        }
+        #expect(!FileManager.default.fileExists(atPath: outPDF.path))
         try LibraryPDFExporter.export(items: [item1, item2], in: root, to: outPDF)
         #expect(FileManager.default.fileExists(atPath: outPDF.path))
         let symlinkDest = root.appendingPathComponent("out-link.pdf")

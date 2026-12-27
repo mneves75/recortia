@@ -363,16 +363,17 @@ public final class ScrollSessionModel {
         settleTask?.cancel()  // a frame answered the last scroll step
 
         let elapsed = elapsedSinceStart()
-        let lengthBefore = stitchedLength
+        let joins = stitcher.acceptedFrameCount > 0
         machine.beginAppend()
         let result = await stitcher.append(frame, elapsed: elapsed)
         machine.finishAppend(for: id)
         guard isCurrent(id) else { return false }
 
-        if case .accepted = result {
-            if lengthBefore > 0 { seams.append(lengthBefore) }
+        if case .accepted(let offset) = result {
             acceptedFrames = stitcher.acceptedFrameCount
             outputSize = stitcher.outputSize
+            // The new pixels end where the band fixed at the end of every view starts.
+            if joins { seams.append(stitchedLength - stitcher.fixedEndLength - offset) }
         }
         if let finish = machine.consumePendingFinish() {
             handlePendingFinish(finish, result: result)

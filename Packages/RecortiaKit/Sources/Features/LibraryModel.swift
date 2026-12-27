@@ -8,7 +8,11 @@ import Observation
 public enum LibraryErrorNotice: Equatable, Sendable {
     case readFolderFailed
     case trashFailed
+    /// Files changed since they were listed; the list was read again and nothing was done to them.
+    case filesChanged
     case restoreFailed
+    /// Another file now has the name of a capture in the Trash. Undo still holds it.
+    case restoreNameTaken
     case pdfTooManyPages(limit: Int)
     case pdfLeftover(name: String)
     case pdfExportFailed
@@ -184,8 +188,15 @@ public final class LibraryModel {
     private static func saveOffMain(
         _ snapshot: ShareSnapshot, in root: URL, appName: String?, organizeByApp: Bool, lease: ExportLease
     ) async -> Result<LibraryItem, LibraryStoreError> {
-        Result { () throws(LibraryStoreError) in
-            try LibraryStore().save(snapshot, in: root, appName: appName, organizeByApp: organizeByApp, lease: lease)
+        do throws(LibraryStoreError) {
+            return .success(
+                try LibraryStore().save(
+                    snapshot, in: root, appName: appName, organizeByApp: organizeByApp, lease: lease))
+        } catch .writeFailed(.leftover(let name)) {
+            return .failure(.writeFailed(.leftover(name: name)))
+        } catch {
+            // Judged at the failure: a lock while the folder is listed afterwards cannot hide it.
+            return .failure(lease.isRevoked ? .canceled : error)
         }
     }
 
@@ -252,34 +263,34 @@ public final class LibraryModel {
     public func trashItems(_ targets: [LibraryItem], in root: URL) {
         guard !targets.isEmpty, isCurrentFolder(root) else { return }
         do {
-            let outcome = try store.trash(targets, in: root)
+            let outcome = try store.trash(targets, in: root, listedBy: identities)
             if !outcome.records.isEmpty {
                 undoStack.append(outcome.records)
                 if undoStack.count > Self.maxUndoBatches { undoStack.removeFirst() }
-                reload(root: root)
-            } else if outcome.error == nil {
-                reload(root: root)
             }
-            if outcome.error != nil {
-                lastError = .trashFailed
-            }
+            reload(root: root)
+            if let error = outcome.error { lastError = error == .changed ? .filesChanged : .trashFailed }
         } catch {
             lastError = .trashFailed
         }
     }
 
+    /// Only what the filter shows: a hidden row never enters an action.
     public func trashOlderThan(_ age: LibraryCleanupAge, in root: URL, now: Date = Date()) {
-        let aged = LibraryStore.itemsOlderThan(age, from: items, now: now)
+        let aged = LibraryStore.itemsOlderThan(age, from: filteredItems, now: now)
         trashItems(aged, in: root)
     }
 
     public func undoLastTrash(in root: URL) {
         guard let batch = undoStack.last, isCurrentFolder(root) else { return }
         do {
-            _ = try store.restore(batch, in: root)
+            let blocked = try store.restore(batch, in: root)
             undoStack.removeLast()
+            if !blocked.isEmpty { undoStack.append(blocked) }
             reload(root: root)
+            if !blocked.isEmpty { lastError = .restoreNameTaken }
         } catch {
+            reload(root: root)
             lastError = .restoreFailed
         }
     }
@@ -288,33 +299,30 @@ public final class LibraryModel {
         item.relativePath.split(separator: "/").reduce(root) { $0.appendingPathComponent(String($1)) }
     }
 
-    public func exportPDF(_ targets: [LibraryItem], in root: URL, to destination: URL) async -> Bool {
-        guard !targets.isEmpty else { return false }
-        let error: LibraryPDFExportError? = await Self.exportPDFOffMain(targets, in: root, to: destination)
-        if let error {
-            switch error {
-            case .tooManyPages(let limit):
-                lastError = .pdfTooManyPages(limit: limit)
-            case .leftover(let name):
-                lastError = .pdfLeftover(name: name)
-            default:
-                lastError = .pdfExportFailed
-            }
-            return false
-        }
-        lastError = nil
-        return true
+    // MARK: PDF and Stitch
+
+    /// Permission for each running export to still write its file.
+    private var exports: [ExportLease] = []
+
+    /// A PDF or a stitched image is being made.
+    public var isExporting: Bool { !exports.isEmpty }
+
+    /// The screen locked or the Mac is going to sleep: an export that is not writing yet writes nothing.
+    public func cancelExports() {
+        for lease in exports { lease.revoke() }
     }
 
-    @concurrent
-    private static func exportPDFOffMain(
-        _ targets: [LibraryItem], in root: URL, to destination: URL
-    ) async -> LibraryPDFExportError? {
-        do throws(LibraryPDFExportError) {
-            try LibraryPDFExporter.export(items: targets, in: root, to: destination)
-            return nil
-        } catch {
-            return error
+    public func exportPDF(_ targets: [LibraryItem], in root: URL, to destination: URL) async -> Bool {
+        guard !targets.isEmpty else { return false }
+        return await export(targets, in: root) { lease throws(LibraryPDFExportError) in
+            try LibraryPDFExporter.export(items: targets, in: root, to: destination, lease: lease)
+        } describe: { error in
+            switch error {
+            case .canceled: nil
+            case .tooManyPages(let limit): .pdfTooManyPages(limit: limit)
+            case .leftover(let name): .pdfLeftover(name: name)
+            default: .pdfExportFailed
+            }
         }
     }
 
@@ -323,18 +331,35 @@ public final class LibraryModel {
             lastError = .stitchInvalidCount
             return false
         }
-        let error: LibraryStitchExportError? = await Self.stitchOffMain(targets, in: root, to: destination)
-        if let error {
+        return await export(targets, in: root) { lease throws(LibraryStitchExportError) in
+            try LibraryStitchExporter.export(items: targets, in: root, to: destination, lease: lease)
+        } describe: { error in
             switch error {
-            case .invalidCount:
-                lastError = .stitchInvalidCount
-            case .budgetExceeded:
-                lastError = .stitchBudgetExceeded
-            case .leftover(let name):
-                lastError = .stitchLeftover(name: name)
-            default:
-                lastError = .stitchFailed
+            case .canceled: nil
+            case .invalidCount: .stitchInvalidCount
+            case .budgetExceeded: .stitchBudgetExceeded
+            case .leftover(let name): .stitchLeftover(name: name)
+            default: .stitchFailed
             }
+        }
+    }
+
+    /// Runs `write` off the main actor. `describe` returns nil for an export that was stopped.
+    private func export<Failure: Error>(
+        _ targets: [LibraryItem], in root: URL,
+        writing write: @escaping @Sendable (ExportLease) throws(Failure) -> Void,
+        describe: (Failure) -> LibraryErrorNotice?
+    ) async -> Bool {
+        guard targets.allSatisfy({ store.isUnchanged($0, in: root, since: identities) }) else {
+            reload(root: rootURL)
+            lastError = .filesChanged
+            return false
+        }
+        let lease = ExportLease()
+        exports.append(lease)
+        defer { exports.removeAll { $0 === lease } }
+        if let failure = await Self.failureOffMain({ () throws(Failure) in try write(lease) }) {
+            if let notice = describe(failure) { lastError = notice }
             return false
         }
         lastError = nil
@@ -342,11 +367,11 @@ public final class LibraryModel {
     }
 
     @concurrent
-    private static func stitchOffMain(
-        _ targets: [LibraryItem], in root: URL, to destination: URL
-    ) async -> LibraryStitchExportError? {
-        do throws(LibraryStitchExportError) {
-            try LibraryStitchExporter.export(items: targets, in: root, to: destination)
+    private static func failureOffMain<Failure: Error>(
+        _ work: @Sendable () throws(Failure) -> Void
+    ) async -> Failure? {
+        do throws(Failure) {
+            try work()
             return nil
         } catch {
             return error

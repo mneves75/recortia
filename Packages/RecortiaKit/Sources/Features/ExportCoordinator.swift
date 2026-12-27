@@ -214,9 +214,6 @@ public final class ExportCoordinator {
             isAllowed: { .allowed })
     }
 
-    /// Exports `session` as `sliceCount` (`2...4`) contiguous horizontal sanitized slices saved
-    /// atomically into `folder` via `FileSink` (FR-13). Refuses when busy or when the session changes
-    /// before writing.
     /// Builds one sanitized PNG `ShareSnapshot` for opt-in local library archiving (ADR-015), whatever
     /// format the other exports use.
     public func makeSanitizedSnapshot(
@@ -230,6 +227,9 @@ public final class ExportCoordinator {
         return try await exporter.makeSnapshot(of: session, options: resolved, date: clock.now())
     }
 
+    /// Exports `session` as `sliceCount` (`2...4`) contiguous horizontal sanitized slices saved
+    /// atomically into `folder` via `FileSink` (FR-13). Refuses when busy or when the session changes
+    /// before writing.
     public func exportCarouselSlices(
         of session: DocumentSession, sliceCount: Int, to folder: URL,
         currentSession: @escaping @MainActor @Sendable () -> DocumentSession?
@@ -591,11 +591,11 @@ public final class ExportCoordinator {
         }
         // Not the lease: the sink revokes that however its offer ends.
         let wasWithdrawn = dragOffer?.isOpen == false
-        // What a failed write left behind needs the person, whatever another receiver got.
-        if case .failure(.leftover(let name)) = delivery { throw .leftover(name: name) }
         // The offer is over, but a receiver may still be writing the file, also after the write of
         // another one failed: report what it did.
         if await lease.revokeAndWait() {
+            // What the failed write left behind still needs the person.
+            if case .failure(.leftover(let name)) = delivery { drag.reportLeftover(name) }
             apply(.commit)
             return complete(.dragged)
         }

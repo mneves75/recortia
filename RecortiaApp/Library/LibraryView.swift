@@ -21,9 +21,6 @@ struct LibraryView: View {
             }
         }
         .frame(minWidth: 680, minHeight: 440)
-        .onAppear {
-            model.reload(root: model.rootURL)
-        }
     }
 
     private var emptyFolderState: some View {
@@ -331,8 +328,15 @@ struct LibraryView: View {
             String(localized: "Could not read the library folder.")
         case .trashFailed:
             String(localized: "Could not move selected captures to the Trash.")
+        case .filesChanged:
+            String(localized: "Some captures changed on disk. The list is up to date now; try again.")
         case .restoreFailed:
             String(localized: "Could not restore items from the Trash.")
+        case .restoreNameTaken:
+            String(
+                localized:
+                    "Some captures stay in the Trash because another file now has their name. Rename that file, then undo again."
+            )
         case .pdfTooManyPages(let limit):
             String(localized: "PDF export supports up to \(limit) captures at once.")
         case .pdfLeftover(let name):

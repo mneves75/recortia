@@ -53,6 +53,12 @@ struct LibraryStitchExporterTests {
         }
 
         let outURL = root.appendingPathComponent("stitched.png")
+        let withdrawn = ExportLease()
+        withdrawn.revoke()
+        #expect(throws: LibraryStitchExportError.canceled) {
+            try LibraryStitchExporter.export(items: [item1, item2], in: root, to: outURL, lease: withdrawn)
+        }
+        #expect(!FileManager.default.fileExists(atPath: outURL.path))
         try LibraryStitchExporter.export(items: [item1, item2], in: root, to: outURL)
         let written = try Data(contentsOf: outURL)
         let chunks = try ContainerInspector.pngChunkTypes(written)

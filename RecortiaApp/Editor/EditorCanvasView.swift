@@ -140,6 +140,8 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
         let outputPreview = model.outputPreview
         let showsOutputPreview = model.showsOutputPreview
         _ = model.isPreviewReady
+        // Reads the export settings, so a change of those renders the preview again.
+        model.scheduleOutputRender()
         _ = model.redactionFill
         let isClosed = model.isClosed
         let privacyEpoch = model.session.privacyEpoch
@@ -254,9 +256,7 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
 
         let viewport = model.viewport
         let document = model.document
-        var shownRect = document.canvasRect
-        // The preview renders at export scale 1; it covers the framed output, aspect expansion included.
-        if model.showsOutputPreview { shownRect = document.framedRect(exportScale: 1) }
+        let shownRect = model.shownRect
         let canvas = viewport.viewRect(shownRect).cg
         let backingScale = max(Double(window?.backingScaleFactor ?? CGFloat(model.backingScale)), 1)
         let targetPixelSize = PixelSize(
@@ -712,6 +712,15 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
         model.pointerDragged(to: documentPoint(event), modifiers: modifiers(event))
     }
 
+    /// Shift, Option or Command pressed or released while the pointer stands still.
+    override func flagsChanged(with event: NSEvent) {
+        super.flagsChanged(with: event)
+        guard model.isPointerGestureActive, let window else { return }
+        let p = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        model.pointerDragged(
+            to: model.viewport.documentPoint(Point(x: p.x, y: p.y)), modifiers: modifiers(event))
+    }
+
     override func mouseUp(with event: NSEvent) {
         if panAnchor != nil {
             panAnchor = nil
@@ -817,7 +826,8 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
             model.nudgeSelection(dx: dx, dy: dy)
             return
         case 53:  // Escape
-            if model.draft != nil || model.session.isGrouping {
+            // Also a press that has not moved anything yet: the drag that follows is canceled too.
+            if model.isPointerGestureActive || model.session.isGrouping {
                 model.cancelGesture()
             } else if !model.selection.isEmpty {
                 model.clearSelection()
@@ -1055,6 +1065,7 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
         }
         elements = current
         if let textView { result.append(textView) }
+        if let maskingIndicator { result.append(maskingIndicator) }
         return result
     }
 }

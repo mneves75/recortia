@@ -46,6 +46,12 @@ A naive library implementation (such as storing `original.png` alongside a remov
    - Copies are PNG whatever format exports use (`ExportCoordinator.makeSanitizedSnapshot`, amended 2026-12-26).
    - `LibraryArchive.tla` checks that no withdrawn copy is written (`NoWithdrawnWrite`).
 
+6. **The file shown is the file acted on (Amended 2026-12-27, 0.29.2).**
+   - Trash, PDF and Stitch act on a row only while its path still holds the file the listing showed: the same device, inode, size and modification time (`LibraryStore.isUnchanged`). Otherwise nothing happens to that file and the Library says so.
+   - Undo puts back what it can. A capture whose name is taken meanwhile stays in the Trash and stays in Undo.
+   - PDF and Stitch hold one `ExportLease` per export. A screen lock and sleep withdraw it until the file is written.
+   - A capture is filed under the app that owns the captured window. When no window was captured, it is filed under the app whose menu bar shows, read before the editor opens.
+
 ## Alternatives rejected
 
 - **Store `original.png` + `.meta.json` editable project folders (Scrunny model):** Rejected — violates FR-06 and reproduces ADR-013's F1 defect where redacted pixels survive on disk behind removable masks.

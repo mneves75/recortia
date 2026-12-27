@@ -38,6 +38,49 @@
                 "\(String(describing: harness.settings.preferences.editorContentSize))")
         }
 
+        private struct Remains {
+            weak var controller: EditorWindowController?
+            weak var window: NSWindow?
+            weak var model: EditorModel?
+        }
+
+        /// A closed editor lets go of its window, its controller and its model. SwiftUI's bridged toolbar
+        /// once kept all three of every editor in memory.
+        static func release(_ harness: E2EHarness, _ context: ScenarioContext) async throws {
+            let manager = EditorWindowManager()
+            for togglesFocusMode in [false, true] {
+                let remains = try await openAndClose(manager, harness, togglesFocusMode: togglesFocusMode, context)
+                let isGone = await E2EWait.until {
+                    remains.controller == nil && remains.window == nil && remains.model == nil
+                }
+                context.check(
+                    "an editor \(togglesFocusMode ? "after Focus Mode" : "as it opened") is released when it closes", isGone,
+                    "controller kept: \(remains.controller != nil), window kept: \(remains.window != nil), "
+                        + "model kept: \(remains.model != nil)")
+            }
+        }
+
+        /// Its own function, so nothing here still holds the editor when the caller looks.
+        private static func openAndClose(
+            _ manager: EditorWindowManager, _ harness: E2EHarness, togglesFocusMode: Bool, _ context: ScenarioContext
+        ) async throws -> Remains {
+            let captured = try await E2EActions.captureRegion(
+                harness, CGRect(x: 200, y: 160, width: 400, height: 300), context)
+            defer { captured.window?.close() }
+            let model = manager.open(captured.model.session, environment: captured.model.environment)
+            let window = try context.unwrap("editor window", manager.window(for: model))
+            let controller = window.windowController as? EditorWindowController
+            // The toolbar exists only once SwiftUI has put it on the window.
+            try context.require("the editor shows its toolbar", await E2EWait.until { window.toolbar != nil })
+            if togglesFocusMode {
+                controller?.toggleFocusMode()
+                await E2ESnapshot.settle(try context.unwrap("editor content", window.contentView))
+                controller?.toggleFocusMode()
+            }
+            window.close()
+            return Remains(controller: controller, window: window, model: model)
+        }
+
         /// Captures `rect`, then opens a probe editor for that capture with the production
         /// initializer and returns the content size it chose before anything resized it.
         private static func probeSize(

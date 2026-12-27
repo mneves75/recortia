@@ -8,6 +8,8 @@ import class PDFKit.PDFDocument
 
 /// Errors from exporting sanitized local library captures as a multi-page PDF.
 public enum LibraryPDFExportError: Error, Equatable, Sendable {
+    /// The lease was revoked before the file was written.
+    case canceled
     case emptySelection
     case tooManyPages(limit: Int)
     case unsafePath
@@ -93,16 +95,23 @@ public enum LibraryPDFExporter {
     /// Renders `items` to a metadata-free multi-page PDF and writes it to `destination` via
     /// `POSIXFileSystem.save` (matching `FileSink`'s volume-aware staging, symlink refusal, and
     /// `.leftover(name:)` reporting).
-    public static func export(items: [LibraryItem], in root: URL, to destination: URL) throws(LibraryPDFExportError) {
+    public static func export(
+        items: [LibraryItem], in root: URL, to destination: URL, lease: ExportLease = ExportLease()
+    ) throws(LibraryPDFExportError) {
         guard destination.isFileURL else { throw .unsafePath }
         let name = destination.lastPathComponent
         guard !name.isEmpty, name != ".", name != "..", !name.contains("/") else { throw .unsafePath }
         let pdfData = try renderPDF(items: items, in: root)
-        do throws(FileSystemFailure) {
-            _ = try POSIXFileSystem().save(
-                pdfData, in: destination.deletingLastPathComponent(), overwrite: true
-            ) { _ in [name] }
-        } catch {
+        // A lock or sleep during the render takes the permission back.
+        let written = lease.whileValid {
+            Result { () throws(FileSystemFailure) in
+                try POSIXFileSystem().save(
+                    pdfData, in: destination.deletingLastPathComponent(), overwrite: true
+                ) { _ in [name] }
+            }
+        }
+        guard let written else { throw .canceled }
+        if case .failure(let error) = written {
             if let leftover = error.leftover {
                 throw .leftover(name: leftover)
             }

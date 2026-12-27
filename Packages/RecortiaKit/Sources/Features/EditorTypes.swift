@@ -372,6 +372,8 @@ public enum EditorNotice: Hashable, Sendable {
     case maskingFailed
     /// The action waits until automatic masking finishes.
     case maskingInProgress
+    /// The action waits until the redaction, blur or erased area being drawn is finished.
+    case coverUnfinished
     /// The action waits until a text-only redaction's lines are found (A-6).
     case textRedactionInProgress
     /// A text-only redaction covered this many recognized lines.

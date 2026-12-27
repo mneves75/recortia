@@ -243,9 +243,15 @@ extension EditorModel {
     }
 
     /// A pointer gesture is in progress; the viewport stays put so a stationary press stays a click.
-    var isPointerGestureActive: Bool {
+    public var isPointerGestureActive: Bool {
         if case .idle = gesture { return false }
         return true
+    }
+
+    /// An area that will hide pixels is being drawn; the document does not have it yet.
+    var isDrawingCover: Bool {
+        guard case .create(let tool, _, _) = gesture else { return false }
+        return [.redact, .blur, .pixelate, .erase].contains(tool)
     }
 
     /// Commits the progress so far and retires this drag before an independent edit can land.
@@ -274,10 +280,10 @@ extension EditorModel {
     private func siblingFrames(excluding excluded: Set<EditorItemID>, in document: Document) -> [Rect<DocumentSpace>] {
         var result: [Rect<DocumentSpace>] = []
         for layer in document.layers where !excluded.contains(.layer(layer.id)) {
-            if let f = EditorGeometry.frame(of: .layer(layer.id), in: document) { result.append(f) }
+            if let f = EditorGeometry.frame(of: layer, in: document) { result.append(f) }
         }
         for ann in document.annotations where !excluded.contains(.annotation(ann.id)) {
-            if let f = EditorGeometry.frame(of: .annotation(ann.id), in: document) { result.append(f) }
+            if let f = EditorGeometry.frame(of: ann) { result.append(f) }
         }
         for mask in document.masks where !excluded.contains(.mask(mask.id)) {
             result.append(mask.outputRect)
@@ -286,7 +292,7 @@ extension EditorModel {
             result.append(obf.rect)
         }
         for callout in document.callouts where !excluded.contains(.callout(callout.id)) {
-            if let f = EditorGeometry.frame(of: .callout(callout.id), in: document) { result.append(f) }
+            result.append(EditorGeometry.frame(of: callout))
         }
         return result
     }
@@ -636,11 +642,12 @@ extension EditorModel {
 
     /// Starts editing an existing text annotation (double-click, Return on a selected text).
     public func beginEditingText(_ id: AnnotationID) {
-        guard !isClosed, admitsAction(), !showsOutputPreview,
-            let annotation = document.annotations.first(where: { $0.id == id }),
+        guard !isClosed, admitsAction(), !showsOutputPreview else { return }
+        // First: an unfinished move or resize is undone, and the text is where it was before.
+        cancelGesture()
+        guard let annotation = document.annotations.first(where: { $0.id == id }),
             case .text(let text) = annotation.kind
         else { return }
-        cancelGesture()
         selection = [.annotation(id)]
         loadSelectedTextAppearance()
         textEditing = EditorTextEditing(
@@ -655,10 +662,11 @@ extension EditorModel {
         guard !isClosed, admitsAction(), !showsOutputPreview, textEditing == nil,
             selection.count == 1, let item = selection.first, case .annotation(let id) = item,
             let annotation = document.annotations.first(where: { $0.id == id }),
-            Self.supportsAttachedNote(annotation.kind),
-            let anchorFrame = frame(of: item)
+            Self.supportsAttachedNote(annotation.kind)
         else { return false }
+        // First: an unfinished move or resize is undone, and the note goes beside the shape that stays.
         cancelGesture()
+        guard let anchorFrame = frame(of: item) else { return false }
         let origin = NotePlacement.origin(beside: anchorFrame, in: document.canvasRect, fontSize: style.fontSize)
         textEditing = EditorTextEditing(
             annotationID: nil, origin: origin, initialString: "", fontSize: style.fontSize,
@@ -750,8 +758,12 @@ extension EditorModel {
 
     public func zoomToFit() {
         guard viewportSize.width > 0, !isPointerGestureActive else { return }
-        viewport = .fitting(
-            document.canvasRect, in: viewportSize, bottomInset: fitBottomInset, maxZoom: 1 / backingScale)
+        viewport = .fitting(shownRect, in: viewportSize, bottomInset: fitBottomInset, maxZoom: 1 / backingScale)
+    }
+
+    /// What the canvas shows: the image being edited, or in Output Preview the whole framed output.
+    public var shownRect: Rect<DocumentSpace> {
+        showsOutputPreview ? document.framedRect(exportScale: currentOutputKey.scale) : document.canvasRect
     }
 
     public func zoomToActualPixels() {

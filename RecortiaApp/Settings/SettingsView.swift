@@ -543,7 +543,7 @@ struct PrivacySettingsTab: View {
         Form {
             Section("What stays on this Mac") {
                 Text(
-                    "Recortia keeps no local screenshot history. Optional GitHub upload sends still captures only after separate setup and consent."
+                    "Recortia keeps no copies of your captures unless you turn on the Library, which saves them in a folder you choose. Optional GitHub upload sends still captures only after separate setup and consent."
                 )
                 Text(
                     "Recortia saves only these settings. It writes an image to disk or the clipboard only when you choose Copy, Save, drag an image out, or turn on automatic export."

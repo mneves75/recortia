@@ -48,6 +48,56 @@ struct EditorExportTests {
         #expect(outcome.didWrite)
     }
 
+    // Failure mode: Command-C during the drag of a redaction copied the pixels under it, while the
+    // canvas already showed them covered.
+    @Test(
+        "Nothing leaves the editor while an area that hides pixels is drawn",
+        arguments: [EditorTool.redact, .blur, .pixelate, .erase])
+    func unfinishedCoverRefusesExports(tool: EditorTool) async {
+        let h = EditorHarness()
+        h.model.selectTool(tool)
+        h.model.pointerDown(at: Point(x: 100, y: 100))
+        h.model.pointerDragged(to: Point(x: 200, y: 180))
+        #expect(await h.model.export(.copy) == .failed(.maskingUnfinished))
+        #expect(h.model.notice == .coverUnfinished)
+        await h.model.pin()
+        #expect(h.exporter.snapshotCount == 0 && h.clipboard.writes.isEmpty && h.pins.pins.isEmpty)
+
+        h.model.pointerUp(at: Point(x: 200, y: 180))
+        #expect(await h.model.export(.copy) == .copied)
+    }
+
+    @Test("A copy still being rendered writes nothing once a redaction is drawn over its image")
+    func coverDuringRenderStopsCopy() async {
+        let h = EditorHarness()
+        let gate = Pending<Result<Void, ExportServiceError>>()
+        h.exporter.pending = gate
+        let copy = Task { await h.model.export(.copy) }
+        await waitFor("snapshot suspended") { gate.waiterCount == 1 }
+        h.model.selectTool(.redact)
+        h.model.pointerDown(at: Point(x: 100, y: 100))
+        h.model.pointerDragged(to: Point(x: 200, y: 180))
+        gate.resolve(.success(()))
+        #expect(await copy.value == .failed(.staleDocument))
+        #expect(h.clipboard.writes.isEmpty)
+    }
+
+    @Test("A background chosen while an image is read stays, and the image is let go")
+    func laterBackgroundWinsOverImport() async {
+        let h = EditorHarness()
+        let url = URL(fileURLWithPath: "/tmp/recortia-tests/bg-late.png")
+        h.input.files[url] = .success(Data([2]))
+        let gate = Pending<Void>()
+        h.input.pendingRead = gate
+        let importing = Task { await h.model.setBackgroundImage(from: .file(url)) }
+        await waitFor("image being read") { gate.waiterCount == 1 }
+        h.model.setBackground(.solid(.black))
+        gate.resolve(())
+        #expect(await importing.value == false)
+        #expect(h.model.document.presentation.background == .solid(.black))
+        #expect(h.assets.released.count == 1)
+    }
+
     enum LibraryWithdrawal: CaseIterable { case redact, close, turnOff, move, reset, editPin }
 
     @Test("Every withdrawal stops an unwritten Library copy in the same turn", arguments: LibraryWithdrawal.allCases)

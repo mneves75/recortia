@@ -379,6 +379,9 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Editor
         EditorCommands.shared.editorResignedKey(self)
         if let closedCapture { closedCapture.close(model) } else { model.close() }
         window?.contentViewController = nil
+        // SwiftUI leaves its bridged toolbar on the window, and the toolbar holds this controller, so
+        // every closed editor would stay in memory.
+        window?.toolbar = nil
         onClosed?()
         onClosed = nil
     }
@@ -447,7 +450,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Editor
 
     func pin() {
         commitPendingText()
-        Task { await model.pin() }
+        Task.immediate { await model.pin() }
     }
 
     func addImageFromFile() {

@@ -238,6 +238,7 @@ extension EditorModel {
         if case .linearGradient(_, _, let angle) = background {
             guard angle.isFinite else { return }
         }
+        backgroundChoice += 1
         edit("Background", inPreview: true) { document in
             document.presentation.background = background
             Self.pruneUnusedAssets(&document)
@@ -300,6 +301,8 @@ extension EditorModel {
             post(.importFailed(error))
             return false
         }
+        backgroundChoice += 1
+        let choice = backgroundChoice
         let info: ImageAssetInfo
         do throws(ImportFailure) {
             info = try await environment.imageImporter.importImage(admission)
@@ -307,7 +310,8 @@ extension EditorModel {
             post(.importFailed(error))
             return false
         }
-        guard !isClosed else {
+        // A background chosen while the image was read is the newer choice.
+        guard !isClosed, choice == backgroundChoice else {
             environment.assets.release(info.id)
             return false
         }
@@ -373,9 +377,13 @@ extension EditorModel {
     public var framingRecipes: [FramingRecipe] { environment.settings.preferences.framingRecipes?.entries ?? [] }
 
     public func applyFramingRecipe(_ id: UUID) throws(FramingRecipes.Failure) {
-        guard let recipe = framingRecipes.first(where: { $0.id == id }),
-            edit("Framing Recipe", inPreview: true, { $0.presentation = recipe.presentation })
-        else { throw .unavailable }
+        guard let recipe = framingRecipes.first(where: { $0.id == id }) else { throw .unavailable }
+        backgroundChoice += 1
+        let ok = edit("Framing Recipe", inPreview: true) { document in
+            document.presentation = recipe.presentation
+            Self.pruneUnusedAssets(&document)
+        }
+        guard ok else { throw .unavailable }
     }
 
     public func saveFramingRecipe(named name: String) throws(FramingRecipes.Failure) -> UUID {
@@ -395,7 +403,7 @@ extension EditorModel {
     private func changeFramingRecipes<Result>(
         _ change: (inout FramingRecipes) throws(FramingRecipes.Failure) -> Result
     ) throws(FramingRecipes.Failure) -> Result {
-        guard !isClosed else { throw .unavailable }
+        guard canKeepPreferences else { throw .notSaved }
         var recipes = environment.settings.preferences.framingRecipes ?? FramingRecipes()
         let result = try change(&recipes)
         environment.settings.update { $0.framingRecipes = recipes }

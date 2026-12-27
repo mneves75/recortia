@@ -1,6 +1,7 @@
 ---- MODULE PinSlotLifecycle ----
 \* Pins on screen (PIN-01, RED-03). A pin is rendered before it appears and its image is registered
-\* again before it opens in an editor. Meanwhile the masks can change or every pin can close.
+\* again before it opens in an editor. Meanwhile the masks can change, every pin can close, or the
+\* screen can lock.
 EXTENDS Naturals, FiniteSets
 
 \* BUG rendersNotCounted breaks ImagesBounded
@@ -8,12 +9,13 @@ EXTENDS Naturals, FiniteSets
 \* BUG loweredPinStaysThrough breaks ThroughNeedsOnTop
 \* BUG lateRenderKeepsOldMasks breaks MasksAreCurrent
 \* BUG lateRenderSurvivesCloseAll breaks CloseAllIsFinal
+\* BUG lockDropsPins breaks LockKeepsPins
 \* BUG closedPinReopens breaks OnlyPinsReopen
 CONSTANTS Bugs, MaxPins, MaxPixels
 
 VARIABLES
     masks,       \* version of the document's masks
-    closings,    \* how often every pin was closed
+    closings,    \* how often every pin was closed or the screen locked
     pins,
     renders,     \* pins that are being rendered
     reopening,   \* pins whose image is being registered again
@@ -58,6 +60,11 @@ Close ==
 CloseAll ==
     /\ closings' = closings + 1 /\ pins' = {}
     /\ UNCHANGED <<masks, renders, reopening, opened, created>>
+\* A pin still rendering never appears after a lock or a sleep. The pins on screen stay.
+Lock ==
+    /\ closings' = closings + 1
+    /\ pins' = IF "lockDropsPins" \in Bugs THEN {} ELSE {[pin EXCEPT !.closings = closings + 1] : pin \in pins}
+    /\ UNCHANGED <<masks, renders, reopening, opened, created>>
 KeepOnTop(on) ==
     /\ \E pin \in pins : pins' = (pins \ {pin}) \cup
          {[pin EXCEPT !.onTop = on, !.through = @ /\ (on \/ "loweredPinStaysThrough" \in Bugs)]}
@@ -80,7 +87,7 @@ Registered ==
 Next ==
     \/ \E pixels \in 1..2 : Render(pixels) \/ Add(pixels)
     \/ \E yes \in BOOLEAN : Rendered(yes) \/ KeepOnTop(yes) \/ ClickThrough(yes)
-    \/ Close \/ Reopen \/ Registered \/ ChangeMasks \/ CloseAll \/ Unlock
+    \/ Close \/ Reopen \/ Registered \/ ChangeMasks \/ CloseAll \/ Lock \/ Unlock
 Spec == Init /\ [][Next]_vars
 Bounds == created <= 3 /\ masks <= 1 /\ closings <= 1
 
@@ -89,6 +96,7 @@ PixelsBounded == Pixels(pins) <= MaxPixels
 \* Clicks would bring the window below in front of a click-through pin that is not kept on top.
 ThroughNeedsOnTop == \A pin \in pins : pin.through => pin.onTop
 MasksAreCurrent == \A pin \in pins : pin.masks = masks
+LockKeepsPins == [][Lock => Cardinality(pins') = Cardinality(pins)]_vars
 CloseAllIsFinal == \A pin \in pins : pin.closings = closings
 OnlyPinsReopen ==
     [][Registered /\ opened' # 0 => \E pin \in pins : pin.id = opened']_vars

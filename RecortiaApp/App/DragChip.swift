@@ -10,16 +10,14 @@ import MacPlatform
 final class LiveDragSink: DragSinkService {
     private var panel: (offer: UUID, lease: ExportLease, window: DragChipPanel)?
     private let offers = PendingOffer<DragChipResult>()
-    private let reportLateFailure: @MainActor @Sendable (SinkError) -> Void
+    private let showLeftover: @MainActor @Sendable (_ name: String) -> Void
 
     init(
-        reportLateFailure: @escaping @MainActor @Sendable (SinkError) -> Void = { error in
-            if case .leftover(let name) = error {
-                MessagePresenter.present(.export(.leftover(name: name)), on: .app)
-            }
+        showLeftover: @escaping @MainActor @Sendable (_ name: String) -> Void = {
+            MessagePresenter.present(.export(.leftover(name: $0)), on: .app)
         }
     ) {
-        self.reportLateFailure = reportLateFailure
+        self.showLeftover = showLeftover
     }
 
     func deliver(_ snapshot: ShareSnapshot, lease: ExportLease) async throws(SinkError) -> DragDeliveryOutcome {
@@ -46,15 +44,14 @@ final class LiveDragSink: DragSinkService {
         finish(offer, .canceled)
     }
 
+    func reportLeftover(_ name: String) { showLeftover(name) }
+
     private func finish(_ offer: UUID, _ outcome: DragChipResult) {
         // Now, not when `deliver` resumes: a receiver could still claim the file in between.
         if let panel, panel.offer == offer { panel.lease.revoke() }
         guard offers.resolve(offer, with: outcome) else {
-            // If the chip was dismissed after a receiver already claimed the lease, a late
-            // `.leftover(name:)` still needs to be reported rather than silently discarded.
-            if case .failed(let error) = outcome, case .leftover = error {
-                reportLateFailure(error)
-            }
+            // The chip was dismissed after a receiver had already claimed the lease.
+            if case .failed(.leftover(let name)) = outcome { reportLeftover(name) }
             return
         }
         if let panel, panel.offer == offer {

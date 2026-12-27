@@ -407,7 +407,7 @@ struct SensitiveTextReviewTests {
 
     @Test(
         "R08: area-code-less mobile numbers are found when formatted, without a label",
-        arguments: ["9 8765-4321", "98765-4321"])
+        arguments: ["9 8765-4321", "98765-4321", "98765\u{2013}4321", "9 8765\u{2011}4321"])
     func formattedLocalMobile(number: String) throws {
         #expect(try detect("ok \(number) ok") == ["phone:\(number)"])
     }
@@ -453,6 +453,7 @@ struct SensitiveTextSweepReviewTests {
         arguments: [
             [("ana@acme", false), (".com.br", false)], [("ana", false), ("@example.com", false)],
             [("ana@", false), ("example.org", false)], [("90765", false), ("-4321", false)],
+            [("ana@acme.", false), ("com.br", false)], [("ana@mail.", false), ("acme.", false), ("com", false)],
         ])
     func fragmentReadingsRejoinSplitItems(parts: [(String, Bool)]) throws {
         let matcher = try SensitiveTextMatcher.shared.get()
@@ -463,6 +464,19 @@ struct SensitiveTextSweepReviewTests {
                 matcher.matches(in: line.text).contains { (line.text as NSString).substring(with: $0.range) == whole }
             })
         #expect(readings.first?.text == joinFragments(parts.map { (text: $0.0, isGlued: $0.1) }).text)
+    }
+
+    @Test("Two words whose boxes touch are also read apart, so the text next to a secret cannot hide it")
+    func fragmentReadingsSeparateTouchingItems() throws {
+        let matcher = try SensitiveTextMatcher.shared.get()
+        let readings = fragmentReadings([("Pedido 1", false), ("98765-4321", true), ("7", true)])
+        #expect(
+            readings.contains { line in
+                matcher.matches(in: line.text).contains {
+                    (line.text as NSString).substring(with: $0.range) == "98765-4321"
+                }
+            })
+        #expect(readings.first?.text == "Pedido 198765-43217", "the line as it was read stays first")
     }
 
     @Test("R05: a match that cannot be mapped onto the image fails the sweep")

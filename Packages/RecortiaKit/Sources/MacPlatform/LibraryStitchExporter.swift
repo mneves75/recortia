@@ -6,6 +6,8 @@ import Imaging
 
 /// Errors from stitching multiple sanitized local library captures into one PNG sheet.
 public enum LibraryStitchExportError: Error, Equatable, Sendable {
+    /// The lease was revoked before the file was written.
+    case canceled
     case invalidCount
     case unsafePath
     case unreadableItem
@@ -83,17 +85,23 @@ public enum LibraryStitchExporter {
         }
     }
 
-    public static func export(items: [LibraryItem], in root: URL, to destination: URL) throws(LibraryStitchExportError)
-    {
+    public static func export(
+        items: [LibraryItem], in root: URL, to destination: URL, lease: ExportLease = ExportLease()
+    ) throws(LibraryStitchExportError) {
         guard destination.isFileURL else { throw .unsafePath }
         let name = destination.lastPathComponent
         guard !name.isEmpty, name != ".", name != "..", !name.contains("/") else { throw .unsafePath }
         let pngData = try renderPNG(items: items, in: root)
-        do throws(FileSystemFailure) {
-            _ = try POSIXFileSystem().save(
-                pngData, in: destination.deletingLastPathComponent(), overwrite: true
-            ) { _ in [name] }
-        } catch {
+        // A lock or sleep during the render takes the permission back.
+        let written = lease.whileValid {
+            Result { () throws(FileSystemFailure) in
+                try POSIXFileSystem().save(
+                    pngData, in: destination.deletingLastPathComponent(), overwrite: true
+                ) { _ in [name] }
+            }
+        }
+        guard let written else { throw .canceled }
+        if case .failure(let error) = written {
             if let leftover = error.leftover {
                 throw .leftover(name: leftover)
             }

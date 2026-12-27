@@ -39,6 +39,7 @@ scripts/release.sh [--dry-run]                   # owner-only on v<version>[-bet
 ## Library refresh (ADR-015)
 
 Keep Library action targets in visible row order after every filter, selection and scan change.
+Act on a row only while it still names the file it showed (`LibraryStore.isUnchanged`).
 See `librarySelectionTransitions`. Keep row identity local to consecutive scans of one folder. Test unchanged files and same-name
 replacements separately. A folder switch must invalidate the previous folder’s Undo records.
 Thumbnail tasks and ready images belong to that same scan identity. Retire stale entries before
