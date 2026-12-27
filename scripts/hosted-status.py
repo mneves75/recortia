@@ -2,6 +2,8 @@
 """Write tests.json: what every hosted workflow concluded for one commit.
 
 Usage: scripts/hosted-status.py [COMMIT]   (default: origin/main)
+
+The newest run of a workflow counts. After an E2E run of one scenario, run all of them before you use this.
 """
 
 import json
