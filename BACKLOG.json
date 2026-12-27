@@ -12,7 +12,7 @@
     "branch": "t3/4ed84bf9",
     "scope": "Window retain-cycle fixes and window-release E2E, streaming PNG thumbnails and pinned-FD EXIF-aware Library stitch (single-file streaming with size/mtime/ctime stamp validation), off-main Library refresh with reload action guards, 0.29.1 Pin Library-copy NoSilentLoss fix, EditorMaskingLifecycle.tla and SpecTrace.explore conformance drivers, 4x200-seed property tests, EditorInspectorView split, complexity refactoring, and CI/script test speedups, rebased over 0.29.2 (build 49).",
     "status": "source_candidate",
-    "verification": "See progress.md (2026-12-27) and docs/specs/hillclimb-2026-12-27/decision.tsv. Signed dry run passed on f82d6ce (SHA-256 02cc392d8348562636d8d68e1d417e06ff2488b13286ca554122fa205b37ede4). Integrated 0.29.2 (ea2dec3, build 49) into build 50 and fixed window-release/onboarding/nested-$0 regressions; awaiting hosted CI/E2E, scanner logs, and final mneves-security gate. Published release remains 0.29.2 (once tagged) until merge, tagging, and notarization complete."
+    "verification": "See progress.md (2026-12-27) and docs/specs/hillclimb-2026-12-27/decision.tsv. Signed dry run passed on f82d6ce (SHA-256 02cc392d8348562636d8d68e1d417e06ff2488b13286ca554122fa205b37ede4). Integrated 0.29.2 (ea2dec3, build 49) and published record 8178ba8 into build 50; hosted bilingual E2E passed 76/76 on a6daac2 (52165284538) and 68eb7af (52170546237). Awaiting final hosted CI/E2E, local gate after pause, scanner logs, and Round 2 mneves-security gate. Published release is 0.29.2 (build 49)."
   },
   "current_candidate": {
     "version": "0.29.2",
@@ -21,8 +21,8 @@
     "date": "2026-12-27",
     "branch": "fix/after-0-29-1",
     "scope": "Defects a review of the whole source of 0.29.1 found: an export could leave while a redaction was still being drawn, closed editors stayed in memory, Library actions could reach a file other than the one shown, automatic masking missed some phone numbers and split text, and scrolling captures with a fixed footer marked their joins in the wrong place.",
-    "status": "candidate",
-    "verification": "See ACCEPTANCE_TESTS.md and progress.md (2026-12-27)."
+    "status": "released",
+    "verification": "See ACCEPTANCE_TESTS.md, progress.md (2026-12-27), PR #102 and https://github.com/mneves75/recortia/releases/tag/v0.29.2."
   },
   "previous_release_0_29_1": {
     "version": "0.29.1",

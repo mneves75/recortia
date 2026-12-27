@@ -941,11 +941,20 @@ Branch `t3/liquid-glass-redesign` from `origin/main` `5d5afb6`. Spec and evidenc
 - Known and left: a file swapped in the instant before Move to Trash can still be trashed, and Undo brings it
   back. A Library capture over 64 MiB is saved, but its thumbnail, PDF and Stitch refuse it.
 - Marcus waived the open release controls again after 0.29.1. The waiver covers 0.29.2 only.
+- Published on 2026-12-27 from `ea2dec3` (#102, tag `v0.29.2`, build 49), SHA-256
+  `e8540402e3c7e92b20ceeafae57717b72c4731adff743bab61b173ad8539d74b`. On that commit hosted CI passed (run
+  52164090436), all 75 scenarios passed in each language (run 52164163212), and the release gate passed with
+  1,321 package tests. Hosted Macs with macOS 26 and 27 downloaded the release, checked its signature and
+  notarization, opened it and quit it (run 52167013334).
+- Installed on the Mac mini. The M5 had four captures open, and quitting could have lost them, so the install
+  there waits until they are closed. The Homebrew cask, in another repository, still offers 0.27.0.
+- Next: #103 (0.30.0) starts from `4979ded`, also says build 49 and conflicts with `main` in 16 files. It needs
+  `main` merged in and build 50.
 
 ## 2026-12-27 — 0.30.0 source candidate (build 50; memory, streaming imaging, formal verification, CI speedups)
 
 - Branch `t3/4ed84bf9` (originally from `4979ded`, now integrating `0.29.2` build `49` at
-  `ea2dec3`); full plan and measured ledger live in
+  `ea2dec3` and published record `8178ba8`); full plan and measured ledger live in
   `docs/specs/hillclimb-2026-12-27/{plan.md,decision.tsv,pruned-tests.md,rules-or-model-audit.md}`.
 - Track 1 (`0d24426`): broke editor toolbar retain cycle and released closed editor, pin, Settings,
   Onboarding, scrolling review, and Library windows; permanent `window-release` E2E went from 15
@@ -987,9 +996,10 @@ Branch `t3/liquid-glass-redesign` from `origin/main` `5d5afb6`. Spec and evidenc
   re-fetching the reopened onboarding window in `Scenarios+Shell`, and clearing
   `contentViewController` before `toolbar` without clearing `delegate`/`self.window` inside
   `windowWillClose` (`EditorWindowManager`, `SettingsWindowController`, `OnboardingView`,
-  `ScrollUIController`).
+  `ScrollUIController`). Hosted bilingual E2E passed 76/76 in both languages on `a6daac2` (run
+  `52165284538`) and on `68eb7af` (run `52170546237`).
 - Local console was locked during verification (`CGSSessionScreenIsLocked: True`), so full
-  bilingual E2E runs on hosted Macs via `e2e.yml`. Local heavy builds are also paused until 18:30
-  `-03:00` per peer coordination. Source candidate `0.30.0` (build 50) is awaiting hosted CI/E2E,
-  local gate after pause, exact-SHA scanner logs, and final `mneves-security` gate before merge or
-  release.
+  bilingual E2E runs on hosted Macs via `e2e.yml`. Local heavy builds were paused until 18:30
+  `-03:00` per peer coordination. Source candidate `0.30.0` (build 50) is awaiting final hosted
+  CI/E2E, local gate after pause, exact-SHA scanner logs, and Round 2 `mneves-security` gate before
+  merge or release.
