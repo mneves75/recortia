@@ -189,6 +189,18 @@ public final class EditorModel {
         exportSlotWaiters.resumeAll(returning: ())
     }
 
+    func clearTransientCaches() {
+        listItemsMemo = nil
+        textMetricsMemo.removeAll()
+        curvedArrowValidityMemo.removeAll()
+        installedBaseKey = nil
+        failedBaseKey = nil
+        installedOutputKey = nil
+        failedOutputKey = nil
+        failedCanvasDraw = nil
+        automaticExportBaseline = nil
+    }
+
     public var document: Document { session.document }
     public var canUndo: Bool { session.canUndo }
     public var canRedo: Bool { session.canRedo }

@@ -1,0 +1,2 @@
+id	track	change	metric	baseline	candidate	delta	digest_or_check	decision	notes
+T1-01	1	WeakEditorWindowActions + detach toolbar/delegate/firstResponder/window on close + EditorModel caches + Library clearThumbnails + Settings/Onboarding/Scroll/Pin cleanup	window-release E2E (12 editors + Pin + Settings + Onboarding + Scroll + Library)	0/1 passed (15 leaks: 12 editors + Settings + Onboarding + Scroll)	1/1 passed (0 leaks)	-15 leaks (-100%)	window-release E2E exit=0 (26014ms vs 43146ms)	keep	Fixes proven toolbar retain cycle from origin/probe/window-release 3f1c187

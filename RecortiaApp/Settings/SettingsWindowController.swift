@@ -6,22 +6,34 @@ import SwiftUI
 /// SwiftUI's `Settings` scene creates and orders its window inside `openSettings`, before any
 /// Space policy can exist; on macOS 27 a fresh one switched the user out of another app's
 /// fullscreen Space. This window follows the active Space from the moment it exists (FR-01).
-final class SettingsWindowController {
+@MainActor
+final class SettingsWindowController: NSObject, NSWindowDelegate {
     private let model: AppModel
     private var window: NSWindow?
 
     init(model: AppModel) {
         self.model = model
+        super.init()
     }
 
     func show() {
         if window == nil {
-            window = Self.makeWindow(model: model)
+            let created = Self.makeWindow(model: model)
+            created.delegate = self
+            window = created
         }
         guard let window else { return }
         if window.isMiniaturized { window.deminiaturize(nil) }
         if !window.isVisible { window.center(on: ScreenChoice.screen()) }
         AppPresence.shared.present(window)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        guard let closed = notification.object as? NSWindow, closed === window else { return }
+        closed.toolbar = nil
+        closed.contentViewController = nil
+        closed.delegate = nil
+        window = nil
     }
 
     static func makeWindow(model: AppModel) -> NSWindow {

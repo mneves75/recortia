@@ -110,6 +110,7 @@ final class PinPanel: NSPanel, SwitchableAtAnyLevel {
     override func close() {
         layering = nil
         updateHoverFade(isClickThrough: false)
+        contentViewController = nil
         super.close()
     }
 

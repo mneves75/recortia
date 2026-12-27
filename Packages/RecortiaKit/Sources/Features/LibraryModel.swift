@@ -198,7 +198,21 @@ public final class LibraryModel {
     @ObservationIgnored private var rows: [UUID: LibraryItem] = [:]
     @ObservationIgnored private var thumbnails: [UUID: Thumbnail] = [:]
     @ObservationIgnored private var readyOrder: [UUID] = []
+    @ObservationIgnored private var thumbnailGeneration = 0
     private static let thumbnailLimit = 48
+
+    public var cachedThumbnailCount: Int { thumbnails.count }
+
+    /// Cancels in-flight thumbnail decodes and drops cached bitmaps (e.g. when the Library window
+    /// closes) while keeping the scanned rows so reopening reloads only what becomes visible.
+    public func clearThumbnails() {
+        thumbnailGeneration &+= 1
+        for state in thumbnails.values {
+            if case .loading(let task) = state { task.cancel() }
+        }
+        thumbnails.removeAll()
+        readyOrder.removeAll()
+    }
 
     private func reconcileThumbnails() {
         rows = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
@@ -220,12 +234,13 @@ public final class LibraryModel {
             let result = await task.value
             return rows[id] == nil || Task.isCancelled ? nil : result
         case nil:
+            let generation = thumbnailGeneration
             let task = Task.detached(priority: .userInitiated) { [store] in
                 Task.isCancelled ? nil : store.loadThumbnail(for: item, in: root)
             }
             thumbnails[id] = .loading(task)
             let result = await task.value
-            guard rows[id] != nil else { return nil }
+            guard thumbnailGeneration == generation, rows[id] != nil else { return nil }
             guard let result else {
                 thumbnails[id] = nil
                 return nil

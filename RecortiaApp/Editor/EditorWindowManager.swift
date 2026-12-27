@@ -106,6 +106,27 @@ final class EditorWindowManager {
 /// `View › Keep Window on Top` (ADR-007, G-10).
 final class EditorWindow: NSWindow, SwitchableAtAnyLevel {}
 
+/// Weak forwarding proxy passed into SwiftUI chrome and toolbar content. `NSToolbar` strongly
+/// retains bridged SwiftUI toolbar content even after `window.contentViewController = nil`, so
+/// passing `EditorWindowController` directly created a permanent retain cycle on every closed editor.
+private final class WeakEditorWindowActions: EditorWindowActions {
+    private weak var target: (any EditorWindowActions)?
+
+    init(_ target: any EditorWindowActions) {
+        self.target = target
+    }
+
+    func copyImage() { target?.copyImage() }
+    func saveImage() { target?.saveImage() }
+    func printImage() { target?.printImage() }
+    func saveToPreferredFolder() { target?.saveToPreferredFolder() }
+    func pin() { target?.pin() }
+    func addImageFromFile() { target?.addImageFromFile() }
+    func pasteImageLayer() { target?.pasteImageLayer() }
+    func commitPendingText() { target?.commitPendingText() }
+    func dragOut() { target?.dragOut() }
+}
+
 /// One editor window: hosts the SwiftUI chrome around the AppKit canvas in a system split view, asks before discarding
 /// unexported edits, and closes the model when the window closes.
 final class EditorWindowController: NSWindowController, NSWindowDelegate, EditorWindowActions {
@@ -165,7 +186,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Editor
         window.delegate = self
         canvas.actions = self
         window.contentViewController = Self.splitController(
-            model: model, canvas: canvas, actions: self, panes: panes, noticePresentation: noticePresentation)
+            model: model, canvas: canvas, actions: WeakEditorWindowActions(self), panes: panes,
+            noticePresentation: noticePresentation)
         window.toolbarStyle = .unified
         window.titlebarSeparatorStyle = .none
         window.titleVisibility = .hidden
@@ -378,7 +400,14 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Editor
         }
         EditorCommands.shared.editorResignedKey(self)
         if let closedCapture { closedCapture.close(model) } else { model.close() }
+        canvas.actions = nil
+        canvas.onFirstImageDraw = nil
+        window?.makeFirstResponder(nil)
+        window?.initialFirstResponder = nil
+        window?.toolbar = nil
         window?.contentViewController = nil
+        window?.delegate = nil
+        self.window = nil
         onClosed?()
         onClosed = nil
     }

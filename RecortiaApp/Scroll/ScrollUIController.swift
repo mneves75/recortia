@@ -75,6 +75,7 @@ final class ScrollUIController: NSObject, NSWindowDelegate {
     }
 
     private func closeHUD() {
+        hud?.contentViewController = nil
         hud?.orderOut(nil)
         hud = nil
     }
@@ -120,6 +121,17 @@ final class ScrollUIController: NSObject, NSWindowDelegate {
         return false
     }
 
+    func windowWillClose(_ notification: Notification) {
+        guard let closed = notification.object as? NSWindow else { return }
+        closed.toolbar = nil
+        closed.contentViewController = nil
+        closed.delegate = nil
+        if closed === review {
+            review = nil
+            AppPresence.shared.setNeedsRefresh()
+        }
+    }
+
     /// Builds the review window, takes its delegate, and becomes the one place a discard can be
     /// requested. The discard closure is not a parameter: a caller that forgot it would wire the
     /// Discard and Escape buttons straight to destruction without asking.
@@ -141,8 +153,11 @@ final class ScrollUIController: NSObject, NSWindowDelegate {
         // The review ended another way (Accept, cancel): an open discard question has no answer.
         if let review {
             for sheet in review.sheets { review.endSheet(sheet, returnCode: .abort) }
+            review.toolbar = nil
+            review.contentViewController = nil
+            review.delegate = nil
+            review.orderOut(nil)
         }
-        review?.orderOut(nil)
         AppPresence.shared.setNeedsRefresh()
         review = nil
     }

@@ -5,7 +5,7 @@ import SwiftUI
 /// Ordinary AppKit window hosting `LibraryView` with Recortia's Space policy and Dock presence
 /// rules (FR-01, ADR-007, ADR-015).
 @MainActor
-final class LibraryWindowController: NSWindowController {
+final class LibraryWindowController: NSWindowController, NSWindowDelegate {
     private let model: LibraryModel
 
     init(
@@ -33,6 +33,11 @@ final class LibraryWindowController: NSWindowController {
         host.sceneBridgingOptions = [.toolbars]
         window.contentViewController = host
         super.init(window: window)
+        window.delegate = self
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        model.clearThumbnails()
     }
 
     @available(*, unavailable)
