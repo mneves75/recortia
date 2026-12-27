@@ -252,9 +252,10 @@
             try context.require(
                 "the late-withdrawal exports end", await E2EWait.until { harness.app.automaticExportsInFlight == 0 })
             let latePinMessages = harness.messages.values.dropFirst(latePinMessagesBefore).map(\.title)
+            let lateAfter = try store.scan(root: root).count
             context.check(
                 "a Library copy dropped by late permission loss after Pin reports denial once",
-                latePinMessages.count == 1 && (try store.scan(root: root).count) == kept,
+                latePinMessages.count == 1 && lateAfter == kept,
                 "\(latePinMessages)")
             for pin in harness.features.pins.pins where !pinsBefore.contains(pin.id) {
                 harness.features.pins.close(pin.id)

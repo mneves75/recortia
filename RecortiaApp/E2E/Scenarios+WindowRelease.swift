@@ -70,9 +70,8 @@
                 try? await Task.sleep(for: .milliseconds(250))
                 settingsWindow.close()
             }
-            let settingsReleased = await withExtendedLifetime(settingsController) {
-                await E2EWait.until(timeout: .seconds(2)) { settingsWindowRef == nil }
-            }
+            let settingsReleased = await E2EWait.until(timeout: .seconds(2)) { settingsWindowRef == nil }
+            withExtendedLifetime(settingsController) {}
             context.check(
                 "closed settings window is released", settingsReleased && settingsWindowRef == nil,
                 "settingsWindow \(settingsWindowRef == nil ? "gone" : "ALIVE")")
@@ -89,9 +88,8 @@
                 try? await Task.sleep(for: .milliseconds(250))
                 onboardingWindow.close()
             }
-            let onboardingReleased = await withExtendedLifetime(onboardingController) {
-                await E2EWait.until(timeout: .seconds(2)) { onboardingWindowRef == nil }
-            }
+            let onboardingReleased = await E2EWait.until(timeout: .seconds(2)) { onboardingWindowRef == nil }
+            withExtendedLifetime(onboardingController) {}
             context.check(
                 "closed onboarding window is released", onboardingReleased && onboardingWindowRef == nil,
                 "onboardingWindow \(onboardingWindowRef == nil ? "gone" : "ALIVE")")
@@ -105,9 +103,8 @@
                 try? await Task.sleep(for: .milliseconds(150))
                 review.close()
             }
-            let reviewReleased = await withExtendedLifetime(scrollController) {
-                await E2EWait.until(timeout: .seconds(2)) { reviewWindowRef == nil }
-            }
+            let reviewReleased = await E2EWait.until(timeout: .seconds(2)) { reviewWindowRef == nil }
+            withExtendedLifetime(scrollController) {}
             context.check(
                 "closed scroll review window is released", reviewReleased && reviewWindowRef == nil,
                 "reviewWindow \(reviewWindowRef == nil ? "gone" : "ALIVE")")
@@ -141,9 +138,8 @@
             try context.require("library hosted view controller exists", libraryHostRef != nil)
             try? await Task.sleep(for: .milliseconds(200))
             libraryWindow.close()
-            let hostReleased = await withExtendedLifetime(libraryController) {
-                await E2EWait.until(timeout: .seconds(2)) { libraryHostRef == nil }
-            }
+            let hostReleased = await E2EWait.until(timeout: .seconds(2)) { libraryHostRef == nil }
+            withExtendedLifetime(libraryController) {}
             context.check(
                 "closing library releases hosted view, clears thumbnails, and keeps rows",
                 hostReleased && libraryHostRef == nil && libraryModel.cachedThumbnailCount == 0

@@ -285,7 +285,7 @@ final class AppModel: AppActions {
                 let snapshot = try await exporter.makeSanitizedSnapshot(for: source, options: options)
                 guard let self, !lease.isRevoked else { return }
                 if permission?.isGranted == false {
-                    exporter.revokeLibraryCopy(of: session.document.id)
+                    lease.revoke()
                     if !permissionState.permissionDeniedReported {
                         permissionState.permissionDeniedReported = true
                         self.showMessage(.capture(.permissionDenied), .app)
