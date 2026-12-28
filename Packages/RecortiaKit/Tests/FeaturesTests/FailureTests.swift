@@ -10,6 +10,7 @@ struct FailureTests {
     /// Answers that are no failure, and why.
     private static let quiet: [String: String] = [
         "thumbnailSaveOptimized chooseDestination": "the person closed the save panel",
+        "scrollAutomatically isAtEnd": "it scrolls once more, and sees for itself that the page is at its end",
         "keepClosedCapture renderBase": "the editor whose window could not be drawn is closed",
     ]
 
@@ -26,9 +27,13 @@ struct FailureTests {
         try #require(
             whole.isOver && !whole.wasTold && whole.results != whole.before,
             "\(work) must do something when nothing fails, or this test and InterruptionTests prove nothing")
+        #expect(whole.oversizedImages.isEmpty, "\(work) keeps more pixels than it shows: \(whole.oversizedImages)")
         for failing in [Failing.held, Failing.immediate] {
             for number in 0..<InterruptionTests.mostAnswers {
                 guard let first = await run(work, failing: failing(number)) else { break }
+                for loss in first.takenWithMessages {
+                    Issue.record("\(work): \(first.failed ?? "") failed, and when its message went away, \(loss)")
+                }
                 guard isSilent(first, unlike: whole, work) else { continue }
                 // On a busy Mac, what another thread sends can be late: look again, for much longer.
                 guard let run = await run(work, failing: failing(number), isPatient: true), let call = run.failed,
@@ -65,6 +70,26 @@ struct FailureTests {
         let results: [String]
         let wasTold: Bool
         let isOver: Bool
+        /// What changes when the person, or time, takes the message away.
+        let takenWithMessages: [String]
+        let oversizedImages: [String]
+    }
+
+    private static func takenWithMessages(in world: World) -> [String] {
+        world.editors.flatMap { editor -> [String] in
+            guard editor.notice != nil else { return [] }
+            @MainActor func offers() -> [String: Bool?] {
+                var offers = Dictionary(
+                    uniqueKeysWithValues: AvailabilityTests.Command.allCases.map { ($0.rawValue, world.offers($0)) })
+                offers["isKeptOnClose"] = editor.isKeptOnClose
+                return offers
+            }
+            let state = PublicState(world), offered = offers()
+            while editor.notice != nil { editor.dismissNotice() }
+            let changes = PublicState(world).changes(from: state).filter { !$0.name.contains(".notice") }
+            return changes.map { "\($0.name) changed to \($0.value)" }
+                + offers().filter { offered[$0.key] != $0.value }.map { "\($0.key) changed" }
+        }
     }
 
     /// Nil when the work makes no such call.
@@ -102,7 +127,8 @@ struct FailureTests {
             await world.answer(call, with: fails ? .failure : .success)
         }
         let run = Run(
-            failed: failed, before: before, results: world.results, wasTold: await world.wasTold, isOver: world.isDone)
+            failed: failed, before: before, results: world.results, wasTold: await world.wasTold, isOver: world.isDone,
+            takenWithMessages: takenWithMessages(in: world), oversizedImages: world.services.oversizedImages)
         await world.tearDown()
         return failing != nil && failed == nil ? nil : run
     }

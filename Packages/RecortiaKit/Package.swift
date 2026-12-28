@@ -7,11 +7,9 @@ import PackageDescription
 // RecortiaFixtures is deliberately independent of Imaging so redaction tests never build their
 // expected output with the code under test.
 
-/// A warning stops the build, so there is never a list of them to overlook. A deprecation does not: a new SDK
-/// can add those to code that still works.
-let strict: [SwiftSetting] = [
-    .treatAllWarnings(as: .error), .treatWarning("DeprecatedDeclaration", as: .warning),
-]
+/// A warning stops the build, so there is never a list of them to overlook. A deprecation does too:
+/// `TOOLCHAIN.json` pins the SDK, so a new one can only appear together with a new Xcode.
+let strict: [SwiftSetting] = [.treatAllWarnings(as: .error)]
 
 let package = Package(
     name: "RecortiaKit",

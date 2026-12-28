@@ -4,8 +4,8 @@
     import Features
 
     /// What is wrong with the controls a picture shows, whatever they are and in every language: one
-    /// without a name, one that is cut off, one on top of another or of the fitted picture, one that fell
-    /// out of the toolbar.
+    /// without a name, one that is cut off, one on top of another, one in the room that a fitted picture
+    /// takes, one that fell out of the toolbar. A text that is cut off or on top of a control as well.
     /// `ScenarioContext.snapshot` asks for every picture, so a new window or control is checked as soon as
     /// a scenario shows it.
     @MainActor
@@ -45,11 +45,18 @@
             collect(root, visible: area, scrolls: false, into: &found, visited: &visited)
 
             var faults: [String] = []
-            if let canvas, let picture = fittedPicture(of: canvas) {
+            if let canvas {
+                let told = (canvas.accessibilityChildren() ?? []).compactMap { $0 as? NSView }
+                for view in canvas.subviews where !view.isHidden && view.isAccessibilityElement() {
+                    if !told.contains(view) {
+                        faults.append("\(type(of: view)) on the canvas is not told to VoiceOver")
+                    }
+                }
+                let room = pictureRoom(of: canvas)
                 for control in found {
-                    let shared = control.frame.intersection(picture)
+                    let shared = control.frame.intersection(room)
                     guard shared.width > tolerance, shared.height > tolerance else { continue }
-                    faults.append("“\(control.name)” at \(control.frame) covers the fitted picture at \(picture)")
+                    faults.append("“\(control.name)” at \(control.frame) is in the picture's room at \(room)")
                 }
             }
             let images = found.filter { $0.role == .image }
@@ -60,7 +67,9 @@
             }
             for (index, control) in found.enumerated() {
                 let title = "\(control.role.rawValue) “\(control.name)”"
-                if control.name.isEmpty { faults.append("\(title) at \(control.frame) has no name") }
+                if control.name.isEmpty, control.role != .staticText {
+                    faults.append("\(title) at \(control.frame) has no name")
+                }
                 let reach = control.visible.insetBy(dx: -tolerance, dy: -tolerance)
                 let isWhole =
                     control.scrolls
@@ -70,7 +79,8 @@
                     faults.append("\(title) at \(control.frame) is cut off by \(control.visible)")
                 }
                 // What scrolls can lie under a toolbar, where it is not seen.
-                for other in found[(index + 1)...] where other.visible == control.visible {
+                for other in found[(index + 1)...]
+                where other.visible == control.visible && (control.role != .staticText || other.role != .staticText) {
                     let shared = control.frame.intersection(other.frame)
                     // A field with a button in it, or a row that is a button and holds others, is one design.
                     let isInside =
@@ -94,17 +104,11 @@
             return view.subviews.lazy.compactMap(canvas(in:)).first
         }
 
-        /// Where the picture is on screen while it is as `zoomToFit` left it. The person may move or zoom it
-        /// under a control.
-        private static func fittedPicture(of canvas: EditorCanvasView) -> NSRect? {
-            let model = canvas.model
-            let fitted = EditorViewport.fitting(
-                model.shownRect, in: Size(width: canvas.bounds.width, height: canvas.bounds.height),
-                bottomInset: model.fitBottomInset, maxZoom: 1 / model.backingScale)
-            guard model.viewport == fitted, let window = canvas.window else { return nil }
-            let rect = fitted.viewRect(model.shownRect)
-            return window.convertToScreen(
-                canvas.convert(NSRect(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height), to: nil))
+        /// Where a fitted picture can be on screen: the canvas without the strip that a fit leaves free.
+        private static func pictureRoom(of canvas: EditorCanvasView) -> NSRect {
+            var room = canvas.bounds
+            room.size.height -= CGFloat(canvas.model.fitBottomInset)
+            return canvas.window?.convertToScreen(canvas.convert(room, to: nil)) ?? .null
         }
 
         private static func collect(
@@ -125,11 +129,13 @@
             if role == .scrollArea { (visible, scrolls) = (visible.intersection(frame), true) }
             let subrole = (value("accessibilitySubrole") as? String).map(NSAccessibility.Subrole.init(rawValue:))
             if let subrole, windowButtons.contains(subrole) { return }
-            if let role, controls.contains(role) || role == .image, !frame.isEmpty {
-                found.append(
-                    Control(
-                        name: E2EAccessibilityControl.name(of: object) ?? "", role: role, frame: frame,
-                        visible: visible, scrolls: scrolls))
+            // What a text says is its value. A text that says nothing is not seen.
+            let words = role == .staticText ? value("accessibilityValue") as? String : nil
+            let name = E2EAccessibilityControl.name(of: object) ?? words ?? ""
+            if let role, controls.contains(role) || role == .image || role == .staticText && !name.isEmpty,
+                !frame.isEmpty
+            {
+                found.append(Control(name: name, role: role, frame: frame, visible: visible, scrolls: scrolls))
             }
             if let role, whole.contains(role) { return }
             // An assistive app never meets the view inside an element that has children of its own.

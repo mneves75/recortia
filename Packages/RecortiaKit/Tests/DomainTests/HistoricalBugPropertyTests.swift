@@ -3,7 +3,7 @@ import Testing
 
 @testable import Domain
 
-private struct DomainSplitMix64: RandomNumberGenerator, Sendable {
+struct DomainSplitMix64: RandomNumberGenerator, Sendable {
     private var state: UInt64
 
     init(seed: UInt64) { state = seed }

@@ -174,6 +174,8 @@
                     context.check("scenario ran to completion", false, "\(error)")
                 }
                 harness.reset()
+                let kept = await harness.editors.keptAfterClosing()
+                context.check("every editor it opened is let go", kept == 0, "\(kept) still held")
                 if scenario.id == "region-overlay" {
                     log("capture-focus predecessor reset at uptime=\(ProcessInfo.processInfo.systemUptime)")
                 }

@@ -177,6 +177,12 @@
         func requestWithPrompt() { requestCount += 1 }
     }
 
+    /// Never reads or changes the login items of this Mac.
+    final class SyntheticLoginItem: LoginItemService {
+        private(set) var isEnabled = false
+        func setEnabled(_ enabled: Bool) { isEnabled = enabled }
+    }
+
     /// Element frames for region snapping (B-7) from a synthetic interface tree of the first listed
     /// window's app, walked by the product's `ElementSnapping.walk`. It never calls Accessibility:
     /// trust is the harness's synthetic flag, and like the live service it has no prompt path.

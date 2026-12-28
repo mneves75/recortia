@@ -114,6 +114,17 @@ struct SourceRuleTests {
             wrong: ["try await Task.sleep(for: .seconds(600))"],
             right: ["try await clock.sleep(for: deadline - clock.uptime())"]),
         Rule(
+            name: "A context menu holds no document and no image",
+            instead:
+                "[weak model] or [value] in each action, and the picture behind the menu, not under it: SwiftUI never lets go of either once the menu was opened",
+            pattern: #"\.contextMenu\s*(?:\{|\((?!for:))"#,
+            allowed: [
+                "Editor/EditorSidebarView.swift": 1, "Editor/EditorInspectorView.swift": 1, "Pins/PinPanels.swift": 1,
+                "Library/LibraryView.swift": 1,
+            ],
+            wrong: [".contextMenu { Button(title) { model.deleteSelection() } }"],
+            right: ["EditorArrangeCommand.contextMenu(for: model)"]),
+        Rule(
             name: "Work the app starts has an owner",
             instead: "a kept task that AppModel.stopUnattendedWork ends, or a model that a lock stops",
             pattern: #"[^=\s]\s*\bTask(?:\.immediate|\.detached)?\s*(?:\([^)\n]*\))?\s*\{"#,
@@ -151,6 +162,48 @@ struct SourceRuleTests {
                 "do { try await Task.sleep(for: delay) } catch { return }\nmodel.dismissNotice()",
             ],
             right: ["try? await clock.sleep(for: .seconds(4))\nif status?.id == notice.id { status = nil }"]),
+        Rule(
+            name: "A message goes with the person, with its time or with the next start",
+            instead: "leaving it: work that ends, or an answer that comes, is no reason to take a message away",
+            pattern: #"\bnotice\s*=\s*nil\b"#,
+            allowed: [
+                "Features/CaptureCoordinator.swift": 2, "Features/ScrollSessionModel.swift": 2,
+                "Features/EditorModel.swift": 1,
+            ],
+            folder: "Packages/RecortiaKit/Sources/Features",
+            wrong: ["if self.notice == .freezeBusy { self.notice = nil }"],
+            right: ["waitingNotice = nil", "notice = .freezeBusy"]),
+        Rule(
+            name: "The app does not drop the reason why something failed",
+            instead: "do and catch, or the answer: what the person asked for and did not get has to be said",
+            pattern: #"\btry\?(?! await Task\.sleep)|_ = await\b"#,
+            allowed: [
+                // Folders that cannot be read count as not chosen, and the settings show that.
+                "App/AppModel.swift": 3, "App/LiveServices.swift": 2, "Settings/SettingsView.swift": 2,
+                // Without them the page is not scrolled by itself, which the session says.
+                "App/LiveScrolling.swift": 2,
+                // The model keeps the failure, and the window shows it.
+                "Library/LibraryView.swift": 3, "Editor/EditorInspectorView.swift": 2,
+                // Previews in Xcode.
+                "Pins/PinPanels.swift": 1, "Editor/EditorPreview.swift": 1,
+            ],
+            folder: "RecortiaApp",
+            wrong: [
+                "let copy = try? await exporter.makeSanitizedSnapshot(for: source)", "_ = await model.archive(copy)",
+            ],
+            right: ["try? await Task.sleep(for: .seconds(4))", "let failure = await model.archive(copy)"]),
+        Rule(
+            name: "What the editor saves for later is known to last",
+            instead: "EditorModel.keep, which says no when the settings are of a newer Recortia",
+            pattern: #"\benvironment\.settings\.update\b"#,
+            allowed: [
+                "Features/EditorModel+Palette.swift": 1,
+                // The format is a choice for now as well, and everybody sees it at once.
+                "Features/EditorModel+PixelTools.swift": 1,
+            ],
+            folder: "Packages/RecortiaKit/Sources/Features",
+            wrong: ["environment.settings.update { $0.framingRecipes = recipes }"],
+            right: ["guard keep({ $0.framingRecipes = recipes }) else { throw .notSaved }"]),
         Rule(
             name: "An editor exports through one command",
             instead: "EditorWindowController.export, which refuses while another export runs, as the button does",
@@ -301,6 +354,50 @@ struct SourceRuleTests {
             wrong: ["let screen = NSScreen.main"],
             right: ["ScreenChoice.screen(displayID: id)"]),
         Rule(
+            name: "A window of its own kind says whether macOS may move it",
+            instead: "constrainFrameRect and no restoring for one that covers a display, or a line here",
+            pattern: #"\bclass \w+[^\n{]*:\s*NS(?:Panel|Window)\b"#,
+            // macOS may keep these on a display, and bring them back there.
+            allowed: [
+                "Pins/PinPanels.swift": 1, "Capture/HostingPanel.swift": 1, "Editor/EditorWindowManager.swift": 1,
+                "App/DragChip.swift": 1,
+            ],
+            alongside: ["override func constrainFrameRect(", "isRestorable = false", #"setFrameAutosaveName("")"#],
+            wrong: ["final class CoverWindow: NSPanel {\n    init() { isRestorable = false }\n}"],
+            right: [
+                """
+                final class CoverWindow: NSPanel {
+                    init() { isRestorable = false; setFrameAutosaveName("") }
+                    override func constrainFrameRect(_ frame: NSRect, to screen: NSScreen?) -> NSRect { frame }
+                }
+                """
+            ]),
+        Rule(
+            name: "What is drawn follows the accessibility settings",
+            instead: "drawing everything again at accessibilityDisplayOptionsDidChangeNotification",
+            pattern: #"\baccessibilityDisplayShould(?!ReduceMotion)\w+"#,
+            // Increase Contrast changes the appearance, and views that draw with these do it again then.
+            allowed: ["Editor/EditorCanvasView.swift": 1, "App/DesignTokens.swift": 1],
+            alongside: ["accessibilityDisplayOptionsDidChangeNotification"],
+            wrong: ["let dimming = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency ? 0.5 : 0.3"],
+            right: ["if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { return }"]),
+        Rule(
+            name: "What everybody asks is observable",
+            instead: "@Observable, or nobody who asked hears of a change",
+            pattern:
+                #"(?m)^(?!@Observable$)[^\n]*\n(?:private )?final class (?!\w+: ObservableObject)[^\n]*\{\s*static let shared\b"#,
+            folder: "RecortiaApp",
+            wrong: ["@MainActor\nfinal class AppPresence {\n    static let shared = AppPresence()"],
+            right: ["@MainActor\n@Observable\nfinal class AppPresence {\n    static let shared = AppPresence()"]),
+        Rule(
+            name: "The person's answer is awaited in one place",
+            instead: "CancellableModalPrompt, which drops an answer nobody acted on before a lock",
+            pattern: #"\bwith(?:Checked|Unsafe)(?:Throwing)?Continuation\b"#,
+            allowed: ["App/FilePanelPresenter.swift": 1],
+            folder: "RecortiaApp",
+            wrong: ["await withCheckedContinuation { answer in alert.beginSheetModal(for: window) { _ in } }"],
+            right: ["await CancellableModalPrompt().run(begin: begin, dismiss: dismiss)"]),
+        Rule(
             name: "The keyboard is taken in few places",
             instead: "orderFrontRegardless for what the person did not ask for",
             pattern: #"\bmakeKeyAndOrderFront\(|\bmakeKey\(\)|\bNSApp\.activate\("#,
@@ -340,6 +437,24 @@ struct SourceRuleTests {
             allowed: ["Imaging/TextLayout.swift": 1],
             wrong: ["NSFont(descriptor: descriptor, size: size)"],
             right: ["TextLayout.font(for: appearance, size: size)"]),
+        Rule(
+            name: "What runs has a name",
+            instead: "a label for VoiceOver, which else says only that something is busy",
+            pattern: #"\bProgressView\(\)"#,
+            needs: ".accessibilityLabel(",
+            wrong: ["ProgressView().controlSize(.small)\nText(name).accessibilityHint(hint)"],
+            right: [
+                #"ProgressView().accessibilityLabel(Text("Loading languages"))"#, #"ProgressView("Finding windows…")"#,
+            ]),
+        Rule(
+            name: "What another app can change is read each time the person comes back",
+            instead: "onEachVisit; read only when it appears, a pane stays wrong after a visit to System Settings",
+            pattern: #"\.onAppear\b|\.task\b"#,
+            // Clears the menu bar's badge, and the languages of this Mac.
+            allowed: ["Settings/SettingsView.swift": 2, "Settings/GitHubUploadSettings.swift": 1],
+            folder: "RecortiaApp/Settings",
+            wrong: [".onAppear { loginItem?.refresh() }", ".task { fileExists = await diagnostics.fileExists() }"],
+            right: [".onEachVisit(perform: refresh)"]),
         Rule(
             name: "Files are read with a limit",
             instead: "LibraryStore.readBoundedLibraryFile or ImageDecoder, which stop at a size",

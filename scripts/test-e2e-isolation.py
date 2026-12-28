@@ -45,6 +45,11 @@ FORBIDDEN: dict[str, re.Pattern[str]] = {
     "UserDefaults.standard": re.compile(r"\bUserDefaults\s*\.\s*standard\b"),
     "UserDefaults.suiteName": re.compile(r"\bUserDefaults\s*\(\s*suiteName\s*:"),
     "SecItem": re.compile(r"\bSecItem(?:Add|CopyMatching|Update|Delete)\b"),
+    # What the runner may take from `AppServices.live()` works only on what it is given. The rest reaches this
+    # Mac: its screen, other apps' windows, the clipboard, the keychain, the login items.
+    "live service": re.compile(
+        r":\s*live\.(?!(?:assets|exporter|files|folders|input|qrDecoder|renderer|stitcher|textRecognition)\b)\w"
+    ),
 }
 
 # `UserDefaults.standard` inside the runner is its own `dev.mvneves.Recortia.E2E` domain: E2EHarness
@@ -96,6 +101,7 @@ class E2EIsolationTests(unittest.TestCase):
             "UserDefaults.standard": "UserDefaults.standard.set(true, forKey: \"k\")",
             "UserDefaults.suiteName": "let d = UserDefaults(suiteName: \"dev.mvneves.Recortia\")",
             "SecItem": "SecItemAdd(query as CFDictionary, nil)",
+            "live service": "stitcher: live.stitcher, autoScroller: live.autoScroller, loginItem: loginItem,",
         }
         self.assertEqual(set(FORBIDDEN), set(planted), "every rule needs a planted control")
         for rule, source in planted.items():

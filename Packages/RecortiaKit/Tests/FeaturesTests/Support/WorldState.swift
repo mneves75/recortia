@@ -69,6 +69,12 @@ struct PublicState {
         }
     }
 
+    /// Each value without what is in it: what is there, what is on, and which case it is.
+    var outline: [String: String] {
+        values.filter { !($0.value is UUID) }
+            .mapValues { value in String(String(describing: value).prefix { $0.isLetter }) }
+    }
+
     func text(of name: String) -> String {
         values[name].map { String(String(describing: $0).prefix(120)) } ?? "-"
     }

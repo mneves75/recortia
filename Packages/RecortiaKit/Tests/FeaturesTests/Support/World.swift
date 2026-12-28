@@ -57,6 +57,7 @@ final class World {
     /// Nobody takes the next step any more.
     private(set) var isInterrupted = false
 
+    let clock: HeldClock
     private static let folder = URL(filePath: "/tmp/recortia-tests", directoryHint: .isDirectory)
     private static let target = CaptureTarget.region(
         Rect(x: 2, y: 2, width: 20, height: 20), display: HeldServices.display)
@@ -65,7 +66,7 @@ final class World {
     init(_ work: Work) {
         self.work = work
         services = HeldServices(gate: gate, effects: effects)
-        let clock = HeldClock(gate)
+        clock = HeldClock(gate)
         export = ExportCoordinator(
             exporter: services, clipboard: services, files: services, drag: services, printer: services,
             folders: services, clock: clock, settings: settings, upload: services)

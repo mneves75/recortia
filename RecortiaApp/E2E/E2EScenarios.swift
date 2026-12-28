@@ -85,6 +85,9 @@
                 id: "editor-menu", title: "Every editor command is in the menu bar",
                 run: EditorMenuScenarios.commands),
             E2EScenario(
+                id: "menus-let-go", title: "An opened menu keeps nothing of a closed window",
+                run: EditorMenuScenarios.letGo),
+            E2EScenario(
                 id: "reopen-closed", title: "A closed editor's image can be reopened for 10 minutes",
                 run: ReopenClosedScenarios.reopenClosed),
             E2EScenario(id: "annotations", title: "Editor annotations and undo", run: EditorScenarios.annotations),
@@ -135,6 +138,12 @@
             E2EScenario(
                 id: "export-feedback-routing", title: "Automatic-export failures are never hidden",
                 run: AutomaticExportScenarios.feedbackRouting),
+            E2EScenario(
+                id: "automatic-outcomes", title: "What the settings ask of a capture happens, or is told",
+                run: AutomaticOutcomeScenarios.everyOutcome),
+            E2EScenario(
+                id: "message-room", title: "Every message and enlarged capture has its room",
+                run: AutomaticOutcomeScenarios.messageRoom),
             E2EScenario(
                 id: "automatic-save-settings", title: "Automatic save writes only to the folder chosen in Settings",
                 run: AutomaticSaveScenarios.settings),

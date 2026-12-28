@@ -575,11 +575,19 @@
                 "turning it off asks nothing", harness.accessibility.requestCount == requests + 1,
                 "\(harness.accessibility.requestCount - requests)")
 
+            func expect(_ expected: String, _ name: String) throws {
+                let shown = try E2EAccessibilityControl.text(
+                    .value, for: "settings.accessibilityStatus", in: pane, context)
+                context.check(name, shown == expected, shown)
+            }
             harness.accessibility.isTrusted = true
+            NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: pane.window)
+            await E2ESnapshot.settle(root)
+            try expect(String(localized: "Allowed"), "coming back from System Settings shows the granted permission")
+            harness.accessibility.isTrusted = false
             try await click("settings.accessibilityCheckAgain", tab: 2)
-            let status = try E2EAccessibilityControl.text(
-                .value, for: "settings.accessibilityStatus", in: pane, context)
-            context.check("Check Again reports the granted permission", status == String(localized: "Allowed"), status)
+            try expect(String(localized: "Not allowed"), "Check Again reports the withdrawn permission")
+            harness.accessibility.isTrusted = true
             try await click("settings.automaticScrolling", tab: 2)
             context.check(
                 "with Accessibility granted, the switch turns automatic scrolling on",

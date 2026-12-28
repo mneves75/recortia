@@ -18,6 +18,8 @@ final class Gate {
     enum Answer: Sendable {
         case success
         case failure
+        /// Only for a sleep: it ends before its time has come.
+        case early
     }
 
     struct Call {
@@ -98,9 +100,15 @@ final class HeldClock: FeatureClock {
 
     func sleep(for duration: Duration) async throws {
         let deadline = elapsed + duration
-        guard await gate.wait(for: duration) == .success else { throw CancellationError() }
-        elapsed = max(elapsed, deadline)
+        switch await gate.wait(for: duration) {
+        case .success: elapsed = max(elapsed, deadline)
+        case .early: break
+        case .failure: throw CancellationError()
+        }
     }
+
+    /// Time passes, and nobody is woken.
+    func pass(_ duration: Duration) { elapsed += duration }
 }
 
 @MainActor
@@ -134,12 +142,16 @@ final class HeldServices {
     let effects: Effects
     var isGranted = true
     var isTrusted = true
+    /// Such as time that passes: macOS answers in the same turn, and can take long.
+    var whileAskingForDisplays: () -> Void = {}
 
     private var isStreaming = false
     private var isDragWithdrawn = false
     private(set) var acceptedFrameCount = 0
     private var stationaryFrames = 0
     private(set) var releasedImages = 0
+    /// Pictures the app keeps that hold more pixels than they show, such as a part of a whole display.
+    private(set) var oversizedImages: [String] = []
 
     init(gate: Gate, effects: Effects) {
         self.gate = gate
@@ -161,7 +173,11 @@ final class HeldServices {
     }
 
     private func registered(_ image: CGImage, _ origin: AssetOrigin) -> ImageAssetInfo {
-        ImageAssetInfo(
+        // A row may be a little longer than its pixels; the part of a larger picture keeps the row of that one.
+        if image.bytesPerRow > image.width * 4 + 64 {
+            oversizedImages.append("\(image.width) pixels in a row of \(image.bytesPerRow) bytes")
+        }
+        return ImageAssetInfo(
             id: AssetID(), pixelSize: PixelSize(width: image.width, height: image.height), origin: origin)
     }
 
@@ -178,7 +194,10 @@ final class HeldServices {
 extension HeldServices: CaptureService, ScreenPermissionService, AccessibilityPermissionService,
     InterfaceElementFrameService, CaptureSoundService
 {
-    func displays() -> [DisplayInfo] { [Self.display] }
+    func displays() -> [DisplayInfo] {
+        whileAskingForDisplays()
+        return [Self.display]
+    }
 
     func windows() async throws(CaptureError) -> [WindowInfo] {
         guard await gate.wait() == .success else { throw .system(code: -1) }
