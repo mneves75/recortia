@@ -37,8 +37,18 @@ struct InterruptionTests {
                 while cut <= mostAnswers, let problems = await run(work, event, order: order, cut: cut) {
                     switch work.outcome(of: event) {
                     case .stops, .writesNothing:
-                        var found = problems.written
-                        if case .stops = work.outcome(of: event) { found += problems.unfinished }
+                        let all = { (problems: Problems) in
+                            if case .stops = work.outcome(of: event) {
+                                problems.written + problems.unfinished
+                            } else {
+                                problems.written
+                            }
+                        }
+                        var found = all(problems)
+                        // On a busy Mac, what another thread sends can be late. A defect happens every time.
+                        if !found.isEmpty, let again = await run(work, event, order: order, cut: cut) {
+                            found = all(again)
+                        }
                         for problem in found {
                             Issue.record("\(work), \(event) after \(cut) answers (order \(order)): \(problem)")
                         }

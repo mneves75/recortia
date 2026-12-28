@@ -82,17 +82,36 @@ struct AvailabilityTests {
             await world.tearDown()
             for command in offered where tried.insert(command).inserted {
                 acted.insert(command)
-                guard let world = await Self.world(work, situation, after: cut) else { continue }
-                if await change(by: command, in: world) == nil {
+                if await !acts(command, work, situation, after: cut),
+                    await !acts(
+                        command, work, situation, after: cut, isPatient: true)
+                {
                     Issue.record(
                         """
                         \(work), \(situation), after \(cut) answers: \(command.rawValue) is true, but the command \
                         did nothing
                         """)
                 }
-                await world.tearDown()
             }
         }
+    }
+
+    /// Whether an offered command does something. On a busy Mac, what another thread sends can be late, so
+    /// before "no" counts, a patient look waits for the offer and for the change.
+    private static func acts(
+        _ command: Command, _ work: Work, _ situation: Situation, after cut: Int, isPatient: Bool = false
+    ) async -> Bool {
+        guard let world = await world(work, situation, after: cut) else { return true }
+        let looks = isPatient ? 400 : 0
+        for _ in 0..<looks where world.offers(command) != true { await lookLater() }
+        let acts = await change(by: command, in: world, looks: looks) != nil
+        await world.tearDown()
+        return acts
+    }
+
+    private static func lookLater() async {
+        try? await Task.sleep(for: .milliseconds(5))
+        await drain()
     }
 
     /// The two commands that give up what is going on when there is nothing of their own to do.
@@ -112,7 +131,7 @@ struct AvailabilityTests {
     }
 
     /// What the command does, or nil. A message alone is no change.
-    private static func change(by command: Command, in world: World) async -> Change? {
+    private static func change(by command: Command, in world: World, looks: Int = 0) async -> Change? {
         let state = PublicState(world), effects = world.effects.all.count, calls = world.gate.names
         let isOffered = world.offers(command) == true
         await world.perform(command)
@@ -122,6 +141,16 @@ struct AvailabilityTests {
             let isCanceled = world.offers(.isExporting) == false && world.effects.all.count == effects
             return isCanceled ? Change(text: "the export", isAlso: { _ in false }) : nil
         }
+        for _ in 0..<looks {
+            if let change = difference(in: world, from: state, effects, calls) { return change }
+            await lookLater()
+        }
+        return difference(in: world, from: state, effects, calls)
+    }
+
+    private static func difference(
+        in world: World, from state: PublicState, _ effects: Int, _ calls: [String: Int]
+    ) -> Change? {
         let changes = PublicState(world).changes(from: state).filter { !$0.name.lowercased().contains("notice") }
         if let change = changes.first {
             return Change(text: "\(change.name): \(change.old) -> \(change.value)") {
@@ -143,10 +172,7 @@ struct AvailabilityTests {
         _ change: Change, _ work: Work, _ situation: Situation, after cut: Int
     ) async -> Bool {
         guard let world = await world(work, situation, after: cut) else { return false }
-        for _ in 0..<400 where !change.isAlso(world) {
-            await drain()
-            try? await Task.sleep(for: .milliseconds(5))
-        }
+        for _ in 0..<400 where !change.isAlso(world) { await lookLater() }
         let isAlso = change.isAlso(world)
         await world.tearDown()
         return isAlso

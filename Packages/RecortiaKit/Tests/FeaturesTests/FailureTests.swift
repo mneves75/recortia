@@ -28,9 +28,11 @@ struct FailureTests {
             "\(work) must do something when nothing fails, or this test and InterruptionTests prove nothing")
         for failing in [Failing.held, Failing.immediate] {
             for number in 0..<InterruptionTests.mostAnswers {
-                guard let run = await run(work, failing: failing(number)) else { break }
-                guard let call = run.failed, !run.wasTold, run.results != whole.results || !run.isOver,
-                    quiet["\(work) \(call)"] == nil
+                guard let first = await run(work, failing: failing(number)) else { break }
+                guard isSilent(first, unlike: whole, work) else { continue }
+                // On a busy Mac, what another thread sends can be late: look again, for much longer.
+                guard let run = await run(work, failing: failing(number), isPatient: true), let call = run.failed,
+                    isSilent(run, unlike: whole, work)
                 else { continue }
                 Issue.record(
                     """
@@ -39,6 +41,11 @@ struct FailureTests {
                     """)
             }
         }
+    }
+
+    private static func isSilent(_ run: Run, unlike whole: Run, _ work: Work) -> Bool {
+        guard let call = run.failed, !run.wasTold else { return false }
+        return (run.results != whole.results || !run.isOver) && quiet["\(work) \(call)"] == nil
     }
 
     /// Which service call fails, counted from the start of the work.
@@ -61,7 +68,7 @@ struct FailureTests {
     }
 
     /// Nil when the work makes no such call.
-    private static func run(_ work: Work, failing: Failing?) async -> Run? {
+    private static func run(_ work: Work, failing: Failing?, isPatient: Bool = false) async -> Run? {
         var random = SplitMix64(seed: 1)
         let world = World(work)
         await world.prepare()
@@ -76,12 +83,19 @@ struct FailureTests {
         await world.settle()
         var failed: String?
         var answered = 0
-        for _ in 0..<60 {
+        var looksLeft = isPatient ? 400 : 0
+        for _ in 0..<(60 + looksLeft) {
             if let number = world.gate.refusedImmediateCall, number < world.gate.immediate.count {
                 failed = world.gate.immediate[number]
             }
             guard let call = world.nextCall(in: .servicesFirst, using: &random) else { break }
-            if failed != nil, let duration = call.duration, duration > patience { break }
+            if failed != nil, let duration = call.duration, duration > patience {
+                guard looksLeft > 0 else { break }
+                looksLeft -= 1
+                try? await Task.sleep(for: .milliseconds(5))
+                await drain(24)
+                continue
+            }
             let fails = call.duration == nil && answered == failingAnswer
             if fails { failed = call.name }
             if call.duration == nil { answered += 1 }

@@ -133,6 +133,8 @@
 
         private static func run(_ harness: E2EHarness, only: [String]?) async -> Int32 {
             NSApp.appearance = NSAppearance(named: .aqua)
+            // Some controls keep having no name when their window opens before that.
+            E2EAccessibilityControl.wake()
             openFiles = { [weak app = harness.app] in app?.openFiles($0) }
             let output = harness.output
             let scenarios = E2EScenarios.all
