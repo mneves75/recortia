@@ -56,6 +56,8 @@ struct AvailabilityTests {
     /// What the person may be doing in the editor meanwhile.
     enum Situation: CaseIterable {
         case none, everythingSelected, layerSelected, typing, lookingAtOutput, dragging, undone, anotherExport, closed
+        /// A slider or a color panel is open, and has changed something or nothing yet.
+        case adjusting, aboutToAdjust
     }
 
     private static func check(
@@ -196,12 +198,20 @@ extension World {
             editor.pointerUp(at: Point(x: 60, y: 50))
         case .lookingAtOutput:
             editor.selectAll()
+            editor.setStrokeColor(.yellow)
             editor.setShowsOutputPreview(true)
         case .dragging:
             editor.selectTool(.rectangle)
             editor.pointerDown(at: Point(x: 5, y: 40))
             editor.pointerDragged(to: Point(x: 30, y: 55))
         case .undone: editor.undo()
+        case .adjusting:
+            editor.selectAll()
+            editor.setStrokeColor(.yellow)
+            editor.undo()
+            editor.beginContinuousChange()
+            editor.setStrokeColor(.white)
+        case .aboutToAdjust: editor.beginContinuousChange()
         case .anotherExport:
             let other = EditorModel(session: EditorFixtures.session(width: 80, height: 60), environment: environment)
             Task.immediate { _ = await other.export(.print) }

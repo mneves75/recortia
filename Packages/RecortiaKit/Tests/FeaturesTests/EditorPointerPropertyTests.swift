@@ -129,9 +129,14 @@ private final class Gesture: CustomStringConvertible {
             x: [frame.minX, frame.midX, frame.maxX].randomElement(using: &rng) ?? 0,
             y: [frame.minY, frame.midY, frame.maxY].randomElement(using: &rng) ?? 0)
         let near = model.viewport.viewPoint(spot)
-        press = Point(
-            x: near.x + Double.random(in: -8...8, using: &rng), y: near.y + Double.random(in: -8...8, using: &rng))
         increasesContrast = Bool.random(using: &rng)
+        // Every other press is on the rim of a handle, drawn wider with increased contrast.
+        let rim = increasesContrast ? 5.9 : 4.4
+        let offset =
+            Bool.random(using: &rng)
+            ? (x: Bool.random(using: &rng) ? rim : -rim, y: Bool.random(using: &rng) ? rim : -rim)
+            : (x: Double.random(in: -8...8, using: &rng), y: Double.random(in: -8...8, using: &rng))
+        press = Point(x: near.x + offset.x, y: near.y + offset.y)
         let isStill = Int.random(in: 0..<5, using: &rng) < 2
         self.isStill = isStill
         let reach = isStill ? Self.click / 2 - 0.1 : 70

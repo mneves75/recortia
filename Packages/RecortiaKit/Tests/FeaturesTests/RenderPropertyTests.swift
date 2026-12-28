@@ -369,6 +369,11 @@ struct RenderPropertyTests {
         #expect(drawn > 40, "only \(drawn) of 80 pictures could be drawn")
     }
 
+    private func isSame(_ one: ChartFixture.Color, _ other: ChartFixture.Color) -> Bool {
+        zip([one.r, one.g, one.b, one.a], [other.r, other.g, other.b, other.a])
+            .allSatisfy { abs(Int($0) - Int($1)) <= 1 }
+    }
+
     /// A frame goes around the picture and behind its transparent parts. Every opaque pixel stays as it was, and
     /// the shadow of the picture shows nowhere inside it.
     @Test("A frame never changes the picture inside it", arguments: 0..<3)
@@ -388,29 +393,25 @@ struct RenderPropertyTests {
             if case .image = frame.background { frame.background = .image(scene.spare) }
             scene.document.presentation = frame
             let origin = scene.document.outputFrame(exportScale: scene.scale)
-            guard case .success(let framed) = scene.rendered(),
-                origin.contentOriginX == origin.contentOriginX.rounded(),
-                origin.contentOriginY == origin.contentOriginY.rounded()
-            else { continue }
-            let rim = Int((frame.cornerRadius * scene.scale).rounded(.up)) + 1
-            let left = Int(origin.contentOriginX), top = Int(origin.contentOriginY)
+            guard case .success(let framed) = scene.rendered() else { continue }
             scene.document.presentation.shadow = nil
             guard case .success(let shadowless) = scene.rendered() else { continue }
-            func isSame(_ one: ChartFixture.Color, _ other: ChartFixture.Color) -> Bool {
-                zip([one.r, one.g, one.b, one.a], [other.r, other.g, other.b, other.a])
-                    .allSatisfy { abs(Int($0) - Int($1)) <= 1 }
-            }
+            #expect(shadowless.width == framed.width && shadowless.height == framed.height)
+            let isOnPixels =
+                origin.contentOriginX == origin.contentOriginX.rounded()
+                && origin.contentOriginY == origin.contentOriginY.rounded()
+            let rim = Int((frame.cornerRadius * scene.scale).rounded(.up)) + 1
+            let left = Int(origin.contentOriginX), top = Int(origin.contentOriginY)
             for y in stride(from: rim, to: plain.height - rim, by: 1) {
                 for x in stride(from: rim, to: plain.width - rim, by: 1) {
-                    let before = plain.pixel(x: x, y: y)
                     let after = framed.pixel(x: x + left, y: y + top)
-                    // Without a shadow the frame has the same size, and nothing dark behind the picture.
-                    let expected = before.a == 255 ? before : shadowless.pixel(x: x + left, y: y + top)
+                    let before = plain.pixel(x: x, y: y), unshaded = shadowless.pixel(x: x + left, y: y + top)
                     compared += 1
-                    guard isSame(expected, after) else {
+                    guard isSame(unshaded, after), !isOnPixels || before.a < 255 || isSame(before, after) else {
                         Issue.record(
                             """
-                            picture \(index), pixel \(x),\(y): \(before) became \(after), not \(expected)
+                            picture \(index), pixel \(x),\(y): \(before) became \(after), and \(unshaded) without a shadow
+                            \(frame)
                             \(scene.document)
                             """)
                         return
