@@ -88,4 +88,34 @@ struct PolicyTests {
         #expect(ImportLimits.check(pixelSize: PixelSize(width: 40_000, height: 1)) == .invalidDimensions)
         #expect(ImportLimits.check(pixelSize: PixelSize(width: 100_000, height: 100_000)) == .tooManyPixels)
     }
+
+    @Test("A link opens only the site that a person reads in it, whatever a code or a server sent")
+    func linksOpenTheSiteTheyShow() {
+        var random = ReviewRandom(seed: 0x11B4)
+        let pieces = [
+            "https", "http", "HTTPS", "file", "javascript", "://", ":", "//", "/", "\\", "@", "?", "#", "%", "%40",
+            "%2F",
+            "%5C", "%61", "%D0%B0", "а", "é", "\u{200B}", " ", "\t", "\n", "\u{0}", "user", "example.com",
+            "evil.example",
+            "127.0.0.1", "[::1]", ":443", ".", "-", "a?b=c",
+        ]
+        // The scheme, then a host in plain letters, then nothing, a port or what comes after the host.
+        let readable = #/^https?:\/\/([a-z0-9.\-]+|\[[0-9a-f:.]+\])(:[0-9]*)?([\/?#].*)?$/#.ignoresCase()
+        var opened = 0
+        for _ in 0..<60_000 {
+            let start = Int.random(in: 0...3, using: &random) == 0 ? "" : "https://"
+            let text = (0..<Int.random(in: 1...6, using: &random)).reduce(start) { text, _ in
+                text + (pieces.randomElement(using: &random) ?? "")
+            }
+            for url in [URL(string: text), URL(string: text, encodingInvalidCharacters: false)] {
+                guard let url, ExternalLinkPolicy.canOpen(url) else { continue }
+                opened += 1
+                // Foundation writes what it cannot keep as it is with a percent sign, also in the text shown.
+                let shown = url.absoluteString
+                #expect(
+                    shown.wholeMatch(of: readable) != nil && !shown.contains("\\"), "opens \(shown), made of \(text)")
+            }
+        }
+        #expect(opened > 5_000, "only \(opened) links could be opened")
+    }
 }

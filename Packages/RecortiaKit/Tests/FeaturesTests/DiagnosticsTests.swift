@@ -1,6 +1,7 @@
 import Domain
 import Foundation
 import MacPlatform
+import RecortiaFixtures
 import Testing
 
 @testable import Features
@@ -109,21 +110,48 @@ struct DiagnosticsTests {
             ])
     }
 
-    @Test("A permission change dropped while the writer is behind is written at the next report")
-    func droppedPermissionIsNotForgotten() async throws {
-        let context = try Context()
-        context.recorder.setOn(true)
-        // Nothing reaches the writer until this test awaits, so the queue fills.
-        for _ in 0..<DiagnosticsRecorder.maxPending {
-            context.recorder.record(.qrDecodingFailed(duration: .zero))
+    @Test("The file ends with the true state of each permission, whatever was dropped, switched or deleted before")
+    func permissionsEndTrue() async throws {
+        let permissions = [DiagnosticPermission.screenRecording, .accessibility]
+        func text(_ name: DiagnosticPermission, _ granted: Bool) -> Substring {
+            DiagnosticEvent.permissionStatus(permission: name, granted: granted).line(at: .now).drop { $0 != " " }
         }
-        context.recorder.record(.permissionStatus(permission: .accessibility, granted: true))
-        await context.recorder.flush()
-        context.recorder.record(.permissionStatus(permission: .accessibility, granted: true))
-        await context.recorder.flush()
-        let lines = try context.lines()
-        #expect(lines.count == DiagnosticsRecorder.maxPending + 1, "the queue bound drops the overflow")
-        #expect(lines.last?.hasSuffix(" permission.status permission=accessibility granted=true") == true)
+        for seed in 0..<60 {
+            var random = SeededGenerator(seed: UInt64(seed))
+            let context = try Context()
+            context.recorder.setOn(true)
+            var current: [DiagnosticPermission: Bool] = [:]
+            func report() {
+                for (name, granted) in current {
+                    context.recorder.record(.permissionStatus(permission: name, granted: granted))
+                }
+            }
+            for _ in 0..<12 {
+                switch Int.random(in: 0...6, using: &random) {
+                // Nothing reaches the writer until this test awaits, so the queue fills.
+                case 0: for _ in 0..<70 { context.recorder.record(.qrDecodingFailed(duration: .zero)) }
+                case 1: await context.recorder.flush()
+                case 2: _ = await context.recorder.delete()
+                case 3: context.recorder.setOn(false)
+                case 4: context.recorder.setOn(true)
+                default:
+                    if let name = permissions.randomElement(using: &random) { current[name] = .random(using: &random) }
+                    report()
+                }
+            }
+            // The app reports every permission again when it becomes active.
+            context.recorder.setOn(true)
+            await context.recorder.flush()
+            report()
+            await context.recorder.flush()
+            let lines = try context.lines()
+            for (name, granted) in current {
+                let last = lines.last { $0.hasSuffix(text(name, true)) || $0.hasSuffix(text(name, false)) }
+                #expect(
+                    last?.hasSuffix(text(name, granted)) == true,
+                    "seed \(seed): \(name) is \(granted), written last: \(last ?? "nothing")")
+            }
+        }
     }
 
     @Test("A capture reports its start, its typed outcome and its duration")

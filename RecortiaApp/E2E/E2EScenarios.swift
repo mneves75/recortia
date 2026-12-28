@@ -23,6 +23,9 @@
                 id: "screen-choice", title: "Windows open on the captured or pointer display",
                 run: DesktopScenarios.screenChoice),
             E2EScenario(
+                id: "overlay-walk", title: "The capture overlay captures what it shows, whatever the order of events",
+                run: OverlayWalkScenarios.walk),
+            E2EScenario(
                 id: "countdown-cancel", title: "Countdown cancels by click and keyboard",
                 run: DesktopScenarios.countdownCancel),
             E2EScenario(

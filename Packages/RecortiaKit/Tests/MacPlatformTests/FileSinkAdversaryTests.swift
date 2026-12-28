@@ -222,7 +222,9 @@ private final class Scene {
         case .swapsTheStageFolder:
             guard let made = stageFolder, (try? files.moveItem(at: made, to: aside)) != nil else { return }
             try? files.createDirectory(at: made, withIntermediateDirectories: false)
-            put("other folder", at: made.appending(path: "stage"))
+            noteAccess(to: made)
+            // Empty or not: the folder is somebody else's either way.
+            if save != .unique { put("other folder", at: made.appending(path: "stage")) }
         case .swapsTheSaveFolder:
             guard (try? files.moveItem(at: folder, to: aside)) != nil else { return }
             try? files.createDirectory(at: folder, withIntermediateDirectories: false)
@@ -255,6 +257,29 @@ private final class Scene {
         throwsAwayWhatIs(at: url)
         guard (try? data.write(to: new)) != nil, rename(new.path, url.path) == 0 else { return }
         foreign.append(data)
+        noteAccess(to: url)
+    }
+
+    /// Who may use the other program's files and folders, by their number in the file system.
+    private var access: [ino_t: String] = [:]
+
+    private func noteAccess(to url: URL) {
+        guard let (number, text) = Self.access(to: url) else { return }
+        access[number] = text
+    }
+
+    private static func access(to url: URL) -> (number: ino_t, text: String)? {
+        var status = stat()
+        guard lstat(url.path, &status) == 0 else { return nil }
+        var text = String(status.st_mode, radix: 8)
+        if let acl = acl_get_file(url.path, ACL_TYPE_EXTENDED) {
+            if let entries = acl_to_text(acl, nil) {
+                text += " " + String(cString: entries)
+                acl_free(entries)
+            }
+            acl_free(UnsafeMutableRawPointer(acl))
+        }
+        return (status.st_ino, text)
     }
 
     private func link(at url: URL) {
@@ -286,6 +311,14 @@ private final class Scene {
         }
         for data in foreign where !all.contains(data) && !(data == Self.theirs("name") && replaceMayTakeTheName) {
             problems.append("lost \(String(decoding: data, as: UTF8.self))")
+        }
+        for path in (try? FileManager.default.subpathsOfDirectory(atPath: home.path)) ?? [] {
+            guard let now = Self.access(to: home.appending(path: path)), let noted = access[now.number] else {
+                continue
+            }
+            if noted != now.text {
+                problems.append("changed who may use somebody else's \(path): \(noted) to \(now.text)")
+            }
         }
         let isPublished = contents[Self.key(name)]?.starts(with: snapshot.bytes) == true
         switch outcome {

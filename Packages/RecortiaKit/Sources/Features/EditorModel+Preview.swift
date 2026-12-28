@@ -44,6 +44,12 @@ extension EditorModel {
         return OutputKey(document: session.document, privacyEpoch: session.privacyEpoch, scale: scale)
     }
 
+    /// What the native canvas draws. The export scale is no part of it: changing that setting does not
+    /// mend a canvas that could not draw.
+    var currentCanvasKey: OutputKey {
+        OutputKey(document: session.document, privacyEpoch: session.privacyEpoch, scale: 1)
+    }
+
     /// True when the installed base shows exactly the current layers, masks, and effects. Pixel
     /// tools sample only a current base.
     public var isBaseCurrent: Bool { baseImage != nil && installedBaseKey == currentBaseKey }
@@ -67,7 +73,7 @@ extension EditorModel {
     /// sanitized document, so a save that passed the recheck before a failure writes correct bytes.
     public var isPreviewReady: Bool {
         if showsOutputPreview { return failedOutputKey != currentOutputKey }
-        return failedBaseKey != currentBaseKey && failedCanvasDraw != currentOutputKey
+        return failedBaseKey != currentBaseKey && failedCanvasDraw != currentCanvasKey
     }
 
     public var isOutputPreviewCurrent: Bool { outputPreview != nil && installedOutputKey == currentOutputKey }

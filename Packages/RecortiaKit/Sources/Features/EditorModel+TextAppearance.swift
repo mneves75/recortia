@@ -7,7 +7,7 @@ extension EditorModel {
     /// Repeated reports for the same state change nothing, so a redraw cannot loop.
     public func reportCanvasRenderFailure() {
         guard !isClosed else { return }
-        let key = currentOutputKey
+        let key = currentCanvasKey
         if failedCanvasDraw != key {
             environment.export.invalidatePendingDrag(documentID: session.document.id)
             failedCanvasDraw = key

@@ -13,7 +13,8 @@ import Testing
 @MainActor
 struct EditorOutputPropertyTests {
     private enum Step: CaseIterable {
-        case annotate, frame, crop, cover, startCover, togglePreview, breakRenderer, mendRenderer, undo, redo, scale
+        case annotate, frame, crop, cover, startCover, togglePreview, breakRenderer, mendRenderer, breakCanvas, undo
+        case redo, scale
     }
 
     /// How often the rules had something to say.
@@ -32,14 +33,22 @@ struct EditorOutputPropertyTests {
             editor.rendersForReal()
             defer { editor.harness.model.close() }
             var steps: [Step] = []
+            // The canvas draws the editing view itself: what it could not draw stays missing until it draws again.
+            var undrawn: Document?
             for _ in 0..<7 {
                 let step = Step.allCases.randomElement(using: &random) ?? .undo
                 steps.append(step)
                 let copy = editor.harness.export.beginLibraryCopy(of: editor.harness.model.document.id)
                 defer { editor.harness.export.endLibraryCopy(copy) }
                 take(step, in: editor.harness, decoder)
+                if step == .breakCanvas { undrawn = editor.harness.model.document }
+                if undrawn != nil, undrawn != editor.harness.model.document {
+                    editor.harness.model.reportCanvasDrawSucceeded()
+                    undrawn = nil
+                }
                 if Int.random(in: 0..<4, using: &random) > 0 { await editor.harness.settle() }
-                let broken = try await export(from: editor, &seen, copyWasRevoked: copy.isRevoked)
+                let broken = try await export(
+                    from: editor, &seen, copyWasRevoked: copy.isRevoked, canvasIsEmpty: undrawn != nil)
                 editor.harness.model.cancelGesture()
                 guard let broken else { continue }
                 Issue.record("seed \(seed), \(steps): \(broken)")
@@ -75,6 +84,7 @@ struct EditorOutputPropertyTests {
         case .togglePreview: model.setShowsOutputPreview(!model.showsOutputPreview)
         case .breakRenderer: harness.renderer.fails = true
         case .mendRenderer: harness.renderer.fails = false
+        case .breakCanvas: model.reportCanvasRenderFailure()
         case .undo: model.undo()
         case .redo: model.redo()
         case .scale:
@@ -85,7 +95,7 @@ struct EditorOutputPropertyTests {
 
     /// Copies the image, and compares what was written with what the canvas shows. Returns the broken rule.
     private func export(
-        from editor: SecretExport, _ seen: inout Seen, copyWasRevoked: Bool
+        from editor: SecretExport, _ seen: inout Seen, copyWasRevoked: Bool, canvasIsEmpty: Bool
     ) async throws -> String? {
         let harness = editor.harness, model = harness.model
         let isCovering = model.isPointerGestureActive
@@ -103,6 +113,7 @@ struct EditorOutputPropertyTests {
         if isCovering, editor.secretPixels(in: image) > 0 { return "the image shows what a cover hides on screen" }
         await harness.settle()
         guard model.showsOutputPreview else {
+            if canvasIsEmpty { return "written while the canvas could not draw it" }
             guard let shown = model.baseImage else { return "written with nothing on the canvas" }
             seen.canvases += 1
             return try ContainerInspector.pixels(of: shown) == (await editor.base())

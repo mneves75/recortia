@@ -72,6 +72,54 @@ struct SensitiveTextPropertyTests {
         }
     }
 
+    @Test("Every item that was found is covered, or the whole sweep fails", arguments: 0..<4)
+    func nothingFoundIsDropped(part: UInt64) async throws {
+        var random = SeededGenerator(seed: 0xF0D + part)
+        let bounds = CGRect(x: 0, y: 0, width: 800, height: 500)
+        var covered = 0, refused = 0
+        for trial in 0..<1_500 {
+            let found: [SensitiveTextScanner.BoxedMatch] = (0..<Int.random(in: 0...5, using: &random)).map { _ in
+                var box = CGRect(
+                    x: Double.random(in: -20...790, using: &random), y: Double.random(in: -20...490, using: &random),
+                    width: Double.random(in: 1...300, using: &random), height: Double.random(in: 1...40, using: &random)
+                )
+                // What a recognizer can return when it does not know where the text is.
+                switch Int.random(in: 0...40, using: &random) {
+                case 0: box = .null
+                case 1: box = .infinite
+                case 2: box.origin.x = .nan
+                case 3: box.size = .zero
+                case 4: box.origin.y = 5_000
+                case 5: box.size.width = .infinity
+                default: break
+                }
+                return (SensitiveTextKind.allCases.randomElement(using: &random) ?? .email, box)
+            }
+            // The person can lock the screen or close the editor at any point of the sweep.
+            let isCancelled = Int.random(in: 0...9, using: &random) == 0
+            let result = await Task {
+                try SensitiveTextScanner.finalRegions(
+                    found, within: bounds,
+                    afterEntryCheck: { if isCancelled { withUnsafeCurrentTask { $0?.cancel() } } })
+            }.result
+            guard case .success(let regions) = result else {
+                refused += 1
+                continue
+            }
+            covered += 1
+            #expect(!isCancelled, "trial \(trial): a cancelled sweep returned \(regions.count) regions")
+            for (kind, box) in found {
+                let visible = box.intersection(bounds)
+                let isCovered = regions.contains {
+                    CGRect(x: $0.rect.minX, y: $0.rect.minY, width: $0.rect.width, height: $0.rect.height)
+                        .contains(visible)
+                }
+                #expect(!visible.isEmpty && isCovered, "trial \(trial): \(kind) at \(box) is not covered by \(regions)")
+            }
+        }
+        #expect(covered > 700 && refused > 200, "\(covered) sweeps ended, \(refused) failed")
+    }
+
     @Test("Reading a line takes time in proportion to its length, whatever it repeats")
     func costGrowsWithLength() throws {
         let matcher = try SensitiveTextMatcher.shared.get()
@@ -274,8 +322,15 @@ struct PrivateText {
             let prefix = chance(40) ? "+1" + pick(Self.separators) : ""
             let code = pick(["(415)", "(415) ", "415" + mixed[0], "212" + mixed[0]])
             return prefix + code + "555" + mixed[1] + "01" + digits(2)
-        case 3:  // any other country
-            return joined(["+\(pick(["351", "44", "33", "49"]))", digits(3), digits(3), digits(3)], mixed)
+        case 3:  // any other country: up to 15 digits in groups of its own
+            let country = pick(["351", "44", "33", "49", "971", "7", "86"])
+            var groups = ["+" + country], left = number(8...(15 - country.count))
+            while left > 0 {
+                let next = left < 5 ? left : number(2...min(4, left - 2))
+                groups.append(digits(next))
+                left -= next
+            }
+            return joined(groups, mixed)
         default:  // no separators at all
             return (chance(50) ? "+55" : "55") + area + "9" + digits(8)
         }
