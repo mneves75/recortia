@@ -369,7 +369,8 @@ struct RenderPropertyTests {
         #expect(drawn > 40, "only \(drawn) of 80 pictures could be drawn")
     }
 
-    /// A frame goes around the picture and behind its transparent parts. Every opaque pixel stays as it was.
+    /// A frame goes around the picture and behind its transparent parts. Every opaque pixel stays as it was, and
+    /// the shadow of the picture shows nowhere inside it.
     @Test("A frame never changes the picture inside it", arguments: 0..<3)
     func framesKeepThePicture(part: UInt64) throws {
         var make = try Generator(seed: 0xF2A3 + part)
@@ -393,17 +394,23 @@ struct RenderPropertyTests {
             else { continue }
             let rim = Int((frame.cornerRadius * scene.scale).rounded(.up)) + 1
             let left = Int(origin.contentOriginX), top = Int(origin.contentOriginY)
+            scene.document.presentation.shadow = nil
+            guard case .success(let shadowless) = scene.rendered() else { continue }
+            func isSame(_ one: ChartFixture.Color, _ other: ChartFixture.Color) -> Bool {
+                zip([one.r, one.g, one.b, one.a], [other.r, other.g, other.b, other.a])
+                    .allSatisfy { abs(Int($0) - Int($1)) <= 1 }
+            }
             for y in stride(from: rim, to: plain.height - rim, by: 1) {
                 for x in stride(from: rim, to: plain.width - rim, by: 1) {
                     let before = plain.pixel(x: x, y: y)
-                    guard before.a == 255 else { continue }
-                    compared += 1
                     let after = framed.pixel(x: x + left, y: y + top)
-                    let channels = [(before.r, after.r), (before.g, after.g), (before.b, after.b), (before.a, after.a)]
-                    guard channels.allSatisfy({ abs(Int($0.0) - Int($0.1)) <= 1 }) else {
+                    // Without a shadow the frame has the same size, and nothing dark behind the picture.
+                    let expected = before.a == 255 ? before : shadowless.pixel(x: x + left, y: y + top)
+                    compared += 1
+                    guard isSame(expected, after) else {
                         Issue.record(
                             """
-                            picture \(index), pixel \(x),\(y): \(before) became \(after)
+                            picture \(index), pixel \(x),\(y): \(before) became \(after), not \(expected)
                             \(scene.document)
                             """)
                         return

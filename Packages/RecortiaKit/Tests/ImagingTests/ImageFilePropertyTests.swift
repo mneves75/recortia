@@ -74,11 +74,11 @@ struct ImageFilePropertyTests {
 
     @Test("A PNG export holds exactly the pixels it was made from, whatever number of colors they have")
     func exportedPixelsAreExact() throws {
-        var dice = Dice(0xE4)
+        var dice = Dice(0xE4), palettes = 0
         for colors in [1, 2, 3, 4, 5, 15, 16, 17, 254, 255, 256, 257, 258, 1_000] {
             for isOpaque in [true, false] {
-                // Runs of one color, as in a screenshot, so that the encoder considers a palette.
-                let width = 160, height = 60 + dice.number(0...3)
+                // Long runs of one color, as in a screenshot, which the encoder stores with a palette.
+                let width = 240, height = 100 + dice.number(0...3)
                 let palette = (0..<colors).map { color -> [UInt8] in
                     let alpha: UInt8 = isOpaque || color % 3 > 0 ? 255 : 128
                     return [UInt8(color & 0x7F), UInt8(color >> 7), UInt8(color * 7 & 0x7F), alpha]
@@ -86,17 +86,19 @@ struct ImageFilePropertyTests {
                 var bytes: [UInt8] = []
                 var color = 0
                 while bytes.count < width * height * 4 {
-                    for _ in 0..<dice.number(4...12) { bytes += palette[color % colors] }
+                    for _ in 0..<dice.number(12...24) { bytes += palette[color % colors] }
                     color += 1
                 }
                 let image = try ChartFixture.image(
                     width: width, height: height, premultipliedRGBA: Array(bytes.prefix(width * height * 4)))
                 let encoded = try ExportEncoder.encode(image, options: ExportOptions(format: .png))
                 let name = "\(colors) colors, opaque: \(isOpaque)"
+                if encoded[encoded.startIndex + 25] == 3 { palettes += 1 }
                 #expect(try ContainerInspector.decodePixels(encoded) == pixels(image), "\(name): other apps")
                 #expect(try pixels(ImageDecoder.decode(encoded).image) == pixels(image), "\(name): opened again")
             }
         }
+        #expect(palettes > 8, "only \(palettes) files had a palette")
     }
 
     // MARK: What the app does not know goes no further
@@ -114,7 +116,7 @@ struct ImageFilePropertyTests {
                     premultipliedRGBA: dice.bytes(width * height).flatMap { [$0, $0 / 2, 0, 255] })
             ).image
             var chunks = Self.chunks(of: try ContainerCrafting.pngData(original))
-            for _ in 0..<dice.number(1...3) {
+            for _ in 0..<dice.number(0...3) {
                 let place = dice.number(1...chunks.count - 1)
                 // Between two parts of the image data nothing may stand; elsewhere anything can.
                 guard chunks[place].type != "IDAT" || chunks[place - 1].type != "IDAT" else { continue }
@@ -243,7 +245,7 @@ struct ImageFilePropertyTests {
         #expect(throws: Never.self) {
             for tiles in 1...4 { _ = try ExportContainerFilter.heic(Data(Self.serialized(Self.heic(tiles: tiles)))) }
         }
-        for index in 0..<400 {
+        for index in 0..<1_500 {
             var file = Self.heic(tiles: dice.number(1...4))
             var edits: [String] = []
             for _ in 0..<dice.number(1...2) { edits.append(Self.alter(&file, &dice)) }
@@ -282,8 +284,9 @@ struct ImageFilePropertyTests {
             case 1:
                 boxes.insert(boxes[index], at: index)
                 done = "\(boxes[index].type) twice"
-            case 2 where boxes[index].children.isEmpty:
+            case 2:
                 boxes[index].body = Array(boxes[index].body.prefix(length))
+                boxes[index].children = []
                 done = "\(boxes[index].type) cut to \(length)"
             default: break
             }
@@ -291,7 +294,8 @@ struct ImageFilePropertyTests {
         guard done.isEmpty, let meta = file.firstIndex(where: { $0.type == "meta" }) else { return done }
         // A second picture, listed as it should be, and named by nothing or by another reference.
         let id = UInt8(dice.number(40...60)), itemType = dice.pick(["hvc1", "hvc1", "mime", "Exif"])
-        for index in file[meta].children.indices where file[meta].children[index].type == "iinf" {
+        for index in file[meta].children.indices
+        where file[meta].children[index].type == "iinf" && file[meta].children[index].body.count > 5 {
             file[meta].children[index].children.append(
                 Box(type: "infe", body: [2, 0, 0, 0, 0, id, 0, 0] + Array(itemType.utf8) + [0]))
             file[meta].children[index].body[5] += 1
