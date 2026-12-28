@@ -205,10 +205,12 @@ public final class CaptureCoordinator {
             && purpose == .edit && active?.delaySeconds == 0
     }
 
-    /// Shows a still of `display` for `freezeLifetime`, or the live screen again.
+    /// Shows a still of `display` for `freezeLifetime`, or the live screen again. Like every answer of the
+    /// capture windows it names the capture it was shown for: a window can still show the last one when the
+    /// next has begun, and what was meant for that one does nothing.
     /// `specs/tla/CaptureFreeze.tla` describes every step.
-    public func toggleRegionFreeze(on display: DisplayInfo?) {
-        guard canFreezeRegion else { return }
+    public func toggleRegionFreeze(on display: DisplayInfo?, for request: RequestID?) {
+        guard isCurrent(request), canFreezeRegion else { return }
         guard regionFreeze == nil else { return discardFrozenRegion() }
         guard freezeRead == nil else {
             notice = .freezeBusy
@@ -286,15 +288,17 @@ public final class CaptureCoordinator {
     /// Commits a region drawn on `display`, clamped to that display. Returns false (and keeps
     /// selecting) when the drag is empty or entirely off the display.
     @discardableResult
-    public func commitRegion(_ rect: Rect<DesktopSpace>, on display: DisplayInfo) -> Bool {
-        guard state == .selecting, let clamped = RegionSelection.clamp(rect, to: display) else { return false }
+    public func commitRegion(_ rect: Rect<DesktopSpace>, on display: DisplayInfo, for request: RequestID?) -> Bool {
+        guard state == .selecting, isCurrent(request), let clamped = RegionSelection.clamp(rect, to: display) else {
+            return false
+        }
         lastSelectionWasClamped = clamped.wasClamped
-        return commitSelection(.region(clamped.rect, display: display))
+        return commitSelection(.region(clamped.rect, display: display), for: request)
     }
 
     @discardableResult
-    public func commitSelection(_ target: CaptureTarget) -> Bool {
-        guard state == .selecting, let active, !expireFrozenRegion() else { return false }
+    public func commitSelection(_ target: CaptureTarget, for request: RequestID?) -> Bool {
+        guard state == .selecting, let active, isCurrent(request), !expireFrozenRegion() else { return false }
         switch regionFreeze {
         case nil: break
         case .preparing: return false
@@ -395,8 +399,10 @@ public final class CaptureCoordinator {
     /// delay) continues as a window selection. Only a plain region selection switches; Capture
     /// Text and other modes return false and keep selecting.
     @discardableResult
-    public func switchToWindowSelection() -> Bool {
-        guard state == .selecting, mode == .region, purpose == .edit, let active else { return false }
+    public func switchToWindowSelection(for request: RequestID?) -> Bool {
+        guard state == .selecting, isCurrent(request), mode == .region, purpose == .edit, let active else {
+            return false
+        }
         discardFrozenRegion()
         forgetSnapFrames()
         mode = .window
@@ -450,7 +456,7 @@ public final class CaptureCoordinator {
                     $0.id == memory.displayID && $0.fingerprint == memory.fingerprint
                 })
             {
-                commitSelection(.region(memory.rect, display: display))
+                commitSelection(.region(memory.rect, display: display), for: id)
             } else {
                 repeatRegion = nil
                 notice = .repeatRegionUnavailable
@@ -461,7 +467,7 @@ public final class CaptureCoordinator {
         case .display:
             let displays = capture.displays()
             if displays.count == 1, let only = displays.first {
-                commitSelection(.display(only))
+                commitSelection(.display(only), for: id)
             } else if displays.isEmpty {
                 apply(.captureFailed(.targetUnavailable))
                 finish()
@@ -694,8 +700,8 @@ public final class CaptureCoordinator {
 
     // MARK: Bookkeeping
 
-    private func isCurrent(_ id: RequestID) -> Bool {
-        active?.id == id && !Task.isCancelled
+    private func isCurrent(_ id: RequestID?) -> Bool {
+        id != nil && active?.id == id && !Task.isCancelled
     }
 
     /// The overlay or chooser for the current request is on screen.

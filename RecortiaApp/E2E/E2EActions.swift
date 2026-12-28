@@ -27,7 +27,7 @@
                 "Capture Region starts selecting", coordinator.state == .selecting, "\(coordinator.state)")
             try context.require(
                 "committing the region is accepted",
-                coordinator.commitRegion(desktopRect(rect), on: harness.capture.display))
+                coordinator.commitRegionNow(desktopRect(rect), on: harness.capture.display))
             return try await waitForNewEditor(harness, after: before, context)
         }
 
@@ -264,6 +264,14 @@
                 }
             }
             return count
+        }
+    }
+
+    extension CaptureCoordinator {
+        /// Commits a region for the capture that runs now; the app's own windows name theirs.
+        @discardableResult
+        func commitRegionNow(_ rect: Rect<DesktopSpace>, on display: DisplayInfo) -> Bool {
+            commitRegion(rect, on: display, for: requestID)
         }
     }
 #endif

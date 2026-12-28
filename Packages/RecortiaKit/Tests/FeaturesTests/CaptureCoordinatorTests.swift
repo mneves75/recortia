@@ -329,6 +329,30 @@ struct CaptureCoordinatorTests {
         #expect(h.completions.count == 1)
     }
 
+    @Test("What was chosen in the windows of an earlier capture does nothing to the next one")
+    func answersForAnEarlierCaptureDoNothing() async throws {
+        let display = TestFixtures.primaryDisplay
+        for earlier in [true, false] {
+            let h = CaptureHarness()
+            h.coordinator.start(.region)
+            let old = try #require(h.coordinator.requestID)
+            await waitFor("first selection") { h.coordinator.canFreezeRegion }
+            h.coordinator.start(.region)
+            await waitFor("second selection") { h.coordinator.canFreezeRegion && h.coordinator.requestID != old }
+            let request = earlier ? old : nil
+
+            #expect(!h.coordinator.commitRegion(h.regionRect, on: display, for: request))
+            #expect(!h.coordinator.commitSelection(.display(display), for: request))
+            #expect(!h.coordinator.switchToWindowSelection(for: request))
+            h.coordinator.toggleRegionFreeze(on: display, for: request)
+            #expect(h.coordinator.regionFreeze == nil)
+            #expect(h.coordinator.state == .selecting)
+            #expect(h.coordinator.mode == .region)
+
+            #expect(h.coordinator.commitRegion(h.regionRect, on: display, for: h.coordinator.requestID))
+        }
+    }
+
     @Test("Only a plain region selection switches to a window")
     func switchToWindowOnlyFromRegion() async {
         let idle = CaptureHarness()

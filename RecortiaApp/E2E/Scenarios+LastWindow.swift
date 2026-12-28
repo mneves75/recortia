@@ -467,7 +467,7 @@
                 harness.app.perform(.captureRegion)
                 try context.require(
                     "\(label): the capture is accepted",
-                    harness.features.capture.commitRegion(
+                    harness.features.capture.commitRegionNow(
                         E2EActions.desktopRect(SyntheticDesktop.notesWindow), on: harness.capture.display))
                 try context.require(
                     "\(label): the automatic export waits at the pipeline",

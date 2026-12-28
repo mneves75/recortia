@@ -234,7 +234,8 @@
 
             harness.app.perform(.captureRegion)
             try await waitFor("the region overlay appears for a freeze") { overlay.isPresented }
-            harness.features.capture.toggleRegionFreeze(on: display)
+            harness.features.capture.toggleRegionFreeze(
+                on: display, for: harness.features.capture.requestID)
             try await waitFor("the overlay shows the frozen frame") { view.showsFrozenFrame }
             harness.features.capture.cancel()
             try await waitFor("the frozen overlay hides") { !overlay.isPresented }

@@ -332,7 +332,7 @@
                 "Capture Region starts selecting", coordinator.state == .selecting, "\(coordinator.state)")
             try context.require(
                 "committing the region is accepted",
-                coordinator.commitRegion(
+                coordinator.commitRegionNow(
                     E2EActions.desktopRect(SyntheticDesktop.notesWindow), on: harness.capture.display))
             try context.require(
                 "an editor window opened", await E2EWait.until { harness.editors.controllers.count > before })

@@ -12,6 +12,7 @@ final class CaptureUIController {
     private let overlay: RegionOverlayController
     private var chooser: HostingPanel?
     private var chooserKind: SelectionKind?
+    private var chooserRequest: RequestID?
     private var countdown: HostingPanel?
     private var escape: EscapeHotKey?
     private var lastState: CaptureState = .idle
@@ -27,21 +28,24 @@ final class CaptureUIController {
         self.coordinator = coordinator
         self.overlay = overlay
         overlay.onCommit = { [weak coordinator, weak overlay] rect, display in
-            // Until `render` runs, the overlay still shows what the capture before this one selected.
-            guard let coordinator, overlay?.presentedRequest == coordinator.requestID else { return }
+            guard let coordinator else { return }
             let visibleFrozenFrame =
                 overlay?.presentedWindows.first { $0.display.id == display.id }?
                 .selectionView.showsFrozenFrame == true
             let readyFrozenFrame = if case .frozen = coordinator.regionFreeze { true } else { false }
             guard visibleFrozenFrame == readyFrozenFrame else { return }
-            if coordinator.commitRegion(rect, on: display), readyFrozenFrame {
+            if coordinator.commitRegion(rect, on: display, for: overlay?.presentedRequest), readyFrozenFrame {
                 overlay?.dismiss()
             }
         }
         overlay.onCancel = { [weak coordinator] in coordinator?.cancel() }
-        overlay.onSwitchToWindow = { [weak coordinator] in coordinator?.switchToWindowSelection() }
+        overlay.onSwitchToWindow = { [weak coordinator, weak overlay] in
+            coordinator?.switchToWindowSelection(for: overlay?.presentedRequest)
+        }
         overlay.onAspectChange = { [weak coordinator] in coordinator?.setRegionAspect($0) }
-        overlay.onFreezeToggle = { [weak coordinator] display in coordinator?.toggleRegionFreeze(on: display) }
+        overlay.onFreezeToggle = { [weak coordinator, weak overlay] display in
+            coordinator?.toggleRegionFreeze(on: display, for: overlay?.presentedRequest)
+        }
         overlay.isFrozenActive = { [weak coordinator] in coordinator?.checkFrozenRegionActive() ?? false }
         loop = ObservationLoop { [weak self] in self?.render() }
     }
@@ -109,8 +113,10 @@ final class CaptureUIController {
     }
 
     private func showChooser(_ kind: SelectionKind) {
-        guard kind != chooserKind else { return }
+        let request = coordinator.requestID
+        guard kind != chooserKind || request != chooserRequest else { return }
         chooserKind = kind
+        chooserRequest = request
         let panel = chooser ?? Self.makeChooserPanel()
         chooser = panel
         let cancel: () -> Void = { [weak coordinator] in coordinator?.cancel() }
@@ -120,13 +126,15 @@ final class CaptureUIController {
         case .windows(let windows):
             panel.setContent(
                 WindowChooserView(
-                    windows: windows, onChoose: { [weak coordinator] in coordinator?.commitSelection(.window($0)) },
+                    windows: windows,
+                    onChoose: { [weak coordinator] in coordinator?.commitSelection(.window($0), for: request) },
                     onCancel: cancel))
         case .displays(let displays):
             panel.setContent(
                 DisplayChooserView(
                     displays: displays,
-                    onChoose: { [weak coordinator] in coordinator?.commitSelection(.display($0)) }, onCancel: cancel))
+                    onChoose: { [weak coordinator] in coordinator?.commitSelection(.display($0), for: request) },
+                    onCancel: cancel))
         }
         panel.present(activate: true)
         coordinator.selectionDidAppear()
@@ -136,6 +144,7 @@ final class CaptureUIController {
         chooser?.orderOut(nil)
         chooser = nil
         chooserKind = nil
+        chooserRequest = nil
     }
 
     private func showCountdown() {

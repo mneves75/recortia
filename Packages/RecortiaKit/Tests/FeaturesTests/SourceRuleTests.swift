@@ -103,7 +103,8 @@ struct SourceRuleTests {
             pattern: #"\bTask\.sleep\(|\basyncAfter\(|\bTimer\.scheduledTimer\(|\bTimer\(timeInterval:|\busleep\("#,
             allowed: [
                 "App/AppServices.swift": 1, "Editor/EditorPreview.swift": 1,
-                // These only fade, dismiss or refresh something on screen.
+                // These only fade, dismiss or refresh something on screen. One that dismisses must check that it
+                // is still the notice it was started for: the next one can look exactly the same.
                 "Pins/PinPanels.swift": 2, "Editor/EditorInspectorView.swift": 1, "Editor/EditorRootView.swift": 1,
                 // Asks again whether another app gave a shortcut back, and whether the display changed.
                 "App/AppModel.swift": 1, "MacPlatform/ScrollFrameSource.swift": 1,

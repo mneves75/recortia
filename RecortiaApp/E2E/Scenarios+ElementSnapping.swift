@@ -28,7 +28,7 @@
             var committed: [Rect<DesktopSpace>] = []
             selection.onCommit = { rect, display in
                 committed.append(rect)
-                coordinator.commitRegion(rect, on: display)
+                coordinator.commitRegionNow(rect, on: display)
             }
             selection.onCancel = { coordinator.cancel() }
             let windowFrames = harness.capture.windowList.map(\.frame)
