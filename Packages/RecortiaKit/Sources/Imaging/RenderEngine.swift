@@ -548,12 +548,13 @@ enum RenderEngine {
             guard let area = PixelRect.outward(obfuscation.rect.cg.applying(map), within: pixelClip) else { continue }
             switch obfuscation.style {
             case .blur(let radius):
-                RenderEffects.blur(&raster, rect: area, radius: min(radius * factor, maxEffectRadius))
+                RenderEffects.blur(
+                    &raster, rect: area, within: pixelClip, radius: min(radius * factor, maxEffectRadius))
             case .pixelate(let blockSize):
                 let block = min((blockSize * factor).rounded(), Double(RenderLimits.maxOutputSide))
                 RenderEffects.pixelate(&raster, rect: area, blockSize: max(1, Int(block)))
             case .erase:
-                RenderEffects.erase(&raster, rect: area)
+                RenderEffects.erase(&raster, rect: area, within: pixelClip)
             }
         }
     }

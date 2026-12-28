@@ -185,8 +185,15 @@ struct RenderRaster {
         } ?? false
     }
 
+    /// One drawing at a time. When two threads draw smooth shapes at once, Core Graphics (macOS 27.4) can
+    /// give one the color of the other from some row on. Recursive, because a frame draws its blurred
+    /// background into a second raster while its own context is open.
+    private static let drawing = NSRecursiveLock()
+
     /// Runs `body` with a bitmap context over this raster (Core Graphics default: y up, pixel units).
     mutating func withContext(_ body: (CGContext) throws(RenderError) -> Void) throws(RenderError) {
+        Self.drawing.lock()
+        defer { Self.drawing.unlock() }
         let (w, h) = (width, height)
         var created = false
         var failure: RenderError?
