@@ -391,21 +391,50 @@ struct EditorStatusBar: View {
 
     var body: some View {
         let noticeSerial = model.noticeSerial
-        HStack(alignment: .bottom, spacing: DesignTokens.Space.s) {
-            HStack(spacing: DesignTokens.Space.s) {
-                CanvasSizeLabel(model: model)
-                Divider().frame(height: 12)
-                ZoomMenu(model: model)
-                if model.baseImage == nil {
-                    Divider().frame(height: 12)
-                    PreviewPendingLabel(model: model)
-                }
+        // A message that would grow over the picture beside the size and the zoom takes their place.
+        ViewThatFits(in: .vertical) {
+            strip(showsSize: true)
+            strip(showsSize: false)
+        }
+        .frame(maxHeight: Self.reservedHeight - DesignTokens.Space.m, alignment: .bottom)
+        .font(.callout)
+        .padding(.horizontal, DesignTokens.Space.m)
+        .padding(.bottom, DesignTokens.Space.m)
+        .animation(reduceMotion ? nil : .default, value: noticeSerial)
+        .task(id: noticeSerial) {
+            guard model.noticeSerial == noticeSerial, let notice = model.notice else { return }
+            // Status text is silent for VoiceOver unless it is posted, and a timeout must not
+            // remove it before a person who needs more time has read it.
+            presentation.announce(EditorStrings.message(notice))
+            guard !EditorNoticePresentation.persists(notice) else { return }
+            do {
+                try await presentation.waitToDismiss(presentation.autoDismissDelay)
+            } catch {
+                return
             }
-            .padding(.horizontal, DesignTokens.Space.m)
-            .padding(.vertical, 6)
-            .floatingHUDStyle(cornerRadius: DesignTokens.Radius.pill, capsule: true)
-            .compositingGroup()
-            .shadow(color: .black.opacity(0.14), radius: 8, y: 3)
+            guard !Task.isCancelled, model.noticeSerial == noticeSerial else { return }
+            model.dismissNotice()
+        }
+    }
+
+    private func strip(showsSize: Bool) -> some View {
+        HStack(alignment: .bottom, spacing: DesignTokens.Space.s) {
+            if showsSize {
+                HStack(spacing: DesignTokens.Space.s) {
+                    CanvasSizeLabel(model: model)
+                    Divider().frame(height: 12)
+                    ZoomMenu(model: model)
+                    if model.baseImage == nil {
+                        Divider().frame(height: 12)
+                        PreviewPendingLabel(model: model)
+                    }
+                }
+                .padding(.horizontal, DesignTokens.Space.m)
+                .padding(.vertical, 6)
+                .floatingHUDStyle(cornerRadius: DesignTokens.Radius.pill, capsule: true)
+                .compositingGroup()
+                .shadow(color: .black.opacity(0.14), radius: 8, y: 3)
+            }
 
             CollapsedCosmeticWarning(model: model, panes: panes)
                 .compositingGroup()
@@ -432,6 +461,7 @@ struct EditorStatusBar: View {
                     }
                     if model.isExporting {
                         ProgressView().controlSize(.small)
+                            .accessibilityLabel(String(localized: "Exporting", table: "Editor"))
                         Button(String(localized: "Cancel Export", table: "Editor")) { model.cancelExport() }
                             .buttonStyle(.bordered)
                             .controlSize(.small)
@@ -446,24 +476,6 @@ struct EditorStatusBar: View {
                 .compositingGroup()
                 .shadow(color: .black.opacity(0.14), radius: 8, y: 3)
             }
-        }
-        .font(.callout)
-        .padding(.horizontal, DesignTokens.Space.m)
-        .padding(.bottom, DesignTokens.Space.m)
-        .animation(reduceMotion ? nil : .default, value: noticeSerial)
-        .task(id: noticeSerial) {
-            guard model.noticeSerial == noticeSerial, let notice = model.notice else { return }
-            // Status text is silent for VoiceOver unless it is posted, and a timeout must not
-            // remove it before a person who needs more time has read it.
-            presentation.announce(EditorStrings.message(notice))
-            guard !EditorNoticePresentation.persists(notice) else { return }
-            do {
-                try await presentation.waitToDismiss(presentation.autoDismissDelay)
-            } catch {
-                return
-            }
-            guard !Task.isCancelled, model.noticeSerial == noticeSerial else { return }
-            model.dismissNotice()
         }
     }
 }

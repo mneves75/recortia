@@ -13,6 +13,15 @@ extension SettingsStore {
     }
 }
 
+extension View {
+    /// Reads what System Settings, Finder or another app can change: when the view appears, and each time the
+    /// person comes back to a window. `SourceRuleTests` keeps every pane on it.
+    fileprivate func onEachVisit(perform read: @escaping () -> Void) -> some View {
+        onAppear(perform: read)
+            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in read() }
+    }
+}
+
 // MARK: - General
 
 struct GeneralSettingsTab: View {
@@ -94,11 +103,7 @@ struct GeneralSettingsTab: View {
             PinsSettingsSection(settings: settings)
         }
         .formStyle(.grouped)
-        .onAppear { loginItem?.refresh() }
-        // Approval happens in System Settings; returning to this window shows the new state.
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
-            loginItem?.refresh()
-        }
+        .onEachVisit { loginItem?.refresh() }
     }
 }
 
@@ -377,11 +382,8 @@ struct ExportSettingsTab: View {
             LocalLibrarySettingsSection(settings: settings, chooseFolder: chooseLibraryFolder, report: report)
         }
         .formStyle(.grouped)
-        .onAppear(perform: refreshFolderStatus)
+        .onEachVisit(perform: refreshFolderStatus)
         .onChange(of: settings.preferences.preferredSaveFolderBookmark, refreshFolderStatus)
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
-            refreshFolderStatus()
-        }
     }
 
     private func refreshFolderStatus() {
@@ -622,8 +624,7 @@ struct DiagnosticsSettingsSection: View {
             }
             .disabled(!fileExists)
         }
-        .task { fileExists = await diagnostics.fileExists() }
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in refresh() }
+        .onEachVisit(perform: refresh)
     }
 
     private func refresh() {
@@ -815,8 +816,7 @@ struct AccessibilitySettingsSections: View {
                 )
                 .accessibilityIdentifier("settings.automaticScrolling")
         }
-        // The permission can change in System Settings while the pane is closed.
-        .onAppear(perform: refresh)
+        .onEachVisit(perform: refresh)
         Section {
             LabeledContent("Accessibility") {
                 Group {

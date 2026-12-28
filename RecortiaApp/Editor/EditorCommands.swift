@@ -225,6 +225,7 @@ struct EditorMenuCommands: Commands {
     /// Open Image… and Paste Image open a new editor, so they need none.
     let app: any AppActions
 
+    /// An item holds values, never the editor: SwiftUI keeps an item after its editor has closed.
     var body: some Commands {
         let editor = commands.keyEditor
         let model = editor?.model
@@ -323,7 +324,7 @@ struct EditorMenuCommands: Commands {
             Toggle(
                 String(localized: "Show Output Preview", table: "Editor"),
                 isOn: Binding(
-                    get: { model?.showsOutputPreview == true },
+                    get: { [isOn = model?.showsOutputPreview == true] in isOn },
                     set: { shows in
                         onKeyEditor {
                             $0.commitPendingText()
@@ -335,7 +336,7 @@ struct EditorMenuCommands: Commands {
             Toggle(
                 String(localized: "Keep Window on Top", table: "Editor"),
                 isOn: Binding(
-                    get: { editor?.panes.keepsOnTop == true },
+                    get: { [isOn = editor?.panes.keepsOnTop == true] in isOn },
                     set: { on in onKeyEditor { $0.setKeepsOnTop(on) } })
             )
             .disabled(editor == nil)
@@ -369,7 +370,9 @@ struct EditorMenuCommands: Commands {
             }
         }
         CommandMenu(String(localized: "Image", table: "Editor")) {
-            EditorImageMenuItems(model: model)
+            EditorImageMenuItems(
+                canTransformImage: model?.canTransformImage == true,
+                canTransformLayers: model?.canTransformLayers == true)
         }
     }
 

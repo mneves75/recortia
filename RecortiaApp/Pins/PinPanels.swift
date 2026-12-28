@@ -265,19 +265,14 @@ struct PinView: View {
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            Image(decorative: pin.image, scale: 1)
-                .resizable()
-                .interpolation(pin.zoom * fitScale >= 2 ? .none : .high)
+            // Stands for the picture, which is behind the context menu.
+            Color.clear
                 .frame(width: imageSize.width, height: imageSize.height)
-                .opacity(pin.opacity)
-                .overlay {
-                    Rectangle()
-                        .strokeBorder(Color.primary.opacity(0.14 * pin.opacity), lineWidth: 0.5)
-                }
-                // A decorative image is not an accessibility element, so a label applied to one is
-                // never read. Declare the element first, then label it (as the scroll preview does).
+                .contentShape(Rectangle())
                 .accessibilityElement()
                 .accessibilityLabel(Text("Pinned screenshot"))
+                .accessibilityAddTraits(.isImage)
+                .accessibilityIdentifier("pin.image")
             strip
                 .opacity(showsControls ? 1 : 0)
                 .scaleEffect(showsControls || reduceMotion ? 1 : 0.96, anchor: .bottom)
@@ -286,7 +281,6 @@ struct PinView: View {
         .overlay(alignment: .topTrailing) {
             if pin.isClickThrough { lockedBadge }
         }
-        .onHover { isHovering = $0 }
         .contextMenu {
             if let onOpenInEditor {
                 Button("Open in Editor", action: onOpenInEditor)
@@ -297,19 +291,39 @@ struct PinView: View {
             if onOpenInEditor != nil || (pin.uploadedURL != nil && onCopyLink != nil) {
                 Divider()
             }
-            Button("50%") { onZoom(0.5) }
-            Button("100%") { onZoom(1) }
-            Button("200%") { onZoom(2) }
+            Button("50%") { [onZoom] in onZoom(0.5) }
+            Button("100%") { [onZoom] in onZoom(1) }
+            Button("200%") { [onZoom] in onZoom(2) }
             Divider()
             Toggle("Keep on Top", isOn: keepOnTop)
             Toggle("Click Through", isOn: clickThrough)
                 .disabled(!pin.keepsOnTop)
         }
+        // SwiftUI never lets go of what is under a context menu that was opened: the views, hover handlers, a picker's
+        // binding, and the menu's own actions. So the picture comes after it, and nothing under it holds this view.
+        .background(alignment: .bottom) { picture }
+        .onHover { isHovering = $0 }
         .animation(DesignTokens.Motion.snappy(reduceMotion: reduceMotion), value: showsControls)
     }
 
-    private var keepOnTop: Binding<Bool> { Binding(get: { pin.keepsOnTop }, set: onKeepOnTop) }
-    private var clickThrough: Binding<Bool> { Binding(get: { pin.isClickThrough }, set: onClickThrough) }
+    private var picture: some View {
+        Image(decorative: pin.image, scale: 1)
+            .resizable()
+            .interpolation(pin.zoom * fitScale >= 2 ? .none : .high)
+            .frame(width: imageSize.width, height: imageSize.height)
+            .opacity(pin.opacity)
+            .overlay {
+                Rectangle()
+                    .strokeBorder(Color.primary.opacity(0.14 * pin.opacity), lineWidth: 0.5)
+            }
+    }
+
+    private var keepOnTop: Binding<Bool> {
+        Binding(get: { [isOn = pin.keepsOnTop] in isOn }, set: onKeepOnTop)
+    }
+    private var clickThrough: Binding<Bool> {
+        Binding(get: { [isOn = pin.isClickThrough] in isOn }, set: onClickThrough)
+    }
 
     /// Shown while the pin lets clicks through, so a locked pin never looks like an ordinary one.
     private var lockedBadge: some View {
@@ -420,7 +434,7 @@ struct PinView: View {
             .keyboardShortcut("=")
             Divider().frame(height: 16)
             Picker(
-                selection: Binding(get: { pin.opacity }, set: onOpacity)
+                selection: Binding(get: { [opacity = pin.opacity] in opacity }, set: onOpacity)
             ) {
                 ForEach(Self.opacityChoices, id: \.self) { value in
                     Text(value, format: .percent.precision(.fractionLength(0))).tag(value)

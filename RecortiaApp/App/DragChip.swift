@@ -175,7 +175,7 @@ final class DragChipView: NSImageView, NSDraggingSource {
         layer?.cornerRadius = DesignTokens.Radius.card
         layer?.masksToBounds = true
         layer?.borderWidth = 0.5
-        layer?.borderColor = DesignTokens.hairlineNSColor(for: effectiveAppearance).cgColor
+        colorBorder()
         translatesAutoresizingMaskIntoConstraints = false
         widthAnchor.constraint(equalToConstant: Self.size.width).isActive = true
         heightAnchor.constraint(equalToConstant: Self.size.height).isActive = true
@@ -188,7 +188,13 @@ final class DragChipView: NSImageView, NSDraggingSource {
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        layer?.borderColor = DesignTokens.hairlineNSColor(for: effectiveAppearance).cgColor
+        colorBorder()
+    }
+
+    private func colorBorder() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.borderColor = DesignTokens.hairlineNSColor(for: effectiveAppearance).cgColor
+        }
     }
 
     override func mouseDown(with event: NSEvent) {}

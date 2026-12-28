@@ -63,7 +63,8 @@ extension CropAspect {
 /// The Image menu: turn or mirror the whole image, or the selected image layers. Each command
 /// rechecks its live target when chosen and beeps without one.
 struct EditorImageMenuItems: View {
-    let model: EditorModel?
+    let canTransformImage: Bool
+    let canTransformLayers: Bool
 
     var body: some View {
         ForEach(ImageTransform.allCases, id: \.self) { transform in
@@ -73,7 +74,7 @@ struct EditorImageMenuItems: View {
                 }
                 target.transformImage(transform)
             }
-            .disabled(model?.canTransformImage != true)
+            .disabled(!canTransformImage)
         }
         Divider()
         ForEach(ImageTransform.allCases, id: \.self) { transform in
@@ -83,7 +84,7 @@ struct EditorImageMenuItems: View {
                 }
                 target.transformSelectedLayers(transform)
             }
-            .disabled(model?.canTransformLayers != true)
+            .disabled(!canTransformLayers)
         }
     }
 }

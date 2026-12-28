@@ -44,8 +44,10 @@ enum DesignTokens {
         return colorScheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.10)
     }
 
-    /// Adaptive hairline stroke in AppKit views.
+    /// Adaptive hairline stroke in AppKit views. Increase Contrast keeps the system separator, which adapts,
+    /// instead of the faint line. It is asked here, so no view can forget it.
     static func hairlineNSColor(for appearance: NSAppearance) -> NSColor {
+        if NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast { return .separatorColor }
         let isDark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         return isDark ? NSColor.white.withAlphaComponent(0.14) : NSColor.black.withAlphaComponent(0.10)
     }

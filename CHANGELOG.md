@@ -30,7 +30,13 @@ On 2026-10-16 the repository history was squashed into one commit and the releas
 - Keep Pin available while an export runs; the two do not share anything.
 - Say why a pinned image could not be opened in the editor. Nothing happened before.
 - Keep the exports off while a picture cannot be drawn. Another export size turned them on again.
-- Tell VoiceOver the name of the Save button in the toolbar, also after the button changed.
+- Tell VoiceOver the name of the Save button in the toolbar, also after the button changed, and what is running while
+  an export or a text recognition runs.
+- Keep a long message off the picture: it takes the place of the size and the zoom until it is dismissed. In a small
+  window it covered the end of a tall capture.
+- Free the memory of a closed editor and of a closed pin after a menu was opened in it. The picture stayed in memory
+  until Recortia quit, or until another editor was used.
+- Draw the border of the image you drag out as clearly as other borders when Increase Contrast is on.
 - Say nothing when a background image or an automatic step fails after another choice replaced it, or in an
   editor that is closed.
 
@@ -40,11 +46,15 @@ On 2026-10-16 the repository history was squashed into one commit and the releas
 - Ignore a choice made in a capture window that still showed the previous capture.
 - Name the Library, and the save and Library folders, in the message about settings that could not be verified. They
   were turned off and cleared without being mentioned.
+- Show in Settings that Accessibility was allowed as soon as you come back from System Settings. The pane went on
+  saying that it was not.
 - Write the permissions into the diagnostics file again after it was deleted.
 - Label a scrolling capture as partial when it was stopped after a view that could not be joined, or when the page
   was scrolled to its end during a pause. Both were labelled complete.
 - Keep the last view of a scrolling capture when a page with something moving on it, such as a cursor, stood still
   for a moment and then went on to its end. The capture could end before that view and be labelled complete.
+- Turn off the default framing buttons while the settings come from a newer Recortia, like the framing recipes and
+  the saved colors. The framing seemed saved and was gone after the next start.
 - Forget a damaged recognition language. It became another language at the next start.
 - Write six Brazilian Portuguese titles in the editor in sentence case, like the others.
 
@@ -52,7 +62,7 @@ On 2026-10-16 the repository history was squashed into one commit and the releas
 
 - Hold the app to rules that apply to every feature instead of one test for each past mistake: see
   `docs/specs/regression-guardrails/README.md`.
-- Stop a build on any warning but a deprecation, and run the app scenarios on pull requests that touch the app.
+- Stop a build on any warning, and run the app scenarios on pull requests that touch the app.
 
 ## [0.29.2] - 2026-12-27
 

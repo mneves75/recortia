@@ -26,6 +26,7 @@ struct AvailabilityTests {
     private static let others: [String: String] = [
         "canCheck": "UpdaterModel.check starts with it",
         "canGoBack": "it hides a button on two pages",
+        "canKeepPreferences": "says only whether a saved color or framing would last",
         "canUndoTrash": "says only that there is something to bring back",
         "canStitchSelection": "says only how many files are selected",
     ]
@@ -258,7 +259,7 @@ extension World {
     }
 
     /// Whether the command's button would be enabled; nil when there is no such button.
-    fileprivate func offers(_ command: AvailabilityTests.Command) -> Bool? {
+    func offers(_ command: AvailabilityTests.Command) -> Bool? {
         let editor = editors.last
         return switch command {
         case .canUndo: editor?.canUndo
