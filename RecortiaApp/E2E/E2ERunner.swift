@@ -114,8 +114,23 @@
             }
         }
 
+        /// AppKit catches an exception in its event loop and goes on. One thrown inside a task leaves the Swift
+        /// runtime pointing at a frame that is gone, and the run dies later, somewhere else.
+        private static func stopAtExceptions() {
+            let stop: @convention(block) (NSApplication, NSException) -> Void = { _, exception in
+                let stack = exception.callStackSymbols.prefix(20).joined(separator: "\n")
+                let text = "[e2e] exception \(exception.name.rawValue): \(exception.reason ?? "")\n\(stack)\n"
+                FileHandle.standardError.write(Data(text.utf8))
+                abort()
+            }
+            let report = #selector(NSApplication.reportException(_:))
+            guard let method = class_getInstanceMethod(NSApplication.self, report) else { return }
+            method_setImplementation(method, imp_implementationWithBlock(stop))
+        }
+
         /// Starts what `admit` accepted; the process exits with its result.
         static func start(_ request: E2ELaunchRequest, harness: E2EHarness?) {
+            stopAtExceptions()
             switch request {
             case .panelProbe(let kind): E2EPanelProbe.start(kind)
             case .lastWindowProbe(let kind): LastWindowProbe.start(kind)

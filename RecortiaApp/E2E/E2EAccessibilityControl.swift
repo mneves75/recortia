@@ -31,7 +31,9 @@
             return try context.unwrap("\(identifier) has an accessible name", name(of: control), "\(type(of: control))")
         }
 
-        static func name(of control: NSObject) -> String? {
+        static func name(of element: NSObject) -> String? {
+            // Asked for its description, the cell of an image view that has a label throws.
+            let control = (element as? NSImageCell)?.controlView ?? element
             func value(_ key: String) -> Any? {
                 control.responds(to: NSSelectorFromString(key)) ? control.value(forKey: key) : nil
             }
