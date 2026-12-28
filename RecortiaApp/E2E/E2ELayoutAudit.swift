@@ -33,17 +33,20 @@
         /// Rounding, and the shadow or focus ring that some system controls count as theirs.
         private static let tolerance = 3.0
 
-        static func faults(in root: NSView) -> [String] {
+        static func faults(in root: NSView, trace: Bool = false) -> [String] {
             guard let window = root.window else { return [] }
+            if trace { E2ERunner.log("audit: wake") }
             E2EAccessibilityControl.wake()
+            if trace { E2ERunner.log("audit: locate canvas") }
             var found: [Control] = []
             var visited: Set<ObjectIdentifier> = []
             let area = window.convertToScreen(root.convert(root.bounds, to: nil))
             let canvas = canvas(in: root)
             // Its elements are what the person drew.
             if let canvas { visited.insert(ObjectIdentifier(canvas)) }
-            collect(root, visible: area, scrolls: false, into: &found, visited: &visited)
+            collect(root, visible: area, scrolls: false, into: &found, visited: &visited, trace: trace)
 
+            if trace { E2ERunner.log("audit: collected controls") }
             var faults: [String] = []
             if let canvas {
                 let told = (canvas.accessibilityChildren() ?? []).compactMap { $0 as? NSView }
@@ -96,6 +99,7 @@
                 let gone = toolbar.items.map(\.itemIdentifier).filter { !shown.contains($0) }
                 if !gone.isEmpty { faults.append("not in the toolbar at \(window.frame.width) pt: \(gone)") }
             }
+            if trace { E2ERunner.log("audit: finished") }
             return faults
         }
 
@@ -113,7 +117,7 @@
 
         private static func collect(
             _ element: Any, visible: NSRect, scrolls: Bool, into found: inout [Control],
-            visited: inout Set<ObjectIdentifier>
+            visited: inout Set<ObjectIdentifier>, trace: Bool
         ) {
             guard visited.count < 4096, let object = element as? NSObject,
                 visited.insert(ObjectIdentifier(object)).inserted
@@ -121,7 +125,8 @@
             let view = object as? NSView
             if let view, view.isHiddenOrHasHiddenAncestor || view.alphaValue == 0 { return }
             func value(_ key: String) -> Any? {
-                object.responds(to: NSSelectorFromString(key)) ? object.value(forKey: key) : nil
+                if trace { E2ERunner.log("audit: \(visited.count) \(type(of: object)) \(key)") }
+                return object.responds(to: NSSelectorFromString(key)) ? object.value(forKey: key) : nil
             }
             let role = (value("accessibilityRole") as? String).map(NSAccessibility.Role.init(rawValue:))
             let frame = (value("accessibilityFrame") as? NSValue)?.rectValue ?? .zero
@@ -131,7 +136,7 @@
             if let subrole, windowButtons.contains(subrole) { return }
             if let role, !frame.isEmpty, controls.contains(role) || role == .image || role == .staticText {
                 let words = role == .staticText ? value("accessibilityValue") as? String : nil
-                let name = E2EAccessibilityControl.name(of: object) ?? words ?? ""
+                let name = E2EAccessibilityControl.name(of: object, trace: trace) ?? words ?? ""
                 if role != .staticText || !name.isEmpty {
                     found.append(Control(name: name, role: role, frame: frame, visible: visible, scrolls: scrolls))
                 }
@@ -141,7 +146,7 @@
             let elements = value("accessibilityChildren") as? [Any] ?? []
             let children = elements.isEmpty ? view?.subviews ?? [] : elements
             for child in children {
-                collect(child, visible: visible, scrolls: scrolls, into: &found, visited: &visited)
+                collect(child, visible: visible, scrolls: scrolls, into: &found, visited: &visited, trace: trace)
             }
         }
     }
