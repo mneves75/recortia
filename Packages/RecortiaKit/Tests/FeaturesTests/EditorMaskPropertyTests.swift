@@ -29,7 +29,7 @@ struct EditorMaskPropertyTests {
         var compared = 0, uncovered = 0
         for seed in group * 25..<(group + 1) * 25 {
             var rng = SplitMix64(seed: UInt64(seed))
-            let steps = (0..<Int.random(in: 1...12, using: &rng)).map { _ in Step.random(using: &rng) }
+            let steps = (0..<Int.random(in: 1...12, using: &rng)).map { _ in EditorStep.random(using: &rng) }
             let variants = [try await Self.variant(green: 0), try await Self.variant(green: 200)]
             for (index, step) in steps.enumerated() {
                 for (green, fixture) in zip([UInt8(0), 200], variants) { await step.apply(to: fixture, green: green) }
@@ -52,7 +52,7 @@ struct EditorMaskPropertyTests {
             }
             uncovered += changed ? 1 : 0
             for _ in 0..<4 {
-                await Step.random(using: &rng).apply(to: variants[0], green: 0)
+                await EditorStep.random(using: &rng).apply(to: variants[0], green: 0)
                 let edit = MaskEdit(using: &rng), model = variants[0].harness.model
                 let before = model.document
                 guard let box = edit.mask(in: model)?.outputRect else { continue }
@@ -255,7 +255,7 @@ private struct MaskEdit {
 
 /// One editor operation that is not an explicit mask edit, with every random choice drawn up front
 /// so both variants receive exactly the same input.
-private enum Step {
+enum EditorStep {
     case nudgeLayer(pick: Int, dx: Double, dy: Double)
     case setLayerFrame(pick: Int, x: Double, y: Double, factor: Double)
     case layerScale(pick: Int, scale: Double)
@@ -296,7 +296,7 @@ private enum Step {
     /// One more mask hides more. With Text Only it depends on what recognition was given to read.
     case redact(x: Double, y: Double, width: Double, height: Double, textOnly: Bool)
 
-    static func random(using rng: inout SplitMix64) -> Step {
+    static func random(using rng: inout SplitMix64) -> EditorStep {
         func coordinate() -> Double { Double(Int.random(in: -25...200, using: &rng)) }
         func delta() -> Double { Double(Int.random(in: -60...60, using: &rng)) }
         func length() -> Double { Double(Int.random(in: 5...75, using: &rng)) }
@@ -522,7 +522,7 @@ private enum Step {
         case .transformImage(let transform):
             m.transformImage(transform)
         case .importAndTransform(let width, let height, let pick, let transform):
-            await Step.importImage(width: width, height: height, underMask: pick).apply(to: fixture, green: green)
+            await EditorStep.importImage(width: width, height: height, underMask: pick).apply(to: fixture, green: green)
             guard let top = m.document.layers.last?.id, layers.count < m.document.layers.count else { return }
             m.setSelection([.layer(top)])
             m.transformSelectedLayers(transform)
