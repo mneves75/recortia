@@ -23,7 +23,7 @@ struct EditorHistoryPropertyTests {
                 await step.apply(to: fixture, green: 0)
                 let after = model.document, now = model.session.undoCount,
                     new = Set(model.allItemIDs).subtracting(items)
-                var broken: [String] = []
+                var broken = Self.brokenOffers(model.session)
                 if !model.selection.isSubset(of: model.allItemIDs) {
                     broken.append("something that is gone is selected")
                 }
@@ -63,15 +63,24 @@ struct EditorHistoryPropertyTests {
     @Test("An open adjustment is one undo step, whatever else happens that changes nothing", arguments: 0..<100)
     func adjustments(seed: Int) async throws {
         var rng = SplitMix64(seed: UInt64(seed) &+ 0xAD15)
-        let h = EditorHarness(), model = h.model
+        let drawn = EditorHarness()
+        drawn.model.selectTool(.rectangle)
+        drawn.drag((40, 40), (120, 100))
+        let h = EditorHarness(session: DocumentSession(document: drawn.model.document)), model = h.model
         defer { model.close() }
-        model.selectTool(.rectangle)
-        h.drag((40, 40), (120, 100))
+        model.selectAll()
         let shape = model.selection
+        if seed.isMultiple(of: 2) {
+            // Something to redo, until the adjustment changes the document.
+            model.setLineWidth(9)
+            model.undo()
+        }
         let before = model.document, count = model.session.undoCount
         var width = 11.0
         let id = model.beginContinuousChange()
+        #expect(Self.brokenOffers(model.session) == [])
         model.setLineWidth(width)
+        #expect(Self.brokenOffers(model.session) == [])
         var done: [Meanwhile] = []
         for _ in 0..<Int.random(in: 1...4, using: &rng) {
             let what = Meanwhile.allCases.randomElement(using: &rng) ?? .pan
@@ -87,6 +96,17 @@ struct EditorHistoryPropertyTests {
         #expect(model.session.undoCount == count + 1, "\(done)")
         model.undo()
         #expect(model.document == before, "\(done)")
+    }
+
+    /// Undo and Redo are offered when they change the document, also while an adjustment is open.
+    private static func brokenOffers(_ session: DocumentSession) -> [String] {
+        var (undone, redone) = (session, session)
+        undone.undo()
+        redone.redo()
+        return [
+            session.canUndo == (undone.document != session.document) ? nil : "Undo is offered: \(session.canUndo)",
+            session.canRedo == (redone.document != session.document) ? nil : "Redo is offered: \(session.canRedo)",
+        ].compactMap { $0 }
     }
 
     private enum Meanwhile: CaseIterable {

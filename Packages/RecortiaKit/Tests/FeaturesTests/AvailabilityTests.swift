@@ -262,9 +262,12 @@ extension World {
         case .canUndo: editor?.undo()
         case .canRedo: editor?.redo()
         case .canEditObjects:
-            // Delete in the menu of an object that need not be selected.
-            if let layer = editor?.document.layers.last?.id { editor?.select(.layer(layer)) }
-            editor?.deleteSelection()
+            // Delete in the menu of an object. The click that opens the menu selects the object, offered or not.
+            guard let editor, let layer = editor.document.layers.last?.id else { break }
+            let selected = editor.selection
+            editor.select(.layer(layer))
+            editor.deleteSelection()
+            if editor.document.layers.last?.id == layer { editor.selection = selected }
         case .canArrangeSelection: editor?.duplicateSelection()
         case .canTransformImage: editor?.transformImage(.rotateRight)
         case .canTransformLayers: editor?.transformSelectedLayers(.rotateRight)

@@ -66,12 +66,16 @@ private final class Shelf {
 
     private var root: URL { folders[current] }
 
+    /// Every run shares the one Trash, where another file of the same name could take this one's place.
+    private let run = Int.random(in: 1_000_000..<10_000_000)
+    private func path(_ name: String) -> String { "\(name) \(run).png" }
+
     init(using rng: inout SplitMix64) throws {
         home = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         folders = ["One", "Two"].map { [home] in home.appending(path: $0, directoryHint: .isDirectory) }
         for folder in folders {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            for name in ["a.png", "b.png", "Notes/a.png"] { try write(name, in: folder, using: &rng) }
+            for name in ["a", "b", "Notes/a"] { try write(path(name), in: folder, using: &rng) }
         }
         model.reload(root: root)
         _ = look(known: false)
@@ -119,8 +123,8 @@ private final class Shelf {
         case .adds:
             // Often under the name of a file that waits in the Trash.
             let gone = Bool.random(using: &rng) ? undo.last?.keys.sorted().first : nil
-            try write(gone ?? (Bool.random(using: &rng) ? "c.png" : "d.png"), in: root, using: &rng)
-        case .addsInFolder: try write("Notes/\(Bool.random(using: &rng) ? "a" : "c").png", in: root, using: &rng)
+            try write(gone ?? path(Bool.random(using: &rng) ? "c" : "d"), in: root, using: &rng)
+        case .addsInFolder: try write(path(Bool.random(using: &rng) ? "Notes/a" : "Notes/c"), in: root, using: &rng)
         case .replaces, .rewrites:
             guard let path = before.keys.sorted().randomElement(using: &rng) else { break }
             try write(path, in: root, atomically: act == .replaces, using: &rng)
@@ -219,7 +223,8 @@ private final class Shelf {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         written += 1
         // All contents have the same length, so only the file or its date can tell two of them apart.
-        try Data(String(format: "contents %06d", written).utf8).write(to: url, options: atomically ? .atomic : [])
+        let contents = home.lastPathComponent + String(format: " %06d", written)
+        try Data(contents.utf8).write(to: url, options: atomically ? .atomic : [])
         let age = Double(Int.random(in: 0..<20, using: &rng)) * 86_400 + Double(written)
         try FileManager.default.setAttributes(
             [.modificationDate: Date(timeIntervalSinceNow: -age)], ofItemAtPath: url.path)

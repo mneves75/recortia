@@ -318,6 +318,45 @@ struct RenderPropertyTests {
         #expect(inked.count >= 6, "only these kinds left ink: \(inked.sorted())")
     }
 
+    /// The app chooses the ink of a step's number. Whatever the step's style and color, and whatever is under
+    /// it, two numbers differ by the contrast that large text needs.
+    @Test("The number of a step can be read in every color, on every ground")
+    func numbersCanBeRead() throws {
+        var make = try Generator(seed: 0x4EAD)
+        let size = 60
+        let asset = ImageAssetInfo(id: AssetID(), pixelSize: PixelSize(width: size, height: size), origin: .imported)
+        for index in 0..<300 {
+            func level() -> UInt8 { UInt8.random(in: 0...255, using: &make.random) }
+            let color = RGBA(r: level(), g: level(), b: level(), a: make.pick([255, 255, 128, 0]))
+            let style = make.pick(Annotation.StepStyle.allCases)
+            let ground = [make.pick([0, 128, 255]), level(), level(), 255]
+            let source = try ImageDecoder.canonicalize(
+                ChartFixture.image(
+                    width: size, height: size,
+                    premultipliedRGBA: Array(repeating: ground, count: size * size).flatMap { $0 })
+            ).image
+            let pictures = try [1, 8].map { number in
+                var document = Document(asset: asset)
+                document.annotations = [
+                    Annotation(
+                        kind: .step(center: Point(x: 30, y: 30), number: number, style: style),
+                        style: Annotation.Style(stroke: color, lineWidth: 6))
+                ]
+                return try ContainerInspector.pixels(
+                    of: RenderEngine.render(document, sources: [asset.id: source], scale: 1))
+            }
+            var strongest = 1.0
+            for y in 0..<size {
+                for x in 0..<size {
+                    let inks = pictures.map { $0.pixel(x: x, y: y) }.map { RGBA(r: $0.r, g: $0.g, b: $0.b) }
+                    guard inks[0] != inks[1] else { continue }
+                    strongest = max(strongest, ContrastRatio(foreground: inks[0], background: inks[1])?.ratio ?? 1)
+                }
+            }
+            #expect(strongest >= 3, "step \(index), \(style) in \(color) on \(ground): \(strongest)")
+        }
+    }
+
     /// Two pictures that differ only outside the crop give the same output: nothing that was cut away is
     /// read again by a magnifier, an effect or a frame.
     @Test("What was cropped away never reaches the output", arguments: 0..<3)
