@@ -357,13 +357,9 @@ public final class EditorModel {
 
     /// `edit` without its guards; automatic masks land through it while masking is still pending.
     func performEdit(_ label: String, _ change: (inout Document) throws -> Void) -> Bool {
-        let before = session.document
-        let epoch = session.privacyEpoch
         do {
-            let (preserved, updated) = try Self.applying(change, to: before)
-            guard updated != preserved else { return true }
-            settleTransformGesture()
-            try session.perform(label) { $0 = updated }
+            try applyEdit(label, change)
+            return true
         } catch {
             if error is ArrowGeometryFailure {
                 post(.arrowGeometryRefused)
@@ -372,8 +368,17 @@ public final class EditorModel {
             }
             return false
         }
+    }
+
+    /// An edit whose caller reports its own outcome, including any fallback that kept the document safe.
+    func applyEdit(_ label: String, _ change: (inout Document) throws -> Void) throws {
+        let before = session.document
+        let epoch = session.privacyEpoch
+        let (preserved, updated) = try Self.applying(change, to: before)
+        guard updated != preserved else { return }
+        settleTransformGesture()
+        try session.perform(label) { $0 = updated }
         didChange(from: before, epoch: epoch)
-        return true
     }
 
     /// Releases pixels of assets that neither the document nor retained history can bring back
