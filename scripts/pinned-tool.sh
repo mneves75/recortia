@@ -41,7 +41,7 @@ if ! cp -- "$cached" "$archive" 2>/dev/null || ! verified; then
   mv -f -- "$cached.$$" "$cached"
 fi
 tar -xf "$archive" -C "$directory"
-if [[ ! -x "$directory/$binary" ]]; then
+if [[ ! -f "$directory/$binary" || ! -x "$directory/$binary" ]]; then
   echo "pinned-tool: the $name archive has no executable $binary" >&2
   exit 1
 fi

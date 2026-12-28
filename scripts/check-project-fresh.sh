@@ -8,6 +8,7 @@
 # Usage: scripts/check-project-fresh.sh
 set -euo pipefail
 cd "${0:A:h}/.."
+(( $# == 0 )) || { echo "check: scripts/check-project-fresh.sh takes no arguments" >&2; exit 2 }
 root=$PWD
 
 if [[ ! -x scripts/xcodegen.sh ]]; then

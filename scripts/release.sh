@@ -53,12 +53,18 @@ trap finish EXIT
 scripts/doctor.sh --release
 export RECORTIA_TOOLCHAIN_MODE=stable
 
-if [[ -n "$(git status --porcelain)" ]]; then
+# In an assignment of its own a failing git stops the script; inside the test it would read as clean.
+changes=$(git status --porcelain)
+if [[ -n "$changes" ]]; then
   echo "release: the working tree is dirty; release only a committed state" >&2
   exit 1
 fi
 
 source_commit=$(git rev-parse HEAD)
+if [[ ! "$source_commit" =~ '^[0-9a-f]{40}$' ]]; then
+  echo "release: git does not name the commit at HEAD" >&2
+  exit 1
+fi
 echo "release: commit $source_commit"
 version=$(git show "${source_commit}:project.yml" | sed -n 's/^ *MARKETING_VERSION: *//p')
 build=$(git show "${source_commit}:project.yml" | sed -n 's/^ *CURRENT_PROJECT_VERSION: *//p')
@@ -224,15 +230,31 @@ if (( ! dry_run )); then
   spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg"
 fi
 
-sha=$(shasum -a 256 "$dmg" | cut -d' ' -f1)
+# Everything the manifest states is read before it is written: a failure inside `echo` is ignored.
+sha256() {
+  local sum
+  sum=$(shasum -a 256 "$1")
+  if [[ ! "${sum%% *}" =~ '^[0-9a-f]{64}$' ]]; then
+    echo "release: no checksum for $1" >&2
+    return 1
+  fi
+  print -r -- "${sum%% *}"
+}
+sha=$(sha256 "$dmg")
 resolved="$src/Recortia.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
+resolved_sha=$(sha256 "$resolved")
+toolchain=$(xcodebuild -version)
+if [[ "$toolchain" != Xcode* ]]; then
+  echo "release: xcodebuild does not say which Xcode built this" >&2
+  exit 1
+fi
 {
   echo "version: $version ($build)"
   echo "tag: ${tag:-none}"
   echo "commit: $source_commit"
   echo "gate: $gate"
-  echo "package_resolved_sha256: $(shasum -a 256 "$resolved" | cut -d' ' -f1)"
-  echo "toolchain: $(xcodebuild -version | tr '\n' ' ')"
+  echo "package_resolved_sha256: $resolved_sha"
+  echo "toolchain: ${toolchain//$'\n'/ }"
   echo "dependencies:"
   python3 - "$resolved" "$out/spm/checkouts" <<'PY'
 import json, pathlib, sys
@@ -245,7 +267,7 @@ for pin in pins:
     print(f"  - {pin['identity']} {state.get('version', '-')} {state['revision'][:12]} {pin['location']} ({first})")
 PY
   echo "notarized: $(( ! dry_run ))"
-  echo "dmg: $(basename "$dmg")"
+  echo "dmg: ${dmg:t}"
   echo "sha256: $sha"
 } > "$out/manifest.txt"
 cat "$out/manifest.txt"

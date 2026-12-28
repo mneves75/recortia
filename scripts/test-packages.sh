@@ -5,6 +5,7 @@
 # Output: .build/dd-tests (build), .build/test-packages.log, .build/test-packages.xcresult
 set -euo pipefail
 cd "${0:A:h}/.."
+(( $# == 0 )) || { echo "test-packages: scripts/test-packages.sh takes no arguments" >&2; exit 2 }
 
 : "${DEVELOPER_DIR:=/Applications/Xcode.app/Contents/Developer}"
 export DEVELOPER_DIR

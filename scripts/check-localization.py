@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Fails when an extracted string lacks a translated pt-BR entry or mismatches format specifiers.
+"""Fails when an extracted string lacks a translated pt-BR entry or a singular form, or mismatches format
+specifiers.
 
 Usage:
   scripts/check-localization.py <derived-data-dir> [target] [configuration]
@@ -7,8 +8,8 @@ Usage:
 
 Reads the `.stringsdata` files the build emits (SWIFT_EMIT_LOC_STRINGS) for the target (default
 Recortia, configuration Debug) and checks every key against RecortiaApp/Resources/<table>.xcstrings
-for translated pt-BR entries and printf/Foundation format-specifier parity. With `--catalogs`,
-checks format-specifier parity directly across the given `.xcstrings` files (defaulting to all
+for translated pt-BR entries, singular forms and printf/Foundation format-specifier parity. With
+`--catalogs`, checks singular forms and format-specifier parity directly across the given `.xcstrings` files (defaulting to all
 catalogs under RecortiaApp/Resources).
 """
 import json
@@ -25,6 +26,16 @@ FORMAT_SPECIFIER = re.compile(
 )
 VALID_SUB_SPEC = re.compile(r"^(?:hh|h|ll|l|q|L|z|t|j)?[@dDiIuUxXoOfFeEgGaAcCsSp]$")
 INTEGER_CONVERSIONS = set("dDiIuUxXoO")
+# A count before the word it counts ("%lld lines"), but not the second half of a size ("3 × 1 points").
+COUNTED_WORD = re.compile(r"(?<!× )%(?:\d+\$)?(?:hh|h|ll|l|q)?[du] (?!percent\b)[a-z][a-z-]{2,}")
+# Sentences whose count is never one, so they need no singular form.
+NEVER_ONE = {
+    "%@ · %lld × %lld px · %lld bytes": "no image file has one byte",
+    "%lld open images have changes that were not copied or saved. Quitting discards them.": "one has its own sentence",
+    "PDF export supports up to %lld captures at once.": "a fixed limit",
+    "Recortia opens at most %lld images, and %lld megapixels in all, at a time.": "fixed limits",
+    "Used by Capture with Delay. When set to 0, Capture with Delay waits %lld seconds.": "a fixed delay",
+}
 
 
 def translated(node: dict) -> bool:
@@ -199,6 +210,26 @@ def format_parity_problems(table: str, key: str, item: dict) -> list[str]:
     return problems
 
 
+def plural_problems(table: str, key: str, item: dict) -> list[str]:
+    """A counted word needs its singular form in both languages, or people read "1 lines"."""
+    if not COUNTED_WORD.search(key) or key in NEVER_ONE:
+        return []
+    return [
+        f"[{table}] {key!r}: no singular form in {language} (add plural variations, or list it in NEVER_ONE)"
+        for language in ("en", "pt-BR")
+        if not any(
+            ("plural", "one") in path
+            for node in singular_sources(item.get("localizations", {}).get(language, {}))
+            for path in variation_leaves(node)
+        )
+    ]
+
+
+def singular_sources(node: dict) -> list[dict]:
+    """Where a localization can hold plural forms: itself, and each named count of a sentence with several."""
+    return [node, *node.get("substitutions", {}).values()]
+
+
 def check_catalogs(paths: list[pathlib.Path]) -> tuple[int, list[str]]:
     checked = 0
     problems: list[str] = []
@@ -210,6 +241,7 @@ def check_catalogs(paths: list[pathlib.Path]) -> tuple[int, list[str]]:
                 continue
             checked += 1
             problems.extend(format_parity_problems(table, key, item))
+            problems.extend(plural_problems(table, key, item))
     return checked, problems
 
 
@@ -221,7 +253,7 @@ def main(argv: list[str]) -> int:
             return 1
         checked, problems = check_catalogs(paths)
         if problems:
-            print("localization: format specifier parity failed:", file=sys.stderr)
+            print("localization: format specifier or plural check failed:", file=sys.stderr)
             print("\n".join(sorted(set(problems))), file=sys.stderr)
             return 1
         print(f"localization: {checked} catalog entries pass format specifier parity")
@@ -263,12 +295,13 @@ def main(argv: list[str]) -> int:
                     missing.append(f"{pathlib.Path(record['source']).relative_to(ROOT)}:{line}: [{table}] {key!r}")
                 elif item is not None:
                     mismatched.extend(format_parity_problems(table, key, item))
+                    mismatched.extend(plural_problems(table, key, item))
 
     if missing:
         print("localization: strings without a translated pt-BR entry:", file=sys.stderr)
         print("\n".join(sorted(set(missing))), file=sys.stderr)
     if mismatched:
-        print("localization: format specifier parity failed:", file=sys.stderr)
+        print("localization: format specifier or plural check failed:", file=sys.stderr)
         print("\n".join(sorted(set(mismatched))), file=sys.stderr)
     if missing or mismatched:
         return 1

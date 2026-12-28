@@ -16,6 +16,9 @@ def run(test: Path) -> subprocess.CompletedProcess[str]:
 
 
 def main() -> int:
+    if len(sys.argv) > 1:
+        print("script tests: run-script-tests.py takes no arguments", file=sys.stderr)
+        return 2
     tests = sorted((ROOT / "scripts").glob("test-*.py"))
     with ThreadPoolExecutor(os.cpu_count()) as pool:
         results = list(zip(tests, pool.map(run, tests)))

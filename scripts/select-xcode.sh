@@ -8,7 +8,7 @@
 set -euo pipefail
 cd "${0:A:h}/.."
 
-if (( $# > 1 )); then
+if (( $# > 1 )) || [[ "${1:-}" == -* ]]; then
   echo "select-xcode: usage: scripts/select-xcode.sh [applications-directory]" >&2
   exit 2
 fi

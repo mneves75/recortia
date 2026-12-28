@@ -122,6 +122,9 @@ def bundle_sha256(bundle, executable):
         name = os.fsencode(path.relative_to(bundle))
         fingerprint.update(len(name).to_bytes(8, "big") + name)
         if path.is_symlink():
+            # What a link outside the bundle leads to can change without changing the fingerprint.
+            if not path.resolve().is_relative_to(bundle.resolve()):
+                sys.exit(f"e2e: {path} is a link that leads out of the bundle")
             target = os.fsencode(os.readlink(path))
             fingerprint.update(b"symlink\0" + len(target).to_bytes(8, "big") + target)
         else:

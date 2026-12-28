@@ -121,6 +121,26 @@ class LocalizationTests(unittest.TestCase):
         })
         self.assertEqual(0, result.returncode, result.stderr)
 
+    def test_a_counted_word_needs_its_singular_in_both_languages(self):
+        def forms(one: str, other: str) -> dict:
+            return {"variations": {"plural": {"one": self.unit(one), "other": self.unit(other)}}}
+
+        lines, linhas = forms("%lld line", "%lld lines"), forms("%lld linha", "%lld linhas")
+        cases = {
+            "both languages": ({"en": lines, "pt-BR": linhas}, 0),
+            "neither": ({"en": self.unit("%lld lines"), "pt-BR": self.unit("%lld linhas")}, 1),
+            "no English": ({"pt-BR": linhas}, 1),
+            "no Portuguese": ({"en": lines, "pt-BR": self.unit("%lld linhas")}, 1),
+        }
+        for name, (localizations, status) in cases.items():
+            with self.subTest(name):
+                result = self.run_catalog({"%lld lines": {"localizations": localizations}})
+                self.assertEqual(status, result.returncode, result.stderr)
+                self.assertEqual(status == 1, "no singular form" in result.stderr)
+        with self.subTest("a size is not a count"):
+            size = "%lld × %lld points"
+            self.assertEqual(0, self.run_catalog({size: {"localizations": {"pt-BR": self.unit(size)}}}).returncode)
+
     def test_planted_format_specifier_mismatches_fail(self):
         cases = {
             "type mismatch %@ vs %lld": {

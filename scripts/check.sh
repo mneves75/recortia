@@ -8,8 +8,11 @@ cd "${0:A:h}/.."
 export DEVELOPER_DIR
 
 sign_args=()
-if [[ "${1:-}" == "--unsigned" ]]; then
+if (( $# == 1 )) && [[ "$1" == "--unsigned" ]]; then
   sign_args=(CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY=-)
+elif (( $# != 0 )); then
+  echo "check: usage: scripts/check.sh [--unsigned]" >&2
+  exit 2
 fi
 
 scripts/doctor.sh
@@ -45,7 +48,8 @@ xcodebuild -project Recortia.xcodeproj -scheme RecortiaE2E -configuration Debug 
 echo "== E2E binary refuses missing or malformed launch requests"
 # A binary that failed to refuse would start the real runner, which drives the foreground; hold the
 # shared E2E lock (in the primary checkout) so it can never run beside another E2E run.
-common_dir=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || common_dir="$PWD/.git"
+common_dir=$(git rev-parse --path-format=absolute --git-common-dir)
+: "${common_dir:?git did not name the primary checkout, so the shared E2E lock cannot be held}"
 e2e_lock="${common_dir:h}/.scratch/e2e.lock"
 mkdir -p "${e2e_lock:h}"
 until mkdir "$e2e_lock" 2>/dev/null; do
