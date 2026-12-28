@@ -556,9 +556,10 @@ public struct SensitiveTextMatcher: Sendable {
             source: #"(?<![\d#.,+\-])(?:\d[\s.\-‐-—]?){12,18}\d\#(rightEdge)"#,
             refinement: .validatePaymentCard, preFilter: .paymentCard, maximumUTF16Length: 40),
         // High-confidence API keys, cloud access keys, and tokens (strictly bounded < windowOverlap).
+        // A key has a fixed length and no end: a label that touches it on screen reads as its next letters.
         Pattern(
             name: "credential-aws", kind: .credential,
-            source: #"(?<![A-Za-z0-9])(?-i:(?:AKIA|ASIA|AGPA|AIDA|AROA|AIPA|ANPA|ANVA)[A-Z0-9]{16})(?![A-Za-z0-9])"#,
+            source: #"(?<![A-Za-z0-9])(?-i:(?:AKIA|ASIA|AGPA|AIDA|AROA|AIPA|ANPA|ANVA)[A-Z0-9]{16})"#,
             refinement: .none, preFilter: .credentialAWS, maximumUTF16Length: 20),
         Pattern(
             name: "credential-github", kind: .credential,
