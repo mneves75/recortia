@@ -628,11 +628,13 @@
                 "the private text pasteboard holds the HEX",
                 harness.textPasteboard.string(forType: .string) == "#1A2B3C",
                 String(describing: harness.textPasteboard.string(forType: .string)))
+            E2ERunner.log("pixel-tools: snapshot and audit the single-pixel pick")
             await E2EActions.snapshotEditor(controller, context, shot: "color-picker")
 
             // The neighborhood crosses a literal red/green fixture boundary: this distinguishes
             // an average from the existing nearest-pixel result (#00FF00).
             for (size, expected) in [(PixelSampleSize.threeByThree, "#55AA00"), (.fiveByFive, "#669900")] {
+                E2ERunner.log("pixel-tools: sample \(size)")
                 model.setColorSampleSize(size)
                 context.check("changing sample size clears the prior pick", model.pickedColor == nil)
                 E2EActions.click(model, .colorPicker, at: p(96, 48))
@@ -644,6 +646,7 @@
                 context.check(
                     "the private pasteboard holds the area result",
                     harness.textPasteboard.string(forType: .string) == expected)
+                E2ERunner.log("pixel-tools: snapshot and audit \(size)")
                 await E2EActions.snapshotEditor(controller, context, shot: "color-average-\(size.rawValue)")
             }
             E2EActions.drag(model, .redact, from: p(90, 40), to: p(104, 56))

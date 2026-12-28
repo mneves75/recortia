@@ -53,6 +53,32 @@ jobs:
         env:
           ONLY: ${{ inputs.only }}
         run: scripts/e2e.sh --unsigned --lang ${{ matrix.language }} ${ONLY:+--only "$ONLY"}
+      # A native crash can leave runner.log at the last scenario without a Swift exception.
+      # Log only the crashing thread's symbols from the synthetic app, never the full report.
+      - name: Show the E2E crash stack
+        if: failure()
+        shell: python3 {0}
+        run: |
+          import json, pathlib
+
+          reports = pathlib.Path.home() / "Library/Logs/DiagnosticReports"
+          for path in sorted(reports.glob("RecortiaE2E-*.ips"), reverse=True):
+              try:
+                  _, body = path.read_text().split("\n", 1)
+                  crash = json.loads(body)
+              except (OSError, ValueError):
+                  continue
+              if crash.get("procName") != "RecortiaE2E":
+                  continue
+              for thread in crash["threads"]:
+                  if thread.get("triggered"):
+                      for frame in thread["frames"][:50]:
+                          image = crash["usedImages"][frame["imageIndex"]]["name"]
+                          print(image, frame.get("symbol", "?"), frame.get("imageOffset"))
+                      break
+              break
+          else:
+              print("No RecortiaE2E crash report available")
       # The scenarios draw synthetic fixtures and never read the real screen.
       - name: Keep the report and screenshots
         if: always()
