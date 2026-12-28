@@ -105,6 +105,7 @@
                 confirmUpdate: { messages.confirm($0) },
                 requestTermination: { [terminations] in terminations.request() },
                 chooseSaveFolder: { [folderChooser] in folderChooser.next() },
+                chooseLibraryFolderPanel: { [folderChooser] in folderChooser.next() },
                 textClipboard: PasteboardTextClipboard(pasteboard: textPasteboard))
             let features = app.features
             self.features = features

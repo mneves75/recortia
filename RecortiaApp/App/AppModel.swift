@@ -134,17 +134,32 @@ final class AppModel: AppActions {
     /// accepted capture, or final answer invalidates stale observation re-evaluations.
     @ObservationIgnored private var quitMachine = QuitAfterLastWindowStateMachine()
 
+    /// The app model with the real alerts, panels, clipboard and Quit.
+    static func live(
+        settings: SettingsStore, services: AppServices, shortcutRegistry: any ShortcutRegistry
+    ) -> AppModel {
+        AppModel(
+            settings: settings, services: services, shortcutRegistry: shortcutRegistry,
+            showMessage: { MessagePresenter.present($0, on: $1) },
+            confirmQuit: { MessagePresenter.confirmDiscardOnQuit($0) },
+            confirmUpdate: { MessagePresenter.confirmUpdate($0) },
+            requestTermination: { NSApp.terminate(nil) },
+            chooseSaveFolder: { SaveFolderPanel.choose() },
+            chooseLibraryFolderPanel: { LibraryFolderPanel.choose() },
+            textClipboard: PasteboardTextClipboard())
+    }
+
+    /// Nothing that reaches the person's Mac has a default here: a preview or a test that forgets to
+    /// replace one does not compile.
     init(
         settings: SettingsStore, services: AppServices, shortcutRegistry: any ShortcutRegistry,
-        showMessage: @escaping @MainActor @Sendable (UserMessage, MessageTarget) -> Void = {
-            MessagePresenter.present($0, on: $1)
-        },
-        confirmQuit: @escaping @MainActor (QuitDiscards) -> Bool = { MessagePresenter.confirmDiscardOnQuit($0) },
-        confirmUpdate: @escaping @MainActor (UserMessage) -> Bool = { MessagePresenter.confirmUpdate($0) },
-        requestTermination: @escaping @MainActor () -> Void = { NSApp.terminate(nil) },
-        chooseSaveFolder: @escaping @MainActor () -> URL? = { SaveFolderPanel.choose() },
-        chooseLibraryFolderPanel: @escaping @MainActor () -> URL? = { LibraryFolderPanel.choose() },
-        textClipboard: any TextClipboardService = PasteboardTextClipboard()
+        showMessage: @escaping @MainActor @Sendable (UserMessage, MessageTarget) -> Void,
+        confirmQuit: @escaping @MainActor (QuitDiscards) -> Bool,
+        confirmUpdate: @escaping @MainActor (UserMessage) -> Bool,
+        requestTermination: @escaping @MainActor () -> Void,
+        chooseSaveFolder: @escaping @MainActor () -> URL?,
+        chooseLibraryFolderPanel: @escaping @MainActor () -> URL?,
+        textClipboard: any TextClipboardService
     ) {
         self.settings = settings
         self.showMessage = showMessage

@@ -62,7 +62,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #endif
         model =
             scenarioModel
-            ?? AppModel(
+            ?? AppModel.live(
                 settings: settings, services: .live(settings: settings), shortcutRegistry: KeyboardShortcutsRegistry())
         super.init()
     }

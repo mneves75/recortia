@@ -32,6 +32,67 @@ struct SaveConditionsTests {
         #expect(seen["\(SinkError.nameTooLong)"] != nil && seen["\(SinkError.destinationExists)"] != nil, "\(seen)")
         #expect(seen["\(SinkError.diskFull)"] != nil || seen["leftover"] != nil, "\(seen)")
     }
+
+    @Test("A Library copy is one whole file more, or leaves the Library as it was")
+    func libraryCopies() async throws {
+        let home = try TestSupport.makeTemporaryDirectory()
+        defer { TestSupport.removeDirectory(home) }
+        var random = SeededGenerator(seed: 0x11B)
+        var seen: [String: Int] = [:]
+        for number in 0..<200 {
+            let root = home.appending(path: "\(number)", directoryHint: .isDirectory)
+            let apps = [nil, "", "Safari", "../Safari", ".hidden", "a/b", "漢字", String(repeating: "x", count: 300)]
+            let app = apps.randomElement(using: &random) ?? nil
+            let ending =
+                ["", "", "revoked", "canceled", "file in the way", "link in the way", "no folder"]
+                .randomElement(using: &random) ?? ""
+            if ending != "no folder" {
+                try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            }
+            if ending.hasSuffix("in the way") {
+                let place = root.appending(path: LibraryFolderNameSanitizer.sanitize(app) ?? "Other")
+                if ending.hasPrefix("file") {
+                    try Data("old".utf8).write(to: place)
+                } else {
+                    try FileManager.default.createSymbolicLink(at: place, withDestinationURL: home)
+                }
+            }
+            let lease = ExportLease()
+            if ending == "revoked" { lease.revoke() }
+            let organizes = Bool.random(using: &random)
+            let before = Self.tree(root)
+            let copy = Task { [snapshot = TestSupport.snapshot(suggestedFilename: "s.png")] in
+                if ending == "canceled" { withUnsafeCurrentTask { unsafe $0?.cancel() } }
+                return try LibraryStore().save(
+                    snapshot, in: root, appName: app, organizeByApp: organizes, lease: lease)
+            }
+            var after = Self.tree(root)
+            let name = "\(ending), \(app ?? "no app"), \(organizes ? "in its folder" : "in one folder")"
+            switch await copy.result {
+            case .success(let item):
+                after = Self.tree(root)
+                seen["saved", default: 0] += 1
+                #expect(["", "file in the way", "link in the way"].contains(ending), "\(name): saved")
+                #expect(after[item.relativePath] == TestSupport.snapshot().bytes, "\(name): \(after.keys)")
+                after[item.relativePath] = nil
+                if let folder = item.folderName, before[folder] == nil { after[folder] = nil }
+            case .failure:
+                after = Self.tree(root)
+                seen[ending, default: 0] += 1
+            }
+            #expect(after == before, "\(name): \(before.keys) became \(after.keys)")
+        }
+        #expect(seen.count == 6 && seen[""] == nil, "\(seen)")
+    }
+
+    /// Everything under `root` by its path; a folder has no contents.
+    private static func tree(_ root: URL) -> [String: Data] {
+        var tree: [String: Data] = [:]
+        for path in (try? FileManager.default.subpathsOfDirectory(atPath: root.path)) ?? [] {
+            tree[path] = FileManager.default.contents(atPath: root.appending(path: path).path) ?? Data()
+        }
+        return tree
+    }
 }
 
 private final class Place: CustomStringConvertible {
@@ -90,6 +151,13 @@ private final class Place: CustomStringConvertible {
             case .throughLink: link
             case .withDots: home.appending(path: "Link/../Pictures é/.", directoryHint: .isDirectory)
             }
+        // A save that a crash ended leaves its folder, which can hold the only copy.
+        if often(false, [true]) {
+            let left = folder.appending(path: ".recortia-\(UUID().uuidString)", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(
+                at: left, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+            try Data("only copy".utf8).write(to: left.appending(path: "capture"))
+        }
         // A name that no file can have has nothing under it either.
         guard isPossible else { return }
         let url = folder.appending(path: target)
@@ -110,9 +178,10 @@ private final class Place: CustomStringConvertible {
         }
     }
 
-    /// The first name the save tries.
+    /// The first name the save tries. A URL writes "é" as two characters, which takes a byte more.
     private var target: String {
-        kind == .unique ? SafeFilename.sanitize(name, fallbackExtension: "png") : name
+        kind == .unique
+            ? SafeFilename.sanitize(name, fallbackExtension: "png") : folder.appending(path: name).lastPathComponent
     }
     private var isPossible: Bool { target.utf8.count <= 255 }
 
@@ -228,7 +297,8 @@ private final class Place: CustomStringConvertible {
             var status = stat()
             let isFile = lstat(folder.path + "/" + name, &status) == 0 && status.st_mode & S_IFMT == S_IFREG
             let contents = isFile ? FileManager.default.contents(atPath: folder.path + "/" + name) : nil
-            entries[Self.form(name)] = contents ?? Data("no file".utf8)
+            let inside = try? FileManager.default.contentsOfDirectory(atPath: folder.path + "/" + name)
+            entries[Self.form(name)] = contents ?? Data("no file: \(inside ?? [])".utf8)
         }
         return entries
     }

@@ -269,7 +269,7 @@ struct ExportSettingsTab: View {
     let folders: (any SaveFolderService)?
     var chooseFolder: () -> URL? = { nil }
     var report: (UserMessage) -> Void = { _ in }
-    var chooseLibraryFolder: () -> URL? = { LibraryFolderPanel.choose() }
+    var chooseLibraryFolder: () -> URL? = { nil }
     /// The folder's reachability lives in the file system, which SwiftUI does not observe, so it
     /// is resolved when this pane appears, when the remembered folder changes, and whenever one
     /// of this app's windows becomes key (the person may have moved or deleted it meanwhile).

@@ -134,7 +134,8 @@
                     windows: windows,
                     onChoose: {
                         chosenWindows.append($0)
-                        coordinator.commitSelection(.window($0), for: coordinator.requestID)  // as `CaptureUIController` wires it
+                        // As `CaptureUIController` wires it.
+                        coordinator.commitSelection(.window($0), for: coordinator.requestID)
                     }, onCancel: { coordinator.cancel() }))
             E2ESnapshot.park(panel)
             defer { panel.close() }
