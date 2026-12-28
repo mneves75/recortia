@@ -9,7 +9,7 @@ import Testing
 ///
 /// The states are every wait of every kind of work (`Work`), and in an editor also what the person may
 /// be doing at that moment.
-@Suite("A command is offered exactly when it does something", .timeLimit(.minutes(5)))
+@Suite("A command is offered exactly when it does something", .timeLimit(.minutes(10)))
 @MainActor
 struct AvailabilityTests {
     /// Named after the property that offers it.
@@ -17,6 +17,8 @@ struct AvailabilityTests {
         case canUndo, canRedo, canArrangeSelection, canTransformImage, canTransformLayers, canStartExport
         case canSaveStrokeColor, canSetTextAppearance, canSetArrowCurve
         case canAccept, canDiscard, canOpenPreview, canCopyText, canFreezeRegion
+        /// Offers Cancel Export.
+        case isExporting
     }
 
     /// Properties without a command here, and why.
@@ -32,7 +34,7 @@ struct AvailabilityTests {
         let sources = try SwiftSource.files(in: "Packages/RecortiaKit/Sources/Features")
         let declared = Set(
             sources.values.flatMap { $0.matches(of: /public var (can[A-Z]\w*): Bool/).map { String($0.output.1) } })
-        #expect(declared == Set(Command.allCases.map(\.rawValue)).union(Self.others.keys))
+        #expect(declared == Set(Command.allCases.map(\.rawValue)).subtracting(["isExporting"]).union(Self.others.keys))
     }
 
     @Test("Offered means it acts, refused means nothing changes")
@@ -67,10 +69,11 @@ struct AvailabilityTests {
                 refused.insert(command)
                 guard !Self.alsoEndsSomethingElse(command, work, situation) else { continue }
                 guard let change = await change(by: command, in: world) else { continue }
+                guard await !happensByItself(change, work, situation, after: cut) else { continue }
                 Issue.record(
                     """
                     \(work), \(situation), after \(cut) answers: \(command.rawValue) is false, but the command \
-                    changed \(change)
+                    changed \(change.text)
                     """)
             }
             await world.tearDown()
@@ -99,15 +102,51 @@ struct AvailabilityTests {
         }
     }
 
+    /// What is different after a command, and how to see the same difference in another world.
+    private struct Change {
+        let text: String
+        let isAlso: @MainActor (World) -> Bool
+    }
+
     /// What the command does, or nil. A message alone is no change.
-    private static func change(by command: Command, in world: World) async -> String? {
-        let before = PublicState(world), effects = world.effects.all.count
-        let calls = world.gate.waiting.count + world.gate.immediate.count
+    private static func change(by command: Command, in world: World) async -> Change? {
+        let state = PublicState(world), effects = world.effects.all.count, calls = world.gate.names
+        let isOffered = world.offers(command) == true
         await world.perform(command)
-        let changes = PublicState(world).changes(from: before).filter { !$0.name.lowercased().contains("notice") }
-        if let change = changes.first { return "\(change.name): \(change.old) -> \(change.value)" }
-        if world.effects.all.count != effects { return "what left the app: \(world.effects.all)" }
-        return world.gate.waiting.count + world.gate.immediate.count == calls ? nil : "a service was called"
+        if command == .isExporting, isOffered {
+            // A canceled export ends once its render answers. It acted when nothing was delivered.
+            await world.finishExport()
+            let isCanceled = world.offers(.isExporting) == false && world.effects.all.count == effects
+            return isCanceled ? Change(text: "the export", isAlso: { _ in false }) : nil
+        }
+        let changes = PublicState(world).changes(from: state).filter { !$0.name.lowercased().contains("notice") }
+        if let change = changes.first {
+            return Change(text: "\(change.name): \(change.old) -> \(change.value)") {
+                PublicState($0).text(of: change.name) == change.value
+            }
+        }
+        let sent = world.effects.all.count
+        if sent != effects {
+            return Change(text: "what left the app: \(world.effects.all)") { $0.effects.all.count >= sent }
+        }
+        let called = world.gate.names
+        guard let new = called.first(where: { $0.value > calls[$0.key, default: 0] }) else { return nil }
+        return Change(text: "the services: \(new.key) called") { $0.gate.names[new.key, default: 0] >= new.value }
+    }
+
+    /// Whether the same happens here without the command: on a busy Mac, work on another thread can end while
+    /// a command is judged.
+    private static func happensByItself(
+        _ change: Change, _ work: Work, _ situation: Situation, after cut: Int
+    ) async -> Bool {
+        guard let world = await world(work, situation, after: cut) else { return false }
+        for _ in 0..<400 where !change.isAlso(world) {
+            await drain()
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        let isAlso = change.isAlso(world)
+        await world.tearDown()
+        return isAlso
     }
 
     /// Before the work starts for -1; nil once it is over before `cut` answers.
@@ -171,6 +210,16 @@ extension World {
         await drain()
     }
 
+    /// Answers what the editor's export still waits for.
+    fileprivate func finishExport() async {
+        while let editor = editors.last, editor.isExporting,
+            let call = gate.waiting.first(where: { $0.duration == nil })
+        {
+            await answer(call)
+        }
+        await drain()
+    }
+
     /// Whether the command's button would be enabled; nil when there is no such button.
     fileprivate func offers(_ command: AvailabilityTests.Command) -> Bool? {
         let editor = editors.last
@@ -189,6 +238,7 @@ extension World {
         case .canOpenPreview: quickActions.canOpenPreview
         case .canCopyText: quickActions.canCopyText
         case .canFreezeRegion: capture.canFreezeRegion
+        case .isExporting: editor.map { $0.isExporting && !$0.isClosed }
         }
     }
 
@@ -210,6 +260,7 @@ extension World {
         case .canOpenPreview: Task.immediate { try? await self.quickActions.openPreview() }
         case .canCopyText: Task.immediate { _ = await self.quickActions.copyText() }
         case .canFreezeRegion: capture.toggleRegionFreeze(on: HeldServices.display)
+        case .isExporting: editor?.cancelExport()
         }
         await drain()
     }

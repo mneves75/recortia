@@ -86,7 +86,6 @@ private final class Gesture: CustomStringConvertible {
         case scroll, zoom, fit, otherViewport, undo, redo, escape, preview
     }
 
-    private static let handle = 4.5  // half of a drawn handle square and its line, in view points
     private static let click = EditorModel.clickSlop
 
     private let tool: EditorTool
@@ -95,6 +94,12 @@ private final class Gesture: CustomStringConvertible {
     private let press: Point<ViewSpace>
     private let path: [(dx: Double, dy: Double)]
     private let meanwhile: (after: Int, what: Meanwhile)?
+    private let increasesContrast: Bool
+    /// Half of a drawn handle square and its line, in view points.
+    private var handle: Double {
+        (EditorModel.handleSquareSide(increasedContrast: increasesContrast)
+            + EditorModel.handleLineWidth(increasedContrast: increasesContrast)) / 2
+    }
     private(set) var changedDocument = false
     private(set) var wasInterrupted = false
     let isStill: Bool
@@ -126,6 +131,7 @@ private final class Gesture: CustomStringConvertible {
         let near = model.viewport.viewPoint(spot)
         press = Point(
             x: near.x + Double.random(in: -8...8, using: &rng), y: near.y + Double.random(in: -8...8, using: &rng))
+        increasesContrast = Bool.random(using: &rng)
         let isStill = Int.random(in: 0..<5, using: &rng) < 2
         self.isStill = isStill
         let reach = isStill ? Self.click / 2 - 0.1 : 70
@@ -143,9 +149,11 @@ private final class Gesture: CustomStringConvertible {
         let model = scene.model
         model.selectTool(tool)
         model.setSelection(selected)
+        model.handlesDrawnWithIncreasedContrast = increasesContrast
         let before = model.document, inPreview = model.showsOutputPreview
         let pressed = model.viewport.documentPoint(press)
         let mayMove = masksUnder(pressed, in: model)
+        let resized = maskWithCornerUnderPointer(in: model)
         let copy = scene.harness.export.beginLibraryCopy(of: before.id)
         defer { scene.harness.export.endLibraryCopy(copy) }
 
@@ -177,6 +185,12 @@ private final class Gesture: CustomStringConvertible {
         for mask in before.masks where tool == .select {
             let now = after.masks.first { $0.id == mask.id }?.outputRect
             rule(now == mask.outputRect || mayMove.contains(mask.id), "a mask moved that was not pressed")
+        }
+        if let resized, meanwhile == nil, modifiers.isEmpty, tool == .select, let end = path.last,
+            abs(end.dx) > 15, abs(end.dy) > 15
+        {
+            let now = after.masks.first { $0.id == resized.id }?.outputRect
+            rule(now?.size != resized.outputRect.size, "a drag on a drawn corner did not resize the mask")
         }
         if tool == .select, modifiers.isEmpty, !endedEarly, case .mask(let id)? = model.selection.first,
             model.selection.count == 1, isStill, !selected.contains(.mask(id))
@@ -231,12 +245,26 @@ private final class Gesture: CustomStringConvertible {
                 guard selection.contains(.mask(mask.id)) else { return false }
                 if selection.count > 1 || modifiers.contains(.shift) { return true }
                 return [box.minX, box.midX, box.maxX].contains { x in
-                    [box.minY, box.midY, box.maxY].contains { y in
-                        let drawn = model.viewport.viewPoint(Point(x: x, y: y))
-                        return abs(drawn.x - press.x) <= Self.handle && abs(drawn.y - press.y) <= Self.handle
-                    }
+                    [box.minY, box.midY, box.maxY].contains { isPressed(x, $0, in: model) }
                 }
             }.map(\.id))
+    }
+
+    /// Whether the pointer is on the handle drawn at this point of the document.
+    private func isPressed(_ x: Double, _ y: Double, in model: EditorModel) -> Bool {
+        let drawn = model.viewport.viewPoint(Point(x: x, y: y))
+        return abs(drawn.x - press.x) <= handle && abs(drawn.y - press.y) <= handle
+    }
+
+    private func maskWithCornerUnderPointer(in model: EditorModel) -> SecureMask? {
+        guard !model.showsOutputPreview, model.selection.count == 1, let item = model.selection.first,
+            case .mask(let id) = item
+        else { return nil }
+        return model.document.masks.first { mask in
+            let box = mask.outputRect
+            return mask.id == id
+                && [box.minX, box.maxX].contains { x in [box.minY, box.maxY].contains { isPressed(x, $0, in: model) } }
+        }
     }
 
     private func imageIsUnder(_ p: Point<DocumentSpace>, in document: Document) -> Bool {

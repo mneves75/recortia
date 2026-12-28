@@ -40,6 +40,18 @@ struct SecretExport {
         SecretExport(harness: EditorHarness(session: DocumentSession(document: harness.model.document)), store: store)
     }
 
+    /// The canvas and every export of the harness show these pixels, as in the app.
+    func rendersForReal() {
+        harness.renderer.live = PrivacyRenderer(store: store)
+        harness.exporter.pipeline = pipeline
+    }
+
+    /// What the editing view should show of the current document, below what it draws itself.
+    func base() async throws -> DecodedPixels {
+        try ContainerInspector.pixels(
+            of: await PrivacyRenderer(store: store).renderBase(harness.model.document, scale: 1))
+    }
+
     /// Text recognition that reads this store: the red it is allowed to see in an area is one line.
     func recognizesRed() {
         harness.sensitiveText.reader = { [store] id, area, hidden in

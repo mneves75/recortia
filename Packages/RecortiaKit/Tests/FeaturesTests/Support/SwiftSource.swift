@@ -13,6 +13,8 @@ enum SwiftSource {
         url.deletingLastPathComponent()
     }
 
+    static func file(_ path: String) -> URL { repository.appending(path: path) }
+
     /// Every Swift file under `folder` of the repository, without comments, by its path from there.
     static func files(in folder: String) throws -> [String: String] {
         let root = repository.appending(path: folder, directoryHint: .isDirectory)

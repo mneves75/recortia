@@ -65,9 +65,12 @@ struct PublicState {
         values.sorted { $0.key < $1.key }.compactMap { name, value in
             let old = other.values[name]
             if let old, Self.isSame(old, value) { return nil }
-            let texts = [old ?? "-", value].map { String(String(describing: $0).prefix(120)) }
-            return (name, texts[0], texts[1])
+            return (name, other.text(of: name), text(of: name))
         }
+    }
+
+    func text(of name: String) -> String {
+        values[name].map { String(String(describing: $0).prefix(120)) } ?? "-"
     }
 
     private static func isSame(_ a: Any, _ b: Any) -> Bool {

@@ -33,6 +33,8 @@ final class Gate {
     /// While open, every call but a sleep succeeds at once: for what the work under test needs before it starts.
     private(set) var isOpen = false
     private var lastID = 0
+    /// How often each function was called since the gate closed.
+    private(set) var names: [String: Int] = [:]
     /// The calls that got their answer in the same turn, once the gate closed.
     private(set) var immediate: [String] = []
     /// Which of them fails.
@@ -47,6 +49,7 @@ final class Gate {
         lastID += 1
         let call = Call(
             id: lastID, name: String(function.prefix { $0 != "(" }), duration: duration, pending: Pending())
+        names[call.name, default: 0] += 1
         waiting.append(call)
         return await call.pending.wait()
     }
@@ -54,7 +57,9 @@ final class Gate {
     /// For a service call that answers in the same turn: false when it is the one that fails.
     func passes(_ function: String = #function) -> Bool {
         guard !isOpen else { return true }
-        immediate.append(String(function.prefix { $0 != "(" }))
+        let name = String(function.prefix { $0 != "(" })
+        names[name, default: 0] += 1
+        immediate.append(name)
         return immediate.count - 1 != refusedImmediateCall
     }
 

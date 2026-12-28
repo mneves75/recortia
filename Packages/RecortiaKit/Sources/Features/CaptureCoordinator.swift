@@ -200,7 +200,8 @@ public final class CaptureCoordinator {
     // MARK: Commands
 
     public var canFreezeRegion: Bool {
-        state == .selecting && mode == .region && active?.startingMode == .region
+        guard case .region? = selectionContext else { return false }
+        return state == .selecting && mode == .region && active?.startingMode == .region
             && purpose == .edit && active?.delaySeconds == 0
     }
 

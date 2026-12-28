@@ -268,13 +268,14 @@ public final class SettingsStore {
     }
 
     /// The full form of a BCP 47 language identifier made of ASCII letters, digits, `-` and `_`,
-    /// at most 64 characters; nil for anything else.
+    /// at most 64 characters; nil for anything else, and when no language is known by that name.
     private static func languageIdentifier(_ text: String) -> String? {
         guard (1...64).contains(text.count),
             text.unicodeScalars.allSatisfy({
                 $0.isASCII && (CharacterSet.alphanumerics.contains($0) || "-_".unicodeScalars.contains($0))
             })
         else { return nil }
-        return Locale.Language(identifier: text).maximalIdentifier
+        let language = Locale.Language(identifier: text).maximalIdentifier
+        return language.hasPrefix("und") ? nil : language
     }
 }

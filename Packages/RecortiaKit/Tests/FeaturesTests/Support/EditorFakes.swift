@@ -20,17 +20,21 @@ final class EditorFakeRenderer: RenderService {
     /// When set, only base renders wait here, so a test can order base and output results.
     var basePending: Pending<Result<CGImage, TestError>>?
     var fails = false
+    /// When set, both renders are drawn by this real renderer.
+    var live: PrivacyRenderer?
     private(set) var baseRenders: [Document] = []
     private(set) var fullRenders: [Document] = []
 
     func render(_ document: Document, scale: Double) async throws -> CGImage {
         fullRenders.append(document)
+        if let live, !fails { return try await live.render(document, scale: scale) }
         return try await produce(document)
     }
 
     func renderBase(_ document: Document, scale: Double) async throws -> CGImage {
         baseRenders.append(document)
         if let basePending { return try await basePending.wait().get() }
+        if let live, !fails { return try await live.renderBase(document, scale: scale) }
         return try await produce(document)
     }
 
