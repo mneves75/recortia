@@ -31,12 +31,11 @@
             return try context.unwrap("\(identifier) has an accessible name", name(of: control), "\(type(of: control))")
         }
 
-        static func name(of element: NSObject, trace: Bool = false) -> String? {
+        static func name(of element: NSObject) -> String? {
             // Asked for its description, the cell of an image view that has a label throws.
             let control = (element as? NSImageCell)?.controlView ?? element
             func value(_ object: NSObject, _ key: String) -> Any? {
-                if trace { E2ERunner.log("audit: name \(type(of: object)) \(key)") }
-                return object.responds(to: NSSelectorFromString(key)) ? object.value(forKey: key) : nil
+                object.responds(to: NSSelectorFromString(key)) ? object.value(forKey: key) : nil
             }
             func plain(_ value: Any?) -> String? {
                 let text = (value as? String) ?? (value as? NSAttributedString)?.string
@@ -44,10 +43,8 @@
             }
             // Query fallback attributes only when needed. A form row's label is a separate AX node.
             if let name = plain(value(control, "accessibilityLabel")) { return name }
-            if trace { E2ERunner.log("audit: name .description") }
             if let name = plain(control.accessibilityAttributeValue(.description)) { return name }
             if let name = plain(value(control, "accessibilityTitle")) { return name }
-            if trace { E2ERunner.log("audit: name .title") }
             if let name = plain(control.accessibilityAttributeValue(.title)) { return name }
             if let name = plain(value(control, "accessibilityPlaceholderValue")) { return name }
             guard let label = value(control, "accessibilityTitleUIElement") as? NSObject else { return nil }
