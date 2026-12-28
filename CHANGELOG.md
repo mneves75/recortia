@@ -38,6 +38,8 @@ On 2026-10-16 the repository history was squashed into one commit and the releas
 
 - Offer Freeze only while an area is being selected.
 - Ignore a choice made in a capture window that still showed the previous capture.
+- Name the Library, and the save and Library folders, in the message about settings that could not be verified. They
+  were turned off and cleared without being mentioned.
 - Write the permissions into the diagnostics file again after it was deleted.
 - Label a scrolling capture as partial when it was stopped after a view that could not be joined, or when the page
   was scrolled to its end during a pause. Both were labelled complete.

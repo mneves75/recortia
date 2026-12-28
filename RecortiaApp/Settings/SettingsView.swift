@@ -324,7 +324,7 @@ struct ExportSettingsTab: View {
             Section {
                 if settings.loadIssue == .unverifiedConsent {
                     Label(
-                        "Automatic copy, save, scrolling, GitHub upload, element snapping, update checks, and diagnostics were turned off because their saved settings could not be verified. Turn them on again if you want them.",
+                        "Automatic copy, save, and scrolling, GitHub upload, the Library, element snapping, update checks, and diagnostics were turned off, and the save and Library folders were cleared, because their saved settings could not be verified. Turn them on again if you want them.",
                         systemImage: "exclamationmark.shield"
                     )
                     .font(.callout)

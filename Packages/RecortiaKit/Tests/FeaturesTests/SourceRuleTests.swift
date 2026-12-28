@@ -233,6 +233,33 @@ struct SourceRuleTests {
             ],
             right: ["Task.immediate { await model.export(request) }"]),
         Rule(
+            name: "What was done is told, also after a lock",
+            instead:
+                "a report of the outcome, which says nothing for .canceled; look for the cancellation before more is started",
+            pattern: #"\bguard !Task\.isCancelled else \{ return \}"#,
+            // It reads a thumbnail: nobody waits for it any more.
+            allowed: ["Library/LibraryView.swift": 1],
+            folder: "RecortiaApp",
+            wrong: ["guard !Task.isCancelled else { return }\nself?.report(outcome.exports)"],
+            right: ["guard !Task.isCancelled else { return nil }"]),
+        Rule(
+            name: "A menu command finds its editor when it is chosen",
+            instead: "EditorCommands.targetEditor(): the menu was built for the editor that was in front then",
+            pattern: #"\beditor\?\.\w+\("#,
+            folder: "RecortiaApp/Editor",
+            wrong: ["editor?.toggle(.sidebar)"],
+            right: ["let model = editor?.model", "EditorCommands.targetEditor()?.toggle(.sidebar)"]),
+        Rule(
+            name: "The windows of the app are counted in few places",
+            instead: "the windows that are meant, by name: this list also has pins, menus and what macOS adds",
+            pattern: #"\bNSApp\.(?:windows|orderedWindows)\b|\bNSWindow\.windowNumbers\("#,
+            allowed: [
+                "App/AppPresence.swift": 5, "App/SpacePolicy.swift": 1, "App/LiveServices.swift": 1,
+                "Capture/CaptureWindowVisibility.swift": 1,
+            ],
+            wrong: ["NSApp.windows.forEach { $0.orderOut(nil) }", "NSWindow.windowNumbers(options: [])"],
+            right: ["quickActionsUI?.panel"]),
+        Rule(
             name: "Work is not added to a group that was canceled",
             instead: "addTaskUnlessCancelled",
             pattern: #"\.addTask\s*(?:\(|\{)"#,

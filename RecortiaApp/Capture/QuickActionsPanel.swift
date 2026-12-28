@@ -341,15 +341,14 @@ struct QuickActionsView: View {
         _status = State(initialValue: capture.automaticPinFailure.map { EditorStrings.message(.pinFailed($0)) })
     }
 
-    static let maxThumbnail = CGSize(width: 240, height: 160)
     /// Room for a message over the thumbnail of a very wide capture.
     private static let messageHeight: CGFloat = 64
 
     private var thumbnailSize: CGSize {
-        guard let preview = capture.preview, preview.width > 0, preview.height > 0 else { return Self.maxThumbnail }
-        let scale = min(
-            Self.maxThumbnail.width / Double(preview.width), Self.maxThumbnail.height / Double(preview.height))
-        return CGSize(width: Double(preview.width) * scale, height: Double(preview.height) * scale)
+        guard let preview = capture.preview, preview.width > 0, preview.height > 0 else {
+            return CapturePreviewSize.thumbnailBounds
+        }
+        return CapturePreviewSize.thumbnail(of: CGSize(width: preview.width, height: preview.height))
     }
 
     var body: some View {
@@ -359,7 +358,7 @@ struct QuickActionsView: View {
                 .clipShape(.rect(cornerRadius: DesignTokens.Radius.card))
                 .mediaCardBorder(cornerRadius: DesignTokens.Radius.card)
                 .shadow(color: .black.opacity(0.16), radius: 8, y: 3)
-                .frame(width: Self.maxThumbnail.width)
+                .frame(width: CapturePreviewSize.thumbnailBounds.width)
                 .frame(minHeight: Self.messageHeight)
                 .overlay(alignment: .bottom) {
                     if let status {
@@ -449,15 +448,11 @@ private struct QuickActionsPreviewView: View {
     private let controlsHeight: CGFloat = 28
 
     private var imageSize: CGSize {
-        let width = CGFloat(image.width)
-        let height = CGFloat(image.height)
         let horizontal = DesignTokens.Space.m * 2
         let vertical = horizontal + DesignTokens.Space.s + controlsHeight
-        let thumbnail = QuickActionsView.maxThumbnail
-        let inspectionScale = 2 * min(thumbnail.width / width, thumbnail.height / height)
-        let preferredScale = max(1 / backingScale, inspectionScale)
-        let scale = min(preferredScale, (bounds.width - horizontal) / width, (bounds.height - vertical) / height)
-        return CGSize(width: width * scale, height: height * scale)
+        return CapturePreviewSize.expanded(
+            of: CGSize(width: image.width, height: image.height), backingScale: backingScale,
+            in: CGSize(width: bounds.width - horizontal, height: bounds.height - vertical))
     }
 
     var body: some View {

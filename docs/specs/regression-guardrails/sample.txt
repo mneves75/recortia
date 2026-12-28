@@ -1,6 +1,8 @@
 # Fixed before any check was written: random.Random(20261228).shuffle over the counted ledger rows.
 # TUNE rows may guide the checks. HELD rows are planted once, at the end, for the reported figure.
 # A row whose code no longer exists is marked GONE and the next SPARE row takes its place.
+# SPARE was meant as a second untouched sample. 30 of its rows had been planted while the checks were written,
+# and 3 more were read, so it proves nothing (README.md).
 TUNE 3efb9d03.12 PARITY dark tint replaced transparent pixels
 TUNE a9d84c37 CMD Pin enabled while masking ran
 TUNE 522792eb NUM rectangle with an infinite far edge validated

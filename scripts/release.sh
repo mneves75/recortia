@@ -146,8 +146,11 @@ xcodebuild -exportArchive -archivePath "$out/Recortia.xcarchive" -exportPath "$o
   -exportOptionsPlist "$out/ExportOptions.plist" | tail -1
 app="$out/export/Recortia.app"
 
+# Whose signature it has to be. Without it, any signed file passes.
+ours='anchor apple generic and certificate leaf[subject.OU] = "Q96FUTC5G8"'
+
 echo "== verify the app"
-codesign --verify --deep --strict --verbose=2 "$app"
+codesign --verify --deep --strict --verbose=2 -R="$ours" "$app"
 built_version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")
 built_build=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Contents/Info.plist")
 if [[ "$built_version" != "$version" || "$built_build" != "$build" ]]; then
@@ -206,7 +209,7 @@ if (( ! dry_run )); then
   xcrun stapler staple "$app"
   xcrun stapler validate "$app"
   # Stapling adds a ticket to the bundle; the signature seal and Gatekeeper assessment must still hold.
-  codesign --verify --deep --strict "$app"
+  codesign --verify --deep --strict -R="$ours" "$app"
   spctl --assess --type execute --verbose=2 "$app"
 fi
 
@@ -218,7 +221,7 @@ ln -s /Applications "$staging/Applications"
 dmg="$out/Recortia-$label.dmg"
 hdiutil create -volname "Recortia $label" -srcfolder "$staging" -fs HFS+ -format ULMO -ov "$dmg" >/dev/null
 codesign --sign "Developer ID Application: Marcus Neves (Q96FUTC5G8)" --timestamp "$dmg"
-codesign --verify --strict --verbose=2 "$dmg"
+codesign --verify --strict --verbose=2 -R="$ours" "$dmg"
 
 if (( ! dry_run )); then
   echo "== notarize"
