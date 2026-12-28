@@ -342,26 +342,28 @@ struct SensitiveTextSweepTests {
 
     @Test("Once the sweep is cancelled no tile starts, even when the running tiles return normally")
     func cancelledSchedulerStartsNoTile() async throws {
-        let started = TileCounter()
         let concurrency = 3
+        let (starts, signal) = AsyncStream<Int>.makeStream()
         let task = Task {
-            try await SensitiveTextScanner.scanTiles(Array(0..<20), concurrency: concurrency) { job in
-                started.count.add(1, ordering: .relaxed)
-                // The first tiles run until cancelled and then return without throwing, as a
-                // recognizer that ignores cancellation would.
-                while job < concurrency, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(1)) }
+            defer { signal.finish() }
+            _ = try await SensitiveTextScanner.scanTiles(Array(0..<20), concurrency: concurrency) { job in
+                signal.yield(job)
+                // Hold the first batch until cancellation, then return normally like a recognizer
+                // that ignores cancellation. A scheduler that never fills the batch must fail too.
+                if job < concurrency {
+                    try? await Task.sleep(for: .seconds(60))
+                    #expect(Task.isCancelled, "tile \(job) timed out waiting for the first batch")
+                }
                 return [SensitiveTextScanner.BoxedMatch]()
             }
         }
-        let clock = ContinuousClock()
-        let deadline = clock.now + .seconds(10)
-        while started.count.load(ordering: .relaxed) < concurrency, clock.now < deadline {
-            try await Task.sleep(for: .milliseconds(1))
+        var started: [Int] = []
+        for await job in starts {
+            started.append(job)
+            if started.count == concurrency { task.cancel() }
         }
-        try #require(started.count.load(ordering: .relaxed) == concurrency)
-        task.cancel()
-        _ = try? await task.value
-        #expect(started.count.load(ordering: .relaxed) == concurrency, "a tile started after the cancellation")
+        try await task.value
+        #expect(started.sorted() == Array(0..<concurrency))
     }
 }
 
