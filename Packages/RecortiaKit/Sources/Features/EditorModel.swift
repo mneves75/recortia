@@ -142,8 +142,9 @@ public final class EditorModel {
     /// without masking, the masked capture after it, nil when masking failed (`autoRedactionSettled`).
     @ObservationIgnored var automaticExportBaseline: DocumentSession?
     @ObservationIgnored let autoRedactionWaiters = CancellableWaiters<DocumentSession?>()
-    /// An automatic upload's notice that waits until the masking count is dismissed (3C).
-    @ObservationIgnored var waitingNotice: EditorNotice?
+    /// Notices that wait until the one shown is dismissed: an automatic export's behind the masking count
+    /// (3C), and those of work that ended after a problem had come (`post`).
+    @ObservationIgnored var waitingNotices: [EditorNotice] = []
     /// The deferred automatic batch waiting for the shared export slot (`waitForExportSlot`).
     @ObservationIgnored let exportSlotWaiters = CancellableWaiters<Void>()
 
@@ -202,8 +203,16 @@ public final class EditorModel {
     // MARK: - Notices
 
     /// Nobody can read a notice in a closed editor, whatever answers late.
-    func post(_ notice: EditorNotice) {
+    ///
+    /// Work that takes time says with `begun` what `noticeSerial` was when it began. A problem that came
+    /// since then stays, because nobody may have read it yet, and this notice waits behind it. One from
+    /// before has been there while the person started this work, and makes way.
+    func post(_ notice: EditorNotice, begun: Int? = nil) {
         guard !isClosed else { return }
+        if let begun, begun < noticeSerial, self.notice?.isProblem == true {
+            waitingNotices.append(notice)
+            return
+        }
         self.notice = notice
         noticeSerial += 1
     }
@@ -211,10 +220,7 @@ public final class EditorModel {
     /// Dismissal, the person's or the timeout's, frees the slot for a notice waiting behind it.
     public func dismissNotice() {
         notice = nil
-        if let waiting = waitingNotice {
-            waitingNotice = nil
-            post(waiting)
-        }
+        if !waitingNotices.isEmpty { post(waitingNotices.removeFirst()) }
     }
 
     // MARK: - Tools and style

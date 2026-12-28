@@ -22,6 +22,71 @@ struct FailureTests {
         }
     }
 
+    /// The editor shows one message at a time. What ends well must not take the place of a problem that came
+    /// while it ran: nobody may have read that one yet.
+    @Test("A problem that was told stays, whatever else ends after it", arguments: 0..<4)
+    func problemStays(share: Int) async {
+        await #expect(processExitsWith: .success) { [share] in await Self.failOneOfTwo(share: share) }
+    }
+
+    /// Every kind of work in an editor beside every other, a fourth of them.
+    private static func failOneOfTwo(share: Int) async {
+        var works: [Work] = []
+        for work in Work.allCases {
+            let world = World(work)
+            await world.prepare()
+            if world.editors.count == 1 { works.append(work) }
+            await world.tearDown()
+        }
+        var problems = 0
+        for (index, work) in works.enumerated() where index % 4 == share {
+            for other in works { problems += await failEachCall(of: work, beside: other) }
+        }
+        #expect(problems > 20, "a test in which nothing fails proves nothing: \(problems) in \(works)")
+    }
+
+    /// How many problems were told.
+    private static func failEachCall(of work: Work, beside other: Work) async -> Int {
+        var problems = 0
+        for number in 0..<InterruptionTests.mostAnswers {
+            var random = SplitMix64(seed: 1)
+            let world = World(work)
+            await world.prepare()
+            world.start()
+            await world.settle()
+            world.start(other)
+            await world.settle()
+            var told: [EditorNotice] = [], failed: String?, answered = 0
+            for _ in 0..<60 {
+                guard let call = world.nextCall(in: .servicesFirst, using: &random) else { break }
+                let fails = call.duration == nil && answered == number
+                if fails { failed = call.name }
+                if call.duration == nil { answered += 1 }
+                await world.answer(call, with: fails ? .failure : .success)
+                for notice in world.editors.compactMap(\.notice) where notice.isProblem && !told.contains(notice) {
+                    told.append(notice)
+                }
+            }
+            var left: [EditorNotice] = []
+            for editor in world.editors {
+                while let notice = editor.notice {
+                    left.append(notice)
+                    editor.dismissNotice()
+                }
+            }
+            for lost in told where !left.contains(lost) {
+                Issue.record("\(work) beside \(other): \(failed ?? "") failed, and \(lost) made way for \(left)")
+            }
+            problems += told.count
+            if !world.isDone {
+                Issue.record("\(work) beside \(other): \(failed ?? "nothing") failed, and one of them never ends")
+            }
+            await world.tearDown()
+            if failed == nil { break }
+        }
+        return problems
+    }
+
     private static func failEachCall(of work: Work) async throws {
         let whole = try #require(await run(work, failing: nil))
         try #require(

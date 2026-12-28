@@ -575,19 +575,26 @@
                 "turning it off asks nothing", harness.accessibility.requestCount == requests + 1,
                 "\(harness.accessibility.requestCount - requests)")
 
-            func expect(_ expected: String, _ name: String) throws {
-                let shown = try E2EAccessibilityControl.text(
-                    .value, for: "settings.accessibilityStatus", in: pane, context)
-                context.check(name, shown == expected, shown)
+            // What is drawn: on macOS 27.0 the accessibility value stays the old one until the next click.
+            func drawn() -> Data? { try? E2ESnapshot.png(of: pane, background: .windowBackgroundColor) }
+            func comeBack(trusted: Bool) {
+                harness.accessibility.isTrusted = trusted
+                NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: pane.window)
             }
+            let notAllowed = try context.unwrap("the Capture pane is drawn", drawn())
+            comeBack(trusted: true)
+            context.check(
+                "coming back from System Settings shows the granted permission",
+                await E2EWait.until { drawn().map { $0 != notAllowed } == true })
+            comeBack(trusted: false)
+            context.check(
+                "coming back from System Settings shows the withdrawn permission",
+                await E2EWait.until { drawn() == notAllowed })
             harness.accessibility.isTrusted = true
-            NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: pane.window)
-            await E2ESnapshot.settle(root)
-            try expect(String(localized: "Allowed"), "coming back from System Settings shows the granted permission")
-            harness.accessibility.isTrusted = false
             try await click("settings.accessibilityCheckAgain", tab: 2)
-            try expect(String(localized: "Not allowed"), "Check Again reports the withdrawn permission")
-            harness.accessibility.isTrusted = true
+            let status = try E2EAccessibilityControl.text(
+                .value, for: "settings.accessibilityStatus", in: pane, context)
+            context.check("Check Again reports the granted permission", status == String(localized: "Allowed"), status)
             try await click("settings.automaticScrolling", tab: 2)
             context.check(
                 "with Accessibility granted, the switch turns automatic scrolling on",

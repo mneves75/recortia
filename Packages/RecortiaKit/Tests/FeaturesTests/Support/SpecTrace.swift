@@ -99,10 +99,12 @@ enum SpecTrace {
         let trace = try Data(lines.map { try $0.json() }.joined(separator: Data("\n".utf8)))
         let (status, output) = try await conform(trace, to: spec, with: checker)
         let report = try JSONSerialization.jsonObject(with: output) as? [String: Any]
+        let wrong = min(report?["line"] as? Int ?? 0, lines.count)
+        let before = lines[max(0, wrong - 12)..<wrong].compactMap(\.action).joined(separator: ", ")
         #expect(
             status == 0 && report?["status"] as? String == "conforms"
                 && report?["matched"] as? Int == lines.count && report?["ignored"] as? Int == 0,
-            "\(spec), exit \(status): \(String(decoding: output, as: UTF8.self))")
+            "\(spec), exit \(status), after \(before): \(String(decoding: output, as: UTF8.self))")
     }
 
     /// Off the main actor: the checker blocks a thread until it is done.

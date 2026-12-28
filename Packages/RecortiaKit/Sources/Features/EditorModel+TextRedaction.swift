@@ -17,6 +17,8 @@ struct PendingTextRedaction {
     let assetID: AssetID
     /// The asset's source pixels under the cover, where the lines are looked for.
     let sourceArea: PixelRect
+    /// `noticeSerial` when it began.
+    let begun: Int
     var tasks: [Task<Void, Never>] = []
 }
 
@@ -68,7 +70,8 @@ extension EditorModel {
         }
         let request = session.requestIdentity()
         let sourceArea = regions[0]
-        textRedaction = PendingTextRedaction(request: request, cover: cover, assetID: assetID, sourceArea: sourceArea)
+        textRedaction = PendingTextRedaction(
+            request: request, cover: cover, assetID: assetID, sourceArea: sourceArea, begun: noticeSerial)
         let service = environment.sensitiveText
         let clock = environment.clock
         // Absolute and monotonic, taken now: a timer that starts or resumes late does not extend it.
@@ -119,10 +122,10 @@ extension EditorModel {
         }
         settleTextRedaction()
         if lines.isEmpty {
-            post(.textRedactionKeptArea)
+            post(.textRedactionKeptArea, begun: pending.begun)
         } else {
             selection = Set(lines.map { .mask($0) })
-            post(.textLinesCovered(lines.count))
+            post(.textLinesCovered(lines.count), begun: pending.begun)
         }
     }
 

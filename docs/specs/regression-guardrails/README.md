@@ -27,7 +27,7 @@ Then put the bug back and watch the rule fail. A rule that was never seen failin
 | Dangerous calls stay where they were reviewed: files, clipboard, links, time, waits, focus, fonts, other apps' windows, tasks without an owner, context menus | `SourceRuleTests` |
 | Every kind of work survives a lock, sleep, close, edit, lost permission and a second start, at every wait | `InterruptionTests`, `WorkInventoryTests` |
 | An answer that comes after the deadline is too late, whenever the timer wakes | `DeadlineTests` |
-| Every failure of a service is told, or changes nothing | `FailureTests` |
+| Every failure of a service is told, or changes nothing, and stays told whatever else ends after it | `FailureTests` |
 | What the settings ask of a capture happens, or its failure is told, also at a lock or a close | E2E `automatic-outcomes` |
 | A command is offered exactly when it does something, and is one undo step | `AvailabilityTests`, `EditorHistoryPropertyTests` |
 | No edit shows what a mask covers, and a gesture changes only what is under it | `EditorMaskPropertyTests`, `EditorPointerPropertyTests`, `MaskingAdmissionTests` |
@@ -79,6 +79,15 @@ it. A second untouched sample was planned (`SPARE` in [`sample.txt`](sample.txt)
 put back while the rules were written, so it proves nothing. The next real bugs will tell: add each one here as
 stopped or not.
 
+The first three came before these rules were merged. An independent review found them, and **no rule had stopped
+one of them**. Two were new mistakes in how an automatic scrolling capture ends. One was old: a success took the
+place of a failure that nobody had read yet. Now `ScrollPagePropertyTests` has pages that change all the time and
+apps that are too busy to answer, and `FailureTests` runs two kinds of work at once. The three are not in the table.
+
+Running 3,200 page simulations exposed two more ways to end a capture too early. Unchanged views counted even
+after the page loaded more content or while a step was still in progress. CI runs 320 seeds plus four selected
+cases. The seed controls whether the next view arrives before or after Resume, so a failure can be replayed.
+
 The other 27 say where the rules are weak:
 
 - **Only their own test failed (15).** Most are one wrong number or one wrong step inside a calculation: a budget
@@ -94,6 +103,9 @@ The other 27 say where the rules are weak:
 
 - The E2E scenarios run on pull requests that touch the app, take about 20 minutes and are not a required check.
   On a Mac whose screen is locked, scenarios that need the foreground fail; that says nothing about the app.
+- Hosted Macs run macOS 27.0.1. There the accessibility value of a text that changes in place can stay the old one,
+  while the new one is drawn. Settings › Capture gives each answer a text of its own for that. Nobody has checked
+  every other text, nor listened with VoiceOver.
 - Core Graphics on macOS 27.4 beta (26D5036l) can give a shape the color of another picture that is drawn at the
   same moment. Exports and previews take one lock (`RenderRaster.withContext`). What AppKit draws on the main
   thread does not.

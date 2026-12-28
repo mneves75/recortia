@@ -28,17 +28,26 @@ struct LibraryRaceTests {
 
     private final class Flag: Sendable { let isOver = Atomic(false) }
 
-    /// Swaps the two files until `work` returns.
+    /// Swaps the two files from before `work` starts until it returns. On a thread of its own: beside other
+    /// tests, a dispatch queue can leave the swaps waiting until the work is over.
     private static func swapping<Result>(_ a: URL, _ b: URL, while work: () throws -> Result) rethrows -> Result {
-        let flag = Flag(), group = DispatchGroup()
+        let flag = Flag(), swapped = DispatchSemaphore(value: 0), ended = DispatchSemaphore(value: 0)
         let (first, second) = (a.path, b.path)
-        DispatchQueue.global().async(group: group) {
-            while !flag.isOver.load(ordering: .relaxed) { _ = unsafe renamex_np(first, second, UInt32(RENAME_SWAP)) }
+        let rival = Thread {
+            let result = unsafe renamex_np(first, second, UInt32(RENAME_SWAP))
+            if result != 0 { Issue.record("The initial file swap failed") }
+            swapped.signal()
+            while !flag.isOver.load(ordering: .relaxed) {
+                _ = unsafe renamex_np(first, second, UInt32(RENAME_SWAP))
+            }
+            ended.signal()
         }
+        rival.start()
         defer {
             flag.isOver.store(true, ordering: .relaxed)
-            group.wait()
+            ended.wait()
         }
+        swapped.wait()
         return try work()
     }
 
@@ -56,7 +65,9 @@ struct LibraryRaceTests {
         let expected = try LibraryStitchExporter.renderPNG(items: items, in: folder, listedBy: identities)
         var exported = 0, refused = 0
         try Self.swapping(a, hidden) {
-            for _ in 0..<4_000 where exported < 400 || refused < 400 {
+            // A count of tries says nothing about how often the rival got the processor.
+            let end = ContinuousClock.now + .seconds(60)
+            while exported < 400 || refused < 400, ContinuousClock.now < end {
                 do {
                     let picture = try LibraryStitchExporter.renderPNG(items: items, in: folder, listedBy: identities)
                     exported += 1
@@ -82,7 +93,8 @@ struct LibraryRaceTests {
         let contents: Set<Data> = [try Self.png(Self.shown), try Self.png(Self.other)]
         for (url, data) in zip([a, hidden], contents) { try data.write(to: url) }
         var moved = 0
-        for _ in 0..<60 {
+        let end = ContinuousClock.now + .seconds(60)
+        while moved < 20, ContinuousClock.now < end {
             var identities = LibraryStore.ScanIdentities()
             let items = try store.scan(root: folder, identities: &identities)
             let outcome = try Self.swapping(a, hidden) { try store.trash(items, in: folder, listedBy: identities) }

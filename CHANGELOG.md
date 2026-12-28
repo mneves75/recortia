@@ -37,6 +37,8 @@ On 2026-10-16 the repository history was squashed into one commit and the releas
 - Free the memory of a closed editor and of a closed pin after a menu was opened in it. The picture stayed in memory
   until Recortia quit, or until another editor was used.
 - Draw the border of the image you drag out as clearly as other borders when Increase Contrast is on.
+- Keep the message about a failure until you dismiss it when other work ends after it. A pin or an export that ended
+  well took its place, also when nobody had read it yet.
 - Say nothing when a background image or an automatic step fails after another choice replaced it, or in an
   editor that is closed.
 
@@ -47,12 +49,14 @@ On 2026-10-16 the repository history was squashed into one commit and the releas
 - Name the Library, and the save and Library folders, in the message about settings that could not be verified. They
   were turned off and cleared without being mentioned.
 - Show in Settings that Accessibility was allowed as soon as you come back from System Settings. The pane went on
-  saying that it was not.
+  saying that it was not. On macOS 27.0, give VoiceOver the new answer too.
 - Write the permissions into the diagnostics file again after it was deleted.
 - Label a scrolling capture as partial when it was stopped after a view that could not be joined, or when the page
   was scrolled to its end during a pause. Both were labelled complete.
 - Keep the last view of a scrolling capture when a page with something moving on it, such as a cursor, stood still
   for a moment and then went on to its end. The capture could end before that view and be labelled complete.
+- Give automatic scrolling time to move again when the page loads more content or a scroll is still in progress.
+  A busy app that misses an end-of-page check no longer causes an extra scroll past a confirmed end.
 - Turn off the default framing buttons while the settings come from a newer Recortia, like the framing recipes and
   the saved colors. The framing seemed saved and was gone after the next start.
 - Forget a damaged recognition language. It became another language at the next start.

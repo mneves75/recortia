@@ -950,3 +950,14 @@ Branch `t3/liquid-glass-redesign` from `origin/main` `5d5afb6`. Spec and evidenc
   there waits until they are closed. The Homebrew cask, in another repository, still offers 0.27.0.
 - Next: #103 (0.30.0) starts from `4979ded`, also says build 49 and conflicts with `main` in 16 files. It needs
   `main` merged in and build 50.
+
+## 2026-12-28 — Regression checks (PR #105)
+
+- Classified 321 historical defects through 0.29.2. General rules caught 289 of 316 eligible cases
+  (91.5%). The initial blind sample caught 9 of 30. See [method and limits](docs/specs/regression-guardrails/README.md).
+- Replayed automatic captures with changing pages, delayed frames, interruptions and missing replies.
+  The first compact sample missed a regression after the in-flight step fix. A 3,200-seed run identified
+  seeds 2400, 1086 and 766 for scrolling past a confirmed end. Seed 3144 checks a step still in flight.
+- Checked the Swift session against ScrollSession.tla. Everystate visited 100 states and rejected 13
+  planted faults. The editor failure and Library swap suites passed locally. Hosted builds and both E2E
+  languages must still run on the updated PR.

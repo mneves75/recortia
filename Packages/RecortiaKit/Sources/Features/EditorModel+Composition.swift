@@ -42,11 +42,11 @@ extension EditorModel {
             environment.imageImporter.release(admission)
             return false
         }
-        let info: ImageAssetInfo
+        let info: ImageAssetInfo, begun = noticeSerial
         do throws(ImportFailure) {
             info = try await environment.imageImporter.importImage(admission)
         } catch {
-            post(.importFailed(error))
+            post(.importFailed(error), begun: begun)
             return false
         }
         guard !isClosed else {
@@ -303,11 +303,11 @@ extension EditorModel {
         }
         backgroundChoice += 1
         let choice = backgroundChoice
-        let info: ImageAssetInfo
+        let info: ImageAssetInfo, begun = noticeSerial
         do throws(ImportFailure) {
             info = try await environment.imageImporter.importImage(admission)
         } catch {
-            if choice == backgroundChoice { post(.importFailed(error)) }
+            if choice == backgroundChoice { post(.importFailed(error), begun: begun) }
             return false
         }
         // A background chosen while the image was read is the newer choice.

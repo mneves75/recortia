@@ -14,23 +14,28 @@ import Testing
 @Suite("A scrolling capture shows the page it was taken from")
 @MainActor
 struct ScrollPagePropertyTests {
-    @Test("Nothing is skipped, nothing missing goes unsaid, and scrolling reaches the end", arguments: 0..<8)
+    @Test("Nothing is skipped, nothing missing goes unsaid, and scrolling reaches the end", arguments: 0..<4)
     func captures(group: Int) async throws {
         var ends: [String: Int] = [:]
-        for seed in group * 40..<(group + 1) * 40 {
+        // Replay delayed views after a confirmed end, and a step still in flight after Resume.
+        let regressions = [2400, 1086, 766, 3144]
+        for seed in Array(group * 80..<(group + 1) * 80) + [regressions[group]] {
             var rng = SplitMix64(seed: UInt64(seed) &+ 0x5C10)
-            let capture = Capture(using: &rng)
+            // Most can go wrong at the end of a page: one step reaches the end of every second one, and nobody
+            // stops half of them before.
+            let capture = Capture(isShort: seed.isMultiple(of: 2), using: &rng)
+            let endsByItself = capture.isAutomatic && Bool.random(using: &rng)
+            let events = endsByItself ? Event.often.filter { $0 != .stop } : Event.often
             await capture.open()
             for _ in 0..<Int.random(in: 4...40, using: &rng) where capture.isRunning {
-                await capture.happen(Event.often.randomElement(using: &rng) ?? .time)
+                await capture.happen(events.randomElement(using: &rng) ?? .time)
             }
-            if capture.isRunning, Int.random(in: 0..<4, using: &rng) == 0 || !capture.isAutomatic {
-                await capture.happen(.stop)
-            }
+            if capture.isRunning, !endsByItself { await capture.happen(.stop) }
             await capture.finishInPeace()
             let broken = capture.broken
             guard broken.isEmpty else {
                 Issue.record("seed \(seed), \(capture.story): \(broken.joined(separator: "; "))")
+                capture.model.discard()
                 return
             }
             ends[capture.ending, default: 0] += 1
@@ -68,25 +73,38 @@ private final class Page {
     let tellsItsEnd: Bool
     /// Something on it changes all the time, such as a film: there is always another view.
     let isRestless: Bool
+    /// How often it loads more once someone has seen its end, as a feed does.
+    private(set) var loadsMore: Int
+    /// Which questions whether it is at its end get no answer, in turn: the app that shows it can be busy.
+    let leavesUnanswered: [Bool]
     var place = 0
     var isStalled = false { didSet { if isStalled { hasStalled = true } } }
     private(set) var hasStalled = false
     /// How often the reader scrolled it or paused.
     var disturbances = 0
-    /// Something else on it changed. A view of that can wait behind a step and be read after it; the session
-    /// takes it for the answer, scrolls again and stays a step ahead. When a view between two steps is then
-    /// lost as well, the capture pauses and says that it cannot join the next one.
-    var hasBlinked = false
+    /// Something else on it changed, or the reader scrolled it during a step. A view of that can wait behind the
+    /// step and be read after it; the session takes it for the answer, scrolls again and stays a step ahead.
+    /// When a view between two steps is then lost as well, the capture pauses and says that it cannot join the
+    /// next one.
+    var hasOtherViews = false
 
-    init(using rng: inout SplitMix64) {
-        length = Int.random(in: 120...700, using: &rng)
-        tellsItsEnd = Int.random(in: 0..<4, using: &rng) > 0
-        isRestless = Int.random(in: 0..<4, using: &rng) == 0
+    init(isShort: Bool, using rng: inout SplitMix64) {
+        length = Int.random(in: isShort ? 110...160 : 120...700, using: &rng)
+        tellsItsEnd = Int.random(in: 0..<8, using: &rng) > 0
+        isRestless = Int.random(in: 0..<4, using: &rng) < (isShort ? 2 : 1)
+        loadsMore = max(0, Int.random(in: -1...2, using: &rng))
+        let isBusy = Bool.random(using: &rng)
+        leavesUnanswered = (0..<7).map { _ in isBusy && Int.random(in: 0..<3, using: &rng) == 0 }
     }
 
     var end: Int { length - Self.view }
     func scroll(by distance: Int) { place = min(end, max(0, place + distance)) }
     func grow() { (length, hasGrown) = (length + 80, true) }
+    func loadMore() {
+        guard loadsMore > 0 else { return }
+        loadsMore -= 1
+        grow()
+    }
 }
 
 /// The screen: a few of the newest views wait until they are taken, each one with its place on the page.
@@ -152,7 +170,7 @@ private final class Joiner: ScrollStitchService {
         stationary = 0
         guard place > last, place - last <= Page.view - Page.overlap else {
             isMissingAView = true
-            if disturbances == joinedAfter, !page.hasBlinked { skipped = "from \(last) to \(place)" }
+            if disturbances == joinedAfter, !page.hasOtherViews { skipped = "from \(last) to \(place)" }
             return .ambiguous(place < last ? .reversedDirection : .ambiguousMatch)
         }
         places.append(place)
@@ -170,24 +188,29 @@ private final class Scroller: AutoScrollService {
     let page: Page
     let landing = Pending<Void>()
     private(set) var left = 0
-    /// How many views were joined, and what had happened to the page, when it last said that it was at its end.
-    private var saidEnd: (views: Int, disturbances: Int)?
+    /// What had happened to the page when it last said that it was at its end, and where that was.
+    private var saidEndAfter: Int?
+    private(set) var saidEnd: Int?
     private(set) var wentPastEnd = false
-    private let joiner: Joiner
+    /// What had happened to the page when the last step moved it; nil when that step did not.
+    private(set) var movedAfter: Int?
+    private var questions = 0
+    private(set) var hasGivenNoAnswer = false
 
-    init(page: Page, joiner: Joiner) { (self.page, self.joiner) = (page, joiner) }
+    init(page: Page) { self.page = page }
 
     func step(_ target: CaptureTarget, direction: ScrollCaptureDirection) async -> AutoScrollStep {
         // The live one gives up when the task that asked for the step is canceled, before or during it.
         guard !Task.isCancelled else { return .targetLost }
         // What is around the page would scroll instead.
-        if let saidEnd, saidEnd == (joiner.acceptedFrameCount, page.disturbances), page.place == page.end {
-            wentPastEnd = true
-        }
+        if saidEndAfter == page.disturbances, page.place == page.end { wentPastEnd = true }
         left = Page.step
+        let start = (place: page.place, disturbances: page.disturbances)
+        movedAfter = nil
         await landing.wait()
         guard !Task.isCancelled else { return .targetLost }
         move(left)
+        if page.place > start.place, page.disturbances == start.disturbances { movedAfter = start.disturbances }
         return .scrolled
     }
 
@@ -201,8 +224,15 @@ private final class Scroller: AutoScrollService {
     func stop() {}
     func isAtEnd(_ target: CaptureTarget, direction: ScrollCaptureDirection) async -> Bool? {
         guard page.tellsItsEnd else { return nil }
-        saidEnd = page.place == page.end ? (joiner.acceptedFrameCount, page.disturbances) : nil
-        return page.place == page.end
+        defer { questions += 1 }
+        guard !page.leavesUnanswered[questions % page.leavesUnanswered.count] else {
+            hasGivenNoAnswer = true
+            return nil
+        }
+        let isAtEnd = page.place == page.end
+        (saidEndAfter, saidEnd) = isAtEnd ? (page.disturbances, page.end) : (nil, nil)
+        if isAtEnd { page.loadMore() }
+        return isAtEnd
     }
 }
 
@@ -215,16 +245,21 @@ private final class Capture {
     let isAutomatic: Bool
     /// The person stops it right after Resume, while the next view is still being matched.
     private let isHasty: Bool
+    /// The view after Resume comes when a step is already on its way.
+    private let isSlow: Bool
     private var events: [Event] = []
     private var shown = -1
     private var stopped = false, isStuck = false
+    /// The last view came while the capture was paused, so nobody looked at it.
+    private var lastViewWasDropped = false
 
-    init(using rng: inout SplitMix64) {
-        page = Page(using: &rng)
+    init(isShort: Bool, using rng: inout SplitMix64) {
+        page = Page(isShort: isShort, using: &rng)
         joiner = Joiner(page: page, fixedEndLength: Bool.random(using: &rng) ? 12 : 0)
-        scroller = Scroller(page: page, joiner: joiner)
-        isAutomatic = Int.random(in: 0..<4, using: &rng) > 0
+        scroller = Scroller(page: page)
+        isAutomatic = Int.random(in: 0..<8, using: &rng) > 0
         isHasty = Int.random(in: 0..<4, using: &rng) == 0
+        isSlow = Bool.random(using: &rng)
         settings.update { [isAutomatic] in $0.automaticScrollingEnabled = isAutomatic }
         model = ScrollSessionModel(
             frames: screen, stitcher: joiner, autoScroller: scroller,
@@ -251,10 +286,12 @@ private final class Capture {
 
     func happen(_ event: Event) async {
         events.append(event)
+        // Something that changes all the time has given new views before anything but a match can happen.
+        if page.isRestless, event != .matchEnds { await fillWithViews() }
         switch event {
         case .blinks: blink()
         case .matchEnds, .matchEndsLate: joiner.matches.resolve(())
-        case .stepMoves, .stepLands: scroller.landing.resolve(())
+        case .stepMoves, .stepLands: await land()
         case .stepHalfMoves: if scroller.landing.waiterCount > 0 { scroller.move(Page.step / 2) }
         case .time: await pass(0.4)
         case .longTime: await pass(1.5)
@@ -282,15 +319,33 @@ private final class Capture {
     }
 
     private func pass(_ seconds: Double) async {
-        if page.isRestless {
-            blink()
-            await drain(24)
-        }
+        if page.isRestless { await fillWithViews() }
         clock.advance(bySeconds: seconds)
     }
 
+    /// The page moves at the end of a step, and that takes long enough for several views of a restless one.
+    private func land() async {
+        if page.isRestless {
+            for _ in 0..<2 {
+                await fillWithViews()
+                joiner.matches.resolve(())
+                await drain(24)
+            }
+            await fillWithViews()
+        }
+        scroller.landing.resolve(())
+    }
+
+    /// One view is being matched, and the others wait.
+    private func fillWithViews() async {
+        for _ in 0..<3 {
+            blink()
+            await drain(24)
+        }
+    }
+
     private func blink() {
-        page.hasBlinked = true
+        page.hasOtherViews = true
         show()
     }
 
@@ -301,11 +356,13 @@ private final class Capture {
 
     private func scrollByReader(_ distance: Int) {
         page.disturbances += 1
+        if scroller.landing.waiterCount > 0 { page.hasOtherViews = true }
         page.scroll(by: distance)
     }
 
     private func show() {
         shown = page.place
+        lastViewWasDropped = isPaused
         screen.show(page.place, after: page.disturbances)
     }
 
@@ -322,13 +379,15 @@ private final class Capture {
             } else if isPaused {
                 page.disturbances += 1
                 page.place = joiner.places.last ?? page.place
-                show()
-                model.resume()
-                guard isHasty else { continue }
+                // The view of that place comes before Resume or after it. In the same turn, chance would decide.
+                if isSlow { model.resume() } else { show() }
                 await drain(24)
+                if isSlow { show() } else { model.resume() }
+                await drain(24)
+                guard isHasty else { continue }
                 stop()
             } else if scroller.landing.waiterCount > 0 {
-                scroller.landing.resolve(())
+                await land()
             } else if !isAutomatic {
                 stop()
             } else {
@@ -369,7 +428,19 @@ private final class Capture {
         // Without Stop, the page ends it. A part that the reader scrolled past while it was paused is
         // missing, as is the rest of a page that stood still for several steps, and then it says so.
         let reason = String(describing: model.partialReason)
-        if joiner.places.last != page.end {
+        // Without an answer, without a view since the pause, or when the reader has scrolled back, nobody knows
+        // that this was all.
+        let hasScrolledBack = page.disturbances > 0 && page.place != page.end
+        if scroller.hasGivenNoAnswer || lastViewWasDropped || hasScrolledBack, model.partialReason == .stoppedMoving {
+            return broken
+        }
+        if model.partialReason == .stoppedMoving, scroller.movedAfter == page.disturbances,
+            joiner.places.last != page.place
+        {
+            broken.append("it reports a stop at \(joiner.places.last ?? 0), but the last step moved it")
+        }
+        // What it loads after its last answer comes too late.
+        if joiner.places.last != scroller.saidEnd ?? page.end {
             if model.partialReason != .stoppedMoving || (page.disturbances == 0 && !page.hasStalled) {
                 broken.append("it ended by itself at \(joiner.places.last ?? 0) of \(page.end), \(reason)")
             }

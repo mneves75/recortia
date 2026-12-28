@@ -180,11 +180,11 @@ final class World {
         otherExport = Task.immediate { _ = await other.export(.print) }
     }
 
-    /// Starts the work in this turn, as the app does.
-    func start() {
+    /// Starts the work, or `other` beside it, in this turn, as the app does.
+    func start(_ other: Work? = nil) {
         running.append(
             Task.immediate {
-                let told = await perform()
+                let told = await perform(other ?? work)
                 finished += 1
                 return told
             })
@@ -202,7 +202,7 @@ final class World {
     }
 
     /// The person's steps and what they start. True when a failure was told.
-    private func perform() async -> Bool {
+    private func perform(_ work: Work) async -> Bool {
         switch work {
         case .captureRegion: return await captureRegion(delay: 0)
         case .captureAfterDelay: return await captureRegion(delay: 3)
@@ -297,6 +297,8 @@ final class World {
             return true
         case .editorOutputPreview:
             editor?.setShowsOutputPreview(true)
+            // Refused, with the reason, while a redaction looks for lines.
+            guard editor?.showsOutputPreview == true else { return true }
             _ = await until { self.editor?.isOutputPreviewCurrent == true || self.editor?.isPreviewReady == false }
             return editor?.isPreviewReady == false
         case .recognizeText:
