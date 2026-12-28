@@ -44,6 +44,18 @@ struct WorkInventoryTests {
         "Editor/EditorInspectorView.swift pending": .goesOn("draws the previews of the framing recipes"),
     ]
 
+    /// Functions of `AppModel` that start a task without counting it, so that Recortia can quit in between.
+    private static let tasksQuitDoesNotWaitFor: [String: String] = [
+        "chooseImageFile": "its panel keeps the app in use, and importImage counts the rest",
+        "decideQuit": "is the decision",
+        "observeShortcutReleases": "reads the shortcuts again",
+        "perform": "looks for an update or opens the page for a report",
+        "prepareCaptureWindows": "builds windows for the next capture",
+        "startScrollingCapture": "Quit reads scrollingCaptureStart itself",
+        "watchHeldShortcuts": "asks whether another app gave a shortcut back",
+        "wire": "opens a pin, whose window is open",
+    ]
+
     private enum AppTask {
         case ends(by: String)
         case goesOn(String)
@@ -107,6 +119,19 @@ struct WorkInventoryTests {
         #expect(stop.contains("UnattendedWork("), "the app ends the features' work through the list the tests use")
         for (task, end) in Self.appTasks {
             if case .ends(let call) = end { #expect(stop.contains(call), "nothing ends \(task)") }
+        }
+    }
+
+    @Test("Quit after the last window waits for every task that AppModel starts, or it says why not")
+    func quitWaits() throws {
+        let app = try #require(SwiftSource.files(in: "RecortiaApp")["App/AppModel.swift"])
+        let functions = app.split(separator: /\bfunc\s+/).dropFirst().filter { $0.contains(/\bTask(?:\.\w+)?\s*[({]/) }
+        try #require(functions.count > 8, "the scan works")
+        let uncounted = functions.filter { !$0.contains("InFlight += 1") }.map { String($0.prefix { $0 != "(" }) }
+        Self.expect(Set(uncounted), haveReasonsIn: Self.tasksQuitDoesNotWaitFor)
+        let decision = try #require(functions.first { $0.hasPrefix("decideQuit(") })
+        for counter in Set(app.matches(of: /\b(\w+InFlight) \+= 1/).map(\.output.1)) {
+            #expect(decision.contains(counter), "nobody waits for \(counter)")
         }
     }
 

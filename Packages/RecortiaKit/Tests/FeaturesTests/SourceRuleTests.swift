@@ -14,6 +14,8 @@ struct SourceRuleTests {
         let pattern: String
         /// How often each file may do it, by the end of its path.
         var allowed: [String: Int] = [:]
+        /// The folder it is about.
+        var folder = ""
         /// What must follow the call before the next call or function.
         var needs: String?
         /// What a file with the call must also contain.
@@ -88,14 +90,14 @@ struct SourceRuleTests {
         Rule(
             name: "Time that passes is not read from the wall clock",
             instead: "Clock.uptime(), which a changed date and a sleep of the Mac do not disturb",
-            pattern: #"\bDate\(\)|\bDate\.now\b|\bCFAbsoluteTimeGetCurrent\b|\btimeIntervalSinceNow\b"#,
+            pattern: #"\bDate\(\)|\bDate\.now\b|\bCFAbsoluteTimeGetCurrent\b|\btimeIntervalSince(?:Now\b|\()"#,
             allowed: [
                 // The date a file or a name carries.
                 "Features/LibraryModel.swift": 1, "MacPlatform/LibraryStore.swift": 2,
                 "MacPlatform/ScreenCaptureService.swift": 1, "App/FilePanelPresenter.swift": 1,
                 "App/AppServices.swift": 1, "Settings/SettingsView.swift": 1, "Editor/EditorWindowManager.swift": 1,
             ],
-            wrong: ["let deadline = Date().addingTimeInterval(600)", "if limit.timeIntervalSinceNow < 0 {}"],
+            wrong: ["let deadline = Date().addingTimeInterval(600)", "clock.now().timeIntervalSince(startedAt)"],
             right: ["let deadline = clock.uptime() + .seconds(600)", "Date(timeIntervalSince1970: 0)"]),
         Rule(
             name: "Waits go through the clock the tests hold",
@@ -111,6 +113,34 @@ struct SourceRuleTests {
             ],
             wrong: ["try await Task.sleep(for: .seconds(600))"],
             right: ["try await clock.sleep(for: deadline - clock.uptime())"]),
+        Rule(
+            name: "Work the app starts has an owner",
+            instead: "a kept task that AppModel.stopUnattendedWork ends, or a model that a lock stops",
+            pattern: #"[^=\s]\s*\bTask(?:\.immediate|\.detached)?\s*(?:\([^)\n]*\))?\s*\{"#,
+            allowed: [
+                // Counted for Quit, or why not: `WorkInventoryTests`.
+                "App/AppModel.swift": 9,
+                // Asks a model that a lock and sleep stop.
+                "Capture/QuickActionsPanel.swift": 1, "Editor/EditorCanvasView.swift": 1,
+                "Editor/EditorWindowManager.swift": 7, "Editor/EditorInspectorView.swift": 4,
+                "Pins/PinPanels.swift": 2, "Library/LibraryView.swift": 3, "Scroll/ScrollUIController.swift": 2,
+                // Comes back to the main actor with an answer, or on a later turn, and looks again there.
+                "App/AppPresence.swift": 1, "App/DragChip.swift": 1, "App/FilePanelPresenter.swift": 1,
+                "App/GlobalShortcuts.swift": 1, "App/ObservationLoop.swift": 1, "App/StatusBarController.swift": 1,
+                "App/SystemEventMonitor.swift": 1, "Capture/RegionOverlay.swift": 1, "Editor/EditorCommands.swift": 1,
+                // Shows a message, or lets go of something.
+                "App/MessagePresenter.swift": 1, "Capture/CaptureUIController.swift": 1,
+                "App/LiveScrolling.swift": 1, "App/LiveServices.swift": 3, "Settings/SettingsView.swift": 3,
+            ],
+            folder: "RecortiaApp",
+            wrong: ["guard ok else { return }\nTask { @MainActor [weak actions] in actions?.perform(command) }"],
+            right: ["pendingChoice = Task { @MainActor [weak actions] in }", "if !Task.isCancelled { show() }"]),
+        Rule(
+            name: "The address of an object is not its name",
+            instead: "a number that only goes up, such as renderSerial: a new object can get the address of an old one",
+            pattern: #"\bObjectIdentifier\("#,
+            wrong: ["let key = CacheKey(image: ObjectIdentifier(image))"],
+            right: ["let key = CacheKey(serial: model.renderSerial)"]),
         Rule(
             name: "Links are opened in few places",
             instead: "ExternalLinkOpenerService, after the host was checked",
@@ -277,7 +307,7 @@ struct SourceRuleTests {
         let sources = try Self.shippedSources()
         try #require(sources.count > 150, "the scan found only \(sources.count) files")
         var unused = rule.allowed
-        for (path, source) in sources.sorted(by: { $0.key < $1.key }) {
+        for (path, source) in sources.sorted(by: { $0.key < $1.key }) where path.hasPrefix(rule.folder) {
             let place = rule.allowed.keys.first { path.hasSuffix("/" + $0) }
             let limit = place.flatMap { rule.allowed[$0] } ?? 0
             let found = try rule.violations(in: source)

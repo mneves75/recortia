@@ -136,7 +136,9 @@ private final class Place: CustomStringConvertible {
         let letters = ["a", "Z", "é", "e\u{301}", "漢", "👩‍👩‍👧", " ", "(2)", "."]
         var name = "s"
         for _ in 0..<often(6, [0, 18, 40, 140, 230]) { name += letters.randomElement(using: &random) ?? "" }
-        self.name = name + "x.png"
+        self.name =
+            name
+            + often("x.png", ["x.png", "." + String(repeating: "y", count: Int.random(in: 190...260, using: &random))])
         seed = random.next()
         snapshot = TestSupport.snapshot(suggestedFilename: self.name)
         folder = home.appending(path: "Pictures é", directoryHint: .isDirectory)
@@ -224,6 +226,8 @@ private final class Place: CustomStringConvertible {
         unsafe system.writeBytes = Self.writer(disk, seed: seed)
         let sink = FileSink(fileSystem: system)
         let before = entries
+        // The app chooses this name, so nobody can shorten it.
+        if kind == .unique, !isPossible || target.hasPrefix(".") { problems.append("chose the name \(target)") }
         do throws(SinkError) {
             let url =
                 try kind == .unique
