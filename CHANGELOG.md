@@ -37,6 +37,8 @@ On 2026-10-16 the repository history was squashed into one commit and the releas
 - Offer Freeze only while an area is being selected.
 - Label a scrolling capture as partial when it was stopped after a view that could not be joined, or when the page
   was scrolled to its end during a pause. Both were labelled complete.
+- Keep the last view of a scrolling capture when a page with something moving on it, such as a cursor, stood still
+  for a moment and then went on to its end. The capture could end before that view and be labelled complete.
 - Forget a damaged recognition language. It became another language at the next start.
 - Write six Brazilian Portuguese titles in the editor in sentence case, like the others.
 

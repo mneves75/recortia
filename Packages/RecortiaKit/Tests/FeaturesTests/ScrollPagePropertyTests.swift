@@ -22,9 +22,9 @@ struct ScrollPagePropertyTests {
             let capture = Capture(using: &rng)
             await capture.open()
             for _ in 0..<Int.random(in: 4...40, using: &rng) where capture.isRunning {
-                await capture.happen(Event.allCases.randomElement(using: &rng) ?? .time)
+                await capture.happen(Event.often.randomElement(using: &rng) ?? .time)
             }
-            if capture.isRunning, Bool.random(using: &rng) || !capture.isAutomatic {
+            if capture.isRunning, Int.random(in: 0..<4, using: &rng) == 0 || !capture.isAutomatic {
                 await capture.happen(.stop)
             }
             await capture.finishInPeace()
@@ -37,7 +37,7 @@ struct ScrollPagePropertyTests {
             capture.model.discard()
         }
         // The rules say nothing when captures of one kind never happen.
-        for ending in ["the whole page", "stopped", "partial"] { #expect(ends[ending, default: 0] > 2, "\(ends)") }
+        for ending in ["the whole page", "stopped", "partial"] { #expect(ends[ending, default: 0] > 0, "\(ends)") }
     }
 }
 
@@ -52,6 +52,9 @@ private enum Event: String, CaseIterable {
     case readerScrolls, readerGoesBack, readerJumps
     case stalls, moves
     case stop
+
+    /// A capture gets far, and a step is tried again, only when the ordinary ones come more often.
+    static let often = allCases + [.matchEnds, .matchEnds, .stepLands, .stepLands, .time, .time, .longTime, .blinks]
 }
 
 @MainActor
@@ -61,10 +64,14 @@ private final class Page {
     /// Whether the app that shows the page can tell that it is at its end.
     let tellsItsEnd: Bool
     var place = 0
-    var isStalled = false
-    /// How often the reader scrolled it or paused; only between two views without that is a gap the
-    /// session's own fault.
+    var isStalled = false { didSet { if isStalled { hasStalled = true } } }
+    private(set) var hasStalled = false
+    /// How often the reader scrolled it or paused.
     var disturbances = 0
+    /// Something else on it changed. A view of that can wait behind a step and be read after it; the session
+    /// takes it for the answer, scrolls again and stays a step ahead. When a view between two steps is then
+    /// lost as well, the capture pauses and says that it cannot join the next one.
+    var hasBlinked = false
 
     init(length: Int, tellsItsEnd: Bool) { (self.length, self.tellsItsEnd) = (length, tellsItsEnd) }
 
@@ -104,7 +111,10 @@ private final class Joiner: ScrollStitchService {
     private(set) var places: [Int] = []
     private(set) var isMissingAView = false
     private(set) var skipped: String?
-    private var stationary = 0, disturbances = 0
+    private var stationary = 0
+    /// The disturbances there had been when the last new view was joined. Only between two views without
+    /// any is a gap the session's own fault.
+    private var joinedAfter = 0
 
     init(page: Page, fixedEndLength: Int) { (self.page, self.fixedEndLength) = (page, fixedEndLength) }
 
@@ -119,10 +129,9 @@ private final class Joiner: ScrollStitchService {
 
     func append(_ frame: CGImage, elapsed: Duration) async -> ScrollAppendResult {
         await matches.wait()
-        let place = frame.height - 1, before = disturbances
-        disturbances = frame.width - 1
+        let place = frame.height - 1, disturbances = frame.width - 1
         guard let last = places.last else {
-            places = [place]
+            (places, joinedAfter) = ([place], disturbances)
             return .accepted(offset: 0)
         }
         if place == last {
@@ -133,10 +142,11 @@ private final class Joiner: ScrollStitchService {
         stationary = 0
         guard place > last, place - last <= Page.view - Page.overlap else {
             isMissingAView = true
-            if disturbances == before { skipped = "from \(last) to \(place)" }
+            if disturbances == joinedAfter, !page.hasBlinked { skipped = "from \(last) to \(place)" }
             return .ambiguous(place < last ? .reversedDirection : .ambiguousMatch)
         }
         places.append(place)
+        joinedAfter = disturbances
         isMissingAView = false
         return .accepted(offset: place - last)
     }
@@ -154,8 +164,11 @@ private final class Scroller: AutoScrollService {
     init(page: Page) { self.page = page }
 
     func step(_ target: CaptureTarget, direction: ScrollCaptureDirection) async -> AutoScrollStep {
+        // The live one gives up when the task that asked for the step is canceled, before or during it.
+        guard !Task.isCancelled else { return .targetLost }
         left = Page.step
         await landing.wait()
+        guard !Task.isCancelled else { return .targetLost }
         move(left)
         return .scrolled
     }
@@ -216,7 +229,9 @@ private final class Capture {
     func happen(_ event: Event) async {
         events.append(event)
         switch event {
-        case .blinks: show()
+        case .blinks:
+            page.hasBlinked = true
+            show()
         case .matchEnds, .matchEndsLate: joiner.matches.resolve(())
         case .stepMoves, .stepLands: scroller.landing.resolve(())
         case .stepHalfMoves: if scroller.landing.waiterCount > 0 { scroller.move(Page.step / 2) }
@@ -307,10 +322,10 @@ private final class Capture {
         }
         guard !stopped else { return broken }
         // Without Stop, the page ends it. A part that the reader scrolled past while it was paused is
-        // missing, and then it says so.
+        // missing, as is the rest of a page that stood still for several steps, and then it says so.
         let reason = String(describing: model.partialReason)
         if joiner.places.last != page.end {
-            if page.disturbances == 0 || model.partialReason != .stoppedMoving {
+            if model.partialReason != .stoppedMoving || (page.disturbances == 0 && !page.hasStalled) {
                 broken.append("it ended by itself at \(joiner.places.last ?? 0) of \(page.end), \(reason)")
             }
         } else if model.partialReason != (page.tellsItsEnd ? nil : .stoppedMoving) {

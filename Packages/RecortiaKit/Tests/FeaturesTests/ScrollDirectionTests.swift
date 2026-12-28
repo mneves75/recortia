@@ -68,9 +68,9 @@ struct ScrollDirectionTests {
         h.settings.update { $0.scrollCaptureDirection = .horizontal }
         h.scroller.atEnd = true
         // Two moves, then the stationary frames that end an automatic capture.
-        h.stitcher.script = [.accepted(offset: 0), .accepted(offset: 40), .stationary, .stationary, .stationary]
+        h.stitcher.script = [.accepted(offset: 0), .accepted(offset: 40)] + Array(repeating: .stationary, count: 5)
         await h.startCollecting()
-        for index in 0..<5 {
+        for index in 0..<7 {
             h.frames.deliver(width: 8, height: 6)
             await waitFor("frame \(index)") {
                 h.model.state == .reviewing || (h.frames.frames.waiterCount == 1 && h.stitcher.appendCount == index + 1)
@@ -79,7 +79,7 @@ struct ScrollDirectionTests {
         await waitFor("reviewing") { h.model.state == .reviewing }
         #expect(!h.scroller.stepDirections.isEmpty)
         #expect(h.scroller.stepDirections.allSatisfy { $0 == .horizontal }, "\(h.scroller.stepDirections)")
-        #expect(h.scroller.endQueryDirections == [.horizontal])
+        #expect(h.scroller.endQueryDirections == [.horizontal, .horizontal, .horizontal])
         #expect(h.model.partialReason == nil)
         #expect(h.model.outputSize == PixelSize(width: 48, height: 6))
         #expect(h.model.seams == [8], "a seam is the column where the second frame joins")

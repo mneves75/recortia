@@ -161,11 +161,13 @@ TimerFired(asks) ==
                ELSE IF asks THEN [r EXCEPT !.asked = "sent"]
                ELSE Queued(r)
     /\ UNCHANGED <<away, command>>
-\* Either answer ends the capture; it decides only whether the result is labeled partial.
+\* The answer decides whether the result is labeled partial. A yes can be newer than the view that led
+\* to the question: then the views that still wait are looked at first.
 EndAnswered ==
     /\ s.asked # "none"
     /\ LET r == [s EXCEPT !.asked = "none"]
-       IN s' = IF ~Scrolls \/ (s.asked = "stale" /\ "staleEndCounts" \notin Bugs) THEN r ELSE Finished(r)
+       IN IF ~Scrolls \/ (s.asked = "stale" /\ "staleEndCounts" \notin Bugs) THEN s' = r
+          ELSE s' = Queued(r) \/ s' = Finished(r)
     /\ UNCHANGED <<away, command>>
 
 ---- \* The review

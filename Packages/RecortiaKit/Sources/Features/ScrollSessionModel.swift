@@ -83,6 +83,8 @@ public final class ScrollSessionModel {
     @ObservationIgnored private var deadlineTask: Task<Void, Never>?
     @ObservationIgnored private var settleTask: Task<Void, Never>?
     @ObservationIgnored private var unansweredSteps = 0
+    /// How often in a row a view showed nothing new and the target said that its page is at the end.
+    @ObservationIgnored private var endAnswers = 0
     @ObservationIgnored private var rejectedAppendPartial: ScrollPartialReason?
     /// A view was dropped while paused, and none since shows that the page is back at the last joined one.
     @ObservationIgnored private var missedView = false
@@ -200,7 +202,7 @@ public final class ScrollSessionModel {
     public func resume() {
         guard machine.resume() else { return }
         guard mode == .automatic, acceptedFrames > 0, let target, let id = machine.sessionID else { return }
-        unansweredSteps = 0
+        (unansweredSteps, endAnswers) = (0, 0)
         settleTask?.cancel()
         startStep(target, id: id)
     }
@@ -434,7 +436,7 @@ public final class ScrollSessionModel {
     private func applyStitchResult(_ result: ScrollAppendResult) -> Bool {
         switch result {
         case .accepted:
-            unansweredSteps = 0
+            (unansweredSteps, endAnswers) = (0, 0)
             return true
         case .stationary:
             return true
@@ -455,6 +457,12 @@ public final class ScrollSessionModel {
         let isAtEnd = await confirmsEnd(target)
         guard isCurrent(id), machine.pendingFinish == nil else { return .finished }
         guard state == .collecting, mode == .automatic, machine.pauseEpoch == epoch else { return .skipAutoStep }
+        // The page can have moved to its end after this view was taken, and the view of the end can still
+        // wait behind others. Only a view taken after that answer shows that nothing is missing.
+        if isAtEnd {
+            endAnswers += 1
+            if endAnswers < ScrollStitcher.endOfPageStationaryFrames { return .proceed }
+        }
         finishCollecting(partial: isAtEnd ? nil : .stoppedMoving)
         return .finished
     }
@@ -533,7 +541,8 @@ public final class ScrollSessionModel {
     private func settleElapsed(_ target: CaptureTarget, id: UUID) async {
         guard isCurrent(id) else { return }
         unansweredSteps += 1
-        guard unansweredSteps >= ScrollStitcher.endOfPageStationaryFrames else {
+        // Nothing waited behind the last view, so one answer is enough here.
+        guard unansweredSteps >= ScrollStitcher.endOfPageStationaryFrames || endAnswers > 0 else {
             startStep(target, id: id)
             return
         }
@@ -653,7 +662,7 @@ public final class ScrollSessionModel {
         deadlineTask = nil
         settleTask?.cancel()
         settleTask = nil
-        unansweredSteps = 0
+        (unansweredSteps, endAnswers) = (0, 0)
     }
 
     private func stopStream(shouldStopFrames: Bool) {
