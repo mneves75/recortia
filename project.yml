@@ -13,8 +13,10 @@ settings:
     SWIFT_VERSION: "6.0"
     SWIFT_STRICT_CONCURRENCY: complete
     SWIFT_APPROACHABLE_CONCURRENCY: YES
-    SWIFT_TREAT_WARNINGS_AS_ERRORS: NO
-    GCC_TREAT_WARNINGS_AS_ERRORS: NO
+    # A warning stops the build, except a deprecation: a new SDK can add those to code that still works.
+    SWIFT_TREAT_WARNINGS_AS_ERRORS: YES
+    GCC_TREAT_WARNINGS_AS_ERRORS: YES
+    OTHER_SWIFT_FLAGS: $(inherited) -Wwarning DeprecatedDeclaration
     ENABLE_USER_SCRIPT_SANDBOXING: YES
     DEAD_CODE_STRIPPING: YES
     DEVELOPMENT_TEAM: Q96FUTC5G8

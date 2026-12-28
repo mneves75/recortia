@@ -1,9 +1,16 @@
 name: E2E
 
 # The scenarios drive a real app in the foreground, so they need an unlocked, idle console. This
-# runs them on hosted Macs in both languages:
+# runs them on hosted Macs in both languages, for each pull request that changes what they drive: many
+# past layout and menu mistakes are visible only here, and nobody remembered to start them by hand. Also:
 #   gh workflow run e2e.yml --ref <branch> [-f only=<id>,<id>]
 on:
+  pull_request:
+    paths:
+      - RecortiaApp/**
+      - Packages/RecortiaKit/Sources/**
+      - scripts/e2e.sh
+      - .github/workflows/e2e.yml
   workflow_dispatch:
     inputs:
       only:
@@ -11,6 +18,10 @@ on:
 
 permissions:
   contents: read
+
+concurrency:
+  group: e2e-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
 
 env:
   RECORTIA_TOOLCHAIN_MODE: stable
