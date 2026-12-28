@@ -19,7 +19,7 @@ struct SourceRuleTests {
         /// What must follow the call before the next call or function.
         var needs: String?
         /// What a file with the call must also contain.
-        var alongside: String?
+        var alongside: [String] = []
         /// Code the rule must find, and code it must leave alone.
         let wrong: [String]
         let right: [String]
@@ -29,7 +29,7 @@ struct SourceRuleTests {
         func violations(in source: String) throws -> Int {
             // By default a word boundary is the one of a text editor, and `a.b` is one word.
             let found = source.matches(of: try Regex(pattern).wordBoundaryKind(.simple))
-            if let alongside, source.contains(alongside) { return 0 }
+            if !alongside.isEmpty, alongside.allSatisfy(source.contains) { return 0 }
             guard let needs else { return found.count }
             let end = try Regex(pattern + #"|\bfunc\b"#).wordBoundaryKind(.simple)
             return found.count { match in
@@ -141,6 +141,35 @@ struct SourceRuleTests {
             pattern: #"\bObjectIdentifier\("#,
             wrong: ["let key = CacheKey(image: ObjectIdentifier(image))"],
             right: ["let key = CacheKey(serial: model.renderSerial)"]),
+        Rule(
+            name: "A wait ends only the notice it was started for",
+            instead: "the notice's own id or serial, looked at again after the wait: the next notice can say the same",
+            pattern:
+                #"(?:\.sleep\(|\bwaitToDismiss\(|oticeTimer\()(?:(?!\bfunc\b|\bid ==|erial ==)[\s\S]){0,500}?(?:\bdismissNotice\(|\b(?:status|notice|message)\s*=\s*nil\b)"#,
+            wrong: [
+                "try? await Task.sleep(for: .seconds(4))\nif status == message { status = nil }",
+                "do { try await Task.sleep(for: delay) } catch { return }\nmodel.dismissNotice()",
+            ],
+            right: ["try? await clock.sleep(for: .seconds(4))\nif status?.id == notice.id { status = nil }"]),
+        Rule(
+            name: "An editor exports through one command",
+            instead: "EditorWindowController.export, which refuses while another export runs, as the button does",
+            pattern: #"\bmodel\.export\("#,
+            // The Save panel's answer, once more to replace a file, and the command itself; a pin has its own.
+            allowed: ["Editor/EditorWindowManager.swift": 3, "Pins/PinPanels.swift": 1],
+            wrong: ["Task.immediate { await model.export(.copy) }"],
+            right: ["export(.copy)"]),
+        Rule(
+            name: "What another app answers is bounded, and is its own",
+            instead: "a messaging timeout on every element, and the process of every element it returns",
+            pattern: #"\bAXUIElementCopy\w+\("#,
+            alongside: ["AXUIElementSetMessagingTimeout(", "AXUIElementGetPid("],
+            wrong: [
+                "AXUIElementCopyAttributeValue(element, name, &value)\nAXUIElementSetMessagingTimeout(element, 0.05)"
+            ],
+            right: [
+                "AXUIElementCopyAttributeValue(a, n, &v)\nAXUIElementSetMessagingTimeout(a, 1)\nAXUIElementGetPid(a, &pid)"
+            ]),
         Rule(
             name: "Links are opened in few places",
             instead: "ExternalLinkOpenerService, after the host was checked",
@@ -254,7 +283,7 @@ struct SourceRuleTests {
             name: "News from other processes arrives while the app is not active",
             instead: "suspensionBehavior: .deliverImmediately; without it a lock is told once the app is active again",
             pattern: #"\bDistributedNotificationCenter\b"#,
-            alongside: "suspensionBehavior: .deliverImmediately",
+            alongside: ["suspensionBehavior: .deliverImmediately"],
             wrong: ["DistributedNotificationCenter.default().addObserver(forName: name, object: nil, queue: .main) {}"],
             right: [
                 "DistributedNotificationCenter.default().addObserver(self, selector: s, name: n, object: nil, suspensionBehavior: .deliverImmediately)"
@@ -288,7 +317,7 @@ struct SourceRuleTests {
     ]
 
     /// The shipped code; the E2E runner and the drawn previews of Xcode are not.
-    private static func shippedSources() throws -> [String: String] {
+    private static let shippedSources = Result {
         var sources: [String: String] = [:]
         for folder in ["Packages/RecortiaKit/Sources", "RecortiaApp"] {
             for (path, source) in try SwiftSource.files(in: folder)
@@ -304,7 +333,7 @@ struct SourceRuleTests {
         for example in rule.wrong { #expect(try rule.violations(in: example) > 0, "not found: \(example)") }
         for example in rule.right { #expect(try rule.violations(in: example) == 0, "found: \(example)") }
 
-        let sources = try Self.shippedSources()
+        let sources = try Self.shippedSources.get()
         try #require(sources.count > 150, "the scan found only \(sources.count) files")
         var unused = rule.allowed
         for (path, source) in sources.sorted(by: { $0.key < $1.key }) where path.hasPrefix(rule.folder) {
