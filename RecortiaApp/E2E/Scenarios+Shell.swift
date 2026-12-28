@@ -582,8 +582,12 @@
             }
             harness.accessibility.isTrusted = true
             NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: pane.window)
-            await E2ESnapshot.settle(root)
-            try expect(String(localized: "Allowed"), "coming back from System Settings shows the granted permission")
+            let allowed = String(localized: "Allowed")
+            _ = await E2EWait.until {
+                (try? E2EAccessibilityControl.text(.value, for: "settings.accessibilityStatus", in: pane, context))
+                    == allowed
+            }
+            try expect(allowed, "coming back from System Settings shows the granted permission")
             harness.accessibility.isTrusted = false
             try await click("settings.accessibilityCheckAgain", tab: 2)
             try expect(String(localized: "Not allowed"), "Check Again reports the withdrawn permission")
