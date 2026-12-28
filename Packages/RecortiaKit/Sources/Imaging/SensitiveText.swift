@@ -1359,7 +1359,7 @@ func fragmentRuns(_ boxes: [CGRect]) -> [[(index: Int, isGlued: Bool)]] {
 /// reading costs one match pass and can only add masks.
 ///
 /// - Closed: Vision can split "ana@acme" from ".com.br" with a gap as wide as a word space.
-/// - Closed after a dot too: "ana@acme." from "com.br". A sentence can end there as well, and
+/// - Closed after a dot too: "ana@acme." from "com.br", "4111." from "1111". A sentence can end there as well, and
 ///   "git@example.org." joined to "status:ok" would read as something else than an address.
 /// - Open: two words can touch in Vision's boxes, and "ana@example.com" next to "Copy" reads as one
 ///   address with a wrong ending, or as none.
@@ -1375,7 +1375,8 @@ func fragmentReadings(_ parts: [(text: String, isGlued: Bool)]) -> [(text: Strin
             left == "@" || left.map(dashes.contains) == true || right == "@" || right == "."
             || right.map(dashes.contains) == true
         if continues { closed[index].isGlued = true }
-        if continues || (left == "." && followsAt && right?.isLowercase == true) {
+        let continuesAfterDot = right?.isNumber == true || (followsAt && right?.isLowercase == true)
+        if continues || (left == "." && continuesAfterDot) {
             closedAfterDot[index].isGlued = true
         }
     }

@@ -37,6 +37,9 @@ NEVER_ONE = {
     "Used by Capture with Delay. When set to 0, Capture with Delay waits %lld seconds.": "a fixed delay",
 }
 
+# Names that keep their capital in a Portuguese title: products, and panes of System Settings.
+PROPER_NAMES = {"Recortia", "GitHub", "Finder", "Ajustes", "Sistema", "Teclado", "Português", "Brasil"}
+
 
 def translated(node: dict) -> bool:
     """True when every leaf of a localization (plain, or plural/device variations, nested) is a
@@ -225,6 +228,18 @@ def plural_problems(table: str, key: str, item: dict) -> list[str]:
     ]
 
 
+def title_case_problems(table: str, key: str, item: dict) -> list[str]:
+    """Portuguese titles are written in sentence case ("Capturar região"), whatever the English one does."""
+    texts = variation_leaves(item.get("localizations", {}).get("pt-BR", {})).values()
+    problems = []
+    for text in texts:
+        later = [word for word in re.findall(r"[^\W\d_]+", FORMAT_SPECIFIER.sub("", text))[1:] if len(word) > 3 and not word.isupper()]
+        capitalized = [word for word in later if word[0].isupper() and word not in PROPER_NAMES]
+        if capitalized and not any(word[0].islower() for word in later):
+            problems.append(f"[{table}] {key!r}: title case in pt-BR: {text!r} (PROPER_NAMES keep their capital)")
+    return problems
+
+
 def singular_sources(node: dict) -> list[dict]:
     """Where a localization can hold plural forms: itself, and each named count of a sentence with several."""
     return [node, *node.get("substitutions", {}).values()]
@@ -242,6 +257,7 @@ def check_catalogs(paths: list[pathlib.Path]) -> tuple[int, list[str]]:
             checked += 1
             problems.extend(format_parity_problems(table, key, item))
             problems.extend(plural_problems(table, key, item))
+            problems.extend(title_case_problems(table, key, item))
     return checked, problems
 
 
@@ -253,7 +269,7 @@ def main(argv: list[str]) -> int:
             return 1
         checked, problems = check_catalogs(paths)
         if problems:
-            print("localization: format specifier or plural check failed:", file=sys.stderr)
+            print("localization: format specifier, plural or title check failed:", file=sys.stderr)
             print("\n".join(sorted(set(problems))), file=sys.stderr)
             return 1
         print(f"localization: {checked} catalog entries pass format specifier parity")
@@ -296,12 +312,13 @@ def main(argv: list[str]) -> int:
                 elif item is not None:
                     mismatched.extend(format_parity_problems(table, key, item))
                     mismatched.extend(plural_problems(table, key, item))
+                    mismatched.extend(title_case_problems(table, key, item))
 
     if missing:
         print("localization: strings without a translated pt-BR entry:", file=sys.stderr)
         print("\n".join(sorted(set(missing))), file=sys.stderr)
     if mismatched:
-        print("localization: format specifier or plural check failed:", file=sys.stderr)
+        print("localization: format specifier, plural or title check failed:", file=sys.stderr)
         print("\n".join(sorted(set(mismatched))), file=sys.stderr)
     if missing or mismatched:
         return 1

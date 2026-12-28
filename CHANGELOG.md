@@ -15,6 +15,31 @@ On 2026-10-16 the repository history was squashed into one commit and the releas
 
 ## [Unreleased]
 
+**Privacy**
+
+- Mask an AWS access key when the text beside it touches it on screen.
+
+**Editor and export**
+
+- Draw every picture in its own colors. When two pictures were drawn at the same moment, such as a preview and
+  an export, a smooth shape could take the color of the other one from some row on.
+- Keep the edge of a framed picture opaque when a blur or an erased area reaches it.
+- Turn off Undo and Redo while Output Preview is shown, text is typed or masking runs, where they did nothing.
+- Say why a pinned image could not be opened in the editor. Nothing happened before.
+- Say nothing when a background image or an automatic step fails after another choice replaced it, or in an
+  editor that is closed.
+
+**Capture and settings**
+
+- Offer Freeze only while an area is being selected.
+- Forget a damaged recognition language. It became another language at the next start.
+
+**Checks**
+
+- Hold the app to rules that apply to every feature instead of one test for each past mistake: see
+  `docs/specs/regression-guardrails/README.md`.
+- Stop a build on any warning but a deprecation, and run the app scenarios on pull requests that touch the app.
+
 ## [0.29.2] - 2026-12-27
 
 Build 49.

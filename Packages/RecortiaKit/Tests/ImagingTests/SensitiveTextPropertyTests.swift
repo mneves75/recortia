@@ -96,6 +96,51 @@ struct SensitiveTextPropertyTests {
         }
     }
 
+    @Test("A line of text lies whole in one tile that shows it large enough to read, on any display")
+    func everyLineIsReadWhole() {
+        var random = SeededGenerator(seed: 0x711E)
+        for trial in 0..<4_000 {
+            let claimed = [1, 1.5, 2, 3, 0, -2, .nan, .infinity].randomElement(using: &random) ?? 1
+            let density = claimed.isFinite && claimed > 1 ? claimed : 1
+            let size = CGSize(
+                width: Double.random(in: 40...9_000, using: &random).rounded(),
+                height: Double.random(in: 40...6_000, using: &random).rounded())
+            let height = Double.random(in: 9...80, using: &random) * density
+            let width = min(Double.random(in: 10...1_024, using: &random) * density, size.width)
+            guard height <= size.height else { continue }
+            let line = CGRect(
+                x: Double.random(in: 0...(size.width - width), using: &random),
+                y: Double.random(in: 0...(size.height - height), using: &random), width: width, height: height)
+            let isRead = TileLayout.standard(pixelsPerPoint: claimed).contains { layout in
+                height * layout.scale >= 8.99
+                    && tileRects(for: size, layout: layout).contains { $0.insetBy(dx: -0.01, dy: -0.01).contains(line) }
+            }
+            #expect(isRead, "trial \(trial): \(line) of \(size) at \(claimed) pixels per point")
+        }
+    }
+
+    @Test("Only a tile where every pixel is the same is skipped")
+    func onlyAnEmptyTileIsSkipped() throws {
+        var random = SeededGenerator(seed: 0x0E11)
+        for trial in 0..<600 {
+            let width = Int.random(in: 1...40, using: &random), height = Int.random(in: 1...40, using: &random)
+            let gray = UInt8.random(in: 1...254, using: &random)
+            var bytes = [UInt8](repeating: gray, count: width * height * 4)
+            for alpha in stride(from: 3, to: bytes.count, by: 4) { bytes[alpha] = 255 }
+            let whole = CGRect(x: 0, y: 0, width: width, height: height)
+            func isSkipped() throws -> Bool? {
+                let image = try ChartFixture.image(width: width, height: height, premultipliedRGBA: bytes)
+                return SensitiveTextScanner.isUniformCanonicalTile(
+                    of: try ImageDecoder.canonicalize(image).image, in: whole)
+            }
+            #expect(try isSkipped() == true, "trial \(trial)")
+            guard width * height > 1 else { continue }
+            let faint = Int.random(in: 0..<width * height, using: &random) * 4 + Int.random(in: 0...2, using: &random)
+            bytes[faint] += 1
+            #expect(try isSkipped() == false, "trial \(trial): byte \(faint) of \(width)×\(height) differs by one")
+        }
+    }
+
     @Test("An address on a synthetic screen is masked at any size, place and contrast", VisionRuntime.required)
     func masksDrawnAddresses() async throws {
         var random = SeededGenerator(seed: 0x5C4E)
@@ -187,6 +232,11 @@ struct PrivateText {
 
     private mutating func address() -> String {
         if chance(8) { return "git@example.\(pick(["com", "org", "io"]))" }
+        if chance(2) {  // as long as an address can be, in letters that take two units each
+            let labels = (0..<number(1...4)).map { _ in characters(Self.latin, number(20...60)) }
+            let name = characters("𠮷", number(30...64)) + "'" + characters("𠮷", number(1...32))
+            return name + "@" + labels.joined(separator: ".") + ".com"
+        }
         var local = characters(Self.letters, number(1...3))
         for _ in 0..<number(0...5) {
             local +=
@@ -300,7 +350,8 @@ struct PrivateText {
         if chance(40) { result.append((pick(["Nome", "E-mail", "Tel"]), false)) }
         var start = 0
         for cut in cuts.sorted() + [all.count] {
-            result.append((String(all[start..<cut]), start > 0))
+            let canGap = start > 0 && ("@.-".contains(all[start]) || "@.-".contains(all[start - 1]))
+            result.append((String(all[start..<cut]), start > 0 && !(canGap && chance(50))))
             start = cut
         }
         if chance(40) { result.append((pick(["Copy", "Editar", "·"]), chance(50))) }

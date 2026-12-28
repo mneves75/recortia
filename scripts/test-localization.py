@@ -141,6 +141,15 @@ class LocalizationTests(unittest.TestCase):
             size = "%lld × %lld points"
             self.assertEqual(0, self.run_catalog({size: {"localizations": {"pt-BR": self.unit(size)}}}).returncode)
 
+    def test_a_portuguese_title_is_in_sentence_case(self):
+        for title, status in (
+            ("Mais Tarde", 1), ("Buscar Atualizações…", 1), ("Mais tarde", 0), ("Mostrar no Finder", 0),
+            ("Abrir Ajustes do Sistema", 0), ("Salvar como PNG", 0), ("Fechado. Abra outra imagem.", 0),
+        ):
+            with self.subTest(title):
+                result = self.run_catalog({"Title": {"localizations": {"pt-BR": self.unit(title)}}})
+                self.assertEqual(status, result.returncode, result.stderr)
+
     def test_planted_format_specifier_mismatches_fail(self):
         cases = {
             "type mismatch %@ vs %lld": {
