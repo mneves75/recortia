@@ -119,17 +119,6 @@ struct EditorNoticePresentation {
         }
     }
 
-    /// Failures and refusals show a warning symbol; everything else shows the information symbol.
-    static func isProblem(_ notice: EditorNotice) -> Bool {
-        switch notice {
-        case .copyFailed, .recognitionFailed, .linkNotAllowed, .previewFailed, .redactionRefused, .maskingFailed,
-            .importFailed, .pinFailed, .noPreferredFolder, .arrowGeometryRefused, .automaticExportFailed:
-            true
-        case .exported(.failed), .exported(.alreadyCompleted(.failed)): true
-        default: false
-        }
-    }
-
     private static func persists(_ outcome: ExportOutcome) -> Bool {
         switch outcome {
         case .failed, .uploaded: true
@@ -447,7 +436,7 @@ struct EditorStatusBar: View {
                     if let notice = model.notice {
                         EditorNoticeLabel(
                             text: EditorStrings.message(notice),
-                            systemImage: EditorNoticePresentation.isProblem(notice)
+                            systemImage: notice.isProblem
                                 ? "exclamationmark.triangle" : "info.circle",
                             styled: false
                         )
