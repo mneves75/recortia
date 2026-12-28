@@ -216,16 +216,21 @@ struct SourceRuleTests {
         Rule(
             name: "Work that a click asks for starts in that click",
             instead: "Task.immediate, so nothing such as a lock comes between the click and its admission",
-            pattern: #"\bTask\s*\{\s*(?:@MainActor\s*)?(?:\[[^\]]*\]\s*in\s*)?await\b"#,
+            pattern: #"\bTask\s*\{\s*(?:@MainActor\s*)?(?:\[[^\]]*\]\s*)?(?:in\s*)?await\b"#,
             allowed: [
                 // No click: a timer, a stream that ends, a cache to clear, a menu that opens a window.
-                "Features/ScrollSessionModel.swift": 2, "Features/CaptureCoordinator.swift": 3,
+                "Features/ScrollSessionModel.swift": 2, "Features/CaptureCoordinator.swift": 4,
                 "Features/Diagnostics.swift": 1,
                 "Features/QuickActionsModel.swift": 1, "Settings/SettingsView.swift": 1,
-                "MacPlatform/ScrollFrameSource.swift": 1, "App/LiveScrolling.swift": 1, "App/LiveServices.swift": 2,
+                "MacPlatform/ScrollFrameSource.swift": 2, "App/LiveScrolling.swift": 1, "App/LiveServices.swift": 2,
                 "App/AppModel.swift": 2,
+                // A dialog that the panel can cancel. The click that led to it was admitted before.
+                "Capture/QuickActionsPanel.swift": 1,
             ],
-            wrong: ["Task { await model.export(request) }", "Task { [weak self] in await self?.save() }"],
+            wrong: [
+                "Task { await model.export(request) }", "Task { [weak self] in await self?.save() }",
+                "Task { @MainActor in await model.save() }",
+            ],
             right: ["Task.immediate { await model.export(request) }"]),
         Rule(
             name: "Work is not added to a group that was canceled",

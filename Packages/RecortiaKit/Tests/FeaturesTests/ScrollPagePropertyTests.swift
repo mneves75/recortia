@@ -51,6 +51,8 @@ private enum Event: String, CaseIterable {
     case pause, resume
     case readerScrolls, readerGoesBack, readerJumps
     case stalls, moves
+    /// It loads more when its end comes near.
+    case grows
     case stop
 
     /// A capture gets far, and a step is tried again, only when the ordinary ones come more often.
@@ -60,9 +62,12 @@ private enum Event: String, CaseIterable {
 @MainActor
 private final class Page {
     static let view = 100, step = 60, overlap = 20
-    let length: Int
+    private(set) var length: Int
+    private(set) var hasGrown = false
     /// Whether the app that shows the page can tell that it is at its end.
     let tellsItsEnd: Bool
+    /// Something on it changes all the time, such as a film: there is always another view.
+    let isRestless: Bool
     var place = 0
     var isStalled = false { didSet { if isStalled { hasStalled = true } } }
     private(set) var hasStalled = false
@@ -73,10 +78,15 @@ private final class Page {
     /// lost as well, the capture pauses and says that it cannot join the next one.
     var hasBlinked = false
 
-    init(length: Int, tellsItsEnd: Bool) { (self.length, self.tellsItsEnd) = (length, tellsItsEnd) }
+    init(using rng: inout SplitMix64) {
+        length = Int.random(in: 120...700, using: &rng)
+        tellsItsEnd = Int.random(in: 0..<4, using: &rng) > 0
+        isRestless = Int.random(in: 0..<4, using: &rng) == 0
+    }
 
     var end: Int { length - Self.view }
     func scroll(by distance: Int) { place = min(end, max(0, place + distance)) }
+    func grow() { (length, hasGrown) = (length + 80, true) }
 }
 
 /// The screen: a few of the newest views wait until they are taken, each one with its place on the page.
@@ -160,12 +170,20 @@ private final class Scroller: AutoScrollService {
     let page: Page
     let landing = Pending<Void>()
     private(set) var left = 0
+    /// How many views were joined, and what had happened to the page, when it last said that it was at its end.
+    private var saidEnd: (views: Int, disturbances: Int)?
+    private(set) var wentPastEnd = false
+    private let joiner: Joiner
 
-    init(page: Page) { self.page = page }
+    init(page: Page, joiner: Joiner) { (self.page, self.joiner) = (page, joiner) }
 
     func step(_ target: CaptureTarget, direction: ScrollCaptureDirection) async -> AutoScrollStep {
         // The live one gives up when the task that asked for the step is canceled, before or during it.
         guard !Task.isCancelled else { return .targetLost }
+        // What is around the page would scroll instead.
+        if let saidEnd, saidEnd == (joiner.acceptedFrameCount, page.disturbances), page.place == page.end {
+            wentPastEnd = true
+        }
         left = Page.step
         await landing.wait()
         guard !Task.isCancelled else { return .targetLost }
@@ -182,7 +200,9 @@ private final class Scroller: AutoScrollService {
 
     func stop() {}
     func isAtEnd(_ target: CaptureTarget, direction: ScrollCaptureDirection) async -> Bool? {
-        page.tellsItsEnd ? page.place == page.end : nil
+        guard page.tellsItsEnd else { return nil }
+        saidEnd = page.place == page.end ? (joiner.acceptedFrameCount, page.disturbances) : nil
+        return page.place == page.end
     }
 }
 
@@ -193,15 +213,18 @@ private final class Capture {
     let settings = SettingsStore(storage: MemoryPreferenceStorage())
     let model: ScrollSessionModel
     let isAutomatic: Bool
+    /// The person stops it right after Resume, while the next view is still being matched.
+    private let isHasty: Bool
     private var events: [Event] = []
     private var shown = -1
     private var stopped = false, isStuck = false
 
     init(using rng: inout SplitMix64) {
-        page = Page(length: Int.random(in: 120...700, using: &rng), tellsItsEnd: Int.random(in: 0..<4, using: &rng) > 0)
+        page = Page(using: &rng)
         joiner = Joiner(page: page, fixedEndLength: Bool.random(using: &rng) ? 12 : 0)
-        scroller = Scroller(page: page)
+        scroller = Scroller(page: page, joiner: joiner)
         isAutomatic = Int.random(in: 0..<4, using: &rng) > 0
+        isHasty = Int.random(in: 0..<4, using: &rng) == 0
         settings.update { [isAutomatic] in $0.automaticScrollingEnabled = isAutomatic }
         model = ScrollSessionModel(
             frames: screen, stitcher: joiner, autoScroller: scroller,
@@ -211,7 +234,7 @@ private final class Capture {
     }
 
     var story: String {
-        "\(isAutomatic ? "automatic" : "manual"), \(page.length) long\(page.tellsItsEnd ? "" : ", end unknown"), \(events.map(\.rawValue).joined(separator: " "))"
+        "\(isAutomatic ? "automatic" : "manual"), \(page.length) long\(page.tellsItsEnd ? "" : ", end unknown")\(page.isRestless ? ", restless" : ""), \(events.map(\.rawValue).joined(separator: " "))"
     }
 
     var isPaused: Bool { if case .paused = model.state { true } else { false } }
@@ -229,14 +252,12 @@ private final class Capture {
     func happen(_ event: Event) async {
         events.append(event)
         switch event {
-        case .blinks:
-            page.hasBlinked = true
-            show()
+        case .blinks: blink()
         case .matchEnds, .matchEndsLate: joiner.matches.resolve(())
         case .stepMoves, .stepLands: scroller.landing.resolve(())
         case .stepHalfMoves: if scroller.landing.waiterCount > 0 { scroller.move(Page.step / 2) }
-        case .time: clock.advance(bySeconds: 0.4)
-        case .longTime: clock.advance(bySeconds: 1.5)
+        case .time: await pass(0.4)
+        case .longTime: await pass(1.5)
         case .pause:
             model.pause()
             page.disturbances += 1
@@ -246,9 +267,8 @@ private final class Capture {
         case .readerJumps: scrollByReader(170)
         case .stalls: page.isStalled = true
         case .moves: page.isStalled = false
-        case .stop:
-            if isRunning { stopped = true }
-            model.stop()
+        case .grows: page.grow()
+        case .stop: stop()
         }
         await drain(24)
         await draw()
@@ -259,6 +279,24 @@ private final class Capture {
         guard page.place != shown else { return }
         show()
         await drain(24)
+    }
+
+    private func pass(_ seconds: Double) async {
+        if page.isRestless {
+            blink()
+            await drain(24)
+        }
+        clock.advance(bySeconds: seconds)
+    }
+
+    private func blink() {
+        page.hasBlinked = true
+        show()
+    }
+
+    private func stop() {
+        if isRunning { stopped = true }
+        model.stop()
     }
 
     private func scrollByReader(_ distance: Int) {
@@ -286,13 +324,15 @@ private final class Capture {
                 page.place = joiner.places.last ?? page.place
                 show()
                 model.resume()
+                guard isHasty else { continue }
+                await drain(24)
+                stop()
             } else if scroller.landing.waiterCount > 0 {
                 scroller.landing.resolve(())
             } else if !isAutomatic {
-                model.stop()
-                stopped = true
+                stop()
             } else {
-                clock.advance(bySeconds: 1.5)
+                await pass(1.5)
             }
         }
         isStuck = true
@@ -305,6 +345,7 @@ private final class Capture {
     var broken: [String] {
         var broken: [String] = []
         if isStuck { broken.append("it never ends") }
+        if scroller.wentPastEnd { broken.append("it scrolled on after the page had said that this is its end") }
         if let skipped = joiner.skipped { broken.append("the page was scrolled past the last view, \(skipped)") }
         guard model.state == .reviewing else {
             if joiner.places.isEmpty, case .failed = model.state { return broken }
@@ -320,7 +361,11 @@ private final class Capture {
         if joiner.isMissingAView, model.partialReason == nil {
             broken.append("a view is missing and it does not say so")
         }
-        guard !stopped else { return broken }
+        if !joiner.isMissingAView, case .ambiguous? = model.partialReason {
+            broken.append("it says that a view is missing, and none is")
+        }
+        // When a page cannot tell its end, nobody knows that it grew after the last step.
+        guard !stopped, page.tellsItsEnd || !page.hasGrown else { return broken }
         // Without Stop, the page ends it. A part that the reader scrolled past while it was paused is
         // missing, as is the rest of a page that stood still for several steps, and then it says so.
         let reason = String(describing: model.partialReason)

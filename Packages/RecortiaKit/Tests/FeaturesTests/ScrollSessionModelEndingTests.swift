@@ -176,7 +176,7 @@ struct ScrollSessionModelEndingTests {
         await waitFor("reviewing") { h.model.state == .reviewing }
         #expect(h.model.partialReason == nil)
         #expect(!h.model.isPartial)
-        #expect(h.scroller.stepCount == 6)  // no scroll after the end was seen
+        #expect(h.scroller.stepCount == 4)  // no scroll after the end was seen
         #expect(h.scroller.stopCount >= 1)
         #expect(h.frames.stopCount >= 1)
 

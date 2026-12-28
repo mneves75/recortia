@@ -51,4 +51,32 @@ struct RenderConcurrencyTests {
         }
         #expect(wrong.withLock { $0 } == [:], "document: how many of its renders differ")
     }
+
+    /// The main thread reads the color under the pointer and the edges around a selection. A large export
+    /// can be drawn for seconds, and the screen must not stand still until it is done.
+    @Test("What the pointer asks for does not wait for a picture that is being drawn")
+    func readsDuringARender() throws {
+        let format = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.noneSkipFirst.rawValue
+        let space = try #require(CGColorSpace(name: CGColorSpace.displayP3))
+        let context = try #require(
+            unsafe CGContext(
+                data: nil, width: 60, height: 60, bitsPerComponent: 8, bytesPerRow: 240, space: space,
+                bitmapInfo: format))
+        context.setFillColor(CGColor(gray: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 60, height: 60))
+        // As the screen gives it: in the colors of the display, so its pixels cannot be read as they are.
+        let screen = try #require(context.makeImage())
+        let answered = DispatchSemaphore(value: 0)
+        var raster = try RenderRaster(width: 4, height: 4)
+        var didAnswer = false
+        try raster.withContext { _ in
+            Thread.detachNewThread {
+                _ = PixelSampler.color(atX: 5, y: 5, in: screen)
+                _ = BoundarySnap.tightenedRect(around: PixelRect(x: 2, y: 2, width: 50, height: 50), in: screen)
+                answered.signal()
+            }
+            didAnswer = answered.wait(timeout: .now() + 20) == .success
+        }
+        #expect(didAnswer)
+    }
 }

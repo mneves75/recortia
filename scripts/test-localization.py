@@ -131,6 +131,7 @@ class LocalizationTests(unittest.TestCase):
             "neither": ({"en": self.unit("%lld lines"), "pt-BR": self.unit("%lld linhas")}, 1),
             "no English": ({"pt-BR": linhas}, 1),
             "no Portuguese": ({"en": lines, "pt-BR": self.unit("%lld linhas")}, 1),
+            "blank Portuguese": ({"en": lines, "pt-BR": forms(" ", "%lld linhas")}, 1),
         }
         for name, (localizations, status) in cases.items():
             with self.subTest(name):

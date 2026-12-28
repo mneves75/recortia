@@ -139,8 +139,13 @@ struct RenderRaster {
         } else {
             try self.init(width: image.width, height: image.height)
         }
-        let rect = CGRect(x: 0, y: 0, width: width, height: height)
-        try withContext { context in
+        try copy(image, to: CGRect(x: 0, y: 0, width: width, height: height))
+    }
+
+    /// Replaces what is in `rect` (y up) with `image`. Without the lock of `withContext`: the main thread
+    /// needs some of these copies at once, and only shapes mix up their colors.
+    mutating func copy(_ image: CGImage, to rect: CGRect) throws(RenderError) {
+        try withBitmap { context in
             context.setBlendMode(.copy)
             context.interpolationQuality = .none
             context.draw(image, in: rect)
@@ -194,6 +199,10 @@ struct RenderRaster {
     mutating func withContext(_ body: (CGContext) throws(RenderError) -> Void) throws(RenderError) {
         Self.drawing.lock()
         defer { Self.drawing.unlock() }
+        try withBitmap(body)
+    }
+
+    private mutating func withBitmap(_ body: (CGContext) throws(RenderError) -> Void) throws(RenderError) {
         let (w, h) = (width, height)
         var created = false
         var failure: RenderError?

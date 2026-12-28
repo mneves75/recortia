@@ -221,9 +221,9 @@ def plural_problems(table: str, key: str, item: dict) -> list[str]:
         f"[{table}] {key!r}: no singular form in {language} (add plural variations, or list it in NEVER_ONE)"
         for language in ("en", "pt-BR")
         if not any(
-            ("plural", "one") in path
+            ("plural", "one") in path and text.strip()
             for node in singular_sources(item.get("localizations", {}).get(language, {}))
-            for path in variation_leaves(node)
+            for path, text in variation_leaves(node).items()
         )
     ]
 

@@ -382,10 +382,6 @@ public final class ScrollSessionModel {
             // The new pixels end where the band fixed at the end of every view starts.
             if joins { seams.append(stitchedLength - stitcher.fixedEndLength - offset) }
         }
-        if let finish = machine.consumePendingFinish() {
-            handlePendingFinish(finish, result: result)
-            return false
-        }
         // The newest view decides whether one is missing: a rejected one is, until a later view joins or
         // the page is back where the last joined one was.
         switch result {
@@ -394,6 +390,10 @@ public final class ScrollSessionModel {
         case .accepted, .stationary:
             missedView = false
             if case .ambiguous = rejectedAppendPartial { rejectedAppendPartial = nil }
+        }
+        if let finish = machine.consumePendingFinish() {
+            handlePendingFinish(finish)
+            return false
         }
         guard state == .collecting else {
             // Without a first view, Resume has nothing to scroll away from and would wait for good.
@@ -419,17 +419,11 @@ public final class ScrollSessionModel {
         case finished
     }
 
-    private func handlePendingFinish(_ finish: ScrollPendingFinish, result: ScrollAppendResult) {
-        // Stop landed during the append: its result is recorded above, so freeze now. A
-        // rejected viewport is missing from the review, so its reason labels it partial.
-        var partial = finish.partial
-        if partial == nil {
-            switch result {
-            case .ambiguous(let reason): partial = .ambiguous(reason)
-            case .limitReached(let limit): partial = .limit(limit)
-            case .accepted, .stationary: break
-            }
-        }
+    /// Stop landed during the append: its result is recorded, so freeze now. A view that was rejected before
+    /// Stop is missing only if the one that was being matched did not join either.
+    private func handlePendingFinish(_ finish: ScrollPendingFinish) {
+        var partial = finish.partial ?? rejectedAppendPartial
+        if case .ambiguous = partial { partial = rejectedAppendPartial }
         completeFinish(partial: partial, event: finish.event)
     }
 
@@ -458,10 +452,18 @@ public final class ScrollSessionModel {
         guard isCurrent(id), machine.pendingFinish == nil else { return .finished }
         guard state == .collecting, mode == .automatic, machine.pauseEpoch == epoch else { return .skipAutoStep }
         // The page can have moved to its end after this view was taken, and the view of the end can still
-        // wait behind others. Only a view taken after that answer shows that nothing is missing.
+        // wait behind others. Only a view taken after that answer shows that nothing is missing. Wait for it
+        // without a step: at the end of a page, a step scrolls what is around it.
         if isAtEnd {
             endAnswers += 1
-            if endAnswers < ScrollStitcher.endOfPageStationaryFrames { return .proceed }
+            if endAnswers < ScrollStitcher.endOfPageStationaryFrames {
+                awaitView(target, id: id)
+                return .skipAutoStep
+            }
+        } else if endAnswers > 0 {
+            // The page grew since: it can be scrolled again.
+            endAnswers = 0
+            return .proceed
         }
         finishCollecting(partial: isAtEnd ? nil : .stoppedMoving)
         return .finished
@@ -524,15 +526,19 @@ public final class ScrollSessionModel {
         case .scrolled:
             // A frame that is still being matched answers this step, however long the match takes.
             guard !machine.appendInFlight else { return }
-            settleTask?.cancel()
-            settleTask = Task { [weak self, clock] in
-                do { try await clock.sleep(for: Self.automaticSettleInterval) } catch { return }
-                await self?.settleElapsed(target, id: id)
-            }
+            awaitView(target, id: id)
         case .reachedEnd:
             finishCollecting(partial: nil)
         case .targetLost:
             targetLost()
+        }
+    }
+
+    private func awaitView(_ target: CaptureTarget, id: UUID) {
+        settleTask?.cancel()
+        settleTask = Task { [weak self, clock] in
+            do { try await clock.sleep(for: Self.automaticSettleInterval) } catch { return }
+            await self?.settleElapsed(target, id: id)
         }
     }
 
@@ -548,6 +554,11 @@ public final class ScrollSessionModel {
         }
         let isAtEnd = await confirmsEnd(target)
         guard isCurrent(id) else { return }
+        guard isAtEnd || unansweredSteps >= ScrollStitcher.endOfPageStationaryFrames else {
+            endAnswers = 0
+            startStep(target, id: id)
+            return
+        }
         finishCollecting(partial: isAtEnd ? nil : .stoppedMoving)
     }
 
