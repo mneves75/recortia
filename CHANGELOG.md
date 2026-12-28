@@ -29,12 +29,16 @@ On 2026-10-16 the repository history was squashed into one commit and the releas
   menu of an object in the sidebar does the same with Delete and Arrange.
 - Keep Pin available while an export runs; the two do not share anything.
 - Say why a pinned image could not be opened in the editor. Nothing happened before.
+- Keep the exports off while a picture cannot be drawn. Another export size turned them on again.
+- Tell VoiceOver the name of the Save button in the toolbar, also after the button changed.
 - Say nothing when a background image or an automatic step fails after another choice replaced it, or in an
   editor that is closed.
 
 **Capture and settings**
 
 - Offer Freeze only while an area is being selected.
+- Ignore a choice made in a capture window that still showed the previous capture.
+- Write the permissions into the diagnostics file again after it was deleted.
 - Label a scrolling capture as partial when it was stopped after a view that could not be joined, or when the page
   was scrolled to its end during a pause. Both were labelled complete.
 - Keep the last view of a scrolling capture when a page with something moving on it, such as a cursor, stood still

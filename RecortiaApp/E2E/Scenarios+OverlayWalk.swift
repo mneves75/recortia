@@ -87,6 +87,12 @@
         func run(seed: UInt64) throws {
             var random = SeededGenerator(seed: seed)
             startCapture(closingFirst: false)
+            for display in displays {
+                let frame = Self.frame(of: display), any = point(in: frame, &random)
+                let pointer = CGPoint(
+                    x: min(max(any.x, frame.minX), frame.maxX), y: min(max(any.y, frame.minY), frame.maxY))
+                if let problem = problem(withPointerAt: pointer) { return problems.append(problem) }
+            }
             var events: [Event] = []
             for _ in 0..<40 {
                 // A person who pressed the button mostly drags and lets go.
@@ -111,6 +117,18 @@
             overlay.present(
                 request: request, displays: displays, notice: notice, allowsWindowSwitch: false, aspect: .free,
                 snapFrames: [])
+        }
+
+        /// The pointer can rest on the last edge of a display, which is no part of its frame.
+        private func problem(withPointerAt pointer: CGPoint) -> String? {
+            let screen = ScreenChoice.pick(
+                displays, displayID: nil, pointer: pointer, id: { $0.id }, frame: Self.frame(of:))
+            for display in [screen, overlay.window(at: pointer)?.display] {
+                guard let display, Self.frame(of: display).insetBy(dx: -1, dy: -1).contains(pointer) else {
+                    return "the pointer at \(pointer) is taken to be on display \(display.map { "\($0.id)" } ?? "none")"
+                }
+            }
+            return nil
         }
 
         // MARK: What is on screen

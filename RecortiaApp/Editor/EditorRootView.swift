@@ -345,6 +345,7 @@ private struct CopySaveButtons: View {
         } primaryAction: {
             actions.saveImage()
         }
+        .accessibilityLabel(Text("Save", tableName: "Editor"))
         .help(String(localized: "Save the image (⌘S)", table: "Editor"))
         .disabled(!model.canStartExport)
         .accessibilityIdentifier("toolbar.save")

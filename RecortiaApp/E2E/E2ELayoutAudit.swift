@@ -1,8 +1,11 @@
 #if DEBUG
     import AppKit
+    import Domain
+    import Features
 
     /// What is wrong with the controls a picture shows, whatever they are and in every language: one
-    /// without a name, one that is cut off, one on top of another, one that fell out of the toolbar.
+    /// without a name, one that is cut off, one on top of another or of the fitted picture, one that fell
+    /// out of the toolbar.
     /// `ScenarioContext.snapshot` asks for every picture, so a new window or control is checked as soon as
     /// a scenario shows it.
     @MainActor
@@ -36,9 +39,25 @@
             var found: [Control] = []
             var visited: Set<ObjectIdentifier> = []
             let area = window.convertToScreen(root.convert(root.bounds, to: nil))
+            let canvas = canvas(in: root)
+            // Its elements are what the person drew.
+            if let canvas { visited.insert(ObjectIdentifier(canvas)) }
             collect(root, visible: area, scrolls: false, into: &found, visited: &visited)
 
             var faults: [String] = []
+            if let canvas, let picture = fittedPicture(of: canvas) {
+                for control in found {
+                    let shared = control.frame.intersection(picture)
+                    guard shared.width > tolerance, shared.height > tolerance else { continue }
+                    faults.append("“\(control.name)” at \(control.frame) covers the fitted picture at \(picture)")
+                }
+            }
+            let images = found.filter { $0.role == .image }
+            found.removeAll { $0.role == .image }
+            for image in images where !image.scrolls {
+                guard !image.visible.insetBy(dx: -tolerance, dy: -tolerance).contains(image.frame) else { continue }
+                faults.append("image “\(image.name)” at \(image.frame) is cut off by \(image.visible)")
+            }
             for (index, control) in found.enumerated() {
                 let title = "\(control.role.rawValue) “\(control.name)”"
                 if control.name.isEmpty { faults.append("\(title) at \(control.frame) has no name") }
@@ -70,6 +89,24 @@
             return faults
         }
 
+        private static func canvas(in view: NSView) -> EditorCanvasView? {
+            if let canvas = view as? EditorCanvasView { return canvas.isHiddenOrHasHiddenAncestor ? nil : canvas }
+            return view.subviews.lazy.compactMap(canvas(in:)).first
+        }
+
+        /// Where the picture is on screen while it is as `zoomToFit` left it. The person may move or zoom it
+        /// under a control.
+        private static func fittedPicture(of canvas: EditorCanvasView) -> NSRect? {
+            let model = canvas.model
+            let fitted = EditorViewport.fitting(
+                model.shownRect, in: Size(width: canvas.bounds.width, height: canvas.bounds.height),
+                bottomInset: model.fitBottomInset, maxZoom: 1 / model.backingScale)
+            guard model.viewport == fitted, let window = canvas.window else { return nil }
+            let rect = fitted.viewRect(model.shownRect)
+            return window.convertToScreen(
+                canvas.convert(NSRect(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height), to: nil))
+        }
+
         private static func collect(
             _ element: Any, visible: NSRect, scrolls: Bool, into found: inout [Control],
             visited: inout Set<ObjectIdentifier>
@@ -88,7 +125,7 @@
             if role == .scrollArea { (visible, scrolls) = (visible.intersection(frame), true) }
             let subrole = (value("accessibilitySubrole") as? String).map(NSAccessibility.Subrole.init(rawValue:))
             if let subrole, windowButtons.contains(subrole) { return }
-            if let role, controls.contains(role), !frame.isEmpty {
+            if let role, controls.contains(role) || role == .image, !frame.isEmpty {
                 found.append(
                     Control(
                         name: E2EAccessibilityControl.name(of: object) ?? "", role: role, frame: frame,
