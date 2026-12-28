@@ -31,6 +31,9 @@
             // One mode, and each launch flag at most once; system arguments such as
             // -AppleLanguages pass through untouched.
             let flags = [E2ERunner.argument, E2ERunner.onlyArgument, E2EPanelProbe.argument, LastWindowProbe.argument]
+            if let unknown = arguments.first(where: { $0.hasPrefix(E2ERunner.argument) && !flags.contains($0) }) {
+                return .failure(Refusal(reason: "unknown flag \(unknown)"))
+            }
             if let repeated = flags.first(where: { flag in arguments.filter { $0 == flag }.count > 1 }) {
                 return .failure(Refusal(reason: "\(repeated) appears more than once"))
             }

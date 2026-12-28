@@ -7,6 +7,7 @@ that would break that contract. Its controls plant a violation in a temporary di
 the same scan function the real check uses.
 """
 
+import concurrent.futures
 import os
 import pathlib
 import re
@@ -155,7 +156,10 @@ def launch_guard_problems(entry: str) -> list[str]:
     branches = re.findall(r"#if RECORTIA_E2E(.*?)#(?:else|endif)", body, re.S)
     if not any(ADMIT in branch for branch in branches):
         return [f"no RECORTIA_E2E branch of AppDelegate.init calls {ADMIT}"]
-    if body.index(ADMIT) > body.find("AppModel("):
+    model = re.search(r"\bAppModel\s*(?:\.\s*\w+\s*)?\(", body)
+    if model is None:
+        return ["AppDelegate.init does not build AppModel where this check looks for it"]
+    if body.index(ADMIT) > model.start():
         return [f"{ADMIT} must run before AppModel is built"]
     return []
 
@@ -182,6 +186,37 @@ def run_supervised(arguments: list[str], timeout: float = 30) -> tuple[int | Non
     return status, stderr, survived
 
 
+# Every launch flag in RecortiaApp/E2E with a value it takes. The last one belongs to the foreground host app.
+VALUES = {
+    "-RecortiaE2E": "<output>", "-RecortiaE2EOnly": "settings", "-RecortiaE2EProbe": "pin-panel",
+    "-RecortiaE2ELastWindowProbe": "launch-without-window", "-RecortiaE2EForegroundHost": "1",
+}
+# The only combinations of them that start anything.
+LAUNCHES = [
+    ["-RecortiaE2E"], ["-RecortiaE2E", "-RecortiaE2EOnly"], ["-RecortiaE2EProbe"], ["-RecortiaE2ELastWindowProbe"],
+]
+
+
+def wrong_launches(out: str) -> dict[str, list[str]]:
+    """Every launch that is one mistake away from a right one, and the one from the Finder."""
+    def arguments(flags: list[str], **changed: str | None) -> list[str]:
+        values = VALUES | {"-RecortiaE2E": out} | changed
+        return [word for flag in flags for word in (flag, values[flag]) if word is not None]
+
+    wrong = {"no arguments (opened from Finder)": []}
+    for launch in LAUNCHES:
+        name = " ".join(launch)
+        wrong[f"{name} with an unknown flag"] = [*arguments(launch), "-RecortiaE2EOnyl", "settings"]
+        for flag in launch:
+            wrong[f"{name}, {flag} without its value"] = arguments(launch, **{flag: None})
+            wrong[f"{name}, {flag} with another value"] = arguments(launch, **{flag: "no-such-value"})
+            wrong[f"{name}, {flag} twice"] = [*arguments(launch), *arguments([flag])]
+        for flag in VALUES.keys() - set(launch):
+            if {flag, *launch} not in map(set, LAUNCHES):
+                wrong[f"{name} and {flag}"] = arguments([*launch, flag])
+    return wrong | {f"only {flag}": arguments([flag]) for flag in VALUES if [flag] not in LAUNCHES}
+
+
 class E2ELaunchGuardTests(unittest.TestCase):
     def test_launch_request_is_admitted_before_the_app_model_exists(self) -> None:
         self.assertEqual([], launch_guard_problems(APP_ENTRY.read_text()))
@@ -198,36 +233,27 @@ class E2ELaunchGuardTests(unittest.TestCase):
             "super.init()", f"#if RECORTIA_E2E\n            _ = {ADMIT}\n        #endif\n        super.init()", 1
         )
         self.assertEqual([f"{ADMIT} must run before AppModel is built"], launch_guard_problems(late))
+        self.assertTrue(launch_guard_problems(entry.replace("AppModel", "Model")), "a model it cannot find must fail")
 
     @unittest.skipUnless(BINARY, "RECORTIA_E2E_BINARY is set by scripts/check.sh after the E2E build")
-    def test_built_binary_refuses_missing_or_malformed_requests(self) -> None:
+    def test_built_binary_refuses_every_launch_that_is_not_exactly_right(self) -> None:
         # Negative controls only: a valid request starts the runner, which scripts/e2e.sh exercises.
         with tempfile.TemporaryDirectory() as scratch:
-            out = str(pathlib.Path(scratch) / "never-created")
-            refused = {
-                "no arguments (opened from Finder)": [],
-                "runner flag without a directory": ["-RecortiaE2E"],
-                "relative output directory": ["-RecortiaE2E", "relative/output"],
-                "only flag without ids": ["-RecortiaE2E", out, "-RecortiaE2EOnly"],
-                "unknown scenario id": ["-RecortiaE2E", out, "-RecortiaE2EOnly", "no-such-id"],
-                "duplicate runner flag": ["-RecortiaE2E", out, "-RecortiaE2E", out],
-                "duplicate only flag": ["-RecortiaE2E", out, "-RecortiaE2EOnly", "settings", "-RecortiaE2EOnly", "settings"],
-                "unknown panel probe": ["-RecortiaE2EProbe", "no-such-probe"],
-                "panel probe without a kind": ["-RecortiaE2EProbe"],
-                "duplicate panel probe": ["-RecortiaE2EProbe", "pin-panel", "-RecortiaE2EProbe", "pin-panel"],
-                "unknown last-window probe": ["-RecortiaE2ELastWindowProbe", "no-such-probe"],
-                "probe and runner": ["-RecortiaE2EProbe", "pin-panel", "-RecortiaE2E", out],
-                "two probe modes": ["-RecortiaE2EProbe", "pin-panel", "-RecortiaE2ELastWindowProbe", "launch-without-window"],
-                "probe with a scenario list": ["-RecortiaE2EProbe", "pin-panel", "-RecortiaE2EOnly", "settings"],
-            }
-            for name, arguments in refused.items():
+            out = pathlib.Path(scratch) / "never-created"
+            refused = wrong_launches(str(out))
+            with concurrent.futures.ThreadPoolExecutor(4) as pool:
+                results = list(pool.map(run_supervised, refused.values()))
+            for name, (status, stderr, survived) in zip(refused, results):
                 with self.subTest(name):
-                    status, stderr, survived = run_supervised(arguments)
                     self.assertIsNotNone(status, f"{name}: the binary kept running instead of refusing")
                     self.assertEqual(2, status, f"{name}: {stderr.strip()}")
                     self.assertIn(REFUSAL, stderr, f"{name}: refused by something other than admission")
                     self.assertFalse(survived, f"{name}: a child process outlived the refused launch")
-                    self.assertFalse(pathlib.Path(out).exists(), f"{name}: the runner created its output")
+            self.assertFalse(out.exists(), "a refused launch created its output")
+
+    def test_every_launch_flag_has_a_valid_value_here(self) -> None:
+        sources = "".join(path.read_text() for path in E2E_DIRECTORY.glob("*.swift"))
+        self.assertEqual(set(re.findall(r'"(-RecortiaE2E\w*)"', sources)), set(VALUES))
 
 
 if __name__ == "__main__":

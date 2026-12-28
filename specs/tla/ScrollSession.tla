@@ -162,12 +162,12 @@ TimerFired(asks) ==
                ELSE Queued(r)
     /\ UNCHANGED <<away, command>>
 \* The answer decides whether the result is labeled partial. A yes can be newer than the view that led
-\* to the question: then the views that still wait are looked at first.
+\* to the question: then the views that still wait are looked at first, and the page is left alone.
 EndAnswered ==
     /\ s.asked # "none"
     /\ LET r == [s EXCEPT !.asked = "none"]
        IN IF ~Scrolls \/ (s.asked = "stale" /\ "staleEndCounts" \notin Bugs) THEN s' = r
-          ELSE s' = Queued(r) \/ s' = Finished(r)
+          ELSE s' \in {Queued(r), [r EXCEPT !.timer = TRUE], Finished(r)}
     /\ UNCHANGED <<away, command>>
 
 ---- \* The review
