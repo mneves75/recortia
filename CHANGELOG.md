@@ -18,6 +18,7 @@ On 2026-10-16 the repository history was squashed into one commit and the releas
 **Privacy**
 
 - Mask an AWS access key when the text beside it touches it on screen.
+- Mask an address, a card or phone number and a session token when the text recognizer splits it after a dot.
 
 **Editor and export**
 
@@ -33,6 +34,7 @@ On 2026-10-16 the repository history was squashed into one commit and the releas
 
 - Offer Freeze only while an area is being selected.
 - Forget a damaged recognition language. It became another language at the next start.
+- Write six Brazilian Portuguese titles in the editor in sentence case, like the others.
 
 **Checks**
 

@@ -1359,13 +1359,15 @@ func fragmentRuns(_ boxes: [CGRect]) -> [[(index: Int, isGlued: Bool)]] {
 /// reading costs one match pass and can only add masks.
 ///
 /// - Closed: Vision can split "ana@acme" from ".com.br" with a gap as wide as a word space.
-/// - Closed after a dot too: "ana@acme." from "com.br", "4111." from "1111". A sentence can end there as well, and
+/// - Closed after a dot too: "ana@acme." from "com.br". A sentence can end there as well, and
 ///   "git@example.org." joined to "status:ok" would read as something else than an address.
+/// - Closed after every dot: "4111." from "1111", the parts of a session token. On its own, because "ana@gmail.c0m."
+///   joined to "2024" would no longer read as an address.
 /// - Open: two words can touch in Vision's boxes, and "ana@example.com" next to "Copy" reads as one
 ///   address with a wrong ending, or as none.
 func fragmentReadings(_ parts: [(text: String, isGlued: Bool)]) -> [(text: String, offsets: [Int])] {
     let dashes: Set<Character> = ["-", "‐", "‑", "‒", "–", "—"]
-    var closed = parts, closedAfterDot = parts, open = parts
+    var closed = parts, closedAfterDot = parts, closedAtDots = parts, open = parts
     var followsAt = false
     for index in parts.indices.dropFirst() {
         open[index].isGlued = false
@@ -1375,13 +1377,13 @@ func fragmentReadings(_ parts: [(text: String, isGlued: Bool)]) -> [(text: Strin
             left == "@" || left.map(dashes.contains) == true || right == "@" || right == "."
             || right.map(dashes.contains) == true
         if continues { closed[index].isGlued = true }
-        let continuesAfterDot = right?.isNumber == true || (followsAt && right?.isLowercase == true)
-        if continues || (left == "." && continuesAfterDot) {
+        if continues || (left == "." && followsAt && right?.isLowercase == true) {
             closedAfterDot[index].isGlued = true
         }
+        if continues || left == "." { closedAtDots[index].isGlued = true }
     }
     var readings = [parts]
-    for reading in [closed, closedAfterDot, open]
+    for reading in [closed, closedAfterDot, closedAtDots, open]
     where !readings.contains(where: { $0.map(\.isGlued) == reading.map(\.isGlued) }) {
         readings.append(reading)
     }
