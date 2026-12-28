@@ -824,6 +824,8 @@ struct AccessibilitySettingsSections: View {
                         Text("Not available in this build.")
                     } else {
                         Text(isTrusted ? "Allowed" : "Not allowed")
+                            // A new text for each answer: macOS 27.0 goes on telling VoiceOver the old one.
+                            .id(isTrusted)
                     }
                 }
                 .accessibilityIdentifier("settings.accessibilityStatus")
