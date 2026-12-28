@@ -129,13 +129,12 @@
             if role == .scrollArea { (visible, scrolls) = (visible.intersection(frame), true) }
             let subrole = (value("accessibilitySubrole") as? String).map(NSAccessibility.Subrole.init(rawValue:))
             if let subrole, windowButtons.contains(subrole) { return }
-            // What a text says is its value. A text that says nothing is not seen.
-            let words = role == .staticText ? value("accessibilityValue") as? String : nil
-            let name = E2EAccessibilityControl.name(of: object) ?? words ?? ""
-            if let role, controls.contains(role) || role == .image || role == .staticText && !name.isEmpty,
-                !frame.isEmpty
-            {
-                found.append(Control(name: name, role: role, frame: frame, visible: visible, scrolls: scrolls))
+            if let role, !frame.isEmpty, controls.contains(role) || role == .image || role == .staticText {
+                let words = role == .staticText ? value("accessibilityValue") as? String : nil
+                let name = E2EAccessibilityControl.name(of: object) ?? words ?? ""
+                if role != .staticText || !name.isEmpty {
+                    found.append(Control(name: name, role: role, frame: frame, visible: visible, scrolls: scrolls))
+                }
             }
             if let role, whole.contains(role) { return }
             // An assistive app never meets the view inside an element that has children of its own.

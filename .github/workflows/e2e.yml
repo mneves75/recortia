@@ -53,6 +53,16 @@ jobs:
         env:
           ONLY: ${{ inputs.only }}
         run: scripts/e2e.sh --unsigned --lang ${{ matrix.language }} ${ONLY:+--only "$ONLY"}
+      # The scenarios draw synthetic fixtures and never read the real screen.
+      - name: Keep the report and screenshots
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-${{ matrix.language }}
+          path: .scratch/e2e
+          include-hidden-files: true
+          retention-days: 7
+      # Upload first so macOS has time to finish writing the crash report.
       # A native crash can leave runner.log at the last scenario without a Swift exception.
       # Log only the crashing thread's symbols from the synthetic app, never the full report.
       - name: Show the E2E crash stack
@@ -79,12 +89,3 @@ jobs:
               break
           else:
               print("No RecortiaE2E crash report available")
-      # The scenarios draw synthetic fixtures and never read the real screen.
-      - name: Keep the report and screenshots
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: e2e-${{ matrix.language }}
-          path: .scratch/e2e
-          include-hidden-files: true
-          retention-days: 7

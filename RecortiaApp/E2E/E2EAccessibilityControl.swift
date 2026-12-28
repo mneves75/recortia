@@ -34,25 +34,21 @@
         static func name(of element: NSObject) -> String? {
             // Asked for its description, the cell of an image view that has a label throws.
             let control = (element as? NSImageCell)?.controlView ?? element
-            func value(_ key: String) -> Any? {
-                control.responds(to: NSSelectorFromString(key)) ? control.value(forKey: key) : nil
+            func value(_ object: NSObject, _ key: String) -> Any? {
+                object.responds(to: NSSelectorFromString(key)) ? object.value(forKey: key) : nil
             }
             func plain(_ value: Any?) -> String? {
-                switch value {
-                case let text as String: text
-                case let text as NSAttributedString: text.string
-                default: nil
-                }
+                let text = (value as? String) ?? (value as? NSAttributedString)?.string
+                return text?.isEmpty == false ? text : nil
             }
-            let own = [
-                value("accessibilityLabel"), control.accessibilityAttributeValue(.description),
-                value("accessibilityTitle"), control.accessibilityAttributeValue(.title),
-                value("accessibilityPlaceholderValue"),
-            ]
-            // The label of a row in a form is another element, a text.
-            let label = value("accessibilityTitleUIElement") as? NSObject
-            let names = own + ["accessibilityValue", "accessibilityTitle"].map { label?.value(forKey: $0) }
-            return names.compactMap(plain).first { !$0.isEmpty }
+            // Query fallback attributes only when needed. A form row's label is a separate AX node.
+            if let name = plain(value(control, "accessibilityLabel")) { return name }
+            if let name = plain(control.accessibilityAttributeValue(.description)) { return name }
+            if let name = plain(value(control, "accessibilityTitle")) { return name }
+            if let name = plain(control.accessibilityAttributeValue(.title)) { return name }
+            if let name = plain(value(control, "accessibilityPlaceholderValue")) { return name }
+            guard let label = value(control, "accessibilityTitleUIElement") as? NSObject else { return nil }
+            return plain(value(label, "accessibilityValue")) ?? plain(value(label, "accessibilityTitle"))
         }
 
         /// The help an assistive app reads for the element: its own help, or, for a SwiftUI node inside
