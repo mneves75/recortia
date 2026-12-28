@@ -1,0 +1,103 @@
+# Fixed before any check was written: random.Random(20261228).shuffle over the counted ledger rows.
+# TUNE rows may guide the checks. HELD rows are planted once, at the end, for the reported figure.
+# A row whose code no longer exists is marked GONE and the next SPARE row takes its place.
+TUNE 3efb9d03.12 PARITY dark tint replaced transparent pixels
+TUNE a9d84c37 CMD Pin enabled while masking ran
+TUNE 522792eb NUM rectangle with an infinite far edge validated
+TUNE 59a03373 LOGIC edit closure built two different documents
+TUNE ca0a1a5e SCRIPT CI hard-coded an Xcode path that no longer matched the pin
+TUNE 757af07e E2E duplicate launch flags started two modes
+TUNE 7931fa8f LAYOUT section state not readable by VoiceOver
+TUNE 3cd990b9.7 STALE rejected frame forgotten after Pause
+TUNE dc4b89c7 MASK stationary click on a mask handle shrank the mask
+TUNE 3efb9d03.4 STALE capture kept after screen access was withdrawn
+TUNE 778eeb50 MASK stationary click at low zoom grew a mask
+TUNE 44820e7d CMD Discard allowed while an Accept was running
+TUNE 3c1999e0 NUM fast path ignored a custom decode array
+TUNE bb1c5c6c CMD shortcut ran Redo while its button was disabled
+TUNE fd54775f BUDGET whole display kept in memory during a crop
+TUNE 0442b0d0.5 FILE long name cut into a hidden file
+TUNE 6c1d70f5.5 REVOKE sleep left automatic exports pending
+TUNE f83e3042 SCRIPT freshness check compared one of three generated outputs
+TUNE 3a084097 LOGIC saved framing switched off the window background
+TUNE cba803aa STALE scrolling stopped after a cancelled settle timer
+TUNE 3cd990b9.4 LOGIC Return captured the whole display
+TUNE 6c1d70f5.6 PARSE Accessibility child of another app accepted
+TUNE 3efb9d03.6 PARITY Output Preview ignored the export scale
+TUNE 9875be52.2 PII git@ rule hid real addresses
+TUNE 9638f08f LOGIC launch-at-login state stale until the pane reopened
+TUNE b13269c2 FILE rollback moved a third file into the private folder
+TUNE c638bb8b MASK text scan read pixels under an earlier mask
+TUNE 6c1d70f5.4 STALE scroll preference not rechecked after a step
+TUNE 855447f5 STALE consent checked, then awaited, then sent
+TUNE 5aa05d37 SCRIPT freshness check wrote into the worktree it was checking
+HELD 4097fd09 BUILD deprecated API warned
+HELD bebfb6d0 FILE another writer's file reported as saved
+HELD f59836de BUILD conflict markers committed
+HELD fe120181.1 PARSE JPEG thumbnail bytes passed the export filter (also 69353d82)
+HELD f2f32805 FILE swap used where ownership is not enforced
+HELD 422ecc8a STALE scroll step went on after Pause and Resume
+HELD a9dca67b.1 FILE folder swapped between check and use
+HELD 9f33680d SILENT capture whose masking failed was kept without its warning
+HELD ff2f939a.2 FILE name too long for the volume not reported
+HELD ca5593b5 LAYOUT preview aspect wrong on a scaled display
+HELD ebb53a1e OBSERVE overlay kept old accessibility look (also 89a3bde0)
+HELD ff2f939a.1 PERSIST one mistyped key reset every setting
+HELD b14427a9.4 SCRIPT e2e provenance accepted a source change during the build
+HELD 9817ce75 PARITY Fit Canvas ignored masks and effects
+HELD fc5a3965.1 PARSE link policy accepted dirty hosts
+HELD fa8e1ec2 LOGIC dropped permission change never reported again
+HELD 9875be52.1 PII international number cut after ten digits
+HELD 198c519a LAYOUT panel size loop crashed the app
+HELD 42be40dc STALE drag of the previous capture accepted
+HELD a3acda93.1 REVOKE panel answer acted on after a lock
+HELD c7a984ef NUM padding one pixel short after rounding
+HELD 3efb9d03.17 PARITY join marked in the wrong place
+HELD ca0d9a42 SCRIPT gate launched the E2E app beside another run
+HELD 6a28d1b8 SILENT upload that finished after a lock not reported
+HELD b0c17e96 BUDGET blur scratch not counted
+HELD 24c492ae REVOKE lock left automatic exports pending
+HELD 3efb9d03.3 PII address split after a dot by Vision not matched
+HELD 507c0546 PARITY canvas draw failure left exports enabled
+HELD d768455f TIME old timer dismissed the masking notice
+HELD ef76d432 BUILD concurrency warning
+SPARE 12d064b1 LAYOUT small previews too small
+SPARE 6b63d8b1.1 SILENT masked capture never saved to the Library
+SPARE 2c2b3a0c PARITY magnifier showed pixels outside the crop (also c1d85ea0 9a0f7851)
+SPARE 1b71d29e LOGIC launch-at-login warning stayed after approval
+SPARE 459971e0 LAYOUT disclosure ignored VoiceOver Press
+SPARE b14427a9.1 STALE automatic copy/save wrote after its setting was turned off during the render
+SPARE 0330454f.1 STALE Undo looked for a file by its name
+SPARE a9dca67b.2 FILE staged file replaced by a link before publish
+SPARE 933590af MASK sub-pixel or mixed edit skipped mask protection
+SPARE 3e3ca142 MASK Align applied deltas from an intermediate state
+SPARE 158b1813.1 STALE Library selection lost on refresh
+SPARE bca3c8e4 FILE no read-back where ownership is ignored
+SPARE 73630e64 BUDGET unbounded Accessibility reads (also 9be6922c)
+SPARE 16c76a1e PARSE host shown decoded (also b2b22f3a)
+SPARE 158b1813.2 STALE Undo applied to another folder
+SPARE 5c120bed.1 PII address after a long letter run not matched
+SPARE 845b0c07 MASK handle grabbed beyond what was drawn
+SPARE e602cdbb SILENT masking count replaced by another notice
+SPARE bd57b061 FILE failed save left a file without naming it
+SPARE 8dc9e296.1 REVOKE Pause left the auto scroller running
+SPARE 7b61d885 SCRIPT binary scan read a grep error as clean
+SPARE b6be3bea PERSIST Sparkle values in user defaults outranked the app
+SPARE e8ae6574.7 STALE new region capture kept the old selection
+SPARE 2bb2d642 BUDGET ten files held 1.5 GB of pixels
+SPARE fc5a3965.2 PARSE update version text shown without validation
+SPARE 155aeadb.1 REVOKE sleep left Quick Actions and reading alive
+SPARE 3cd990b9.6 LAYOUT windows restored off screen
+SPARE 075ec365 SILENT revoked upload reported as a failure
+SPARE 158b1813.3 L10N unfiled label untranslated
+SPARE 68e7dfbe.4 SILENT failed Library copy not reported
+SPARE 7102a6c0 MASK Output Preview still allowed invisible edits
+SPARE ce99ab1c PARITY size label differed from the captured pixels
+SPARE 23fd42ec SILENT failed drag's leftover not reported (also be96a521)
+SPARE ab5ceb5a PARSE no limit on one side of an image
+SPARE c7b4f37f OBSERVE menu-bar icon did not follow its setting
+SPARE e33cf380 PERSIST settings without one key loaded as defaults
+SPARE e8ae6574.2 REVOKE lock left text reading running in editors
+SPARE c5fcc85b FILE replacement inherited the folder's ACL
+SPARE 6b63d8b1.2 LOGIC one press ran two commands (also b52d7167)
+SPARE e6c7c3d0 MASK tolerance released a binding
