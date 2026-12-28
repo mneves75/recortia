@@ -145,6 +145,7 @@
 		B98350ECD19829B350F52DFD /* ShortcutRecorderRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 988CA5F1516F3563ACA97451 /* ShortcutRecorderRow.swift */; };
 		BAD15C6C4B11D9D24A5EA519 /* LiveInterfaceElements.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3E510BEE5779CA9318B9F4D /* LiveInterfaceElements.swift */; };
 		BC6C21B7119974713B056736 /* Scenarios+EditorMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = 90BEF2C3C44B97A8D9E7B102 /* Scenarios+EditorMenu.swift */; };
+		BC7AC122D8864D5CE16EFA21 /* E2ELayoutAudit.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC2AD078EDB218E483796749 /* E2ELayoutAudit.swift */; };
 		BDA05289D433A05B199B7881 /* ScrollViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A87968B857C53E0F4335F82 /* ScrollViews.swift */; };
 		BE76CF85696B2F1702597E5C /* Imaging in Frameworks */ = {isa = PBXBuildFile; productRef = CB78FDBEC0994FB58607CBEA /* Imaging */; };
 		BEC9B49F4546674FC58290C6 /* DesignTokens.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C105D1B70AD241C287604A0 /* DesignTokens.swift */; };
@@ -298,6 +299,7 @@
 		BF93FD19A777188FFB7AE1F6 /* Scenarios+Presence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Scenarios+Presence.swift"; sourceTree = "<group>"; };
 		BFAA916D5D458FADC7481398 /* RecortiaApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecortiaApp.swift; sourceTree = "<group>"; };
 		C186BEADBF278BAA60ADCD23 /* Scenarios+EditorZoom.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Scenarios+EditorZoom.swift"; sourceTree = "<group>"; };
+		CC2AD078EDB218E483796749 /* E2ELayoutAudit.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = E2ELayoutAudit.swift; sourceTree = "<group>"; };
 		CE69FEA380523086B4D11CEE /* Scenarios+Spaces.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Scenarios+Spaces.swift"; sourceTree = "<group>"; };
 		D07F8A23F06F222D5CAD4B07 /* Scenarios+Scroll.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Scenarios+Scroll.swift"; sourceTree = "<group>"; };
 		D1F3733BEB4228FA216AEF0D /* SyntheticServices.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyntheticServices.swift; sourceTree = "<group>"; };
@@ -499,6 +501,7 @@
 				3DCF5452C8392723EB823CFA /* E2EForegroundFixture.swift */,
 				4E65BE730BC431A6770FF18A /* E2EForegroundState.swift */,
 				8E0B4F72D48030816743075C /* E2EHarness.swift */,
+				CC2AD078EDB218E483796749 /* E2ELayoutAudit.swift */,
 				813F933C20216A19D93FA9D7 /* E2EPanelProbe.swift */,
 				F0DF83ABF11B31DAAABA963C /* E2EReport.swift */,
 				F6D97398A9A719AFB3F227B7 /* E2ERunner.swift */,
@@ -801,6 +804,7 @@
 				D1154909207D2BC2CBEEE4F6 /* E2EForegroundFixture.swift in Sources */,
 				9B66009877EDC38A4359066A /* E2EForegroundState.swift in Sources */,
 				0157A19E6F03E20435EB72DD /* E2EHarness.swift in Sources */,
+				BC7AC122D8864D5CE16EFA21 /* E2ELayoutAudit.swift in Sources */,
 				C2A57D9C43AF679DD4D6E079 /* E2EPanelProbe.swift in Sources */,
 				AF3F7784F944B8399EA0F17E /* E2EReport.swift in Sources */,
 				2DD16A3919445D7FAA908F82 /* E2ERunner.swift in Sources */,
@@ -1105,7 +1109,7 @@
 				MARKETING_VERSION = 0.29.2;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
-				OTHER_SWIFT_FLAGS = "$(inherited) -Wwarning DeprecatedDeclaration";
+				OTHER_SWIFT_FLAGS = "$(inherited) -warnings-as-errors -Wwarning DeprecatedDeclaration";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = macosx;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
@@ -1113,7 +1117,6 @@
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
 				SWIFT_STRICT_CONCURRENCY = complete;
-				SWIFT_TREAT_WARNINGS_AS_ERRORS = YES;
 				SWIFT_VERSION = 6.0;
 			};
 			name = Release;
@@ -1184,7 +1187,7 @@
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
-				OTHER_SWIFT_FLAGS = "$(inherited) -Wwarning DeprecatedDeclaration";
+				OTHER_SWIFT_FLAGS = "$(inherited) -warnings-as-errors -Wwarning DeprecatedDeclaration";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = macosx;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
@@ -1192,7 +1195,6 @@
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				SWIFT_STRICT_CONCURRENCY = complete;
-				SWIFT_TREAT_WARNINGS_AS_ERRORS = YES;
 				SWIFT_VERSION = 6.0;
 			};
 			name = Debug;

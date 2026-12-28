@@ -28,6 +28,13 @@
         /// attributed. A bridged SwiftUI menu button exposes its Label text only as an attributed title.
         static func name(for identifier: String, in root: NSView, _ context: ScenarioContext) throws -> String {
             let control = try control(identifier, in: root, context)
+            return try context.unwrap("\(identifier) has an accessible name", name(of: control), "\(type(of: control))")
+        }
+
+        static func name(of control: NSObject) -> String? {
+            func value(_ key: String) -> Any? {
+                control.responds(to: NSSelectorFromString(key)) ? control.value(forKey: key) : nil
+            }
             func plain(_ value: Any?) -> String? {
                 switch value {
                 case let text as String: text
@@ -35,17 +42,15 @@
                 default: nil
                 }
             }
-            let candidates: [Any?] = [
-                control.responds(to: NSSelectorFromString("accessibilityLabel"))
-                    ? control.value(forKey: "accessibilityLabel") : nil,
-                control.accessibilityAttributeValue(.description),
-                control.responds(to: NSSelectorFromString("accessibilityTitle"))
-                    ? control.value(forKey: "accessibilityTitle") : nil,
-                control.accessibilityAttributeValue(.title),
+            let own = [
+                value("accessibilityLabel"), control.accessibilityAttributeValue(.description),
+                value("accessibilityTitle"), control.accessibilityAttributeValue(.title),
+                value("accessibilityPlaceholderValue"),
             ]
-            return try context.unwrap(
-                "\(identifier) has an accessible name", candidates.compactMap(plain).first { !$0.isEmpty },
-                "\(type(of: control)) candidates \(candidates.map { String(describing: $0) })")
+            // The label of a row in a form is another element, a text.
+            let label = value("accessibilityTitleUIElement") as? NSObject
+            let names = own + ["accessibilityValue", "accessibilityTitle"].map { label?.value(forKey: $0) }
+            return names.compactMap(plain).first { !$0.isEmpty }
         }
 
         /// The help an assistive app reads for the element: its own help, or, for a SwiftUI node inside
@@ -363,6 +368,7 @@
         }
 
         static func isPresent(_ identifier: String, in root: NSView) -> Bool {
+            wake()
             var visited: Set<ObjectIdentifier> = []
             var remaining = 4096
             return find(identifier, in: root, visited: &visited, remaining: &remaining, depth: 0) != nil
@@ -422,14 +428,19 @@
             window.sendEvent(event)
         }
 
+        /// SwiftUI creates its AX nodes when an assistive app asks for the first time. Asks only this synthetic
+        /// runner's application; this does not prompt, change permissions, or inspect another process's UI.
+        @discardableResult
+        static func wake() -> AXError {
+            let application = AXUIElementCreateApplication(ProcessInfo.processInfo.processIdentifier)
+            var windows: CFTypeRef?
+            return AXUIElementCopyAttributeValue(application, kAXWindowsAttribute as CFString, &windows)
+        }
+
         private static func control(_ identifier: String, in root: NSView, _ context: ScenarioContext) throws
             -> NSObject
         {
-            // SwiftUI creates its AX nodes lazily. Query only this synthetic runner's application;
-            // this does not prompt, change permissions, or inspect another process's UI.
-            let application = AXUIElementCreateApplication(ProcessInfo.processInfo.processIdentifier)
-            var windows: CFTypeRef?
-            let result = AXUIElementCopyAttributeValue(application, kAXWindowsAttribute as CFString, &windows)
+            let result = wake()
             try context.require(
                 "synthetic runner AX query succeeds", result == .success, "AX status \(result.rawValue)")
             var visited: Set<ObjectIdentifier> = []
@@ -442,6 +453,7 @@
         /// Whether `identifier` is in the accessibility tree under `root` now, recording nothing: for
         /// scrolling a lazily built inspector until the control exists.
         static func exists(_ identifier: String, in root: NSView) -> Bool {
+            wake()
             var visited: Set<ObjectIdentifier> = []
             var remaining = 4096
             return find(identifier, in: root, visited: &visited, remaining: &remaining, depth: 0) != nil

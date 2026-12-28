@@ -10,7 +10,7 @@ Current state of the project (`project.yml`, `RecortiaApp/Recortia-Release.entit
 |---|---|---|
 | `ENABLE_HARDENED_RUNTIME` | `YES` | Already hardened; nothing to do |
 | `SWIFT_STRICT_CONCURRENCY` | `complete` | Already the strictest value; the gate compiles clean under Swift 6 mode |
-| `SWIFT_TREAT_WARNINGS_AS_ERRORS` / `GCC_TREAT_WARNINGS_AS_ERRORS` | `NO` | Left as recorded. Turning them on is a separate decision with a real cost: a vendor SDK warning would block every gate, and the toolchain here is a release candidate |
+| `-warnings-as-errors` in `OTHER_SWIFT_FLAGS` / `GCC_TREAT_WARNINGS_AS_ERRORS` | on | Turned on 2026-12-28, when the toolchain was a stable Xcode. Deprecations stay warnings, so a new SDK cannot stop a build. The first pass recorded `NO` because the toolchain was a release candidate |
 | `ARCHS` | `arm64` | Deliberate: `SPEC.md` §2 ships arm64 only. Pointer authentication would add an `arm64e` slice, which is a product decision, not a build tweak |
 | Reviewed entitlements | `application-identifier`, `team-identifier`, `keychain-access-groups` | `scripts/check-release-entitlements.py` requires this **exact** set, so any new entitlement is a deliberate, reviewed change with its own gate update |
 | Clang static analyzer, `GCC_WARN_SHADOW`, `CLANG_WARN_EMPTY_BODY`, `ENABLE_SECURITY_COMPILER_WARNINGS`, C++ hardening, typed allocators, checked pointer arithmetic | — | **Not applicable.** The skill's own reference says: "Only enable or inquire about a setting if the codebase contains code in a language the setting applies to… Do not enable clang-only settings for pure Swift codebases." This repository is pure Swift: no C, C++, or Objective-C sources, and the only AppKit imports in Imaging are the two reviewed `NSFont` classes |
