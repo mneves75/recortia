@@ -88,10 +88,8 @@ final class EditorWindowManager {
         return model
     }
 
-    /// Stops text and QR reading in every editor.
-    func cancelRecognition() {
-        for controller in controllers.values { controller.model.cancelRecognition() }
-    }
+    /// The model of every open editor.
+    var models: [EditorModel] { controllers.values.map(\.model) }
 
     /// Editors whose edits were never copied or saved (a drag out saves; a pin does not).
     var unexportedEditCount: Int { controllers.values.filter { $0.hasUnexportedEdits() }.count }

@@ -15,14 +15,16 @@ enum Work: String, CaseIterable, CustomTestStringConvertible {
     case presentCapture, pinCapture, thumbnailTimeout
     case thumbnailPreview, thumbnailCopy, thumbnailCopyText, thumbnailDrag, thumbnailSave, thumbnailSaveOptimized
     case thumbnailPin
-    case maskSensitiveText, editorAutomaticExports, editorCopy, editorSave, editorSaveToFolder, editorDrag
+    case maskSensitiveText, editorAutomaticExports, editorAutomaticExportsInLine, editorCopy, editorSave,
+        editorSaveToFolder, editorDrag
     case editorPrint, editorCarousel, editorPin, editorOutputPreview
     case recognizeText, decodeQR, redactTextOnly, snapHighlight, addImageLayer, setBackgroundImage
-    case pinCopy, pinDrag, reopenPin, reopenClosedCapture
+    case pinCopy, pinDrag, reopenPin, keepClosedCapture
     case importImage, openFiles
     case libraryCopy, libraryPDF, libraryStitch
 
     var testDescription: String { rawValue }
+    fileprivate var usesLibraryFolder: Bool { self == .libraryPDF || self == .libraryStitch }
 }
 
 /// Every feature model of one running app, wired as the app wires them, over services that answer only
@@ -48,6 +50,10 @@ final class World {
     /// The work, and whether it told the person about a failure.
     private(set) var running: [Task<Bool, Never>] = []
     private(set) var finished = 0
+    /// What another editor exports at the same time. Its effect is not the work's.
+    private var otherExport: Task<Void, Never>?
+    /// What the work itself let out of the app or showed, in order.
+    var leaks: [String] { effects.all.filter { otherExport == nil || $0 != "print panel shown" } }
     /// Nobody takes the next step any more.
     private(set) var isInterrupted = false
 
@@ -92,7 +98,8 @@ final class World {
             $0.automaticScrollingEnabled = work == .scrollAutomatically
             $0.keepsLocalLibrary = true
             $0.libraryFolderBookmark = Data([2])
-            guard [.presentCapture, .pinCapture, .editorAutomaticExports].contains(work) else { return }
+            guard [.presentCapture, .pinCapture, .editorAutomaticExports, .editorAutomaticExportsInLine].contains(work)
+            else { return }
             $0.autoCopy = true
             $0.autoSave = true
             $0.githubUpload = GitHubUploadPreferences(destination: Self.upload, automatic: true)
@@ -103,6 +110,7 @@ final class World {
     func tearDown() async {
         isInterrupted = true
         for task in running { task.cancel() }
+        otherExport?.cancel()
         for editor in editors { editor.close() }
         gate.open()
         while let call = gate.waiting.first {
@@ -110,6 +118,7 @@ final class World {
             await drain(8)
         }
         await drain(8)
+        if work.usesLibraryFolder { try? FileManager.default.removeItem(at: libraryFolder) }
     }
 
     // MARK: The work
@@ -122,9 +131,10 @@ final class World {
         gate.open()
         switch work {
         case .captureRegion, .captureAfterDelay, .captureWindow, .captureFrozenRegion, .scrollManually,
-            .scrollAutomatically, .presentCapture, .pinCapture, .importImage, .openFiles, .libraryCopy, .libraryPDF,
-            .libraryStitch:
+            .scrollAutomatically, .presentCapture, .pinCapture, .importImage, .openFiles, .libraryCopy:
             break
+        case .libraryPDF, .libraryStitch:
+            await fillLibrary()
         case .captureAskingPermission:
             services.isGranted = false
         case .acceptScroll:
@@ -133,12 +143,15 @@ final class World {
         case .thumbnailTimeout, .thumbnailPreview, .thumbnailCopy, .thumbnailCopyText, .thumbnailDrag, .thumbnailSave,
             .thumbnailSaveOptimized, .thumbnailPin:
             _ = await quickActions.present(session, after: export.automaticExportPlan())
-        case .editorAutomaticExports, .editorCopy, .editorSave, .editorSaveToFolder, .editorDrag, .editorPrint,
+        case .editorAutomaticExports, .editorAutomaticExportsInLine, .editorCopy, .editorSave, .editorSaveToFolder,
+            .editorDrag, .editorPrint,
             .editorCarousel, .editorPin, .editorOutputPreview, .recognizeText, .decodeQR, .redactTextOnly,
             .snapHighlight, .addImageLayer, .setBackgroundImage:
             let model = EditorModel(session: session, environment: environment)
             editors.append(model)
             model.setViewportSize(Size(width: 400, height: 300), backingScale: 1)
+            // An edit would make the automatic exports of the capture stale.
+            guard ![.editorAutomaticExports, .editorAutomaticExportsInLine].contains(work) else { break }
             model.selectTool(.rectangle)
             model.pointerDown(at: Point(x: 5, y: 5))
             model.pointerDragged(to: Point(x: 30, y: 30))
@@ -149,11 +162,21 @@ final class World {
         case .pinCopy, .pinDrag, .reopenPin:
             let live = session
             _ = try? await pins.pin(live, currentSession: { live })
-        case .reopenClosedCapture:
+        case .keepClosedCapture:
             break
         }
         await drain()
+        if work == .editorAutomaticExportsInLine { await printFromAnotherEditor() }
         gate.close()
+    }
+
+    /// Its export takes the slot that the work then waits for.
+    private func printFromAnotherEditor() async {
+        let other = EditorModel(session: session, environment: environment)
+        editors.insert(other, at: 0)
+        await waitFor("the other editor is drawn") { other.isPreviewReady && other.baseImage != nil }
+        gate.close()
+        otherExport = Task.immediate { _ = await other.export(.print) }
     }
 
     /// Starts the work in this turn, as the app does.
@@ -244,14 +267,19 @@ final class World {
             }
         case .thumbnailDrag: return Self.told(await quickActions.drag())
         case .thumbnailSave:
-            return Self.told(await quickActions.save(choosing: { nil }, confirmReplacement: { _ in false }))
+            return Self.told(
+                await quickActions.save(
+                    choosing: { [gate] in
+                        guard await gate.wait("chooseDestination") == .success else { return nil }
+                        return (Self.folder.appending(path: "a.png"), .fixed(.png))
+                    }, confirmReplacement: { _ in false }))
         case .thumbnailSaveOptimized: return Self.told(await quickActions.saveOptimized(using: dialogs))
         case .thumbnailPin: return await quickActions.pin() != nil
         case .maskSensitiveText:
             let model = EditorModel(session: session, environment: environment, autoRedacts: true)
             editors.append(model)
             return await model.autoRedactionSettled() == nil && model.notice == .maskingFailed
-        case .editorAutomaticExports:
+        case .editorAutomaticExports, .editorAutomaticExportsInLine:
             return await editor?.runAutomaticExports(export.automaticExportPlan()).contains { Self.told($0) } == true
         case .editorCopy: return await editorTold { await $0.export(.copy) }
         case .editorSave:
@@ -304,10 +332,14 @@ final class World {
         case .pinDrag: return await pinTold(.drag)
         case .reopenPin:
             guard let pin = pins.pins.first else { return false }
-            guard await pins.reopenSession(for: pin.id, assets: services) != nil else { return true }
+            do {
+                guard try await pins.reopenSession(for: pin.id, assets: services) != nil else { return false }
+            } catch {
+                return true
+            }
             effects.record("pin opened")
             return false
-        case .reopenClosedCapture:
+        case .keepClosedCapture:
             let model = EditorModel(session: session, environment: environment)
             closedCapture.close(model)
             _ = await until { self.closedCapture.isEmpty }
@@ -321,18 +353,31 @@ final class World {
             return await !importer.openFiles(["a.png", "b.png"].map { Self.folder.appending(path: $0) }).isEmpty
         case .libraryCopy: return await copyToLibrary()
         case .libraryPDF:
-            return await !library.exportPDF([Self.item], in: Self.folder, to: Self.folder.appending(path: "a.pdf"))
+            return await !library.exportPDF(library.items, in: libraryFolder, to: libraryExport)
                 && library.lastError != nil
         case .libraryStitch:
-            return await !library.stitchSelected(
-                [Self.item, Self.item], in: Self.folder, to: Self.folder.appending(path: "a.png"))
+            return await !library.stitchSelected(library.items, in: libraryFolder, to: libraryExport)
                 && library.lastError != nil
         }
     }
 
-    private static let item = LibraryItem(
-        relativePath: "missing.png", filename: "missing.png", folderName: nil,
-        createdAt: Date(timeIntervalSince1970: 0), byteCount: 1)
+    private let libraryFolder = FileManager.default.temporaryDirectory.appending(
+        path: "recortia-work-\(UUID().uuidString)", directoryHint: .isDirectory)
+    private var libraryExport: URL { libraryFolder.appending(path: "export", directoryHint: .notDirectory) }
+
+    /// Two real images in a folder of this run, listed as the Library window lists them.
+    private func fillLibrary() async {
+        do {
+            try FileManager.default.createDirectory(at: libraryFolder, withIntermediateDirectories: true)
+            for name in ["a.png", "b.png"] {
+                try await services.readFile(at: libraryFolder).write(to: libraryFolder.appending(path: name))
+            }
+        } catch {
+            Issue.record("no Library folder: \(error)")
+        }
+        library.reload(root: libraryFolder)
+        await waitFor("the Library lists its files") { library.items.count == 2 }
+    }
 
     private var captureFailed: Bool {
         if case .failed = capture.state { return true }
@@ -402,8 +447,9 @@ final class World {
         let lease = export.beginLibraryCopy(of: live.document.id)
         defer { export.endLibraryCopy(lease) }
         guard
-            await (try? export.makeSanitizedSnapshot(
-                for: live, options: export.exportOptions(for: .copy))) != nil
+            await
+                (try? export.makeSanitizedSnapshot(
+                    for: live, options: export.exportOptions(for: .copy))) != nil
         else { return !lease.isRevoked }
         _ = lease.whileValid { effects.record("copied to the Library") }
         return false
@@ -425,9 +471,10 @@ final class World {
             isInterrupted = true
             unattended.stop(because: event == .sleeping ? .sleeping : .screenLocked, editors: editors)
             // The app cancels the tasks it started itself (`AppModel.stopUnattendedWork`).
-            if [.scrollManually, .scrollAutomatically, .presentCapture, .pinCapture, .editorAutomaticExports]
-                .contains(work)
-            {
+            if [
+                .scrollManually, .scrollAutomatically, .presentCapture, .pinCapture, .editorAutomaticExports,
+                .editorAutomaticExportsInLine,
+            ].contains(work) {
                 running.forEach { $0.cancel() }
             }
         case .ownerClosed:
@@ -438,7 +485,6 @@ final class World {
             pins.closeAll()
             editors.forEach { $0.close() }
             closedCapture.clear()
-            if [.importImage, .openFiles].contains(work) { running.forEach { $0.cancel() } }
         case .documentChanged:
             guard let editor else { return false }
             let revision = editor.session.revision
@@ -459,6 +505,9 @@ final class World {
         case .permissionLost:
             services.isGranted = false
             services.isTrusted = false
+        case .startedAgain where work == .setBackgroundImage:
+            // Only one image is read at a time, so the newer choice is a color.
+            editor?.setBackground(.solid(.black))
         case .startedAgain:
             let finished = finished
             start()
@@ -466,6 +515,60 @@ final class World {
             return self.finished == finished && capture.notice != .captureInProgress
         }
         return true
+    }
+
+    /// In which order the answers come.
+    enum Order: CaseIterable {
+        /// Every service answers before any time passes, and the shortest sleep ends first.
+        case servicesFirst
+        /// Any order, timeouts included.
+        case random, anotherRandom
+    }
+
+    /// The call to answer next, or nil when the work is over.
+    func nextCall(in order: Order, using random: inout SplitMix64) -> Gate.Call? {
+        guard !isDone else { return nil }
+        return switch order {
+        case .servicesFirst: gate.waiting.min { ($0.duration ?? .zero, $0.id) < ($1.duration ?? .zero, $1.id) }
+        case .random, .anotherRandom: gate.waiting.randomElement(using: &random)
+        }
+    }
+
+    /// Answers `call` and lets everything run until it needs the next answer.
+    func answer(_ call: Gate.Call, with answer: Gate.Answer = .success) async {
+        gate.answer(call, with: answer)
+        await settle()
+    }
+
+    /// All that the work did so far: what left the app, and what it added to the models.
+    var results: [String] {
+        var results = leaks + pins.pins.map { _ in "pinned" }
+        if work.usesLibraryFolder, (try? libraryExport.checkResourceIsReachable()) == true {
+            results.append("Library file written")
+        }
+        if scroll.state == .reviewing { results.append("scrolling capture in review") }
+        if quickActions.expandedPreview != nil { results.append("preview opened") }
+        if services.releasedImages > 0 { results.append("\(services.releasedImages) images let go") }
+        if quickActions.capture == nil { results.append("no thumbnail") }
+        for editor in editors {
+            let document = editor.session.document
+            results.append(
+                "\(document.annotations.count) marks, \(document.masks.count) masks, \(document.layers.count) layers")
+            if case .image = document.presentation.background { results.append("background image") }
+            if case .recognized = editor.recognition { results.append("text read") }
+            if case .decoded = editor.qr { results.append("code read") }
+            if editor.isOutputPreviewCurrent { results.append("output shown") }
+        }
+        return results
+    }
+
+    /// Whether finished work told the person about a failure.
+    var wasTold: Bool {
+        get async {
+            guard isDone else { return false }
+            for task in running where await task.value { return true }
+            return false
+        }
     }
 
     /// Lets everything run until it needs an answer.

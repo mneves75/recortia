@@ -181,7 +181,8 @@ private final class PinRun: SpecSystem {
         case .reopen(let index):
             let (pin, request) = pins[index]
             Task { [self] in
-                opened = await model.reopenSession(for: pin.id, assets: assets) == nil ? 0 : request.id
+                let session = try? await model.reopenSession(for: pin.id, assets: assets)
+                opened = session == nil ? 0 : request.id
                 reopening = nil
             }
             await drain(8)

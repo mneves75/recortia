@@ -24,6 +24,8 @@ final class Gate {
         let id: Int
         /// The service function's name without its arguments.
         let name: String
+        /// How long a sleep takes; nil for a service.
+        let duration: Duration?
         fileprivate let pending: Pending<Answer>
     }
 
@@ -31,17 +33,29 @@ final class Gate {
     /// While open, every call but a sleep succeeds at once: for what the work under test needs before it starts.
     private(set) var isOpen = false
     private var lastID = 0
+    /// The calls that got their answer in the same turn, once the gate closed.
+    private(set) var immediate: [String] = []
+    /// Which of them fails.
+    var refusedImmediateCall: Int?
 
-    func wait(_ function: String = #function) async -> Answer {
-        guard !isOpen || function.hasPrefix("sleep") else {
+    func wait(_ function: String = #function, for duration: Duration? = nil) async -> Answer {
+        guard !isOpen || duration != nil else {
             // A stream of frames would otherwise never let anybody else run.
             await Task.yield()
             return .success
         }
         lastID += 1
-        let call = Call(id: lastID, name: String(function.prefix { $0 != "(" }), pending: Pending())
+        let call = Call(
+            id: lastID, name: String(function.prefix { $0 != "(" }), duration: duration, pending: Pending())
         waiting.append(call)
         return await call.pending.wait()
+    }
+
+    /// For a service call that answers in the same turn: false when it is the one that fails.
+    func passes(_ function: String = #function) -> Bool {
+        guard !isOpen else { return true }
+        immediate.append(String(function.prefix { $0 != "(" }))
+        return immediate.count - 1 != refusedImmediateCall
     }
 
     func answer(_ call: Call, with answer: Answer = .success) {
@@ -53,7 +67,7 @@ final class Gate {
 
     func open() {
         isOpen = true
-        for call in waiting where call.name != "sleep" { answer(call) }
+        for call in waiting where call.duration == nil { answer(call) }
     }
 
     func close() { isOpen = false }
@@ -79,7 +93,7 @@ final class HeldClock: FeatureClock {
 
     func sleep(for duration: Duration) async throws {
         let deadline = elapsed + duration
-        guard await gate.wait() == .success else { throw CancellationError() }
+        guard await gate.wait(for: duration) == .success else { throw CancellationError() }
         elapsed = max(elapsed, deadline)
     }
 }
@@ -120,6 +134,7 @@ final class HeldServices {
     private var isDragWithdrawn = false
     private(set) var acceptedFrameCount = 0
     private var stationaryFrames = 0
+    private(set) var releasedImages = 0
 
     init(gate: Gate, effects: Effects) {
         self.gate = gate
@@ -229,7 +244,7 @@ extension HeldServices: ImageAssetService, ImageInputService {
         return registered(image, .imported)
     }
 
-    func release(_ id: AssetID) {}
+    func release(_ id: AssetID) { releasedImages += 1 }
 
     func readFile(at url: URL) async throws(ImportError) -> Data {
         guard await gate.wait() == .success, let image = try? image(), let file = Self.png(image) else {
@@ -281,9 +296,15 @@ extension HeldServices: RenderService, ExportService {
 extension HeldServices: ClipboardSinkService, PrintSinkService, FileSinkService, DragSinkService,
     GitHubUploadService, SaveFolderService, TextClipboardService, ExternalLinkOpenerService
 {
-    func write(_ snapshot: ShareSnapshot) { effects.record("copied") }
+    func write(_ snapshot: ShareSnapshot) throws(SinkError) {
+        guard gate.passes() else { throw .clipboardWriteFailed }
+        effects.record("copied")
+    }
 
-    func present(_ snapshot: ShareSnapshot) { effects.record("print panel shown") }
+    func present(_ snapshot: ShareSnapshot) throws(SinkError) {
+        guard gate.passes() else { throw .printFailed }
+        effects.record("print panel shown")
+    }
 
     // A save is decided when it is called: from then on the file is on its way to the disk.
     func save(_ snapshot: ShareSnapshot, to url: URL, overwrite: Bool) async throws(SinkError) -> URL {
@@ -320,7 +341,7 @@ extension HeldServices: ClipboardSinkService, PrintSinkService, FileSinkService,
     ) async throws(GitHubUploadFailure) -> URL {
         guard isLive() else { throw .staleDocument }
         guard await gate.wait() == .success else { throw .network }
-        guard isLive(), isCurrent(), let link = URL(string: "https://example.com/capture.png") else {
+        guard isCurrent(), let link = URL(string: "https://example.com/capture.png") else {
             throw .staleDocument
         }
         effects.record("uploaded")
@@ -328,14 +349,18 @@ extension HeldServices: ClipboardSinkService, PrintSinkService, FileSinkService,
         return link
     }
 
-    func resolveFolder(bookmark: Data) -> URL? { URL(filePath: "/tmp/recortia-tests", directoryHint: .isDirectory) }
+    func resolveFolder(bookmark: Data) -> URL? {
+        gate.passes() ? URL(filePath: "/tmp/recortia-tests", directoryHint: .isDirectory) : nil
+    }
 
     func writePlainText(_ text: String) -> Bool {
+        guard gate.passes() else { return false }
         effects.record("text copied")
         return true
     }
 
     func open(_ url: URL) -> Bool {
+        guard gate.passes() else { return false }
         effects.record("link opened")
         return true
     }
@@ -343,7 +368,7 @@ extension HeldServices: ClipboardSinkService, PrintSinkService, FileSinkService,
 
 extension HeldServices: TextRecognitionService, QRDecodingService, SensitiveTextService {
     func supportedLanguages() async -> [Locale.Language] {
-        _ = await gate.wait()
+        guard await gate.wait() == .success else { return [] }
         return [Locale.Language(identifier: "en-US"), Locale.Language(identifier: "pt-BR")]
     }
 

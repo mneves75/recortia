@@ -307,7 +307,7 @@ extension EditorModel {
         do throws(ImportFailure) {
             info = try await environment.imageImporter.importImage(admission)
         } catch {
-            post(.importFailed(error))
+            if choice == backgroundChoice { post(.importFailed(error)) }
             return false
         }
         // A background chosen while the image was read is the newer choice.

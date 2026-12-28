@@ -641,31 +641,23 @@ final class AppModel: AppActions {
             features.capture.displayConfigurationChanged()
             features.scroll.interrupt(because: .displayChanged)
             prepareCaptureWindows()
-        case .screenLocked:
-            features.capture.interrupt(because: .screenLocked)
-            features.scroll.interrupt(because: .screenLocked)
-            stopUnattendedWork()
-        case .sleeping:
-            features.capture.cancel()
-            features.scroll.cancelForSleep()
-            stopUnattendedWork()
+        case .screenLocked: stopUnattendedWork(because: .screenLocked)
+        case .sleeping: stopUnattendedWork(because: .sleeping)
         }
     }
 
-    /// What a lock and sleep both end besides the capture: nothing starts, reads or exports while
-    /// nobody can see it (PERM-02).
-    private func stopUnattendedWork() {
+    /// What a lock and sleep both end (PERM-02): the features' work, then what only the app started.
+    private func stopUnattendedWork(because cause: UnattendedWork.Cause) {
+        UnattendedWork(
+            capture: features.capture, scroll: features.scroll, quickActions: features.quickActions,
+            export: features.export, pins: features.pins, library: libraryModel
+        ).stop(because: cause, editors: editors.models)
         features.services.capture.invalidateContentCache()
         scrollingCaptureStart?.cancel()
-        features.quickActions.cancelTextCopy()
         quickActionsUI?.dismiss()
-        editors.cancelRecognition()
         captureMenu.dropPendingChoice()
         CancellableModalPrompt.dropUnreadAnswers()
         cancelPendingAutomaticExports()
-        features.export.cancel()
-        features.pins.cancelRendering()
-        libraryModel.cancelExports()
     }
 
     /// Pre-builds the windows a capture shows (A-13 step 2) on a later main-actor turn, so launch
@@ -769,10 +761,14 @@ final class AppModel: AppActions {
 
     /// Reopens a pin's sanitized raster in a new editor window (G-10).
     private func openPinInEditor(_ pinID: PinID) async {
-        guard let session = await features.pins.reopenSession(for: pinID, assets: features.services.assets) else {
-            return
+        do throws(ImportFailure) {
+            guard
+                let session = try await features.pins.reopenSession(for: pinID, assets: features.services.assets)
+            else { return }
+            _ = openDocument?(session, .none, nil)
+        } catch {
+            showMessage(.importFailure(error), .app)
         }
-        _ = openDocument?(session, .none, nil)
     }
 
     /// Auto-copy/auto-save run on the fresh capture, before any later edit, and only when enabled.

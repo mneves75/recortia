@@ -200,7 +200,9 @@ public final class EditorModel {
 
     // MARK: - Notices
 
+    /// Nobody can read a notice in a closed editor, whatever answers late.
     func post(_ notice: EditorNotice) {
+        guard !isClosed else { return }
         self.notice = notice
         noticeSerial += 1
     }

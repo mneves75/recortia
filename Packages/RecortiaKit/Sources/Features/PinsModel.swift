@@ -118,9 +118,18 @@ public final class PinsModel {
     }
 
     /// Reopens a pin's already sanitized pixels in a fresh editor document (G-10). Never exposes
-    /// any pre-redaction source asset and refuses if the pin was closed or invalidated while suspended.
-    public func reopenSession(for id: PinID, assets: any ImageAssetService) async -> DocumentSession? {
-        guard let pin = pin(for: id), let info = try? await assets.registerSanitized(pin.image) else { return nil }
+    /// any pre-redaction source asset and returns nil if the pin was closed or invalidated while suspended.
+    public func reopenSession(
+        for id: PinID, assets: any ImageAssetService
+    ) async throws(ImportFailure) -> DocumentSession? {
+        guard let pin = pin(for: id) else { return nil }
+        let info: ImageAssetInfo
+        do throws(ImportError) {
+            info = try await assets.registerSanitized(pin.image)
+        } catch {
+            guard self.pin(for: id) != nil else { return nil }
+            throw ImportFailure(error)
+        }
         guard !Task.isCancelled, self.pin(for: id) != nil else {
             assets.release(info.id)
             return nil
