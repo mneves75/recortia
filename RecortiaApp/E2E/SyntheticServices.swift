@@ -171,7 +171,15 @@
     }
 
     final class SyntheticAccessibilityPermission: AccessibilityPermissionService {
-        var isTrusted = true
+        var trusted = true
+        private(set) var reads = 0
+        var isTrusted: Bool {
+            get {
+                reads += 1
+                return trusted
+            }
+            set { trusted = newValue }
+        }
         private(set) var requestCount = 0
 
         func requestWithPrompt() { requestCount += 1 }

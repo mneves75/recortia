@@ -580,10 +580,35 @@
                     .value, for: "settings.accessibilityStatus", in: pane, context)
                 context.check(name, shown == expected, shown)
             }
+            func probe(_ step: String) {
+                let shown = E2EAccessibilityControl.shownValue("settings.accessibilityStatus", in: pane) ?? "nothing"
+                context.check(
+                    "probe", false,
+                    "\(step): shown \(shown), reads \(harness.accessibility.reads), key \(pane.window?.isKeyWindow == true), active \(NSApp.isActive), seen \(pane.window?.occlusionState.contains(.visible) == true), same pane \(tabs.selectedTabViewItem?.view === pane)")
+            }
+            probe("before")
             harness.accessibility.isTrusted = true
             NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: pane.window)
+            probe("posted")
             await E2ESnapshot.settle(root)
-            try expect(String(localized: "Allowed"), "coming back from System Settings shows the granted permission")
+            probe("settled")
+            context.snapshot(pane, shot: "probe-after")
+            probe("drawn")
+            NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: pane.window)
+            await E2ESnapshot.settle(root)
+            probe("posted again")
+            pane.window?.resignKey()
+            pane.window?.makeKey()
+            await E2ESnapshot.settle(root)
+            probe("made key")
+            try await activate()
+            await E2ESnapshot.settle(root)
+            probe("activated")
+            let allowed = String(localized: "Allowed")
+            _ = await E2EWait.until {
+                E2EAccessibilityControl.shownValue("settings.accessibilityStatus", in: pane) == allowed
+            }
+            try expect(allowed, "coming back from System Settings shows the granted permission")
             harness.accessibility.isTrusted = false
             try await click("settings.accessibilityCheckAgain", tab: 2)
             try expect(String(localized: "Not allowed"), "Check Again reports the withdrawn permission")

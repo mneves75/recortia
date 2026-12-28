@@ -13,9 +13,10 @@ extension SettingsStore {
     }
 }
 
-extension View {
-    /// Reads what System Settings, Finder or another app can change: when the view appears, and each time the
-    /// person comes back to a window. `SourceRuleTests` keeps every pane on it.
+extension Form {
+    /// Reads what System Settings, Finder or another app can change: when the pane appears, and each time the
+    /// person comes back to a window. `SourceRuleTests` keeps every pane on it. A `Section` gives what is
+    /// attached to it to its rows, so only the whole form offers this.
     fileprivate func onEachVisit(perform read: @escaping () -> Void) -> some View {
         onAppear(perform: read)
             .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in read() }
@@ -102,8 +103,8 @@ struct GeneralSettingsTab: View {
             EditorZoomSettingsSection(settings: settings)
             PinsSettingsSection(settings: settings)
         }
-        .formStyle(.grouped)
         .onEachVisit { loginItem?.refresh() }
+        .formStyle(.grouped)
     }
 }
 
@@ -186,6 +187,7 @@ struct ShortcutsSettingsTab: View {
 struct CaptureSettingsTab: View {
     let settings: SettingsStore
     let accessibility: (any AccessibilityPermissionService)?
+    @State private var isTrusted = false
 
     var body: some View {
         Form {
@@ -223,9 +225,15 @@ struct CaptureSettingsTab: View {
                 Toggle("Play a sound after capture", isOn: settings.binding(\.playsCaptureSound))
                     .accessibilityIdentifier("settings.captureSound")
             }
-            AccessibilitySettingsSections(settings: settings, accessibility: accessibility)
+            AccessibilitySettingsSections(
+                settings: settings, accessibility: accessibility, isTrusted: isTrusted, refresh: refresh)
         }
+        .onEachVisit(perform: refresh)
         .formStyle(.grouped)
+    }
+
+    private func refresh() {
+        isTrusted = accessibility?.isTrusted ?? false
     }
 }
 
@@ -381,8 +389,8 @@ struct ExportSettingsTab: View {
             }
             LocalLibrarySettingsSection(settings: settings, chooseFolder: chooseLibraryFolder, report: report)
         }
-        .formStyle(.grouped)
         .onEachVisit(perform: refreshFolderStatus)
+        .formStyle(.grouped)
         .onChange(of: settings.preferences.preferredSaveFolderBookmark, refreshFolderStatus)
     }
 
@@ -540,6 +548,7 @@ struct PrivacySettingsTab: View {
     let settings: SettingsStore
     /// Nil in previews, which have no diagnostics file.
     let diagnostics: DiagnosticsRecorder?
+    @State private var hasDiagnosticsFile = false
 
     var body: some View {
         Form {
@@ -576,10 +585,17 @@ struct PrivacySettingsTab: View {
                 )
             }
             if let diagnostics {
-                DiagnosticsSettingsSection(settings: settings, diagnostics: diagnostics)
+                DiagnosticsSettingsSection(
+                    settings: settings, diagnostics: diagnostics, fileExists: hasDiagnosticsFile, refresh: refresh)
             }
         }
+        .onEachVisit(perform: refresh)
         .formStyle(.grouped)
+    }
+
+    private func refresh() {
+        guard let diagnostics else { return }
+        Task { hasDiagnosticsFile = await diagnostics.fileExists() }
     }
 }
 
@@ -589,7 +605,8 @@ struct PrivacySettingsTab: View {
 struct DiagnosticsSettingsSection: View {
     let settings: SettingsStore
     let diagnostics: DiagnosticsRecorder
-    @State private var fileExists = false
+    let fileExists: Bool
+    let refresh: () -> Void
 
     var body: some View {
         Section("Diagnostics") {
@@ -617,18 +634,13 @@ struct DiagnosticsSettingsSection: View {
                 Button("Delete", role: .destructive) {
                     Task {
                         await diagnostics.delete()
-                        fileExists = await diagnostics.fileExists()
+                        refresh()
                     }
                 }
                 .accessibilityIdentifier("settings.diagnostics.delete")
             }
             .disabled(!fileExists)
         }
-        .onEachVisit(perform: refresh)
-    }
-
-    private func refresh() {
-        Task { fileExists = await diagnostics.fileExists() }
     }
 }
 
@@ -795,7 +807,9 @@ struct PinsSettingsSection: View {
 struct AccessibilitySettingsSections: View {
     let settings: SettingsStore
     let accessibility: (any AccessibilityPermissionService)?
-    @State private var isTrusted = false
+    /// What the pane read last, and how it reads again.
+    let isTrusted: Bool
+    let refresh: () -> Void
 
     var body: some View {
         Section {
@@ -816,7 +830,6 @@ struct AccessibilitySettingsSections: View {
                 )
                 .accessibilityIdentifier("settings.automaticScrolling")
         }
-        .onEachVisit(perform: refresh)
         Section {
             LabeledContent("Accessibility") {
                 Group {
@@ -847,10 +860,6 @@ struct AccessibilitySettingsSections: View {
                 }
                 refresh()
             })
-    }
-
-    private func refresh() {
-        isTrusted = accessibility?.isTrusted ?? false
     }
 }
 

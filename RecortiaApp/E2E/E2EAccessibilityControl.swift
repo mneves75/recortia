@@ -309,8 +309,8 @@
             }
             try context.require(
                 "\(identifier) \(expanded ? "opens by a click" : "closes by Press")",
-                await E2EWait.until { headerValue(identifier, in: pane) == stateName(expanded) },
-                "value now \(String(describing: headerValue(identifier, in: pane)))")
+                await E2EWait.until { shownValue(identifier, in: pane) == stateName(expanded) },
+                "value now \(String(describing: shownValue(identifier, in: pane)))")
         }
 
         /// Whether the disclosure header titled `title` reports itself expanded (it must report
@@ -324,7 +324,7 @@
                 ? header.value(forKey: "accessibilityLabel") as? String : nil
             try context.require(
                 "\(identifier) is titled \(title)", label == title, "label \(String(describing: label))")
-            let value = headerValue(identifier, in: root)
+            let value = shownValue(identifier, in: root)
             try context.require(
                 "\(identifier) reports Expanded or Collapsed",
                 value == stateName(true) || value == stateName(false), "value \(String(describing: value))")
@@ -335,7 +335,8 @@
             expanded ? String(localized: "Expanded", table: "Editor") : String(localized: "Collapsed", table: "Editor")
         }
 
-        private static func headerValue(_ identifier: String, in root: NSView) -> String? {
+        /// What the element with `identifier` says now, recording nothing: for waiting until it says something.
+        static func shownValue(_ identifier: String, in root: NSView) -> String? {
             guard let header = element(identifier, in: root),
                 header.responds(to: NSSelectorFromString("accessibilityValue"))
             else { return nil }
