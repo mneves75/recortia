@@ -693,7 +693,7 @@ public final class EditorModel {
 
     public func deleteSelection() {
         let items = selection
-        guard !items.isEmpty else { return }
+        guard !items.isEmpty, textEditing == nil else { return }
         endContinuousChange()
         edit("Delete") { document in
             document.annotations.removeAll { items.contains(.annotation($0.id)) }
@@ -709,9 +709,7 @@ public final class EditorModel {
 
     /// Arrange commands (z-order, align, duplicate) act on a selection only while no text input
     /// owns the keyboard, automatic masking is settled and the document is editable.
-    public var canArrangeSelection: Bool {
-        !selection.isEmpty && textEditing == nil && admitsAction() && !isClosed && !showsOutputPreview
-    }
+    public var canArrangeSelection: Bool { !selection.isEmpty && canEditObjects }
 
     public func duplicateSelection() {
         let items = selection

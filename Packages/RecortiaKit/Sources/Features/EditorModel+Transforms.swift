@@ -7,9 +7,12 @@ import Imaging
 // and keeps its box where it is (decisions 2026-11-20). A whole-image turn moves every box with
 // the content under it, so geometry stays aligned; bindings are in source pixels and need no change.
 extension EditorModel {
-    /// Whether the image can be turned or mirrored now: never during text input, automatic masking
-    /// or Output Preview, which is read-only.
-    public var canTransformImage: Bool { !isClosed && textEditing == nil && admitsAction() && !showsOutputPreview }
+    /// Whether an object can be deleted, arranged or given a note now, whichever is selected: never during
+    /// text input, automatic masking or Output Preview, which is read-only.
+    public var canEditObjects: Bool { !isClosed && textEditing == nil && admitsAction() && !showsOutputPreview }
+
+    /// Whether the image can be turned or mirrored now.
+    public var canTransformImage: Bool { canEditObjects }
 
     /// Whether a selected image layer can be turned or mirrored now.
     public var canTransformLayers: Bool { canTransformImage && !selectedLayerIDs.isEmpty }

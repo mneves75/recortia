@@ -603,7 +603,7 @@ final class AppModel: AppActions {
             },
             onOpenInEditor: { [weak self] pinID in
                 guard let self else { return }
-                Task { await self.openPinInEditor(pinID) }
+                Task.immediate { await self.openPinInEditor(pinID) }
             })
         _ = makeQuickActionsUI()
         features.quickActions.onOpenInEditor = { [weak self] session in

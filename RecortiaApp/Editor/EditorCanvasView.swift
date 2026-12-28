@@ -107,7 +107,7 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
                 try self.dropSource(from: pasteboard)
             })
         else { return true }  // refused: the model posted why
-        Task { await model.addImageLayer(admitted: admission) }
+        Task.immediate { await model.addImageLayer(admitted: admission) }
         return true
     }
 

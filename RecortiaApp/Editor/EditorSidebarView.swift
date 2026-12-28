@@ -52,7 +52,7 @@ struct EditorSidebarView: View {
 
     @ViewBuilder
     private func contextMenu(for id: EditorItemID) -> some View {
-        EditorArrangeMenuItems(isAvailable: model.textEditing == nil, showsShortcuts: false) { command in
+        EditorArrangeMenuItems(isAvailable: model.canEditObjects, showsShortcuts: false) { command in
             if !model.selection.contains(id) { model.select(id) }
             command.perform(on: model)
         }
@@ -61,7 +61,7 @@ struct EditorSidebarView: View {
             if !model.selection.contains(id) { model.select(id) }
             model.deleteSelection()
         }
-        .disabled(model.textEditing != nil)
+        .disabled(!model.canEditObjects)
     }
 
     /// A drop between rows moves the object past the rows of its own stack it crosses: the list

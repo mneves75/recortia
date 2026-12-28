@@ -120,7 +120,7 @@ private struct FormatTab: View {
                 Button(String(localized: "Add Note", table: "Editor")) {
                     _ = model.beginNoteForSelection()
                 }
-                .disabled(model.showsOutputPreview || model.textEditing != nil)
+                .disabled(!model.canEditObjects)
                 .accessibilityIdentifier("inspector.addNote")
             }
         }

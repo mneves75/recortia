@@ -25,7 +25,9 @@ On 2026-10-16 the repository history was squashed into one commit and the releas
 - Draw every picture in its own colors. When two pictures were drawn at the same moment, such as a preview and
   an export, a smooth shape could take the color of the other one from some row on.
 - Keep the edge of a framed picture opaque when a blur or an erased area reaches it.
-- Turn off Undo and Redo while Output Preview is shown, text is typed or masking runs, where they did nothing.
+- Turn off Undo and Redo while Output Preview is shown, text is typed or masking runs, where they did nothing. The
+  menu of an object in the sidebar does the same with Delete and Arrange.
+- Keep Pin available while an export runs; the two do not share anything.
 - Say why a pinned image could not be opened in the editor. Nothing happened before.
 - Say nothing when a background image or an automatic step fails after another choice replaced it, or in an
   editor that is closed.
@@ -33,6 +35,8 @@ On 2026-10-16 the repository history was squashed into one commit and the releas
 **Capture and settings**
 
 - Offer Freeze only while an area is being selected.
+- Label a scrolling capture as partial when it was stopped after a view that could not be joined, or when the page
+  was scrolled to its end during a pause. Both were labelled complete.
 - Forget a damaged recognition language. It became another language at the next start.
 - Write six Brazilian Portuguese titles in the editor in sentence case, like the others.
 

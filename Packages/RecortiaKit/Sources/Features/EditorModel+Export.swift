@@ -163,6 +163,9 @@ extension EditorModel {
     }
 
     /// Pins a sanitized render of the current document.
+    /// Whether Pin is offered. It does not share the export slot, so an export in progress does not matter.
+    public var canPin: Bool { !isClosed && admitsAction() }
+
     public func pin() async {
         guard !isClosed, outputRefusal() == nil else { return }
         do {

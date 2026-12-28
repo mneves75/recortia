@@ -16,6 +16,8 @@ struct SourceRuleTests {
         var allowed: [String: Int] = [:]
         /// What must follow the call before the next call or function.
         var needs: String?
+        /// What a file with the call must also contain.
+        var alongside: String?
         /// Code the rule must find, and code it must leave alone.
         let wrong: [String]
         let right: [String]
@@ -25,6 +27,7 @@ struct SourceRuleTests {
         func violations(in source: String) throws -> Int {
             // By default a word boundary is the one of a text editor, and `a.b` is one word.
             let found = source.matches(of: try Regex(pattern).wordBoundaryKind(.simple))
+            if let alongside, source.contains(alongside) { return 0 }
             guard let needs else { return found.count }
             let end = try Regex(pattern + #"|\bfunc\b"#).wordBoundaryKind(.simple)
             return found.count { match in
@@ -137,6 +140,120 @@ struct SourceRuleTests {
             pattern: #"\b(?:deflate|inflate)\w*\(\s*&"#,
             wrong: ["deflate(&stream, flush)", "inflateInit2_(\n    &stream, 15)"],
             right: ["deflate(strm, flush)"]),
+        Rule(
+            name: "What a control may do is decided in the model",
+            instead: "a can… property of the model, which AvailabilityTests holds to what the command does",
+            pattern:
+                #"\.disabled\([^\n]*\b(?:isExporting|isMaskingPending|isClosed|textEditing|showsOutputPreview|isActing|\w+ == \.running)\b"#,
+            allowed: [
+                // Every field and button of the inspector while masks are drawn, and the two readers of the image.
+                "Editor/EditorInspectorView.swift": 2,
+                // The buttons beside the one that is acting.
+                "Capture/QuickActionsPanel.swift": 1,
+            ],
+            wrong: [".disabled(model.isExporting)", ".disabled(model.showsOutputPreview || model.textEditing != nil)"],
+            right: [".disabled(!model.canStartExport)", ".disabled(selection == nil)"]),
+        Rule(
+            name: "Work that a click asks for starts in that click",
+            instead: "Task.immediate, so nothing such as a lock comes between the click and its admission",
+            pattern: #"\bTask\s*\{\s*(?:@MainActor\s*)?(?:\[[^\]]*\]\s*in\s*)?await\b"#,
+            allowed: [
+                // No click: a timer, a stream that ends, a cache to clear, a menu that opens a window.
+                "Features/ScrollSessionModel.swift": 2, "Features/CaptureCoordinator.swift": 3,
+                "Features/Diagnostics.swift": 1,
+                "Features/QuickActionsModel.swift": 1, "Settings/SettingsView.swift": 1,
+                "MacPlatform/ScrollFrameSource.swift": 1, "App/LiveScrolling.swift": 1, "App/LiveServices.swift": 2,
+                "App/AppModel.swift": 2,
+            ],
+            wrong: ["Task { await model.export(request) }", "Task { [weak self] in await self?.save() }"],
+            right: ["Task.immediate { await model.export(request) }"]),
+        Rule(
+            name: "Work is not added to a group that was canceled",
+            instead: "addTaskUnlessCancelled",
+            pattern: #"\.addTask\s*(?:\(|\{)"#,
+            wrong: ["group.addTask { try await scan(tile) }"],
+            right: ["group.addTaskUnlessCancelled { try await scan(tile) }"]),
+        Rule(
+            name: "Things are sorted by a key",
+            instead:
+                "a key that is computed for each one; with a tolerance, a before b and b before c do not give an order",
+            pattern:
+                #"\bsort(?:ed)?\s*(?:\(by:\s*)?\{[^{}]*\babs\([^()]*-[^()]*\)\s*<|\bsort(?:ed)?\(by:\s*[\w.]+\)"#,
+            wrong: [
+                "boxes.sorted { abs($0.minY - $1.minY) < 4 ? $0.minX < $1.minX : $0.minY < $1.minY }",
+                "boxes.sorted(by: Self.readingOrder)",
+            ],
+            right: ["boxes.sorted { ($0.row, $0.minX) < ($1.row, $1.minX) }"]),
+        Rule(
+            name: "The host of a link is read as it was written",
+            instead: "host(percentEncoded: true): a decoded one can look like another site",
+            pattern: #"\.host\b(?!\(percentEncoded: true\))"#,
+            // It compares with one constant host, and builds a link of its own.
+            allowed: ["MacPlatform/GitHubUploader.swift": 2],
+            wrong: ["Text(url.host() ?? link)", "url.host(percentEncoded: false)"],
+            right: ["url.host(percentEncoded: true)"]),
+        Rule(
+            name: "File panels are shown by one presenter, or as a sheet",
+            instead: "FilePanelPresenter, which brings the panel to the Space and the display in use",
+            pattern: #"\b\w*[pP]anel\.(?:runModal|begin)\("#,
+            allowed: ["App/FilePanelPresenter.swift": 2],
+            wrong: ["guard panel.runModal() == .OK else { return }"],
+            right: ["await FilePanelPresenter.present(panel)", "panel.beginSheetModal(for: window) { _ in }"]),
+        Rule(
+            name: "The display is chosen in one place",
+            instead: "ScreenChoice, which takes the display of the pointer or of the capture, edges included",
+            pattern: #"\bNSScreen\.(?:main|screens|deepest)\b"#,
+            allowed: [
+                "App/ScreenChoice.swift": 1, "Capture/RegionOverlay.swift": 1, "MacPlatform/DesktopGeometry.swift": 1,
+            ],
+            wrong: ["let screen = NSScreen.main"],
+            right: ["ScreenChoice.screen(displayID: id)"]),
+        Rule(
+            name: "The keyboard is taken in few places",
+            instead: "orderFrontRegardless for what the person did not ask for",
+            pattern: #"\bmakeKeyAndOrderFront\(|\bmakeKey\(\)|\bNSApp\.activate\("#,
+            allowed: [
+                "App/DragChip.swift": 1, "Pins/PinPanels.swift": 1, "Capture/HostingPanel.swift": 2,
+                "Capture/RegionOverlay.swift": 2, "Capture/CaptureUIController.swift": 1, "App/CaptureMenu.swift": 1,
+                "App/StatusBarController.swift": 1, "App/AppPresence.swift": 3,
+            ],
+            wrong: ["panel.makeKeyAndOrderFront(nil)", "NSApp.activate()"],
+            right: ["panel.orderFrontRegardless()"]),
+        Rule(
+            name: "News from other processes arrives while the app is not active",
+            instead: "suspensionBehavior: .deliverImmediately; without it a lock is told once the app is active again",
+            pattern: #"\bDistributedNotificationCenter\b"#,
+            alongside: "suspensionBehavior: .deliverImmediately",
+            wrong: ["DistributedNotificationCenter.default().addObserver(forName: name, object: nil, queue: .main) {}"],
+            right: [
+                "DistributedNotificationCenter.default().addObserver(self, selector: s, name: n, object: nil, suspensionBehavior: .deliverImmediately)"
+            ]),
+        Rule(
+            name: "Sections open through one control",
+            instead: "InspectorDisclosureButton, whose title opens it and which tells VoiceOver its state",
+            pattern: #"\bDisclosureGroup\b|\.rotationEffect\("#,
+            allowed: ["Editor/EditorInspectorView.swift": 1],
+            wrong: ["DisclosureGroup(isExpanded: $isOpen) {}"],
+            right: ["InspectorDisclosureButton(title: title, expanded: $isOpen)"]),
+        Rule(
+            name: "What replaces a missing name is translated",
+            instead: "String(localized:)",
+            pattern: #"\b(?:Text|Label|Button|Toggle|LabeledContent)\([^"\n]*\?\?\s*""#,
+            wrong: [#"Text(item.folderName ?? "Unfiled")"#],
+            right: [#"Text(item.folderName ?? String(localized: "Unfiled"))"#]),
+        Rule(
+            name: "Fonts are matched before they are created",
+            instead: "TextLayout, which checks that the created font is the one it asked for",
+            pattern: #"\bNSFont\(descriptor:|\bCTFontCreateWithFontDescriptor\w*\(|\bNSFont\(name:"#,
+            allowed: ["Imaging/TextLayout.swift": 1],
+            wrong: ["NSFont(descriptor: descriptor, size: size)"],
+            right: ["TextLayout.font(for: appearance, size: size)"]),
+        Rule(
+            name: "Files are read with a limit",
+            instead: "LibraryStore.readBoundedLibraryFile or ImageDecoder, which stop at a size",
+            pattern: #"\b(?:Data|NSData|String|NSString)\(contentsOf\w*:|\breadToEnd\(|\breadDataToEndOfFile\("#,
+            wrong: ["let data = try Data(contentsOf: url)"],
+            right: ["try reader.read(url, atMost: limit)"]),
     ]
 
     /// The shipped code; the E2E runner and the drawn previews of Xcode are not.

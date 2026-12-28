@@ -362,7 +362,7 @@ private struct PinDragButtons: View {
             Label(String(localized: "Pin", table: "Editor"), systemImage: "pin")
         }
         .help(String(localized: "Pin the image in a floating window", table: "Editor"))
-        .disabled(model.isExporting || model.isMaskingPending)
+        .disabled(!model.canPin)
         .accessibilityIdentifier("toolbar.pin")
         Button {
             actions.dragOut()

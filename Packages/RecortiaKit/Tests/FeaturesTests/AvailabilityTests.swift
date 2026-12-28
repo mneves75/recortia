@@ -14,7 +14,8 @@ import Testing
 struct AvailabilityTests {
     /// Named after the property that offers it.
     enum Command: String, CaseIterable {
-        case canUndo, canRedo, canArrangeSelection, canTransformImage, canTransformLayers, canStartExport
+        case canUndo, canRedo, canEditObjects, canArrangeSelection, canTransformImage, canTransformLayers
+        case canStartExport, canPin
         case canSaveStrokeColor, canSetTextAppearance, canSetArrowCurve
         case canAccept, canDiscard, canOpenPreview, canCopyText, canFreezeRegion
         /// Offers Cancel Export.
@@ -236,10 +237,12 @@ extension World {
         return switch command {
         case .canUndo: editor?.canUndo
         case .canRedo: editor?.canRedo
+        case .canEditObjects: editor?.canEditObjects
         case .canArrangeSelection: editor?.canArrangeSelection
         case .canTransformImage: editor?.canTransformImage
         case .canTransformLayers: editor?.canTransformLayers
         case .canStartExport: editor?.canStartExport
+        case .canPin: editor?.canPin
         case .canSaveStrokeColor: editor?.canSaveStrokeColor
         case .canSetTextAppearance: editor?.canSetTextAppearance
         case .canSetArrowCurve: editor?.canSetArrowCurve
@@ -258,10 +261,15 @@ extension World {
         switch command {
         case .canUndo: editor?.undo()
         case .canRedo: editor?.redo()
+        case .canEditObjects:
+            // Delete in the menu of an object that need not be selected.
+            if let layer = editor?.document.layers.last?.id { editor?.select(.layer(layer)) }
+            editor?.deleteSelection()
         case .canArrangeSelection: editor?.duplicateSelection()
         case .canTransformImage: editor?.transformImage(.rotateRight)
         case .canTransformLayers: editor?.transformSelectedLayers(.rotateRight)
         case .canStartExport: Task.immediate { _ = await editor?.export(.copy) }
+        case .canPin: Task.immediate { await editor?.pin() }
         case .canSaveStrokeColor: editor?.saveCurrentStrokeColor()
         case .canSetTextAppearance: editor?.setTextBackgroundColor(.yellow)
         case .canSetArrowCurve: editor?.setArrowCurved(editor?.style.curvedArrows == false)

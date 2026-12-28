@@ -460,13 +460,13 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Editor
         panel.canChooseDirectories = false
         panel.beginSheetModal(for: window) { [weak self] response in
             guard response == .OK, let url = panel.url, let self else { return }
-            Task { await self.model.addImageLayer(from: .file(url)) }
+            Task.immediate { await self.model.addImageLayer(from: .file(url)) }
         }
     }
 
     func pasteImageLayer() {
         commitPendingText()
-        Task { await model.addImageLayer(from: .pasteboard) }
+        Task.immediate { await model.addImageLayer(from: .pasteboard) }
     }
 
     func commitPendingText() {
