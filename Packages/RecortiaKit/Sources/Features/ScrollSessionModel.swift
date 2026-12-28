@@ -84,6 +84,8 @@ public final class ScrollSessionModel {
     @ObservationIgnored private var settleTask: Task<Void, Never>?
     @ObservationIgnored private var unansweredSteps = 0
     @ObservationIgnored private var rejectedAppendPartial: ScrollPartialReason?
+    /// A view was dropped while paused, and none since shows that the page is back at the last joined one.
+    @ObservationIgnored private var missedView = false
 
     public init(
         frames: any ScrollFrameSourceService, stitcher: any ScrollStitchService, autoScroller: (any AutoScrollService)?,
@@ -359,7 +361,10 @@ public final class ScrollSessionModel {
     private func processCollectedFrame(_ frame: CGImage, target: CaptureTarget, id: UUID) async -> Bool {
         guard isCurrent(id) else { return false }
         // Paused: drop the frame, keep the stream (`pause`).
-        guard state == .collecting || stitcher.acceptedFrameCount == 0 else { return true }
+        guard state == .collecting || stitcher.acceptedFrameCount == 0 else {
+            missedView = true
+            return true
+        }
         settleTask?.cancel()  // a frame answered the last scroll step
 
         let elapsed = elapsedSinceStart()
@@ -379,24 +384,22 @@ public final class ScrollSessionModel {
             handlePendingFinish(finish, result: result)
             return false
         }
+        // The newest view decides whether one is missing: a rejected one is, until a later view joins or
+        // the page is back where the last joined one was.
+        switch result {
+        case .limitReached(let limit): rejectedAppendPartial = .limit(limit)
+        case .ambiguous(let reason): rejectedAppendPartial = .ambiguous(reason)
+        case .accepted, .stationary:
+            missedView = false
+            if case .ambiguous = rejectedAppendPartial { rejectedAppendPartial = nil }
+        }
         guard state == .collecting else {
-            switch result {
-            case .limitReached(let limit):
-                rejectedAppendPartial = .limit(limit)
-                // Without a first view, Resume has nothing to scroll away from and would wait for good.
-                if acceptedFrames == 0 {
-                    finishCollecting(partial: .limit(limit))
-                    return false
-                }
-            case .ambiguous(let reason):
-                rejectedAppendPartial = .ambiguous(reason)
-            case .accepted, .stationary:
-                break
+            // Without a first view, Resume has nothing to scroll away from and would wait for good.
+            if case .limitReached(let limit) = result, acceptedFrames == 0 {
+                finishCollecting(partial: .limit(limit))
+                return false
             }
             return machine.isPaused
-        }
-        if case .accepted = result, case .ambiguous = rejectedAppendPartial {
-            rejectedAppendPartial = nil
         }
         guard applyStitchResult(result) else { return state == .collecting || machine.isPaused }
         switch await evaluateEndOfPage(target, id: id) {
@@ -457,9 +460,10 @@ public final class ScrollSessionModel {
     }
 
     /// Whether the target confirms that its page is at the end. A page that does not move can also be
-    /// stalled or still loading, so without that answer the result is partial.
+    /// stalled or still loading, so without that answer the result is partial. So it is when the page was
+    /// scrolled to its end during a pause: what is between was never joined.
     private func confirmsEnd(_ target: CaptureTarget) async -> Bool {
-        guard settings.preferences.automaticScrollingEnabled, accessibility.isTrusted else { return false }
+        guard !missedView, settings.preferences.automaticScrollingEnabled, accessibility.isTrusted else { return false }
         return await autoScroller?.isAtEnd(target, direction: direction) == true
     }
 
@@ -669,6 +673,7 @@ public final class ScrollSessionModel {
         pageEndLikely = false
         startedAt = nil
         rejectedAppendPartial = nil
+        missedView = false
     }
 
     /// The stitch's length along the scroll direction.
