@@ -193,8 +193,9 @@ public final class EditorModel {
     }
 
     public var document: Document { session.document }
-    public var canUndo: Bool { session.canUndo }
-    public var canRedo: Bool { session.canRedo }
+    public var canUndo: Bool { admitsHistoryStep && session.canUndo }
+    public var canRedo: Bool { admitsHistoryStep && session.canRedo }
+    private var admitsHistoryStep: Bool { !isClosed && admitsAction() && !showsOutputPreview && textEditing == nil }
     /// Edited since the last successful export of the current state.
     public var isDirty: Bool { session.isDirty }
 
@@ -426,7 +427,7 @@ public final class EditorModel {
     }
 
     private func performHistoryStep(available: Bool, _ step: () -> Void) {
-        guard !isClosed, admitsAction(), !showsOutputPreview, textEditing == nil else { return }
+        guard admitsHistoryStep else { return }
         // During a drag, Undo/Redo cancels only that drag and never reaches the history past it.
         if case .idle = gesture {} else { return cancelGesture() }
         guard available else { return }

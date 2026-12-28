@@ -144,7 +144,7 @@ extension EditorModel {
 
     /// Whether the shared export slot is free. Copy, Save and Drag Out need it, so they are
     /// unavailable while any editor exports instead of opening a panel that would be refused.
-    public var canStartExport: Bool { admitsAction() && !environment.export.isBusy }
+    public var canStartExport: Bool { !isClosed && admitsAction() && !environment.export.isBusy }
 
     public func cancelExport() { environment.export.cancel(documentID: session.document.id) }
 

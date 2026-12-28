@@ -89,6 +89,8 @@ final class EditorFakeQRDecoder: QRDecodingService {
 final class FakeSensitiveText: SensitiveTextService {
     var regions: [PixelRect] = []
     var lines: [PixelRect] = []
+    /// Finds the lines in an area without its hidden pixels, in place of `lines`.
+    var reader: ((AssetID, PixelRect, [PixelRect]) async -> [PixelRect])?
     var pending: Pending<Void>?
     var error: (any Error)?
     private(set) var requests: [ImageAssetInfo] = []
@@ -107,7 +109,7 @@ final class FakeSensitiveText: SensitiveTextService {
     ) async throws -> [PixelRect] {
         lineRequests.append(area)
         hiddenRequests.append(hidden)
-        return try await answer(lines)
+        return try await answer(await reader?(asset.id, area, hidden) ?? lines)
     }
 
     private func answer(_ result: [PixelRect]) async throws -> [PixelRect] {
