@@ -1,23 +1,26 @@
 #!/usr/bin/env python3
 """Write tests.json: what every hosted workflow concluded for one commit.
 
-Usage: scripts/hosted-status.py [COMMIT]   (default: origin/main)
-
 The newest run of a workflow counts. After an E2E run of one scenario, run all of them before you use this.
 """
 
+import argparse
 import json
 import subprocess
-import sys
 from pathlib import Path
 
 
 def output(*command: str) -> str:
-    return subprocess.run(command, check=True, text=True, stdout=subprocess.PIPE).stdout
+    answer = subprocess.run(command, check=True, text=True, stdout=subprocess.PIPE).stdout
+    if not answer.strip():
+        raise SystemExit(f"hosted-status: no answer from {' '.join(command)}")
+    return answer
 
 
 def main() -> None:
-    commit = output("git", "rev-parse", "--verify", (sys.argv[1:] or ["origin/main"])[0] + "^{commit}").strip()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("commit", nargs="?", default="origin/main")
+    commit = output("git", "rev-parse", "--verify", parser.parse_args().commit + "^{commit}").strip()
     runs = json.loads(output("gh", "run", "list", "--commit", commit, "--json", "databaseId,workflowName"))
     workflows = {}
     for run in sorted(runs, key=lambda run: run["databaseId"]):  # the latest run of a workflow wins

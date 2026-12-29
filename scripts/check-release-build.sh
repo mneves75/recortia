@@ -5,6 +5,7 @@
 # Usage: scripts/check-release-build.sh   (run from a clean derived-data directory in CI)
 set -euo pipefail
 cd "${0:A:h}/.."
+(( $# == 0 )) || { echo "release: scripts/check-release-build.sh takes no arguments" >&2; exit 2 }
 
 : "${DEVELOPER_DIR:=/Applications/Xcode.app/Contents/Developer}"
 export DEVELOPER_DIR

@@ -107,15 +107,7 @@ public enum PixelSampler {
     private static func pixels(x0: Int, y0: Int, x1: Int, y1: Int, in image: CGImage) -> [UInt8]? {
         guard var raster = try? RenderRaster(width: x1 - x0, height: y1 - y0) else { return nil }
         let rect = CGRect(x: -x0, y: -(image.height - y1), width: image.width, height: image.height)
-        do {
-            try raster.withContext { context in
-                context.setBlendMode(.copy)
-                context.interpolationQuality = .none
-                context.draw(image, in: rect)
-            }
-        } catch {
-            return nil
-        }
+        do { try raster.copy(image, to: rect) } catch { return nil }
         return raster.pixels(in: raster.bounds)
     }
 

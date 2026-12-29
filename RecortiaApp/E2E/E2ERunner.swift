@@ -31,6 +31,9 @@
             // One mode, and each launch flag at most once; system arguments such as
             // -AppleLanguages pass through untouched.
             let flags = [E2ERunner.argument, E2ERunner.onlyArgument, E2EPanelProbe.argument, LastWindowProbe.argument]
+            if let unknown = arguments.first(where: { $0.hasPrefix(E2ERunner.argument) && !flags.contains($0) }) {
+                return .failure(Refusal(reason: "unknown flag \(unknown)"))
+            }
             if let repeated = flags.first(where: { flag in arguments.filter { $0 == flag }.count > 1 }) {
                 return .failure(Refusal(reason: "\(repeated) appears more than once"))
             }
@@ -114,8 +117,23 @@
             }
         }
 
+        /// AppKit catches an exception in its event loop and goes on. One thrown inside a task leaves the Swift
+        /// runtime pointing at a frame that is gone, and the run dies later, somewhere else.
+        private static func stopAtExceptions() {
+            let stop: @convention(block) (NSApplication, NSException) -> Void = { _, exception in
+                let stack = exception.callStackSymbols.prefix(20).joined(separator: "\n")
+                let text = "[e2e] exception \(exception.name.rawValue): \(exception.reason ?? "")\n\(stack)\n"
+                FileHandle.standardError.write(Data(text.utf8))
+                abort()
+            }
+            let report = #selector(NSApplication.reportException(_:))
+            guard let method = class_getInstanceMethod(NSApplication.self, report) else { return }
+            method_setImplementation(method, imp_implementationWithBlock(stop))
+        }
+
         /// Starts what `admit` accepted; the process exits with its result.
         static func start(_ request: E2ELaunchRequest, harness: E2EHarness?) {
+            stopAtExceptions()
             switch request {
             case .panelProbe(let kind): E2EPanelProbe.start(kind)
             case .lastWindowProbe(let kind): LastWindowProbe.start(kind)
@@ -133,6 +151,8 @@
 
         private static func run(_ harness: E2EHarness, only: [String]?) async -> Int32 {
             NSApp.appearance = NSAppearance(named: .aqua)
+            // Some controls keep having no name when their window opens before that.
+            E2EAccessibilityControl.wake()
             openFiles = { [weak app = harness.app] in app?.openFiles($0) }
             let output = harness.output
             let scenarios = E2EScenarios.all
@@ -154,6 +174,8 @@
                     context.check("scenario ran to completion", false, "\(error)")
                 }
                 harness.reset()
+                let kept = await harness.editors.keptAfterClosing()
+                context.check("every editor it opened is let go", kept == 0, "\(kept) still held")
                 if scenario.id == "region-overlay" {
                     log("capture-focus predecessor reset at uptime=\(ProcessInfo.processInfo.systemUptime)")
                 }

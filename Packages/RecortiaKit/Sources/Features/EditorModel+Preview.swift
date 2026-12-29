@@ -44,6 +44,12 @@ extension EditorModel {
         return OutputKey(document: session.document, privacyEpoch: session.privacyEpoch, scale: scale)
     }
 
+    /// What the native canvas draws. The export scale is no part of it: changing that setting does not
+    /// mend a canvas that could not draw.
+    var currentCanvasKey: OutputKey {
+        OutputKey(document: session.document, privacyEpoch: session.privacyEpoch, scale: 1)
+    }
+
     /// True when the installed base shows exactly the current layers, masks, and effects. Pixel
     /// tools sample only a current base.
     public var isBaseCurrent: Bool { baseImage != nil && installedBaseKey == currentBaseKey }
@@ -67,7 +73,7 @@ extension EditorModel {
     /// sanitized document, so a save that passed the recheck before a failure writes correct bytes.
     public var isPreviewReady: Bool {
         if showsOutputPreview { return failedOutputKey != currentOutputKey }
-        return failedBaseKey != currentBaseKey && failedCanvasDraw != currentOutputKey
+        return failedBaseKey != currentBaseKey && failedCanvasDraw != currentCanvasKey
     }
 
     public var isOutputPreviewCurrent: Bool { outputPreview != nil && installedOutputKey == currentOutputKey }
@@ -80,18 +86,20 @@ extension EditorModel {
         let identity = session.requestIdentity()
         let document = session.document
         let renderer = environment.renderer
-        baseTask = Task { [weak self] in
+        baseTask = Task { [weak self, begun = noticeSerial] in
             let result: Result<CGImage, any Error>
             do {
                 result = .success(try await renderer.renderBase(document, scale: 1))
             } catch {
                 result = .failure(error)
             }
-            self?.finishBaseRender(result, identity: identity, key: key)
+            self?.finishBaseRender(result, identity: identity, key: key, begun: begun)
         }
     }
 
-    private func finishBaseRender(_ result: Result<CGImage, any Error>, identity: RequestIdentity, key: BaseKey) {
+    private func finishBaseRender(
+        _ result: Result<CGImage, any Error>, identity: RequestIdentity, key: BaseKey, begun: Int
+    ) {
         baseTask = nil
         guard !isClosed else { return }
         if session.accepts(identity) || key == currentBaseKey {
@@ -104,7 +112,7 @@ extension EditorModel {
                 // Only a failure of the visible render touches an offered drag (NEW-02).
                 if !showsOutputPreview { invalidateOfferedDrag() }
                 failedBaseKey = key
-                post(.previewFailed)
+                post(.previewFailed, begun: begun)
             }
         } else {
             droppedResultCount += 1
@@ -146,18 +154,20 @@ extension EditorModel {
         guard key != installedOutputKey, key != failedOutputKey else { return }
         let identity = session.requestIdentity()
         let renderer = environment.renderer
-        outputTask = Task { [weak self] in
+        outputTask = Task { [weak self, begun = noticeSerial] in
             let result: Result<CGImage, any Error>
             do {
                 result = .success(try await renderer.render(key.document, scale: key.scale))
             } catch {
                 result = .failure(error)
             }
-            self?.finishOutputRender(result, identity: identity, key: key)
+            self?.finishOutputRender(result, identity: identity, key: key, begun: begun)
         }
     }
 
-    private func finishOutputRender(_ result: Result<CGImage, any Error>, identity: RequestIdentity, key: OutputKey) {
+    private func finishOutputRender(
+        _ result: Result<CGImage, any Error>, identity: RequestIdentity, key: OutputKey, begun: Int
+    ) {
         outputTask = nil
         guard !isClosed, showsOutputPreview else { return }
         guard !Task.isCancelled else {
@@ -173,7 +183,7 @@ extension EditorModel {
             case .failure:
                 invalidateOfferedDrag()
                 failedOutputKey = key
-                post(.previewFailed)
+                post(.previewFailed, begun: begun)
             }
         } else {
             droppedResultCount += 1

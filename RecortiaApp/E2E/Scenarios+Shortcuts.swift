@@ -211,7 +211,7 @@
 
             let selection = RegionSelectionView(display: harness.capture.display)
             selection.allowsWindowSwitch = true
-            selection.onSwitchToWindow = { coordinator.switchToWindowSelection() }
+            selection.onSwitchToWindow = { coordinator.switchToWindowSelection(for: coordinator.requestID) }
             let window = E2ESnapshot.host(nsView: selection, size: SyntheticDesktop.size)
             defer { window.close() }
             await E2ESnapshot.settle(selection)

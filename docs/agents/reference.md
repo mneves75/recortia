@@ -518,7 +518,12 @@ including older artifact versions, belongs in BACKLOG.json and `docs/specs/`. CH
 one concise section per published release. Do not mark a previously installed app as upgraded by a source-only version bump.
 
 Run the task's unit/regression tests, compile the affected app, and check formatting and warnings. For imaging changes, compare actual exported files at the pixel/metadata level. For security-sensitive changes, exercise denial, cancellation, malformed input, stale callbacks, and memory-limit paths. Do not remove or weaken a failing test without explaining why its contract is wrong and obtaining review.
-Keep a unit test only if it fails when the code breaks in a way that matters to a user, to data or to security: no detail checks, duplicates, or parameter variants that take no new branch. Where a bilingual native E2E scenario already asserts the same outcome on the same path, the unit test may go, but hosted CI runs no E2E, so data-loss, privacy and security guards keep a unit test.
+Keep a unit test only if it fails when the code breaks in a way that matters to a user, to data or to security: no detail checks, duplicates, or parameter variants that take no new branch. Where a bilingual native E2E scenario already asserts the same outcome on the same path, the unit test may go, but the E2E run on a pull request is not a required check, so data-loss, privacy and security guards keep a unit test.
+
+After a bug, first ask which rule would have stopped every bug like it, then write that rule where it holds for code
+that does not exist yet: a type, a line in `SourceRuleTests`, a property over random input, or the layout audit in
+`E2ELayoutAudit`. Write a test of that one bug only when no such rule can be stated. See
+`docs/specs/regression-guardrails/README.md`.
 
 End every implementation report with:
 

@@ -339,22 +339,23 @@ esac
                 macos.unlink()
                 elsewhere.rename(macos)
 
-    def test_bundle_hash_does_not_follow_external_symlinks(self) -> None:
-        bundle = self.root / ".build/dd/Build/Products/Debug/RecortiaE2E.app"
-        resources = bundle / "Contents/Resources"
-        resources.mkdir()
+    def test_a_link_out_of_the_bundle_is_refused(self) -> None:
+        # Its contents are outside the hash, so they could change after the build was recorded.
+        resources = self.root / ".build/dd/Build/Products/Debug/RecortiaE2E.app/Contents/Resources"
+        (resources / "Versions/A").mkdir(parents=True)
+        (resources / "Versions/Current").symlink_to("A", target_is_directory=True)
+        built = self.run_e2e()
+        self.assertEqual(0, built.returncode, "a framework links to its own version: " + built.stderr)
         external = self.root / "external"
         external.mkdir()
-        contents = external / "fixture.txt"
-        contents.write_text("before")
-        (resources / "file-link").symlink_to(contents)
-        (resources / "directory-link").symlink_to(external, target_is_directory=True)
-        built = self.run_e2e()
-        self.assertEqual(0, built.returncode, built.stdout + built.stderr)
-        contents.write_text("after")
-        (external / "added.txt").write_text("outside the bundle")
-        reused = self.run_e2e("--no-build")
-        self.assertEqual(0, reused.returncode, reused.stdout + reused.stderr)
+        (external / "fixture.txt").write_text("outside the bundle")
+        for target in (external, external / "fixture.txt", self.root / "missing"):
+            with self.subTest(target=target.name):
+                (resources / "link").symlink_to(target)
+                (self.root / "launch-reached").unlink(missing_ok=True)
+                self.assertEqual(2, self.run_e2e().returncode)
+                self.assertFalse((self.root / "launch-reached").exists())
+                (resources / "link").unlink()
 
 
 class SwiftEntryPointTests(unittest.TestCase):

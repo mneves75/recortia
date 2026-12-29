@@ -45,7 +45,7 @@ struct FormatTab: View {
                 Button(String(localized: "Add Note", table: "Editor")) {
                     _ = model.beginNoteForSelection()
                 }
-                .disabled(model.showsOutputPreview || model.textEditing != nil)
+                .disabled(!model.canEditObjects)
                 .accessibilityIdentifier("inspector.addNote")
             }
         }
@@ -263,7 +263,7 @@ private struct SavedColorsRow: View {
                 ForEach(model.savedAnnotationColors, id: \.self) { color in
                     Swatch(
                         color: color, isSelected: color == current, apply: { model.applySavedColor(color) },
-                        remove: { model.removeSavedColor(color) }
+                        remove: { [weak model = model] in model?.removeSavedColor(color) }
                     )
                     .disabled(isUnavailable)
                 }
@@ -303,6 +303,7 @@ private struct Swatch: View {
     let color: RGBA
     let isSelected: Bool
     let apply: () -> Void
+    /// Holds nothing: SwiftUI never lets go of the actions of a context menu that was opened.
     let remove: () -> Void
     @Environment(\.isEnabled) private var isEnabled
 

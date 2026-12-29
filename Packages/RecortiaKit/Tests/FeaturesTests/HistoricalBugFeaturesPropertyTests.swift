@@ -333,7 +333,7 @@ struct HistoricalBugFeaturesPropertyTests {
             pins.closeAll()
             let pinID = try await pins.pin(session) { session }
             let assets = SuspendingPinAssets()
-            let reopenTask = Task { await pins.reopenSession(for: pinID, assets: assets) }
+            let reopenTask = Task { try await pins.reopenSession(for: pinID, assets: assets) }
             await waitFor("registerSanitized waiting") { assets.pending.waiterCount == 1 }
             switch trial % 3 {
             case 0: pins.invalidate(documentID: session.document.id, epoch: session.privacyEpoch + 1)
@@ -341,7 +341,7 @@ struct HistoricalBugFeaturesPropertyTests {
             default: pins.closeAll()
             }
             assets.pending.resolve(())
-            let reopened = await reopenTask.value
+            let reopened = try await reopenTask.value
             #expect(reopened == nil, "trial \(trial): stale pin reopened across concurrent invalidation")
             #expect(assets.released == assets.registered, "trial \(trial): leaked registered sanitized asset")
         }

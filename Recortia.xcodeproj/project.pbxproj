@@ -83,6 +83,7 @@
 		56046F347ED5B011B790080C /* RecortiaApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = BFAA916D5D458FADC7481398 /* RecortiaApp.swift */; };
 		56449336C0F77B7D4D81C4FD /* EditorInspectorPixelSections.swift in Sources */ = {isa = PBXBuildFile; fileRef = 89CD6772F3CCD048B608937D /* EditorInspectorPixelSections.swift */; };
 		57130F368972E6B891A931A5 /* LiveInterfaceElements.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3E510BEE5779CA9318B9F4D /* LiveInterfaceElements.swift */; };
+		5BBD80B1203C33548B8070C0 /* Scenarios+AutomaticOutcomes.swift in Sources */ = {isa = PBXBuildFile; fileRef = F270DA7BF1653C4FFE6A8180 /* Scenarios+AutomaticOutcomes.swift */; };
 		5C28BD37596715D88F7CEDD6 /* DesignTokens.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C105D1B70AD241C287604A0 /* DesignTokens.swift */; };
 		5E94361B15760DC5E2C550DE /* QuickActionsPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA2881502EC406FE486A88BC /* QuickActionsPanel.swift */; };
 		60647A0CC1731D110C1B38C3 /* Scenarios+CapturePrecision.swift in Sources */ = {isa = PBXBuildFile; fileRef = 15C59423A6DA2A4DDE9C01F6 /* Scenarios+CapturePrecision.swift */; };
@@ -142,6 +143,7 @@
 		A8310D2D3CD5C642EB8F3D94 /* Scenarios+Presence.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF93FD19A777188FFB7AE1F6 /* Scenarios+Presence.swift */; };
 		A842D03E95FDCD62AF3DFE19 /* LibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF9F946730694E96C940CE84 /* LibraryView.swift */; };
 		A88E581773148D9E9762B36A /* Domain in Frameworks */ = {isa = PBXBuildFile; productRef = 7DC7FE9A68C4351CD90EA55B /* Domain */; };
+		A897A872D763494B6D39B5E6 /* Scenarios+OverlayWalk.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8909527456C75ACCBECD8B1E /* Scenarios+OverlayWalk.swift */; };
 		A8A476C5D3007B4823361E64 /* LiveScrolling.swift in Sources */ = {isa = PBXBuildFile; fileRef = B885E83C460249621067B7FB /* LiveScrolling.swift */; };
 		AADDB8D75D05218F82D88492 /* FilePanelPresenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30EB076FD881428317BF30BF /* FilePanelPresenter.swift */; };
 		AC4AFBDA384BF5B9EAE8BAC8 /* EditorFormat.swift in Sources */ = {isa = PBXBuildFile; fileRef = 962D782EE18BA3DEEDF4FC26 /* EditorFormat.swift */; };
@@ -152,6 +154,7 @@
 		B98350ECD19829B350F52DFD /* ShortcutRecorderRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 988CA5F1516F3563ACA97451 /* ShortcutRecorderRow.swift */; };
 		BAD15C6C4B11D9D24A5EA519 /* LiveInterfaceElements.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3E510BEE5779CA9318B9F4D /* LiveInterfaceElements.swift */; };
 		BC6C21B7119974713B056736 /* Scenarios+EditorMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = 90BEF2C3C44B97A8D9E7B102 /* Scenarios+EditorMenu.swift */; };
+		BC7AC122D8864D5CE16EFA21 /* E2ELayoutAudit.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC2AD078EDB218E483796749 /* E2ELayoutAudit.swift */; };
 		BDA05289D433A05B199B7881 /* ScrollViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A87968B857C53E0F4335F82 /* ScrollViews.swift */; };
 		BE76CF85696B2F1702597E5C /* Imaging in Frameworks */ = {isa = PBXBuildFile; productRef = CB78FDBEC0994FB58607CBEA /* Imaging */; };
 		BEC9B49F4546674FC58290C6 /* DesignTokens.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C105D1B70AD241C287604A0 /* DesignTokens.swift */; };
@@ -285,6 +288,7 @@
 		8105CD4BFB83087E563EDD04 /* Scenarios+Desktops.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Scenarios+Desktops.swift"; sourceTree = "<group>"; };
 		8122F2A3706BEFC20DE3331B /* AppServices.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppServices.swift; sourceTree = "<group>"; };
 		813F933C20216A19D93FA9D7 /* E2EPanelProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = E2EPanelProbe.swift; sourceTree = "<group>"; };
+		8909527456C75ACCBECD8B1E /* Scenarios+OverlayWalk.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Scenarios+OverlayWalk.swift"; sourceTree = "<group>"; };
 		8939BAC5F9D123BCC832EACA /* EditorSystemServices.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorSystemServices.swift; sourceTree = "<group>"; };
 		89CD6772F3CCD048B608937D /* EditorInspectorPixelSections.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorInspectorPixelSections.swift; sourceTree = "<group>"; };
 		8CB5F8BBE3C3ECB34B0C587E /* Scenarios+TextDecorations.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Scenarios+TextDecorations.swift"; sourceTree = "<group>"; };
@@ -311,6 +315,7 @@
 		BF93FD19A777188FFB7AE1F6 /* Scenarios+Presence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Scenarios+Presence.swift"; sourceTree = "<group>"; };
 		BFAA916D5D458FADC7481398 /* RecortiaApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecortiaApp.swift; sourceTree = "<group>"; };
 		C186BEADBF278BAA60ADCD23 /* Scenarios+EditorZoom.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Scenarios+EditorZoom.swift"; sourceTree = "<group>"; };
+		CC2AD078EDB218E483796749 /* E2ELayoutAudit.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = E2ELayoutAudit.swift; sourceTree = "<group>"; };
 		CE69FEA380523086B4D11CEE /* Scenarios+Spaces.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Scenarios+Spaces.swift"; sourceTree = "<group>"; };
 		D07F8A23F06F222D5CAD4B07 /* Scenarios+Scroll.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Scenarios+Scroll.swift"; sourceTree = "<group>"; };
 		D1F3733BEB4228FA216AEF0D /* SyntheticServices.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyntheticServices.swift; sourceTree = "<group>"; };
@@ -338,6 +343,7 @@
 		EC4A67FDA7839A7B6E1F36B6 /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
 		F0A869269D511B9C1E16E229 /* Scenarios+WindowRelease.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Scenarios+WindowRelease.swift"; sourceTree = "<group>"; };
 		F0DF83ABF11B31DAAABA963C /* E2EReport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = E2EReport.swift; sourceTree = "<group>"; };
+		F270DA7BF1653C4FFE6A8180 /* Scenarios+AutomaticOutcomes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Scenarios+AutomaticOutcomes.swift"; sourceTree = "<group>"; };
 		F48537C0299ADF945358D808 /* EditorCommands.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorCommands.swift; sourceTree = "<group>"; };
 		F672B4E60868ACD78AFC6A05 /* LiveRecognition.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveRecognition.swift; sourceTree = "<group>"; };
 		F6D97398A9A719AFB3F227B7 /* E2ERunner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = E2ERunner.swift; sourceTree = "<group>"; };
@@ -513,6 +519,7 @@
 				3DCF5452C8392723EB823CFA /* E2EForegroundFixture.swift */,
 				4E65BE730BC431A6770FF18A /* E2EForegroundState.swift */,
 				8E0B4F72D48030816743075C /* E2EHarness.swift */,
+				CC2AD078EDB218E483796749 /* E2ELayoutAudit.swift */,
 				813F933C20216A19D93FA9D7 /* E2EPanelProbe.swift */,
 				F0DF83ABF11B31DAAABA963C /* E2EReport.swift */,
 				F6D97398A9A719AFB3F227B7 /* E2ERunner.swift */,
@@ -522,6 +529,7 @@
 				06F8DB2553F5E84FA2A3FFC3 /* Scenarios+Appearance.swift */,
 				3C4ABAB4ECC0B1ED5754B253 /* Scenarios+ArrowStyles.swift */,
 				143F496FBE6E19B6879C6161 /* Scenarios+AutomaticExport.swift */,
+				F270DA7BF1653C4FFE6A8180 /* Scenarios+AutomaticOutcomes.swift */,
 				695E6CF017268288FAA2B8A3 /* Scenarios+AutomaticSave.swift */,
 				DFE70A3F1D86B53E9296F402 /* Scenarios+AutoRedaction.swift */,
 				7B72F27D287E9DCACCD24661 /* Scenarios+Capture.swift */,
@@ -546,6 +554,7 @@
 				F92BB9D351D46D925D163B32 /* Scenarios+LayerTransforms.swift */,
 				1BF43864652E9CA24B976367 /* Scenarios+Library.swift */,
 				AA78E46BB5E950F1B7908DD8 /* Scenarios+Output.swift */,
+				8909527456C75ACCBECD8B1E /* Scenarios+OverlayWalk.swift */,
 				4EA685B6DEAA67735A12A3D2 /* Scenarios+PinsOnTop.swift */,
 				3B32C7A4F3E1EE9466F2B262 /* Scenarios+PrebuiltWindows.swift */,
 				BF93FD19A777188FFB7AE1F6 /* Scenarios+Presence.swift */,
@@ -820,6 +829,7 @@
 				D1154909207D2BC2CBEEE4F6 /* E2EForegroundFixture.swift in Sources */,
 				9B66009877EDC38A4359066A /* E2EForegroundState.swift in Sources */,
 				0157A19E6F03E20435EB72DD /* E2EHarness.swift in Sources */,
+				BC7AC122D8864D5CE16EFA21 /* E2ELayoutAudit.swift in Sources */,
 				C2A57D9C43AF679DD4D6E079 /* E2EPanelProbe.swift in Sources */,
 				AF3F7784F944B8399EA0F17E /* E2EReport.swift in Sources */,
 				2DD16A3919445D7FAA908F82 /* E2ERunner.swift in Sources */,
@@ -868,6 +878,7 @@
 				517E8826BE2FB490E34E1EAA /* Scenarios+ArrowStyles.swift in Sources */,
 				1747D52DBBAF6CC32809C0BB /* Scenarios+AutoRedaction.swift in Sources */,
 				662B5EEB1979FE8CB55404C3 /* Scenarios+AutomaticExport.swift in Sources */,
+				5BBD80B1203C33548B8070C0 /* Scenarios+AutomaticOutcomes.swift in Sources */,
 				1A98A7B62D4C8919FAF4D280 /* Scenarios+AutomaticSave.swift in Sources */,
 				C0D959258567FF35F9DE5E90 /* Scenarios+Capture.swift in Sources */,
 				60647A0CC1731D110C1B38C3 /* Scenarios+CapturePrecision.swift in Sources */,
@@ -891,6 +902,7 @@
 				2133948662674C38E5A43683 /* Scenarios+LayerTransforms.swift in Sources */,
 				1F115E5DFBCCA5452CD67369 /* Scenarios+Library.swift in Sources */,
 				F109848DE51E902A419DBBF2 /* Scenarios+Output.swift in Sources */,
+				A897A872D763494B6D39B5E6 /* Scenarios+OverlayWalk.swift in Sources */,
 				CEB6C99421BFA77CF5426484 /* Scenarios+PinsOnTop.swift in Sources */,
 				634BB4EC84974E27511E1B4D /* Scenarios+PrebuiltWindows.swift in Sources */,
 				A8310D2D3CD5C642EB8F3D94 /* Scenarios+Presence.swift in Sources */,
@@ -1067,10 +1079,12 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
+				OTHER_SWIFT_FLAGS = "$(inherited) -warnings-as-errors -Wwarning DeprecatedDeclaration";
 				PRODUCT_BUNDLE_IDENTIFIER = dev.mvneves.Recortia.E2E;
 				PRODUCT_NAME = RecortiaE2E;
 				SDKROOT = macosx;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_TREAT_WARNINGS_AS_ERRORS = NO;
 			};
 			name = Release;
 		};
@@ -1121,7 +1135,7 @@
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				GCC_C_LANGUAGE_STANDARD = gnu11;
 				GCC_NO_COMMON_BLOCKS = YES;
-				GCC_TREAT_WARNINGS_AS_ERRORS = NO;
+				GCC_TREAT_WARNINGS_AS_ERRORS = YES;
 				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
 				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
 				GCC_WARN_UNDECLARED_SELECTOR = YES;
@@ -1140,7 +1154,7 @@
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
 				SWIFT_STRICT_CONCURRENCY = complete;
-				SWIFT_TREAT_WARNINGS_AS_ERRORS = NO;
+				SWIFT_TREAT_WARNINGS_AS_ERRORS = YES;
 				SWIFT_VERSION = 6.0;
 			};
 			name = Release;
@@ -1198,7 +1212,7 @@
 					"$(inherited)",
 					"DEBUG=1",
 				);
-				GCC_TREAT_WARNINGS_AS_ERRORS = NO;
+				GCC_TREAT_WARNINGS_AS_ERRORS = YES;
 				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
 				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
 				GCC_WARN_UNDECLARED_SELECTOR = YES;
@@ -1218,7 +1232,7 @@
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				SWIFT_STRICT_CONCURRENCY = complete;
-				SWIFT_TREAT_WARNINGS_AS_ERRORS = NO;
+				SWIFT_TREAT_WARNINGS_AS_ERRORS = YES;
 				SWIFT_VERSION = 6.0;
 			};
 			name = Debug;
@@ -1255,11 +1269,13 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
+				OTHER_SWIFT_FLAGS = "$(inherited) -warnings-as-errors -Wwarning DeprecatedDeclaration";
 				PRODUCT_BUNDLE_IDENTIFIER = dev.mvneves.Recortia.E2E;
 				PRODUCT_NAME = RecortiaE2E;
 				SDKROOT = macosx;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) RECORTIA_E2E";
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_TREAT_WARNINGS_AS_ERRORS = NO;
 			};
 			name = Debug;
 		};

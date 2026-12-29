@@ -16,6 +16,10 @@ public enum LibraryStitchExportError: Error, Equatable, Sendable {
     case budgetExceeded
     case encodeFailed
     case leftover(name: String)
+
+    fileprivate static func readFailure(_ error: LibraryStoreError) -> Self {
+        error == .changed ? .changed : .unsafePath
+    }
 }
 
 /// Composes `2...12` sanitized local library captures (`ShareSnapshot` files, ADR-015) into one
@@ -60,7 +64,7 @@ public enum LibraryStitchExporter {
             do throws(LibraryStoreError) {
                 fd = try LibraryStore.openPinnedLibraryFile(item, inRootFD: rootFD, listedBy: identities)
             } catch {
-                throw error == .changed ? .changed : .unsafePath
+                throw .readFailure(error)
             }
             let sizeResult: Result<(PixelSize, LibraryStore.PinnedFileStamp), LibraryStitchExportError> =
                 autoreleasepool {
@@ -68,7 +72,7 @@ public enum LibraryStitchExporter {
                     do throws(LibraryStoreError) {
                         read = try LibraryStore.readPinnedLibraryFileWithStamp(fd)
                     } catch {
-                        return .failure(.unsafePath)
+                        return .failure(.readFailure(error))
                     }
                     do throws(ImportError) {
                         return .success((try ImageHeader.canonicalPixelSize(read.data), read.stamp))
@@ -110,7 +114,7 @@ public enum LibraryStitchExporter {
                             pinned[index].fd, expectedStamp: pinned[index].stamp
                         ).data
                     } catch {
-                        loadError = .unsafePath
+                        loadError = .readFailure(error)
                         throw .renderFailed
                     }
                     do throws(ImportError) {

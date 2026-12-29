@@ -75,6 +75,8 @@
             do {
                 let data = try E2ESnapshot.png(of: Self.rendered(view), background: background)
                 try data.write(to: output.directory.appending(path: name), options: .atomic)
+                let faults = E2ELayoutAudit.faults(in: Self.rendered(view))
+                check("every control in \(name) is named, whole and in the open", faults.isEmpty, "\(faults)")
                 screenshots.append(name)
                 check(
                     "screenshot \(name)", true,
@@ -98,6 +100,9 @@
         @discardableResult
         func snapshot(_ view: NSView, shot: String, over underlay: CGImage) -> Data? {
             let name = output.nextScreenshotName(scenario: "\(id)-\(shot)")
+            // Before the picture: a system control can draw itself differently once assistive apps are there.
+            let faults = E2ELayoutAudit.faults(in: view)
+            check("every control in \(name) is named, whole and in the open", faults.isEmpty, "\(faults)")
             do {
                 let data = try E2ESnapshot.png(of: view, over: underlay)
                 try data.write(to: output.directory.appending(path: name), options: .atomic)

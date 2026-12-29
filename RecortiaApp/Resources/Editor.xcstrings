@@ -5628,7 +5628,7 @@
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Sair do Modo Foco"
+            "value": "Sair do modo foco"
           }
         }
       }
@@ -5644,7 +5644,7 @@
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Modo Foco"
+            "value": "Modo foco"
           }
         }
       }
@@ -5660,7 +5660,7 @@
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ocultar Inspetor"
+            "value": "Ocultar inspetor"
           }
         }
       }
@@ -5676,7 +5676,7 @@
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ocultar Barra Lateral"
+            "value": "Ocultar barra lateral"
           }
         }
       }
@@ -5852,7 +5852,7 @@
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mostrar Inspetor"
+            "value": "Mostrar inspetor"
           }
         }
       }
@@ -5868,7 +5868,7 @@
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mostrar Barra Lateral"
+            "value": "Mostrar barra lateral"
           }
         }
       }
@@ -6363,6 +6363,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "Adicionar nota"
+          }
+        }
+      }
+    },
+    "Exporting": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Exporting"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Exportando"
+          }
+        }
+      }
+    },
+    "Recognizing": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recognizing"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reconhecendo"
           }
         }
       }

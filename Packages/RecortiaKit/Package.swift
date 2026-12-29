@@ -6,6 +6,11 @@ import PackageDescription
 // composes them behind small protocols so feature logic is testable without the app.
 // RecortiaFixtures is deliberately independent of Imaging so redaction tests never build their
 // expected output with the code under test.
+
+/// A warning stops the build, so there is never a list of them to overlook. A deprecation does too:
+/// `TOOLCHAIN.json` pins the SDK, so a new one can only appear together with a new Xcode.
+let strict: [SwiftSetting] = [.treatAllWarnings(as: .error)]
+
 let package = Package(
     name: "RecortiaKit",
     defaultLocalization: "en",
@@ -23,21 +28,24 @@ let package = Package(
         .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.11.1")
     ],
     targets: [
-        .target(name: "Domain"),
-        .target(name: "Imaging", dependencies: ["Domain"], swiftSettings: [.strictMemorySafety()]),
+        .target(name: "Domain", swiftSettings: strict),
+        .target(name: "Imaging", dependencies: ["Domain"], swiftSettings: strict + [.strictMemorySafety()]),
         .target(
             name: "MacPlatform",
             dependencies: ["Domain", "Imaging", .product(name: "Sparkle", package: "Sparkle")],
-            swiftSettings: [.strictMemorySafety()]),
+            swiftSettings: strict + [.strictMemorySafety()]),
         // Main-actor feature models (capture, scroll, export, pins, settings) and the service
         // protocols the composition root fulfils. No AppKit/SwiftUI views live here.
-        .target(name: "Features", dependencies: ["Domain", "Imaging", "MacPlatform"]),
-        .target(name: "RecortiaFixtures"),
-        .testTarget(name: "DomainTests", dependencies: ["Domain"]),
-        .testTarget(name: "ImagingTests", dependencies: ["Domain", "Imaging", "RecortiaFixtures"]),
-        .testTarget(name: "FeaturesTests", dependencies: ["Domain", "Features", "RecortiaFixtures"]),
+        .target(name: "Features", dependencies: ["Domain", "Imaging", "MacPlatform"], swiftSettings: strict),
+        .target(name: "RecortiaFixtures", swiftSettings: strict),
+        .testTarget(name: "DomainTests", dependencies: ["Domain"], swiftSettings: strict),
         .testTarget(
-            name: "MacPlatformTests", dependencies: ["Domain", "Imaging", "MacPlatform", "RecortiaFixtures"]),
+            name: "ImagingTests", dependencies: ["Domain", "Imaging", "RecortiaFixtures"], swiftSettings: strict),
+        .testTarget(
+            name: "FeaturesTests", dependencies: ["Domain", "Features", "RecortiaFixtures"], swiftSettings: strict),
+        .testTarget(
+            name: "MacPlatformTests", dependencies: ["Domain", "Imaging", "MacPlatform", "RecortiaFixtures"],
+            swiftSettings: strict),
     ],
     swiftLanguageModes: [.v6]
 )

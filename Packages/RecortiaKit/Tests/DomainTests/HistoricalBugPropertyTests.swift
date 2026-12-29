@@ -3,7 +3,7 @@ import Testing
 
 @testable import Domain
 
-private struct DomainSplitMix64: RandomNumberGenerator, Sendable {
+struct DomainSplitMix64: RandomNumberGenerator, Sendable {
     private var state: UInt64
 
     init(seed: UInt64) { state = seed }
@@ -337,59 +337,6 @@ struct HistoricalBugPropertyTests {
         #expect(zeroCanvas.value == 10 && zeroCanvas.guide == nil)
     }
 
-    @Test("ExternalLinkPolicy (SEC-10): URL fuzzer rejects userinfo, non-ASCII/percent hosts, schemes, and controls")
-    func externalLinkPolicyURLFuzzing() {
-        var rng = DomainSplitMix64(seed: 0x05EC_0010)
-        let goodSchemes = ["http", "https", "HTTP", "Https"]
-        let badSchemes = ["file", "javascript", "data", "ftp", "ssh", "mailto", "recortia", "about"]
-        let asciiHosts = ["example.com", "api.github.com", "sub-1.test.org", "127.0.0.1"]
-        let hostileHosts = [
-            "trusted.com%40evil.com", "%D0%B0pple.com", "ex%61mple.com", "аpple.com", "bücher.de",
-        ]
-        let paths = ["", "/", "/path/to/item", "/a?x=1&y=2#frag"]
-
-        for i in 0..<300 {
-            let validCase = i % 5 == 0
-            if validCase {
-                let scheme = goodSchemes[rng.int(in: 0...(goodSchemes.count - 1))]
-                let host = asciiHosts[rng.int(in: 0...(asciiHosts.count - 1))]
-                let path = paths[rng.int(in: 0...(paths.count - 1))]
-                if let url = URL(string: "\(scheme)://\(host)\(path)") {
-                    #expect(ExternalLinkPolicy.canOpen(url), "valid web URL rejected: \(url)")
-                }
-                continue
-            }
-
-            let kind = rng.int(in: 0...4)
-            let host = asciiHosts[rng.int(in: 0...(asciiHosts.count - 1))]
-            let candidate: String
-            switch kind {
-            case 0:
-                let scheme = badSchemes[rng.int(in: 0...(badSchemes.count - 1))]
-                candidate = "\(scheme)://\(host)/test"
-            case 1:
-                let userInfo = ["user@", "user:pass@", "@", ":@", "trusted.com@"][rng.int(in: 0...4)]
-                candidate = "https://\(userInfo)\(host)/login"
-            case 2:
-                let badHost = hostileHosts[rng.int(in: 0...(hostileHosts.count - 1))]
-                candidate = "https://\(badHost)/check"
-            case 3:
-                let control = [" ", "\t", "\n", "\r", "\u{0000}", "\u{001F}"][rng.int(in: 0...5)]
-                candidate = "https://\(host)/\(control)evil"
-                // Ensure raw unencoded control/whitespace strings cannot slip past encodingInvalidCharacters: false.
-                if let url = URL(string: candidate, encodingInvalidCharacters: false) {
-                    #expect(!ExternalLinkPolicy.canOpen(url), "hostile URL accepted: \(candidate)")
-                }
-                continue
-            default:
-                candidate = "https:///no-host"
-            }
-            if let url = URL(string: candidate) {
-                #expect(!ExternalLinkPolicy.canOpen(url), "hostile URL accepted: \(candidate)")
-            }
-        }
-    }
-
     @Test("ImportLimits (SEC-16): side-vs-area ordering and integer overflow fuzzing")
     func importLimitsSideVsAreaOrderingAndOverflow() {
         var rng = DomainSplitMix64(seed: 0x05EC_0016)
@@ -573,42 +520,6 @@ struct HistoricalBugPropertyTests {
             // Non-positive or non-finite tolerance returns points untouched.
             #expect(StrokeSmoothing.simplify(points, tolerance: 0) == points)
             #expect(StrokeSmoothing.simplify(points, tolerance: .nan) == points)
-        }
-    }
-
-    @Test(
-        "ExternalLinkPolicy (SEC-45): seeded deceptive authority, userinfo, percent-host, and unsafe-scheme URL fuzzer always fails closed"
-    )
-    func externalLinkPolicyBackslashFuzzer() throws {
-        #expect(URL(string: "https://github.com\\@evil.example", encodingInvalidCharacters: false) == nil)
-        let trickyAuthority = try #require(URL(string: #"https://evil.example\@github.com/"#))
-        #expect(!ExternalLinkPolicy.canOpen(trickyAuthority))
-
-        var rng = DomainSplitMix64(seed: 0x05EC_0045)
-        let schemes = ["http", "https", "HTTPS", "javascript", "file"]
-        let hostileAuthorities = [
-            #"evil.example\@github.com"#,
-            "github.com%5C@evil.example",
-            "user@github.com",
-            "github.com%2F",
-            "evil\u{0009}.example",
-            #"github.com\"#,
-        ]
-        for _ in 0..<150 {
-            let scheme = schemes[rng.int(in: 0...(schemes.count - 1))]
-            let authority = hostileAuthorities[rng.int(in: 0...(hostileAuthorities.count - 1))]
-            let raw = "\(scheme)://\(authority)/ok"
-            if let url = URL(string: raw) {
-                #expect(!ExternalLinkPolicy.canOpen(url), "accepted unsafe URL: \(url.absoluteString)")
-            }
-            let unsafeSchemeRaw =
-                switch scheme {
-                case "javascript": "javascript:alert(1)"
-                case "file": "file:///etc/passwd"
-                default: "\(scheme)://user:pass@github.com/path"
-                }
-            let constructed = try #require(URL(string: unsafeSchemeRaw))
-            #expect(!ExternalLinkPolicy.canOpen(constructed), "accepted unsafe scheme/userinfo: \(constructed)")
         }
     }
 }

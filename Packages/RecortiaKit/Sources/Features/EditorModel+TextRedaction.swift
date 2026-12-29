@@ -17,6 +17,8 @@ struct PendingTextRedaction {
     let assetID: AssetID
     /// The asset's source pixels under the cover, where the lines are looked for.
     let sourceArea: PixelRect
+    /// `noticeSerial` when it began.
+    let begun: Int
     var tasks: [Task<Void, Never>] = []
 }
 
@@ -68,7 +70,8 @@ extension EditorModel {
         }
         let request = session.requestIdentity()
         let sourceArea = regions[0]
-        textRedaction = PendingTextRedaction(request: request, cover: cover, assetID: assetID, sourceArea: sourceArea)
+        textRedaction = PendingTextRedaction(
+            request: request, cover: cover, assetID: assetID, sourceArea: sourceArea, begun: noticeSerial)
         let service = environment.sensitiveText
         let clock = environment.clock
         // Absolute and monotonic, taken now: a timer that starts or resumes late does not extend it.
@@ -115,14 +118,14 @@ extension EditorModel {
         if isStale { droppedResultCount += 1 }
         var lines: [MaskID] = []
         if !isStale, !Task.isCancelled, case .success(let regions) = result, !regions.isEmpty {
-            lines = replaceCover(pending, with: regions) ?? []
+            lines = (try? replaceCover(pending, with: regions)) ?? []
         }
         settleTextRedaction()
         if lines.isEmpty {
-            post(.textRedactionKeptArea)
+            post(.textRedactionKeptArea, begun: pending.begun)
         } else {
             selection = Set(lines.map { .mask($0) })
-            post(.textLinesCovered(lines.count))
+            post(.textLinesCovered(lines.count), begun: pending.begun)
         }
     }
 
@@ -140,12 +143,12 @@ extension EditorModel {
     }
 
     /// Swaps the cover for one opaque secure mask per line, each bound to the source pixels of its
-    /// line, or changes nothing and returns nil when any line cannot be bound inside the cover.
-    private func replaceCover(_ pending: PendingTextRedaction, with regions: [PixelRect]) -> [MaskID]? {
+    /// line, or throws without changing the document when a line cannot be bound inside the cover.
+    private func replaceCover(_ pending: PendingTextRedaction, with regions: [PixelRect]) throws -> [MaskID] {
         // Allocated before the edit, whose closure runs twice and must build one document (R6-04).
         let ids = regions.map { _ in MaskID() }
         let area = pending.sourceArea
-        let landed = performEdit("Redact Text") { document in
+        try applyEdit("Redact Text") { document in
             guard let index = document.masks.firstIndex(of: pending.cover), pending.cover.fill.isOpaque,
                 let asset = document.assets[pending.assetID]
             else { throw DocumentError.invalidGeometry }
@@ -172,7 +175,7 @@ extension EditorModel {
             }
             document.masks.replaceSubrange(index...index, with: masks)
         }
-        return landed ? ids : nil
+        return ids
     }
 
     /// Commits `fallback` immediately and asynchronously snaps it to recognized sanitized text

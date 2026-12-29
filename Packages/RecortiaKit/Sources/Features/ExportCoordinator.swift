@@ -431,7 +431,7 @@ public final class ExportCoordinator {
         if let fixedScale { options.scale = fixedScale }
         let snapshot: ShareSnapshot
         switch await acquireSnapshot(
-            options: options, cachedSnapshot: cachedSnapshot, makeSnapshot: makeSnapshot)
+            options: options, isAllowed: isAllowed, cachedSnapshot: cachedSnapshot, makeSnapshot: makeSnapshot)
         {
         case .success(let value): snapshot = value
         case .failure(let earlyOutcome): return earlyOutcome
@@ -458,7 +458,7 @@ public final class ExportCoordinator {
     }
 
     private func acquireSnapshot(
-        options: ExportOptions,
+        options: ExportOptions, isAllowed: @MainActor () -> AutomaticStepCheck,
         cachedSnapshot: @MainActor (ExportOptions) -> ShareSnapshot?,
         makeSnapshot: @escaping @MainActor (ExportOptions, Date) async throws -> ShareSnapshot
     ) async -> SnapshotAcquisition {
@@ -476,6 +476,8 @@ public final class ExportCoordinator {
         if isCanceled { return .failure(cancelBeforeCommit()) }
         switch result {
         case .success(let value): return .success(value)
+        // Nobody needs to hear that a step failed which its setting no longer asks for.
+        case .failure where isAllowed() == .revoked: return .failure(cancelBeforeCommit())
         case .failure(let error): return .failure(fail((error as? ExportServiceError)?.failure ?? .renderFailed))
         }
     }

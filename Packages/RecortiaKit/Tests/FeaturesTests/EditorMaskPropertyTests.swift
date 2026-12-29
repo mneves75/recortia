@@ -12,6 +12,8 @@ import Testing
 // further variant patch placed exactly under a box. The same seeded sequence of non-mask edits,
 // through the model's own entry points, must leave their exports identical after every step.
 // Setup is outside Undo's reach: undoing a mask's creation is an explicit mask edit.
+// Then the masks themselves are moved and resized. That may show what each box covered and nothing
+// else, so the exports must stay identical everywhere outside the boxes that were left.
 @Suite("Non-mask edits never reveal protected pixels (R4)")
 @MainActor
 struct EditorMaskPropertyTests {
@@ -24,10 +26,10 @@ struct EditorMaskPropertyTests {
         "Seeded sequences of up to 12 non-mask edits keep the two variants' exports identical",
         arguments: 0..<8)
     func nonMaskEditsKeepVariantsIdentical(group: Int) async throws {
-        var compared = 0
+        var compared = 0, uncovered = 0
         for seed in group * 25..<(group + 1) * 25 {
             var rng = SplitMix64(seed: UInt64(seed))
-            let steps = (0..<Int.random(in: 1...12, using: &rng)).map { _ in Step.random(using: &rng) }
+            let steps = (0..<Int.random(in: 1...12, using: &rng)).map { _ in EditorStep.random(using: &rng) }
             let variants = [try await Self.variant(green: 0), try await Self.variant(green: 200)]
             for (index, step) in steps.enumerated() {
                 for (green, fixture) in zip([UInt8(0), 200], variants) { await step.apply(to: fixture, green: green) }
@@ -43,8 +45,124 @@ struct EditorMaskPropertyTests {
                 }
                 compared += 1
             }
+            let edits = (0..<3).map { _ in MaskEdit(using: &rng) }
+            guard let changed = await Self.exportsAgree(variants, after: edits) else {
+                Issue.record("seed \(seed), after [\(steps.map { "\($0)" }.joined(separator: ", "))], then \(edits)")
+                return
+            }
+            uncovered += changed ? 1 : 0
+            for _ in 0..<4 {
+                await EditorStep.random(using: &rng).apply(to: variants[0], green: 0)
+                let edit = MaskEdit(using: &rng), model = variants[0].harness.model
+                let before = model.document
+                guard let box = edit.mask(in: model)?.outputRect else { continue }
+                edit.apply(to: model)
+                guard let shown = try Self.firstPixelShown(from: before, to: model.document, leaving: box) else {
+                    continue
+                }
+                Issue.record("seed \(seed), \(edit): source pixel \(shown) is shown, but the box did not cover it")
+                return
+            }
         }
-        #expect(compared > 100)
+        // The second half says nothing unless moving a mask does show what it covered.
+        #expect(compared > 100 && uncovered > 2, "\(compared), \(uncovered)")
+    }
+
+    /// Applies `edits` one by one. The exports may differ only where a mask was; true when they do,
+    /// nil after recording a difference anywhere else.
+    private static func exportsAgree(_ variants: [SecretExport], after edits: [MaskEdit]) async -> Bool? {
+        var left: [Rect<DocumentSpace>] = [], differed = false
+        for edit in edits {
+            left += edit.covered(in: variants[0].harness.model)
+            for fixture in variants { edit.apply(to: fixture.harness.model) }
+            let red = await outcome(variants[0]), other = await outcome(variants[1])
+            guard case .success(let one) = red, case .success(let two) = other,
+                one.width == two.width, one.height == two.height
+            else {
+                Issue.record("\(edit): \(describe(red)) vs \(describe(other))")
+                return nil
+            }
+            guard one != two else { continue }
+            differed = true
+            if let leak = difference(one, two, in: variants[0].harness.model.document, outside: left) {
+                Issue.record("\(edit): the exports differ at (\(leak.x), \(leak.y)), where no mask was")
+                return nil
+            }
+        }
+        return differed
+    }
+
+    /// A mask hides source pixels, wherever a layer shows them. The first one that was hidden in `before`,
+    /// is not in `after`, and was not under `box`, found pixel by pixel. One that a mask holds on to had
+    /// to be under the visible box as a whole in every layer; one that only lay under it had to touch it.
+    private static func firstPixelShown(
+        from before: Document, to after: Document, leaving box: Rect<DocumentSpace>
+    ) throws -> String? {
+        let hidden = try hiddenRegions(of: after)
+        let visible = box.intersection(before.canvasRect)
+        let still = hidden.held.merging(hidden.under, uniquingKeysWith: +)
+        for (asset, size) in before.assets.mapValues(\.pixelSize) {
+            let maps = before.layers.filter { $0.assetID == asset }.map { $0.sourceToDocument(assetSize: size) }
+            func first(in regions: [PixelRect], unless wasCovered: (Rect<SourcePixelSpace>) -> Bool) -> String? {
+                for region in regions {
+                    for y in region.y..<region.maxY {
+                        for x in region.x..<region.maxX
+                        where !(still[asset] ?? []).contains(where: { $0.contains(x: x, y: y) }) {
+                            let pixel = Rect<SourcePixelSpace>(x: Double(x), y: Double(y), width: 1, height: 1)
+                            if !wasCovered(pixel) { return "(\(x), \(y))" }
+                        }
+                    }
+                }
+                return nil
+            }
+            let was = try hiddenRegions(of: before)
+            let shown =
+                first(in: was.held[asset] ?? []) { pixel in
+                    maps.allSatisfy { map in
+                        let drawn = EditorGeometry.expanded(map.apply(pixel), by: -1e-6)
+                        return visible.map {
+                            $0.contains(drawn.origin) && $0.contains(Point(x: drawn.maxX, y: drawn.maxY))
+                        }
+                            ?? false
+                    }
+                }
+                ?? first(in: was.under[asset] ?? []) { pixel in
+                    maps.contains { box.intersects(EditorGeometry.expanded($0.apply(pixel), by: 1e-6)) }
+                }
+            if let shown { return shown }
+        }
+        return nil
+    }
+
+    /// The source pixels that the masks of `document` hold on to, and those that only lie under them.
+    private static func hiddenRegions(
+        of document: Document
+    ) throws -> (held: [AssetID: [PixelRect]], under: [AssetID: [PixelRect]]) {
+        try document.masks.reduce(into: ([:], [:])) { hidden, mask in
+            hidden.held.merge(mask.sourceRegions, uniquingKeysWith: +)
+            hidden.under.merge(try document.sourceRegions(for: mask.outputRect), uniquingKeysWith: +)
+        }
+    }
+
+    /// The first document pixel outside `left` where the exports differ. A magnifier shows a copy of
+    /// what is under it, and scaling mixes a pixel with its neighbours.
+    private static func difference(
+        _ one: DecodedPixels, _ two: DecodedPixels, in document: Document, outside left: [Rect<DocumentSpace>]
+    ) -> Point<DocumentSpace>? {
+        var areas = left.map { EditorGeometry.expanded($0, by: 2) }
+        for callout in document.callouts {
+            guard case .magnifier(let source, let copy) = callout.kind, areas.contains(where: source.intersects)
+            else { continue }
+            areas.append(EditorGeometry.expanded(copy, by: 2))
+        }
+        let origin = document.contentRect
+        for y in 0..<one.height {
+            for x in 0..<one.width where one.pixel(x: x, y: y) != two.pixel(x: x, y: y) {
+                let p = Point<DocumentSpace>(x: origin.minX + Double(x) + 0.5, y: origin.minY + Double(y) + 0.5)
+                if !areas.contains(where: { $0.contains(p) }) { return p }
+            }
+        }
+        return nil
     }
 
     private enum Outcome: Equatable {
@@ -74,16 +192,70 @@ struct EditorMaskPropertyTests {
         h.model.selectTool(.redact)
         h.drag(corner(late), far(late))
         h.drag(corner(both), far(both))
-        return fixture.withoutHistory()
+        let ready = fixture.withoutHistory()
+        ready.recognizesRed()
+        return ready
     }
 
     private static func corner(_ r: FixtureRect) -> (Double, Double) { (Double(r.x), Double(r.y)) }
     private static func far(_ r: FixtureRect) -> (Double, Double) { (Double(r.x + r.width), Double(r.y + r.height)) }
 }
 
+/// An explicit edit of one mask, the same in both variants.
+private struct MaskEdit {
+    enum Way: CaseIterable { case nudge, drag, resize, typeFrame, retypeFrame }
+
+    let way: Way
+    let pick: Int, handle: Int
+    let dx: Double, dy: Double
+
+    init(using rng: inout SplitMix64) {
+        way = Way.allCases.randomElement(using: &rng) ?? .drag
+        pick = Int.random(in: 0..<64, using: &rng)
+        handle = Int.random(in: 0..<8, using: &rng)
+        dx = Double(Int.random(in: -40...40, using: &rng))
+        dy = Double(Int.random(in: -40...40, using: &rng))
+    }
+
+    @MainActor
+    func mask(in model: EditorModel) -> SecureMask? {
+        let masks = model.document.masks
+        return masks.isEmpty ? nil : masks[pick % masks.count]
+    }
+
+    /// What the mask's box hides, as drawn: only the part on the canvas.
+    @MainActor
+    func covered(in model: EditorModel) -> [Rect<DocumentSpace>] {
+        [mask(in: model)?.outputRect.intersection(model.document.canvasRect)].compactMap { $0 }
+    }
+
+    @MainActor
+    func apply(to model: EditorModel) {
+        guard let mask = mask(in: model) else { return }
+        let item = EditorItemID.mask(mask.id), box = mask.outputRect
+        model.setShowsOutputPreview(false)
+        model.selectTool(.select)
+        model.setSelection([item])
+        func drag(from start: Point<DocumentSpace>) {
+            model.pointerDown(at: start)
+            model.pointerDragged(to: start.offset(dx: dx / 2, dy: dy / 2))
+            model.pointerUp(at: start.offset(dx: dx, dy: dy))
+        }
+        switch way {
+        case .nudge: model.nudgeSelection(dx: dx, dy: dy)
+        case .drag: drag(from: Point(x: box.midX, y: box.midY))
+        case .resize: drag(from: model.selectionHandles[handle].point)
+        case .typeFrame:
+            model.setFrame(
+                Rect(x: box.minX + dx, y: box.minY + dy, width: abs(dx) + 4, height: abs(dy) + 4), for: item)
+        case .retypeFrame: model.setFrame(box, for: item)
+        }
+    }
+}
+
 /// One editor operation that is not an explicit mask edit, with every random choice drawn up front
 /// so both variants receive exactly the same input.
-private enum Step {
+enum EditorStep {
     case nudgeLayer(pick: Int, dx: Double, dy: Double)
     case setLayerFrame(pick: Int, x: Double, y: Double, factor: Double)
     case layerScale(pick: Int, scale: Double)
@@ -121,13 +293,15 @@ private enum Step {
     case transformImage(ImageTransform)
     /// An import whose patch only a box protects, turned or mirrored before any other edit binds it.
     case importAndTransform(width: Int, height: Int, pick: Int, transform: ImageTransform)
+    /// One more mask hides more. With Text Only it depends on what recognition was given to read.
+    case redact(x: Double, y: Double, width: Double, height: Double, textOnly: Bool)
 
-    static func random(using rng: inout SplitMix64) -> Step {
+    static func random(using rng: inout SplitMix64) -> EditorStep {
         func coordinate() -> Double { Double(Int.random(in: -25...200, using: &rng)) }
         func delta() -> Double { Double(Int.random(in: -60...60, using: &rng)) }
         func length() -> Double { Double(Int.random(in: 5...75, using: &rng)) }
         let pick = Int.random(in: 0..<64, using: &rng)
-        switch Int.random(in: 0..<32, using: &rng) {
+        switch Int.random(in: 0..<34, using: &rng) {
         case 0: return .nudgeLayer(pick: pick, dx: delta(), dy: delta())
         case 1:
             return .setLayerFrame(
@@ -173,6 +347,9 @@ private enum Step {
             return .importAndTransform(
                 width: 2 * Int.random(in: 10...100, using: &rng), height: 2 * Int.random(in: 10...75, using: &rng),
                 pick: pick, transform: ImageTransform.allCases[Int.random(in: 0..<4, using: &rng)])
+        case 31, 32:
+            return .redact(
+                x: coordinate(), y: coordinate(), width: length(), height: length(), textOnly: pick % 4 != 0)
         default: return .zoomPan(zoom: Double.random(in: 0.1...4, using: &rng), dx: delta(), dy: delta())
         }
     }
@@ -345,10 +522,15 @@ private enum Step {
         case .transformImage(let transform):
             m.transformImage(transform)
         case .importAndTransform(let width, let height, let pick, let transform):
-            await Step.importImage(width: width, height: height, underMask: pick).apply(to: fixture, green: green)
+            await EditorStep.importImage(width: width, height: height, underMask: pick).apply(to: fixture, green: green)
             guard let top = m.document.layers.last?.id, layers.count < m.document.layers.count else { return }
             m.setSelection([.layer(top)])
             m.transformSelectedLayers(transform)
+        case .redact(let x, let y, let width, let height, let textOnly):
+            m.setRedactsTextOnly(textOnly)
+            m.selectTool(.redact)
+            h.drag((x, y), (x + width, y + height))
+            await waitFor("the redaction settled") { !m.isMaskingPending }
         }
         m.selectTool(.select)
     }

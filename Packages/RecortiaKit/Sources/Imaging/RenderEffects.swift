@@ -50,10 +50,11 @@ enum RenderEffects {
     }
 
     /// Blurs the pixels inside `rect`, sampling neighbors from the surrounding raster (which the
-    /// caller has already sanitized). Pixels outside `rect` are unchanged.
+    /// caller has already sanitized). Pixels outside `rect` are unchanged, and none outside `bounds`
+    /// is read: around the picture there is only the empty room of its frame.
     ///
     /// Uses Apple Accelerate `vImageBoxConvolve_ARGB8888` across three box passes (G-01).
-    static func blur(_ raster: inout RenderRaster, rect: PixelRect, radius: Double) {
+    static func blur(_ raster: inout RenderRaster, rect: PixelRect, within bounds: PixelRect? = nil, radius: Double) {
         let radii = boxRadii(sigma: radius)
         guard let target = rect.clipped(to: raster.bounds), !radii.isEmpty else { return }
         let activeRadii = radii.filter { $0 > 0 }
@@ -62,7 +63,7 @@ enum RenderEffects {
         let expanded = PixelRect(
             x: target.x - margin, y: target.y - margin, width: target.width + 2 * margin,
             height: target.height + 2 * margin)
-        guard let region = expanded.clipped(to: raster.bounds) else { return }
+        guard let region = expanded.clipped(to: bounds ?? raster.bounds)?.clipped(to: raster.bounds) else { return }
         var pixels = raster.pixels(in: region)
         var scratch = [UInt8](repeating: 0, count: pixels.count)
         let w = region.width
@@ -159,20 +160,22 @@ enum RenderEffects {
 
     /// Background-matched cosmetic erase (G-02, never secure): fills `rect` by smooth inverse-distance
     /// bilinear interpolation of the sanitized pixels immediately bordering `rect`.
-    static func erase(_ raster: inout RenderRaster, rect: PixelRect) {
-        guard let target = rect.clipped(to: raster.bounds) else { return }
-        let hasLeft = target.x > 0
-        let hasRight = target.maxX < raster.width
-        let hasTop = target.y > 0
-        let hasBottom = target.maxY < raster.height
+    static func erase(_ raster: inout RenderRaster, rect: PixelRect, within limits: PixelRect? = nil) {
+        guard let bounds = (limits ?? raster.bounds).clipped(to: raster.bounds),
+            let target = rect.clipped(to: bounds)
+        else { return }
+        let hasLeft = target.x > bounds.x
+        let hasRight = target.maxX < bounds.maxX
+        let hasTop = target.y > bounds.y
+        let hasBottom = target.maxY < bounds.maxY
         if !(hasLeft || hasRight || hasTop || hasBottom) {
             // Full-canvas erase has no outer perimeter to sample; fill with the sanitized 4-corner average
             // so the effect is never a silent no-op while preserving RED-01 (raster is already sanitized).
             let bytes = raster.bytes
             let rw = raster.width
-            let rh = raster.height
             let corners = [
-                (0, 0), (rw - 1, 0), (0, rh - 1), (rw - 1, rh - 1),
+                (bounds.x, bounds.y), (bounds.maxX - 1, bounds.y), (bounds.x, bounds.maxY - 1),
+                (bounds.maxX - 1, bounds.maxY - 1),
             ]
             var r = 0, g = 0, b = 0, a = 0
             for (cx, cy) in corners {

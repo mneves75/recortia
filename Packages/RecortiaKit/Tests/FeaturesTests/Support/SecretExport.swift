@@ -40,6 +40,39 @@ struct SecretExport {
         SecretExport(harness: EditorHarness(session: DocumentSession(document: harness.model.document)), store: store)
     }
 
+    /// The canvas and every export of the harness show these pixels, as in the app.
+    func rendersForReal() {
+        harness.renderer.live = PrivacyRenderer(store: store)
+        harness.exporter.pipeline = pipeline
+    }
+
+    /// What the editing view should show of the current document, below what it draws itself.
+    func base() async throws -> DecodedPixels {
+        try ContainerInspector.pixels(
+            of: await PrivacyRenderer(store: store).renderBase(harness.model.document, scale: 1))
+    }
+
+    /// Text recognition that reads this store: the red it is allowed to see in an area is one line.
+    func recognizesRed() {
+        harness.sensitiveText.reader = { [store] id, area, hidden in
+            guard let image = await store.images(for: [id])[id], let pixels = try? ContainerInspector.pixels(of: image)
+            else { return [] }
+            var red: Rect<SourcePixelSpace>?
+            for y in area.y..<area.maxY {
+                for x in area.x..<area.maxX
+                where !hidden.contains(where: { $0.x <= x && x < $0.maxX && $0.y <= y && y < $0.maxY }) {
+                    let p = pixels.pixel(x: x, y: y)
+                    guard p.r > 200, p.g < 60, p.b < 60 else { continue }
+                    let here = Rect<SourcePixelSpace>(x: Double(x), y: Double(y), width: 1, height: 1)
+                    red = red?.union(here) ?? here
+                }
+            }
+            return red.map {
+                [PixelRect(x: Int($0.minX), y: Int($0.minY), width: Int($0.width), height: Int($0.height))]
+            } ?? []
+        }
+    }
+
     init(width: Int = 400, height: Int = 300, secret: FixtureRect) async throws {
         try await self.init(width: width, height: height, secrets: [secret])
     }

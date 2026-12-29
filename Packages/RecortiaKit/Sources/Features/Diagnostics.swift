@@ -82,10 +82,12 @@ public final class DiagnosticsRecorder: DiagnosticsSink {
         return await log.existingFiles()
     }
 
-    /// Deletes both files after the writes recorded so far; true when none is left.
+    /// Deletes both files after the writes recorded so far; true when none is left. The next report of
+    /// each permission is written again, since the file that held the last one is gone.
     @discardableResult
     public func delete() async -> Bool {
         await flush()
+        permissions = [:]
         return await log.delete()
     }
 

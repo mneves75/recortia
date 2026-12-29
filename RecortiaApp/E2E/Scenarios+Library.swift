@@ -170,7 +170,7 @@
             harness.app.perform(.captureRegion)
             try context.require(
                 "the region is captured",
-                capture.commitRegion(
+                capture.commitRegionNow(
                     E2EActions.desktopRect(SyntheticDesktop.notesWindow), on: harness.capture.display))
             context.check(
                 "a capture shown as a thumbnail is saved to the Library",
@@ -192,7 +192,7 @@
             harness.app.perform(.captureRegion)
             try context.require(
                 "a second region is captured",
-                capture.commitRegion(
+                capture.commitRegionNow(
                     E2EActions.desktopRect(SyntheticDesktop.notesWindow), on: harness.capture.display))
             try context.require("its Library copy waits at the render", await E2EWait.until { gate.isWaiting })
             harness.features.quickActions.dismiss()
@@ -213,7 +213,7 @@
                 harness.app.perform(.captureRegion)
                 try context.require(
                     "the region for the pin is captured (\(when))",
-                    capture.commitRegion(
+                    capture.commitRegionNow(
                         E2EActions.desktopRect(SyntheticDesktop.notesWindow), on: harness.capture.display))
                 try context.require(
                     "the Library copy waits at the render, before the pin (\(when))",
@@ -248,7 +248,7 @@
             harness.app.perform(.captureRegion)
             try context.require(
                 "the late-withdrawal region for the pin is captured",
-                capture.commitRegion(
+                capture.commitRegionNow(
                     E2EActions.desktopRect(SyntheticDesktop.notesWindow), on: harness.capture.display))
             try context.require(
                 "the late-withdrawal pin appears",
@@ -277,7 +277,7 @@
                 harness.app.perform(.captureRegion)
                 try context.require(
                     "a region is captured (\(reason))",
-                    capture.commitRegion(
+                    capture.commitRegionNow(
                         E2EActions.desktopRect(SyntheticDesktop.notesWindow), on: harness.capture.display))
                 try context.require(
                     "the Library copy waits at the render (\(reason))", await E2EWait.until { gate.isWaiting })
@@ -319,7 +319,7 @@
             harness.app.perform(.captureRegion)
             try context.require(
                 "a region is captured for a folder that cannot be written",
-                harness.features.capture.commitRegion(
+                harness.features.capture.commitRegionNow(
                     E2EActions.desktopRect(SyntheticDesktop.notesWindow), on: harness.capture.display))
             _ = await E2EWait.until { harness.messages.values.count > before }
             try context.require(
@@ -352,7 +352,7 @@
                 harness.app.perform(.captureRegion)
                 try context.require(
                     "a region is captured with masking on",
-                    harness.features.capture.commitRegion(
+                    harness.features.capture.commitRegionNow(
                         E2EActions.desktopRect(SyntheticDesktop.notesWindow), on: harness.capture.display))
                 try context.require("masking is pending", await E2EWait.until { detection.isWaiting })
                 context.check("nothing is saved to the Library while masking is pending", try saved() == known)

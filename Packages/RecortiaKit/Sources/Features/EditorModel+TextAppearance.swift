@@ -7,7 +7,7 @@ extension EditorModel {
     /// Repeated reports for the same state change nothing, so a redraw cannot loop.
     public func reportCanvasRenderFailure() {
         guard !isClosed else { return }
-        let key = currentOutputKey
+        let key = currentCanvasKey
         if failedCanvasDraw != key {
             environment.export.invalidatePendingDrag(documentID: session.document.id)
             failedCanvasDraw = key
@@ -20,12 +20,12 @@ extension EditorModel {
         if failedCanvasDraw != nil { failedCanvasDraw = nil }
     }
 
-    public var canSetTextAppearance: Bool { !isClosed && textEditing == nil }
+    public var canSetTextAppearance: Bool { !isClosed && admitsAction() && textEditing == nil }
 
     /// Nil restores automatic white; explicit transparent colors remain explicit.
     @discardableResult
     public func setTextBackgroundColor(_ color: RGBA?) -> Bool {
-        guard canSetTextAppearance, admitsAction() else { return false }
+        guard canSetTextAppearance else { return false }
         var changes: [AnnotationID: Annotation.Style] = [:]
         do {
             for annotation in document.annotations where selection.contains(.annotation(annotation.id)) {

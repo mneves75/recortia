@@ -93,6 +93,12 @@
 
     @MainActor
     enum AutomaticExportScenarios {
+        static let failures: [ExportFailure] = [
+            .busy, .renderFailed, .encodeFailed, .budgetExceeded, .clipboardFailed, .printFailed, .accessDenied,
+            .destinationExists(nil), .nameTooLong, .diskFull, .volumeUnavailable, .staleDocument, .system(code: 5),
+            .upload(.missingCredential),
+        ]
+
         static func regression(_ harness: E2EHarness, _ context: ScenarioContext) async throws {
             let folder = harness.output.workDirectory.appending(path: "automatic-saves", directoryHint: .isDirectory)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -372,11 +378,6 @@
             // An alert reports one failed step of a batch whose other steps may have written: its
             // title must not say that nothing was exported (copy succeeds, save fails).
             let denials: Set<String> = ["Nothing was exported", "Nada foi exportado"]
-            let failures: [ExportFailure] = [
-                .busy, .renderFailed, .encodeFailed, .budgetExceeded, .clipboardFailed, .printFailed, .accessDenied,
-                .destinationExists(nil), .nameTooLong, .diskFull, .volumeUnavailable, .staleDocument, .system(code: 5),
-                .upload(.missingCredential),
-            ]
             let titles = failures.map { "\($0): \(UserMessage.export($0).title)" }
             let denying = zip(failures, titles).filter { denials.contains(UserMessage.export($0.0).title) }
             context.check(

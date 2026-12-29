@@ -20,17 +20,21 @@ final class EditorFakeRenderer: RenderService {
     /// When set, only base renders wait here, so a test can order base and output results.
     var basePending: Pending<Result<CGImage, TestError>>?
     var fails = false
+    /// When set, both renders are drawn by this real renderer.
+    var live: PrivacyRenderer?
     private(set) var baseRenders: [Document] = []
     private(set) var fullRenders: [Document] = []
 
     func render(_ document: Document, scale: Double) async throws -> CGImage {
         fullRenders.append(document)
+        if let live, !fails { return try await live.render(document, scale: scale) }
         return try await produce(document)
     }
 
     func renderBase(_ document: Document, scale: Double) async throws -> CGImage {
         baseRenders.append(document)
         if let basePending { return try await basePending.wait().get() }
+        if let live, !fails { return try await live.renderBase(document, scale: scale) }
         return try await produce(document)
     }
 
@@ -89,6 +93,8 @@ final class EditorFakeQRDecoder: QRDecodingService {
 final class FakeSensitiveText: SensitiveTextService {
     var regions: [PixelRect] = []
     var lines: [PixelRect] = []
+    /// Finds the lines in an area without its hidden pixels, in place of `lines`.
+    var reader: ((AssetID, PixelRect, [PixelRect]) async -> [PixelRect])?
     var pending: Pending<Void>?
     var error: (any Error)?
     private(set) var requests: [ImageAssetInfo] = []
@@ -107,17 +113,17 @@ final class FakeSensitiveText: SensitiveTextService {
     ) async throws -> [PixelRect] {
         lineRequests.append(area)
         hiddenRequests.append(hidden)
-        return try await answer { self.lines }
+        return try await answer { await self.reader?(asset.id, area, hidden) ?? self.lines }
     }
 
-    private func answer(_ result: () -> [PixelRect]) async throws -> [PixelRect] {
+    private func answer(_ result: () async -> [PixelRect]) async throws -> [PixelRect] {
         if let pending { await pending.wait() }
         if Task.isCancelled {
             observedCancellation = true
             throw CancellationError()
         }
         if let error { throw error }
-        return result()
+        return await result()
     }
 }
 

@@ -135,7 +135,7 @@ struct EditorExportTests {
         case .editPin:
             let session = h.model.session
             let pin = try await h.pins.pin(session, currentSession: { session })
-            let reopened = try #require(await h.pins.reopenSession(for: pin, assets: h.assets))
+            let reopened = try #require(try await h.pins.reopenSession(for: pin, assets: h.assets))
             #expect(!lease.isRevoked)
             h.export.revokeLibraryCopy(of: reopened.document.id)
         }

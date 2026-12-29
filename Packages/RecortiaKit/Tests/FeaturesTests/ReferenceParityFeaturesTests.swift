@@ -202,7 +202,7 @@ struct ReferenceParityFeaturesTests {
         #expect(h.pins.pin(for: id2)?.uploadedURL == nil)
 
         // Reopen pin in editor registers sanitized pixels as a new DocumentSession.
-        let reopened = try #require(await h.pins.reopenSession(for: id1, assets: h.assets))
+        let reopened = try #require(try await h.pins.reopenSession(for: id1, assets: h.assets))
         #expect(reopened.document.canvasSize == Size<DocumentSpace>(width: 40, height: 30))
         #expect(reopened.document.masks.isEmpty)
 
@@ -368,12 +368,12 @@ struct ReferenceParityFeaturesTests {
         let pinID = try h.pins.add(
             try #require(makeImage(width: 32, height: 24)), source: identity, displayScale: 1)
         let assets = SuspendingAssets()
-        let task = Task { await h.pins.reopenSession(for: pinID, assets: assets) }
+        let task = Task { try await h.pins.reopenSession(for: pinID, assets: assets) }
         await waitFor("reopen suspended") { assets.pending.waiterCount == 1 }
         // Newer secure mask invalidates the pin while registration is suspended.
         h.pins.invalidate(documentID: docID, epoch: 2)
         assets.pending.resolve(())
-        let reopened = await task.value
+        let reopened = try await task.value
         #expect(reopened == nil)
         #expect(assets.released.count == 1)
     }

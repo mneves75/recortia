@@ -88,7 +88,7 @@
                 clipboard: clipboard, files: live.files, drag: drag, printer: printer, folders: live.folders,
                 textRecognition: recognitionGate, qrDecoder: live.qrDecoder, sensitiveText: sensitiveText,
                 scrollFrames: scrollFrames,
-                stitcher: live.stitcher, autoScroller: autoScroll, loginItem: live.loginItem,
+                stitcher: live.stitcher, autoScroller: autoScroll, loginItem: SyntheticLoginItem(),
                 clock: sensitiveText.clock,
                 interfaceElements: interfaceElements,
                 diagnosticsLog: DiagnosticsLog(
@@ -105,6 +105,7 @@
                 confirmUpdate: { messages.confirm($0) },
                 requestTermination: { [terminations] in terminations.request() },
                 chooseSaveFolder: { [folderChooser] in folderChooser.next() },
+                chooseLibraryFolderPanel: { [folderChooser] in folderChooser.next() },
                 textClipboard: PasteboardTextClipboard(pasteboard: textPasteboard))
             let features = app.features
             self.features = features
@@ -270,6 +271,12 @@
         private let environment: EditorEnvironment
         private let closedCapture: ClosedCaptureSlot
         private(set) var controllers: [EditorWindowController] = []
+        private struct Opened {
+            weak var controller: EditorWindowController?
+            weak var model: EditorModel?
+            var isGone: Bool { controller == nil && model == nil }
+        }
+        private var opened: [Opened] = []
         /// Applied to editors opened from now on; scenarios record announcements through it.
         var noticePresentation = EditorNoticePresentation()
 
@@ -293,6 +300,7 @@
                 window.contentView?.layoutSubtreeIfNeeded()
             }
             controllers.append(controller)
+            opened.append(Opened(controller: controller, model: model))
             if initialAction == .recognizeText {
                 Task { await model.recognizeText() }
             }
@@ -307,6 +315,13 @@
             for controller in controllers { controller.window?.close() }
             controllers.removeAll()
             closedCapture.clear()
+        }
+
+        /// How many editors something still holds after `closeAll`, once AppKit let go of its own.
+        func keptAfterClosing() async -> Int {
+            defer { opened.removeAll() }
+            _ = await E2EWait.until { opened.allSatisfy(\.isGone) }
+            return opened.count { !$0.isGone }
         }
 
         /// Waits until the sanitized base render matches the current document.

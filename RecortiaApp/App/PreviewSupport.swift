@@ -13,11 +13,13 @@
             SettingsStore(storage: PreviewPreferenceStorage(), integrity: PreviewPreferenceIntegrity())
         }
 
-        /// Settings' folder controls get a chooser that cancels: no open panel, no bookmark.
+        /// Nothing answers: no alert, no open panel, no bookmark, no Quit.
         static func appModel() -> AppModel {
             AppModel(
                 settings: settings(), services: services(), shortcutRegistry: PreviewShortcutRegistry(),
-                chooseSaveFolder: { nil })
+                showMessage: { _, _ in }, confirmQuit: { _ in false }, confirmUpdate: { _ in false },
+                requestTermination: {}, chooseSaveFolder: { nil }, chooseLibraryFolderPanel: { nil },
+                textClipboard: PreviewEditorSink())
         }
 
         /// Inert services for previews and the E2E last-window probe: nothing reaches the screen,

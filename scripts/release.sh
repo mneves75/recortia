@@ -53,12 +53,18 @@ trap finish EXIT
 scripts/doctor.sh --release
 export RECORTIA_TOOLCHAIN_MODE=stable
 
-if [[ -n "$(git status --porcelain)" ]]; then
+# In an assignment of its own a failing git stops the script; inside the test it would read as clean.
+changes=$(git status --porcelain)
+if [[ -n "$changes" ]]; then
   echo "release: the working tree is dirty; release only a committed state" >&2
   exit 1
 fi
 
 source_commit=$(git rev-parse HEAD)
+if [[ ! "$source_commit" =~ '^[0-9a-f]{40}$' ]]; then
+  echo "release: git does not name the commit at HEAD" >&2
+  exit 1
+fi
 echo "release: commit $source_commit"
 version=$(git show "${source_commit}:project.yml" | sed -n 's/^ *MARKETING_VERSION: *//p')
 build=$(git show "${source_commit}:project.yml" | sed -n 's/^ *CURRENT_PROJECT_VERSION: *//p')
@@ -140,8 +146,11 @@ xcodebuild -exportArchive -archivePath "$out/Recortia.xcarchive" -exportPath "$o
   -exportOptionsPlist "$out/ExportOptions.plist" | tail -1
 app="$out/export/Recortia.app"
 
+# Whose signature it has to be. Without it, any signed file passes.
+ours='anchor apple generic and certificate leaf[subject.OU] = "Q96FUTC5G8"'
+
 echo "== verify the app"
-codesign --verify --deep --strict --verbose=2 "$app"
+codesign --verify --deep --strict --verbose=2 -R="$ours" "$app"
 built_version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")
 built_build=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Contents/Info.plist")
 if [[ "$built_version" != "$version" || "$built_build" != "$build" ]]; then
@@ -200,7 +209,7 @@ if (( ! dry_run )); then
   xcrun stapler staple "$app"
   xcrun stapler validate "$app"
   # Stapling adds a ticket to the bundle; the signature seal and Gatekeeper assessment must still hold.
-  codesign --verify --deep --strict "$app"
+  codesign --verify --deep --strict -R="$ours" "$app"
   spctl --assess --type execute --verbose=2 "$app"
 fi
 
@@ -212,7 +221,7 @@ ln -s /Applications "$staging/Applications"
 dmg="$out/Recortia-$label.dmg"
 hdiutil create -volname "Recortia $label" -srcfolder "$staging" -fs HFS+ -format ULMO -ov "$dmg" >/dev/null
 codesign --sign "Developer ID Application: Marcus Neves (Q96FUTC5G8)" --timestamp "$dmg"
-codesign --verify --strict --verbose=2 "$dmg"
+codesign --verify --strict --verbose=2 -R="$ours" "$dmg"
 
 if (( ! dry_run )); then
   echo "== notarize"
@@ -224,15 +233,31 @@ if (( ! dry_run )); then
   spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg"
 fi
 
-sha=$(shasum -a 256 "$dmg" | cut -d' ' -f1)
+# Everything the manifest states is read before it is written: a failure inside `echo` is ignored.
+sha256() {
+  local sum
+  sum=$(shasum -a 256 "$1")
+  if [[ ! "${sum%% *}" =~ '^[0-9a-f]{64}$' ]]; then
+    echo "release: no checksum for $1" >&2
+    return 1
+  fi
+  print -r -- "${sum%% *}"
+}
+sha=$(sha256 "$dmg")
 resolved="$src/Recortia.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
+resolved_sha=$(sha256 "$resolved")
+toolchain=$(xcodebuild -version)
+if [[ "$toolchain" != Xcode* ]]; then
+  echo "release: xcodebuild does not say which Xcode built this" >&2
+  exit 1
+fi
 {
   echo "version: $version ($build)"
   echo "tag: ${tag:-none}"
   echo "commit: $source_commit"
   echo "gate: $gate"
-  echo "package_resolved_sha256: $(shasum -a 256 "$resolved" | cut -d' ' -f1)"
-  echo "toolchain: $(xcodebuild -version | tr '\n' ' ')"
+  echo "package_resolved_sha256: $resolved_sha"
+  echo "toolchain: ${toolchain//$'\n'/ }"
   echo "dependencies:"
   python3 - "$resolved" "$out/spm/checkouts" <<'PY'
 import json, pathlib, sys
@@ -245,7 +270,7 @@ for pin in pins:
     print(f"  - {pin['identity']} {state.get('version', '-')} {state['revision'][:12]} {pin['location']} ({first})")
 PY
   echo "notarized: $(( ! dry_run ))"
-  echo "dmg: $(basename "$dmg")"
+  echo "dmg: ${dmg:t}"
   echo "sha256: $sha"
 } > "$out/manifest.txt"
 cat "$out/manifest.txt"

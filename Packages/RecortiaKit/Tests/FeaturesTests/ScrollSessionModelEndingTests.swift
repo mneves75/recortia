@@ -168,9 +168,10 @@ struct ScrollSessionModelEndingTests {
     func automaticEndOfPageFromStationaryFrames() async {
         let h = ScrollHarness(trusted: true, automaticPreference: true)
         h.scroller.atEnd = true
-        h.stitcher.script = [.accepted(offset: 0), .accepted(offset: 40)] + Array(repeating: .stationary, count: 3)
+        // The page counts as still after three views, and two more are newer than the target's first yes.
+        h.stitcher.script = [.accepted(offset: 0), .accepted(offset: 40)] + Array(repeating: .stationary, count: 5)
         await h.startCollecting()
-        await Self.deliverFrames(h, 4)
+        await Self.deliverFrames(h, 6)
         h.frames.deliver()
         await waitFor("reviewing") { h.model.state == .reviewing }
         #expect(h.model.partialReason == nil)

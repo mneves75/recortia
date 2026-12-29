@@ -373,5 +373,55 @@
             window.makeFirstResponder(canvas)
             model.selectTool(.select)
         }
+
+        /// SwiftUI never lets go of the actions of a context menu that was opened, nor of some handlers under it, and
+        /// the menu bar keeps the items it had for the last active editor. So none may hold a document or an image. Opens each such
+        /// menu and activates a window; `E2ERunner` then counts the editors that are still there.
+        static func letGo(_ harness: E2EHarness, _ context: ScenarioContext) async throws {
+            let palette = harness.settings.preferences.annotationPalette
+            defer { harness.settings.update { $0.annotationPalette = palette } }
+            func openMenu(_ identifier: String, in root: NSView) async throws {
+                await E2ESnapshot.settle(root)
+                let items = try await E2EAccessibilityControl.chooseFromMenu(
+                    nil, opening: identifier, in: root, context, byRightClick: true)
+                context.check("\(identifier) has a context menu", !items.isEmpty)
+                harness.editors.closeAll()
+            }
+            for identifier in ["sidebar.object", "palette.apply.\(RGBA.red.hex.dropFirst())"] {
+                let controller = try await E2EActions.captureRegion(
+                    harness, CGRect(x: 180, y: 120, width: 300, height: 220), context)
+                let model = controller.model
+                controller.window?.orderFront(nil)
+                E2EActions.drag(model, .rectangle, from: E2EActions.point(20, 20), to: E2EActions.point(120, 100))
+                model.setStrokeColor(.red)
+                if model.canSaveStrokeColor { model.saveCurrentStrokeColor() }
+                try await openMenu(identifier, in: try context.unwrap("editor content", controller.contentRoot))
+            }
+
+            struct Shown { weak var image: CGImage? }
+            func openPinMenu() async throws -> Shown {
+                let image = try ColourToolsScenarios.fixture()
+                let pins = harness.features.pins
+                let id = try pins.add(image, source: nil, displayScale: 2)
+                let host = E2ESnapshot.host(
+                    PinContentView(pinID: id, model: pins, fitScale: 1, controlsAlwaysVisible: true))
+                defer {
+                    host.close()
+                    pins.closeAll()
+                }
+                host.orderFront(nil)
+                try await openMenu("pin.image", in: try context.unwrap("pin content", host.contentView))
+                return Shown(image: image)
+            }
+            let pin = try await openPinMenu()
+            context.check("a closed pin lets its image go", await E2EWait.until { pin.image == nil })
+
+            // Last, because the next active editor takes its place in the menu bar.
+            let active = try await E2EActions.captureRegion(
+                harness, CGRect(x: 180, y: 120, width: 300, height: 220), context)
+            let window = try context.unwrap("editor window", active.window)
+            try await E2EAccessibilityControl.showAndActivate(window, context)
+            await E2ESnapshot.settle(try context.unwrap("editor content", active.contentRoot), for: .milliseconds(600))
+        }
     }
 #endif

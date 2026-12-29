@@ -119,17 +119,6 @@ struct EditorNoticePresentation {
         }
     }
 
-    /// Failures and refusals show a warning symbol; everything else shows the information symbol.
-    static func isProblem(_ notice: EditorNotice) -> Bool {
-        switch notice {
-        case .copyFailed, .recognitionFailed, .linkNotAllowed, .previewFailed, .redactionRefused, .maskingFailed,
-            .importFailed, .pinFailed, .noPreferredFolder, .arrowGeometryRefused, .automaticExportFailed:
-            true
-        case .exported(.failed), .exported(.alreadyCompleted(.failed)): true
-        default: false
-        }
-    }
-
     private static func persists(_ outcome: ExportOutcome) -> Bool {
         switch outcome {
         case .failed, .uploaded: true
@@ -345,6 +334,7 @@ private struct CopySaveButtons: View {
         } primaryAction: {
             actions.saveImage()
         }
+        .accessibilityLabel(Text("Save", tableName: "Editor"))
         .help(String(localized: "Save the image (⌘S)", table: "Editor"))
         .disabled(!model.canStartExport)
         .accessibilityIdentifier("toolbar.save")
@@ -362,7 +352,7 @@ private struct PinDragButtons: View {
             Label(String(localized: "Pin", table: "Editor"), systemImage: "pin")
         }
         .help(String(localized: "Pin the image in a floating window", table: "Editor"))
-        .disabled(model.isExporting || model.isMaskingPending)
+        .disabled(!model.canPin)
         .accessibilityIdentifier("toolbar.pin")
         Button {
             actions.dragOut()
@@ -390,62 +380,12 @@ struct EditorStatusBar: View {
 
     var body: some View {
         let noticeSerial = model.noticeSerial
-        HStack(alignment: .bottom, spacing: DesignTokens.Space.s) {
-            HStack(spacing: DesignTokens.Space.s) {
-                CanvasSizeLabel(model: model)
-                Divider().frame(height: 12)
-                ZoomMenu(model: model)
-                if model.baseImage == nil {
-                    Divider().frame(height: 12)
-                    PreviewPendingLabel(model: model)
-                }
-            }
-            .padding(.horizontal, DesignTokens.Space.m)
-            .padding(.vertical, 6)
-            .floatingHUDStyle(cornerRadius: DesignTokens.Radius.pill, capsule: true)
-            .compositingGroup()
-            .shadow(color: .black.opacity(0.14), radius: 8, y: 3)
-
-            CollapsedCosmeticWarning(model: model, panes: panes)
-                .compositingGroup()
-                .shadow(color: .black.opacity(0.14), radius: 8, y: 3)
-
-            Spacer(minLength: DesignTokens.Space.s)
-
-            if model.notice != nil || model.isExporting {
-                HStack(spacing: DesignTokens.Space.s) {
-                    if let notice = model.notice {
-                        EditorNoticeLabel(
-                            text: EditorStrings.message(notice),
-                            systemImage: EditorNoticePresentation.isProblem(notice)
-                                ? "exclamationmark.triangle" : "info.circle",
-                            styled: false
-                        )
-                        .transition(reduceMotion ? .identity : .opacity)
-                        if EditorNoticePresentation.persists(notice) {
-                            Button(String(localized: "Dismiss", table: "Editor")) { model.dismissNotice() }
-                                .buttonStyle(.bordered)
-                                .controlSize(.small)
-                                .accessibilityLabel(String(localized: "Dismiss notice", table: "Editor"))
-                        }
-                    }
-                    if model.isExporting {
-                        ProgressView().controlSize(.small)
-                        Button(String(localized: "Cancel Export", table: "Editor")) { model.cancelExport() }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                    }
-                    if case .exported(let outcome) = model.notice, let url = outcome.uploadedURL {
-                        Link("View on GitHub", destination: url).controlSize(.small)
-                    }
-                }
-                .padding(.horizontal, DesignTokens.Space.m)
-                .padding(.vertical, DesignTokens.Space.s)
-                .floatingHUDStyle(cornerRadius: DesignTokens.Radius.container, capsule: false)
-                .compositingGroup()
-                .shadow(color: .black.opacity(0.14), radius: 8, y: 3)
-            }
+        // A message that would grow over the picture beside the size and the zoom takes their place.
+        ViewThatFits(in: .vertical) {
+            strip(showsSize: true)
+            strip(showsSize: false)
         }
+        .frame(maxHeight: Self.reservedHeight - DesignTokens.Space.m, alignment: .bottom)
         .font(.callout)
         .padding(.horizontal, DesignTokens.Space.m)
         .padding(.bottom, DesignTokens.Space.m)
@@ -463,6 +403,68 @@ struct EditorStatusBar: View {
             }
             guard !Task.isCancelled, model.noticeSerial == noticeSerial else { return }
             model.dismissNotice()
+        }
+    }
+
+    private func strip(showsSize: Bool) -> some View {
+        HStack(alignment: .bottom, spacing: DesignTokens.Space.s) {
+            if showsSize {
+                HStack(spacing: DesignTokens.Space.s) {
+                    CanvasSizeLabel(model: model)
+                    Divider().frame(height: 12)
+                    ZoomMenu(model: model)
+                    if model.baseImage == nil {
+                        Divider().frame(height: 12)
+                        PreviewPendingLabel(model: model)
+                    }
+                }
+                .padding(.horizontal, DesignTokens.Space.m)
+                .padding(.vertical, 6)
+                .floatingHUDStyle(cornerRadius: DesignTokens.Radius.pill, capsule: true)
+                .compositingGroup()
+                .shadow(color: .black.opacity(0.14), radius: 8, y: 3)
+            }
+
+            CollapsedCosmeticWarning(model: model, panes: panes)
+                .compositingGroup()
+                .shadow(color: .black.opacity(0.14), radius: 8, y: 3)
+
+            Spacer(minLength: DesignTokens.Space.s)
+
+            if model.notice != nil || model.isExporting {
+                HStack(spacing: DesignTokens.Space.s) {
+                    if let notice = model.notice {
+                        EditorNoticeLabel(
+                            text: EditorStrings.message(notice),
+                            systemImage: notice.isProblem
+                                ? "exclamationmark.triangle" : "info.circle",
+                            styled: false
+                        )
+                        .transition(reduceMotion ? .identity : .opacity)
+                        if EditorNoticePresentation.persists(notice) {
+                            Button(String(localized: "Dismiss", table: "Editor")) { model.dismissNotice() }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                                .accessibilityLabel(String(localized: "Dismiss notice", table: "Editor"))
+                        }
+                    }
+                    if model.isExporting {
+                        ProgressView().controlSize(.small)
+                            .accessibilityLabel(String(localized: "Exporting", table: "Editor"))
+                        Button(String(localized: "Cancel Export", table: "Editor")) { model.cancelExport() }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                    }
+                    if case .exported(let outcome) = model.notice, let url = outcome.uploadedURL {
+                        Link("View on GitHub", destination: url).controlSize(.small)
+                    }
+                }
+                .padding(.horizontal, DesignTokens.Space.m)
+                .padding(.vertical, DesignTokens.Space.s)
+                .floatingHUDStyle(cornerRadius: DesignTokens.Radius.container, capsule: false)
+                .compositingGroup()
+                .shadow(color: .black.opacity(0.14), radius: 8, y: 3)
+            }
         }
     }
 }

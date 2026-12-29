@@ -227,7 +227,7 @@ struct LibraryView: View {
             .keyboardShortcut("z", modifiers: .command)
             .accessibilityIdentifier("library.undoTrash")
             Button {
-                Task { await model.reloadOffMain(root: root) }
+                Task.immediate { await model.reloadOffMain(root: root) }
             } label: {
                 Label("Refresh", systemImage: "arrow.clockwise")
             }

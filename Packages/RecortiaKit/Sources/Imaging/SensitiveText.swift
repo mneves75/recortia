@@ -575,9 +575,10 @@ public struct SensitiveTextMatcher: Sendable {
             source: #"(?<![\d#.,+\-])(?:\d[\s.\-‐-—]?){12,18}\d\#(rightEdge)"#,
             refinement: .validatePaymentCard, preFilter: .paymentCard, maximumUTF16Length: 40),
         // High-confidence API keys, cloud access keys, and tokens (strictly bounded < windowOverlap).
+        // A key has a fixed length and no end: a label that touches it on screen reads as its next letters.
         Pattern(
             name: "credential-aws", kind: .credential,
-            source: #"(?<![A-Za-z0-9])(?-i:(?:AKIA|ASIA|AGPA|AIDA|AROA|AIPA|ANPA|ANVA)[A-Z0-9]{16})(?![A-Za-z0-9])"#,
+            source: #"(?<![A-Za-z0-9])(?-i:(?:AKIA|ASIA|AGPA|AIDA|AROA|AIPA|ANPA|ANVA)[A-Z0-9]{16})"#,
             refinement: .none, preFilter: .credentialAWS, maximumUTF16Length: 20),
         Pattern(
             name: "credential-github", kind: .credential,
@@ -1379,11 +1380,13 @@ func fragmentRuns(_ boxes: [CGRect]) -> [[(index: Int, isGlued: Bool)]] {
 /// - Closed: Vision can split "ana@acme" from ".com.br" with a gap as wide as a word space.
 /// - Closed after a dot too: "ana@acme." from "com.br". A sentence can end there as well, and
 ///   "git@example.org." joined to "status:ok" would read as something else than an address.
+/// - Closed after every dot: "4111." from "1111", the parts of a session token. On its own, because "ana@gmail.c0m."
+///   joined to "2024" would no longer read as an address.
 /// - Open: two words can touch in Vision's boxes, and "ana@example.com" next to "Copy" reads as one
 ///   address with a wrong ending, or as none.
 func fragmentReadings(_ parts: [(text: String, isGlued: Bool)]) -> [(text: String, offsets: [Int])] {
     let dashes: Set<Character> = ["-", "‐", "‑", "‒", "–", "—"]
-    var closed = parts, closedAfterDot = parts, open = parts
+    var closed = parts, closedAfterDot = parts, closedAtDots = parts, open = parts
     var followsAt = false
     for index in parts.indices.dropFirst() {
         open[index].isGlued = false
@@ -1396,9 +1399,10 @@ func fragmentReadings(_ parts: [(text: String, isGlued: Bool)]) -> [(text: Strin
         if continues || (left == "." && followsAt && right?.isLowercase == true) {
             closedAfterDot[index].isGlued = true
         }
+        if continues || left == "." { closedAtDots[index].isGlued = true }
     }
     var readings = [parts]
-    for reading in [closed, closedAfterDot, open]
+    for reading in [closed, closedAfterDot, closedAtDots, open]
     where !readings.contains(where: { $0.map(\.isGlued) == reading.map(\.isGlued) }) {
         readings.append(reading)
     }

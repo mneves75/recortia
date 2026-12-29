@@ -383,6 +383,18 @@ public enum EditorNotice: Hashable, Sendable {
     case textRedactionKeptArea
     /// Auto-trim found no uniform outer margin to crop (G-03).
     case autoTrimNoChange
+
+    /// Failures and refusals show a warning symbol, and nothing that was under way takes their place
+    /// (`EditorModel.post`); everything else shows the information symbol.
+    public var isProblem: Bool {
+        switch self {
+        case .copyFailed, .recognitionFailed, .linkNotAllowed, .previewFailed, .redactionRefused, .maskingFailed,
+            .importFailed, .pinFailed, .noPreferredFolder, .arrowGeometryRefused, .automaticExportFailed:
+            true
+        case .exported(.failed), .exported(.alreadyCompleted(.failed)): true
+        default: false
+        }
+    }
 }
 
 /// Automatic masking of a new capture (FR-06). While `pending` the editor shows no capture pixels

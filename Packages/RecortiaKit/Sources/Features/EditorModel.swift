@@ -142,8 +142,9 @@ public final class EditorModel {
     /// without masking, the masked capture after it, nil when masking failed (`autoRedactionSettled`).
     @ObservationIgnored var automaticExportBaseline: DocumentSession?
     @ObservationIgnored let autoRedactionWaiters = CancellableWaiters<DocumentSession?>()
-    /// An automatic upload's notice that waits until the masking count is dismissed (3C).
-    @ObservationIgnored var waitingNotice: EditorNotice?
+    /// Notices that wait until the one shown is dismissed: an automatic export's behind the masking count
+    /// (3C), and those of work that ended after a problem had come (`post`).
+    @ObservationIgnored var waitingNotices: [EditorNotice] = []
     /// The deferred automatic batch waiting for the shared export slot (`waitForExportSlot`).
     @ObservationIgnored let exportSlotWaiters = CancellableWaiters<Void>()
 
@@ -205,14 +206,25 @@ public final class EditorModel {
     }
 
     public var document: Document { session.document }
-    public var canUndo: Bool { session.canUndo }
-    public var canRedo: Bool { session.canRedo }
+    public var canUndo: Bool { admitsHistoryStep && session.canUndo }
+    public var canRedo: Bool { admitsHistoryStep && session.canRedo }
+    private var admitsHistoryStep: Bool { !isClosed && admitsAction() && !showsOutputPreview && textEditing == nil }
     /// Edited since the last successful export of the current state.
     public var isDirty: Bool { session.isDirty }
 
     // MARK: - Notices
 
-    func post(_ notice: EditorNotice) {
+    /// Nobody can read a notice in a closed editor, whatever answers late.
+    ///
+    /// Work that takes time says with `begun` what `noticeSerial` was when it began. A problem that came
+    /// since then stays, because nobody may have read it yet, and this notice waits behind it. One from
+    /// before has been there while the person started this work, and makes way.
+    func post(_ notice: EditorNotice, begun: Int? = nil) {
+        guard !isClosed else { return }
+        if let begun, begun < noticeSerial, self.notice?.isProblem == true {
+            waitingNotices.append(notice)
+            return
+        }
         self.notice = notice
         noticeSerial += 1
     }
@@ -220,10 +232,7 @@ public final class EditorModel {
     /// Dismissal, the person's or the timeout's, frees the slot for a notice waiting behind it.
     public func dismissNotice() {
         notice = nil
-        if let waiting = waitingNotice {
-            waitingNotice = nil
-            post(waiting)
-        }
+        if !waitingNotices.isEmpty { post(waitingNotices.removeFirst()) }
     }
 
     // MARK: - Tools and style
@@ -360,13 +369,9 @@ public final class EditorModel {
 
     /// `edit` without its guards; automatic masks land through it while masking is still pending.
     func performEdit(_ label: String, _ change: (inout Document) throws -> Void) -> Bool {
-        let before = session.document
-        let epoch = session.privacyEpoch
         do {
-            let (preserved, updated) = try Self.applying(change, to: before)
-            guard updated != preserved else { return true }
-            settleTransformGesture()
-            try session.perform(label) { $0 = updated }
+            try applyEdit(label, change)
+            return true
         } catch {
             if error is ArrowGeometryFailure {
                 post(.arrowGeometryRefused)
@@ -375,8 +380,17 @@ public final class EditorModel {
             }
             return false
         }
+    }
+
+    /// An edit whose caller reports its own outcome, including any fallback that kept the document safe.
+    func applyEdit(_ label: String, _ change: (inout Document) throws -> Void) throws {
+        let before = session.document
+        let epoch = session.privacyEpoch
+        let (preserved, updated) = try Self.applying(change, to: before)
+        guard updated != preserved else { return }
+        settleTransformGesture()
+        try session.perform(label) { $0 = updated }
         didChange(from: before, epoch: epoch)
-        return true
     }
 
     /// Releases pixels of assets that neither the document nor retained history can bring back
@@ -436,7 +450,7 @@ public final class EditorModel {
     }
 
     private func performHistoryStep(available: Bool, _ step: () -> Void) {
-        guard !isClosed, admitsAction(), !showsOutputPreview, textEditing == nil else { return }
+        guard admitsHistoryStep else { return }
         // During a drag, Undo/Redo cancels only that drag and never reaches the history past it.
         if case .idle = gesture {} else { return cancelGesture() }
         guard available else { return }
@@ -702,7 +716,7 @@ public final class EditorModel {
 
     public func deleteSelection() {
         let items = selection
-        guard !items.isEmpty else { return }
+        guard !items.isEmpty, textEditing == nil else { return }
         endContinuousChange()
         edit("Delete") { document in
             document.annotations.removeAll { items.contains(.annotation($0.id)) }
@@ -718,9 +732,7 @@ public final class EditorModel {
 
     /// Arrange commands (z-order, align, duplicate) act on a selection only while no text input
     /// owns the keyboard, automatic masking is settled and the document is editable.
-    public var canArrangeSelection: Bool {
-        !selection.isEmpty && textEditing == nil && admitsAction() && !isClosed && !showsOutputPreview
-    }
+    public var canArrangeSelection: Bool { !selection.isEmpty && canEditObjects }
 
     public func duplicateSelection() {
         let items = selection

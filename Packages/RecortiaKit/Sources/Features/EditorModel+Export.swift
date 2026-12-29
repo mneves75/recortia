@@ -24,7 +24,7 @@ extension EditorModel {
         guard !isClosed else { return false }
         if case .sensitiveTextMasked = notice {
             if case .failed = outcome { return false }
-            waitingNotice = .exported(outcome)
+            waitingNotices.append(.exported(outcome))
             return true
         }
         if case .failed(let failure) = outcome {
@@ -104,17 +104,17 @@ extension EditorModel {
             }
             action = .saveToFolder(folder)
         }
-        let revision = session.revision
+        let (revision, begun) = (session.revision, noticeSerial)
         let outcome = await environment.export.export(
             action, session: session, currentSession: { [weak self] in self?.outputSession })
         guard !isClosed else { return outcome }
         if outcome == .failed(.staleDocument), !isPreviewReady {
-            post(.previewFailed)
+            post(.previewFailed, begun: begun)
             return .failed(.renderFailed)
         }
         // The exported state is now outside the app: closing no longer needs to ask.
         if outcome.didWrite, session.revision == revision { session.markSaved() }
-        if outcome != .canceled { post(.exported(outcome)) }
+        if outcome != .canceled { post(.exported(outcome), begun: begun) }
         return outcome
     }
 
@@ -144,7 +144,7 @@ extension EditorModel {
 
     /// Whether the shared export slot is free. Copy, Save and Drag Out need it, so they are
     /// unavailable while any editor exports instead of opening a panel that would be refused.
-    public var canStartExport: Bool { admitsAction() && !environment.export.isBusy }
+    public var canStartExport: Bool { !isClosed && admitsAction() && !environment.export.isBusy }
 
     public func cancelExport() { environment.export.cancel(documentID: session.document.id) }
 
@@ -154,22 +154,26 @@ extension EditorModel {
     public func exportCarouselSlices(count: Int, to folder: URL) async -> ExportOutcome {
         guard !isClosed else { return .canceled }
         if let refusal = outputRefusal() { return .failed(refusal) }
-        let revision = session.revision
+        let (revision, begun) = (session.revision, noticeSerial)
         let outcome = await environment.export.exportCarouselSlices(
             of: session, sliceCount: count, to: folder, currentSession: { [weak self] in self?.outputSession })
         if case .saved = outcome, session.revision == revision { session.markSaved() }
-        if outcome != .canceled { post(.exported(outcome)) }
+        if outcome != .canceled { post(.exported(outcome), begun: begun) }
         return outcome
     }
 
     /// Pins a sanitized render of the current document.
+    /// Whether Pin is offered. It does not share the export slot, so an export in progress does not matter.
+    public var canPin: Bool { !isClosed && admitsAction() }
+
     public func pin() async {
         guard !isClosed, outputRefusal() == nil else { return }
+        let begun = noticeSerial
         do {
             try await environment.pins.pin(session, currentSession: { [weak self] in self?.outputSession })
-            post(.pinned)
+            post(.pinned, begun: begun)
         } catch {
-            post(error == .staleDocument && !isPreviewReady ? .previewFailed : .pinFailed(error))
+            post(error == .staleDocument && !isPreviewReady ? .previewFailed : .pinFailed(error), begun: begun)
         }
     }
 
@@ -196,7 +200,7 @@ extension EditorModel {
         cancelAutoRedaction()
         closeTextRedaction()
         resumeExportSlotWaiters()
-        waitingNotice = nil
+        waitingNotices = []
         environment.export.cancel(documentID: session.document.id)
         environment.export.revokeLibraryCopy(of: session.document.id)
         invalidateColorPick()

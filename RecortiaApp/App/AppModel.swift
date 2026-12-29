@@ -134,17 +134,32 @@ final class AppModel: AppActions {
     /// accepted capture, or final answer invalidates stale observation re-evaluations.
     @ObservationIgnored private var quitMachine = QuitAfterLastWindowStateMachine()
 
+    /// The app model with the real alerts, panels, clipboard and Quit.
+    static func live(
+        settings: SettingsStore, services: AppServices, shortcutRegistry: any ShortcutRegistry
+    ) -> AppModel {
+        AppModel(
+            settings: settings, services: services, shortcutRegistry: shortcutRegistry,
+            showMessage: { MessagePresenter.present($0, on: $1) },
+            confirmQuit: { MessagePresenter.confirmDiscardOnQuit($0) },
+            confirmUpdate: { MessagePresenter.confirmUpdate($0) },
+            requestTermination: { NSApp.terminate(nil) },
+            chooseSaveFolder: { SaveFolderPanel.choose() },
+            chooseLibraryFolderPanel: { LibraryFolderPanel.choose() },
+            textClipboard: PasteboardTextClipboard())
+    }
+
+    /// Nothing that reaches the person's Mac has a default here: a preview or a test that forgets to
+    /// replace one does not compile.
     init(
         settings: SettingsStore, services: AppServices, shortcutRegistry: any ShortcutRegistry,
-        showMessage: @escaping @MainActor @Sendable (UserMessage, MessageTarget) -> Void = {
-            MessagePresenter.present($0, on: $1)
-        },
-        confirmQuit: @escaping @MainActor (QuitDiscards) -> Bool = { MessagePresenter.confirmDiscardOnQuit($0) },
-        confirmUpdate: @escaping @MainActor (UserMessage) -> Bool = { MessagePresenter.confirmUpdate($0) },
-        requestTermination: @escaping @MainActor () -> Void = { NSApp.terminate(nil) },
-        chooseSaveFolder: @escaping @MainActor () -> URL? = { SaveFolderPanel.choose() },
-        chooseLibraryFolderPanel: @escaping @MainActor () -> URL? = { LibraryFolderPanel.choose() },
-        textClipboard: any TextClipboardService = PasteboardTextClipboard()
+        showMessage: @escaping @MainActor @Sendable (UserMessage, MessageTarget) -> Void,
+        confirmQuit: @escaping @MainActor (QuitDiscards) -> Bool,
+        confirmUpdate: @escaping @MainActor (UserMessage) -> Bool,
+        requestTermination: @escaping @MainActor () -> Void,
+        chooseSaveFolder: @escaping @MainActor () -> URL?,
+        chooseLibraryFolderPanel: @escaping @MainActor () -> URL?,
+        textClipboard: any TextClipboardService
     ) {
         self.settings = settings
         self.showMessage = showMessage
@@ -629,7 +644,7 @@ final class AppModel: AppActions {
             },
             onOpenInEditor: { [weak self] pinID in
                 guard let self else { return }
-                Task { await self.openPinInEditor(pinID) }
+                Task.immediate { await self.openPinInEditor(pinID) }
             })
         _ = makeQuickActionsUI()
         features.quickActions.onOpenInEditor = { [weak self] session in
@@ -667,31 +682,23 @@ final class AppModel: AppActions {
             features.capture.displayConfigurationChanged()
             features.scroll.interrupt(because: .displayChanged)
             prepareCaptureWindows()
-        case .screenLocked:
-            features.capture.interrupt(because: .screenLocked)
-            features.scroll.interrupt(because: .screenLocked)
-            stopUnattendedWork()
-        case .sleeping:
-            features.capture.cancel()
-            features.scroll.cancelForSleep()
-            stopUnattendedWork()
+        case .screenLocked: stopUnattendedWork(because: .screenLocked)
+        case .sleeping: stopUnattendedWork(because: .sleeping)
         }
     }
 
-    /// What a lock and sleep both end besides the capture: nothing starts, reads or exports while
-    /// nobody can see it (PERM-02).
-    private func stopUnattendedWork() {
+    /// What a lock and sleep both end (PERM-02): the features' work, then what only the app started.
+    private func stopUnattendedWork(because cause: UnattendedWork.Cause) {
+        UnattendedWork(
+            capture: features.capture, scroll: features.scroll, quickActions: features.quickActions,
+            export: features.export, pins: features.pins, library: libraryModel
+        ).stop(because: cause, editors: editors.models)
         features.services.capture.invalidateContentCache()
         scrollingCaptureStart?.cancel()
-        features.quickActions.cancelTextCopy()
         quickActionsUI?.dismiss()
-        editors.cancelRecognition()
         captureMenu.dropPendingChoice()
         CancellableModalPrompt.dropUnreadAnswers()
         cancelPendingAutomaticExports()
-        features.export.cancel()
-        features.pins.cancelRendering()
-        libraryModel.cancelExports()
     }
 
     /// Pre-builds the windows a capture shows (A-13 step 2) on a later main-actor turn, so launch
@@ -799,10 +806,14 @@ final class AppModel: AppActions {
 
     /// Reopens a pin's sanitized raster in a new editor window (G-10).
     private func openPinInEditor(_ pinID: PinID) async {
-        guard let session = await features.pins.reopenSession(for: pinID, assets: features.services.assets) else {
-            return
+        do throws(ImportFailure) {
+            guard
+                let session = try await features.pins.reopenSession(for: pinID, assets: features.services.assets)
+            else { return }
+            _ = openDocument?(session, .none, nil)
+        } catch {
+            showMessage(.importFailure(error), .app)
         }
-        _ = openDocument?(session, .none, nil)
     }
 
     /// Auto-copy/auto-save run on the fresh capture, before any later edit, and only when enabled.

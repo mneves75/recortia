@@ -14,15 +14,16 @@ enum RenderEngine {
 
     // MARK: - Entry points
 
-    static func render(_ document: Document, sources: [AssetID: CGImage], scale: Double) throws(RenderError)
-        -> CGImage
-    {
-        try renderWithOpacity(document, sources: sources, scale: scale).image
+    /// Each refuses, before it allocates, what its own buffers would take over `limit` bytes.
+    static func render(
+        _ document: Document, sources: [AssetID: CGImage], scale: Double, limit: Int = RenderLimits.maxWorkingBytes
+    ) throws(RenderError) -> CGImage {
+        try renderWithOpacity(document, sources: sources, scale: scale, limit: limit).image
     }
 
-    static func renderWithOpacity(_ document: Document, sources: [AssetID: CGImage], scale: Double) throws(RenderError)
-        -> (image: CGImage, isOpaque: Bool)
-    {
+    static func renderWithOpacity(
+        _ document: Document, sources: [AssetID: CGImage], scale: Double, limit: Int = RenderLimits.maxWorkingBytes
+    ) throws(RenderError) -> (image: CGImage, isOpaque: Bool) {
         guard scale.isFinite, scale > 0, document.resizeScale.isFinite, document.resizeScale > 0 else {
             throw RenderError.invalidScale
         }
@@ -45,7 +46,7 @@ enum RenderEngine {
         let presented = !framing.isPlain
         try checkBudget(
             document, sources: sources, outputSize: size, map: map, presented: presented, drawsCallouts: true,
-            watermarkOpacityLayer: (document.presentation.watermark?.opacity ?? 1) < 1)
+            watermarkOpacityLayer: (document.presentation.watermark?.opacity ?? 1) < 1, limit: limit)
 
         var raster = try RenderRaster(width: size.width, height: size.height)
         let contentPixels = content.cg.applying(map)
@@ -92,19 +93,20 @@ enum RenderEngine {
         return (image, isOpaque)
     }
 
-    static func renderBase(_ document: Document, sources: [AssetID: CGImage], scale: Double) throws(RenderError)
-        -> CGImage
-    {
+    static func renderBase(
+        _ document: Document, sources: [AssetID: CGImage], scale: Double, limit: Int = RenderLimits.maxWorkingBytes
+    ) throws(RenderError) -> CGImage {
         guard scale.isFinite, scale > 0 else { throw RenderError.invalidScale }
         try validate(document, sources: sources, presented: false)
         let w = (document.canvasSize.width * scale).rounded(), h = (document.canvasSize.height * scale).rounded()
         guard w.isFinite, h.isFinite, w < Double(Int32.max), h < Double(Int32.max) else {
-            throw RenderError.budgetExceeded(estimatedBytes: Int.max, limit: RenderLimits.maxWorkingBytes)
+            throw RenderError.budgetExceeded(estimatedBytes: Int.max, limit: limit)
         }
         let size = PixelSize(width: max(1, Int(w)), height: max(1, Int(h)))
         let map = CGAffineTransform(scaleX: scale, y: scale)
         try checkBudget(
-            document, sources: sources, outputSize: size, map: map, presented: false, drawsCallouts: false)
+            document, sources: sources, outputSize: size, map: map, presented: false, drawsCallouts: false,
+            limit: limit)
 
         if let fast = try fastSingleIdentityRenderBase(document, sources: sources, size: size, scale: scale, map: map) {
             return fast
@@ -271,9 +273,9 @@ enum RenderEngine {
     /// Estimates the renderer's own buffers and refuses before allocating any of them.
     static func checkBudget(
         _ document: Document, sources: [AssetID: CGImage], outputSize: PixelSize, map: CGAffineTransform,
-        presented: Bool, drawsCallouts: Bool, watermarkOpacityLayer: Bool = false
+        presented: Bool, drawsCallouts: Bool, watermarkOpacityLayer: Bool = false,
+        limit: Int = RenderLimits.maxWorkingBytes
     ) throws(RenderError) {
-        let limit = RenderLimits.maxWorkingBytes
         var pixels = 0
         var overflow = false
         func add(_ value: Int) {
@@ -588,12 +590,13 @@ enum RenderEngine {
             guard let area = PixelRect.outward(obfuscation.rect.cg.applying(map), within: pixelClip) else { continue }
             switch obfuscation.style {
             case .blur(let radius):
-                RenderEffects.blur(&raster, rect: area, radius: min(radius * factor, maxEffectRadius))
+                RenderEffects.blur(
+                    &raster, rect: area, within: pixelClip, radius: min(radius * factor, maxEffectRadius))
             case .pixelate(let blockSize):
                 let block = min((blockSize * factor).rounded(), Double(RenderLimits.maxOutputSide))
                 RenderEffects.pixelate(&raster, rect: area, blockSize: max(1, Int(block)))
             case .erase:
-                RenderEffects.erase(&raster, rect: area)
+                RenderEffects.erase(&raster, rect: area, within: pixelClip)
             }
         }
     }

@@ -119,7 +119,8 @@ Frame ==
             ELSE [s EXCEPT !.arrived = TRUE]
     /\ UNCHANGED <<away, command>>
 \* The first view has nothing to match: it is accepted, or is over a limit. Without a first view
-\* there is nothing to resume, so such a limit ends even a paused capture.
+\* there is nothing to resume, so such a limit ends even a paused capture. "joinedAtEnd": a new view,
+\* and the last answer was that the page is at its end: ask again instead of scrolling on.
 Appended(result) ==
     /\ s.append /\ (s.kept \/ result \in {"accepted", "limit"})
     /\ LET r == [s EXCEPT !.append = FALSE, !.kept = @ \/ result = "accepted"]
@@ -127,7 +128,7 @@ Appended(result) ==
                ELSE IF s.phase = "paused" /\ (r.kept \/ "pausedLimitWaits" \in Bugs) THEN r
                ELSE IF result = "limit" THEN Reviewed(r)
                ELSE IF result = "ambiguous" THEN [r EXCEPT !.phase = "paused"]
-               ELSE IF result = "atRest" /\ s.automatic /\ (s.step = "none" \/ "asksDuringStep" \in Bugs)
+               ELSE IF result \in {"atRest", "joinedAtEnd"} /\ s.automatic /\ (s.step = "none" \/ "asksDuringStep" \in Bugs)
                     THEN [r EXCEPT !.asked = "sent"]
                ELSE Queued(r)
     /\ UNCHANGED <<away, command>>
@@ -161,11 +162,13 @@ TimerFired(asks) ==
                ELSE IF asks THEN [r EXCEPT !.asked = "sent"]
                ELSE Queued(r)
     /\ UNCHANGED <<away, command>>
-\* Either answer ends the capture; it decides only whether the result is labeled partial.
+\* The answer decides whether the result is labeled partial. A yes can be newer than the view that led
+\* to the question: then the views that still wait are looked at first, and the page is left alone.
 EndAnswered ==
     /\ s.asked # "none"
     /\ LET r == [s EXCEPT !.asked = "none"]
-       IN s' = IF ~Scrolls \/ (s.asked = "stale" /\ "staleEndCounts" \notin Bugs) THEN r ELSE Finished(r)
+       IN IF ~Scrolls \/ (s.asked = "stale" /\ "staleEndCounts" \notin Bugs) THEN s' = r
+          ELSE s' \in {Queued(r), [r EXCEPT !.timer = TRUE], Finished(r)}
     /\ UNCHANGED <<away, command>>
 
 ---- \* The review
@@ -193,7 +196,7 @@ Next ==
     \/ Command \/ Begin \/ Denied \/ Start \/ Pause \/ Resume \/ Stop \/ Return
     \/ Frame \/ EndAnswered \/ Accept \/ Discard
     \/ \E how \in {"canceled", "failed"} : Interrupt(how) \/ Leave(how)
-    \/ \E result \in {"accepted", "still", "atRest", "ambiguous", "limit"} : Appended(result)
+    \/ \E result \in {"accepted", "joinedAtEnd", "still", "atRest", "ambiguous", "limit"} : Appended(result)
     \/ \E answer \in {"scrolled", "atEnd", "targetLost", "off"} : StepAnswered(answer)
     \/ \E yes \in BOOLEAN :
         ChooseTarget(yes) \/ SendStep(yes) \/ TimerFired(yes) \/ Previewed(yes) \/ Assembled(yes)

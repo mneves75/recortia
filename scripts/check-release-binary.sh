@@ -23,7 +23,7 @@ fi
 # True for a Mach-O or universal (fat or fat64) magic number; an unreadable file stops the scan.
 is_mach_o() {
   local magic
-  if [[ ! -r "$1" ]] || ! magic=$(od -An -tx1 -N4 "$1" | tr -d ' \n'); then
+  if [[ ! -r "$1" ]] || ! magic=$(od -An -tx1 -N4 "$1" | tr -d ' \n') || [[ -s "$1" && -z "$magic" ]]; then
     echo "release: could not read $1; refusing to pass without scanning it" >&2
     exit 1
   fi
@@ -44,6 +44,10 @@ if [[ -d "$1" ]]; then
   for file in ${(0)listing}; do
     if is_mach_o "$file"; then files+=("$file"); fi
   done
+  if (( ! ${files[(Ie)$executable]} )); then
+    echo "release: the search of $1 did not find $executable; refusing to pass without scanning everything" >&2
+    exit 1
+  fi
 else
   if ! is_mach_o "$1"; then
     echo "release: $1 is not a Mach-O file" >&2

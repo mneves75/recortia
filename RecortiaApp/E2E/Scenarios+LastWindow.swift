@@ -467,7 +467,7 @@
                 harness.app.perform(.captureRegion)
                 try context.require(
                     "\(label): the capture is accepted",
-                    harness.features.capture.commitRegion(
+                    harness.features.capture.commitRegionNow(
                         E2EActions.desktopRect(SyntheticDesktop.notesWindow), on: harness.capture.display))
                 try context.require(
                     "\(label): the automatic export waits at the pipeline",
@@ -620,9 +620,9 @@
             NSApp.appearance = NSAppearance(named: .aqua)
             let settings = SettingsStore.e2eInMemory()
             settings.update { $0.keepsRunningInMenuBar = kind == .keepsRunning }
-            // Production defaults: termination is `NSApp.terminate(nil)`. Inert services keep the probe
-            // away from the screen, pasteboard and keychain.
-            let model = AppModel(
+            // As in the app: termination is `NSApp.terminate(nil)`. Inert services keep the probe
+            // away from the screen and keychain.
+            let model = AppModel.live(
                 settings: settings, services: PreviewSupport.services(), shortcutRegistry: KeyboardShortcutsRegistry())
             defer { withExtendedLifetime(model) {} }
             let presence = AppPresence.shared

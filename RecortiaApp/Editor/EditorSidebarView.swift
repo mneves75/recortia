@@ -50,18 +50,21 @@ struct EditorSidebarView: View {
         .background(Color(nsColor: .windowBackgroundColor))
     }
 
+    /// SwiftUI never lets go of the actions of a context menu that was opened, so they do not hold the document.
     @ViewBuilder
     private func contextMenu(for id: EditorItemID) -> some View {
-        EditorArrangeMenuItems(isAvailable: model.textEditing == nil, showsShortcuts: false) { command in
+        EditorArrangeMenuItems(isAvailable: model.canEditObjects, showsShortcuts: false) { [weak model] command in
+            guard let model else { return }
             if !model.selection.contains(id) { model.select(id) }
             command.perform(on: model)
         }
         Divider()
-        Button(String(localized: "Delete", table: "Editor")) {
+        Button(String(localized: "Delete", table: "Editor")) { [weak model] in
+            guard let model else { return }
             if !model.selection.contains(id) { model.select(id) }
             model.deleteSelection()
         }
-        .disabled(model.textEditing != nil)
+        .disabled(!model.canEditObjects)
     }
 
     /// A drop between rows moves the object past the rows of its own stack it crosses: the list
@@ -111,5 +114,6 @@ private struct ObjectRow: View {
             }
         }
         .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("sidebar.object")
     }
 }

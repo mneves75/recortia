@@ -83,7 +83,16 @@ public final class ScrollSessionModel {
     @ObservationIgnored private var deadlineTask: Task<Void, Never>?
     @ObservationIgnored private var settleTask: Task<Void, Never>?
     @ObservationIgnored private var unansweredSteps = 0
+    /// How often in a row a view showed nothing new and the target said that its page is at the end. Not 0
+    /// while the last answer was that: then no step is sent, whatever view was still waiting.
+    @ObservationIgnored private var endAnswers = 0
+    /// The views that showed nothing new since the page got a new reason to move: it grew at its end, or a step
+    /// was still under way. Nil without one. The stitcher also counts those from before, and with them the next
+    /// one would pass for a page that ignored three steps.
+    @ObservationIgnored private var stillViews: Int?
     @ObservationIgnored private var rejectedAppendPartial: ScrollPartialReason?
+    /// A view was dropped while paused, and none since shows that the page is back at the last joined one.
+    @ObservationIgnored private var missedView = false
 
     public init(
         frames: any ScrollFrameSourceService, stitcher: any ScrollStitchService, autoScroller: (any AutoScrollService)?,
@@ -198,7 +207,7 @@ public final class ScrollSessionModel {
     public func resume() {
         guard machine.resume() else { return }
         guard mode == .automatic, acceptedFrames > 0, let target, let id = machine.sessionID else { return }
-        unansweredSteps = 0
+        (unansweredSteps, endAnswers, stillViews) = (0, 0, nil)
         settleTask?.cancel()
         startStep(target, id: id)
     }
@@ -359,7 +368,10 @@ public final class ScrollSessionModel {
     private func processCollectedFrame(_ frame: CGImage, target: CaptureTarget, id: UUID) async -> Bool {
         guard isCurrent(id) else { return false }
         // Paused: drop the frame, keep the stream (`pause`).
-        guard state == .collecting || stitcher.acceptedFrameCount == 0 else { return true }
+        guard state == .collecting || stitcher.acceptedFrameCount == 0 else {
+            missedView = true
+            return true
+        }
         settleTask?.cancel()  // a frame answered the last scroll step
 
         let elapsed = elapsedSinceStart()
@@ -375,28 +387,26 @@ public final class ScrollSessionModel {
             // The new pixels end where the band fixed at the end of every view starts.
             if joins { seams.append(stitchedLength - stitcher.fixedEndLength - offset) }
         }
+        // The newest view decides whether one is missing: a rejected one is, until a later view joins or
+        // the page is back where the last joined one was.
+        switch result {
+        case .limitReached(let limit): rejectedAppendPartial = .limit(limit)
+        case .ambiguous(let reason): rejectedAppendPartial = .ambiguous(reason)
+        case .accepted, .stationary:
+            missedView = false
+            if case .ambiguous = rejectedAppendPartial { rejectedAppendPartial = nil }
+        }
         if let finish = machine.consumePendingFinish() {
-            handlePendingFinish(finish, result: result)
+            handlePendingFinish(finish)
             return false
         }
         guard state == .collecting else {
-            switch result {
-            case .limitReached(let limit):
-                rejectedAppendPartial = .limit(limit)
-                // Without a first view, Resume has nothing to scroll away from and would wait for good.
-                if acceptedFrames == 0 {
-                    finishCollecting(partial: .limit(limit))
-                    return false
-                }
-            case .ambiguous(let reason):
-                rejectedAppendPartial = .ambiguous(reason)
-            case .accepted, .stationary:
-                break
+            // Without a first view, Resume has nothing to scroll away from and would wait for good.
+            if case .limitReached(let limit) = result, acceptedFrames == 0 {
+                finishCollecting(partial: .limit(limit))
+                return false
             }
             return machine.isPaused
-        }
-        if case .accepted = result, case .ambiguous = rejectedAppendPartial {
-            rejectedAppendPartial = nil
         }
         guard applyStitchResult(result) else { return state == .collecting || machine.isPaused }
         switch await evaluateEndOfPage(target, id: id) {
@@ -414,26 +424,21 @@ public final class ScrollSessionModel {
         case finished
     }
 
-    private func handlePendingFinish(_ finish: ScrollPendingFinish, result: ScrollAppendResult) {
-        // Stop landed during the append: its result is recorded above, so freeze now. A
-        // rejected viewport is missing from the review, so its reason labels it partial.
-        var partial = finish.partial
-        if partial == nil {
-            switch result {
-            case .ambiguous(let reason): partial = .ambiguous(reason)
-            case .limitReached(let limit): partial = .limit(limit)
-            case .accepted, .stationary: break
-            }
-        }
+    /// Stop landed during the append: its result is recorded, so freeze now. A view that was rejected before
+    /// Stop is missing only if the one that was being matched did not join either.
+    private func handlePendingFinish(_ finish: ScrollPendingFinish) {
+        var partial = finish.partial ?? rejectedAppendPartial
+        if case .ambiguous = partial { partial = rejectedAppendPartial }
         completeFinish(partial: partial, event: finish.event)
     }
 
     private func applyStitchResult(_ result: ScrollAppendResult) -> Bool {
         switch result {
         case .accepted:
-            unansweredSteps = 0
+            (unansweredSteps, endAnswers, stillViews) = (0, min(endAnswers, 1), nil)
             return true
         case .stationary:
+            stillViews = machine.autoStepOwner == machine.sessionID ? 0 : stillViews.map { $0 + 1 }
             return true
         case .ambiguous(let reason):
             _ = machine.pauseAmbiguous(reason)
@@ -446,21 +451,52 @@ public final class ScrollSessionModel {
 
     private func evaluateEndOfPage(_ target: CaptureTarget, id: UUID) async -> EndOfPageOutcome {
         pageEndLikely = stitcher.endOfPageDetected && mode == .manual
+        let showsNothingNew =
+            stitcher.endOfPageDetected
+            && (stillViews ?? .max) >= ScrollStitcher.endOfPageStationaryFrames
         // A step that is under way can still move the page.
-        guard stitcher.endOfPageDetected, mode == .automatic, machine.autoStepOwner != id else { return .proceed }
+        guard showsNothingNew || endAnswers > 0, mode == .automatic, machine.autoStepOwner != id else {
+            return .proceed
+        }
         let epoch = machine.pauseEpoch
         let isAtEnd = await confirmsEnd(target)
         guard isCurrent(id), machine.pendingFinish == nil else { return .finished }
         guard state == .collecting, mode == .automatic, machine.pauseEpoch == epoch else { return .skipAutoStep }
-        finishCollecting(partial: isAtEnd ? nil : .stoppedMoving)
-        return .finished
+        // The page can have moved to its end after this view was taken, and the view of the end can still
+        // wait behind others. Only a view taken after that answer shows that nothing is missing. Wait for it
+        // without a step: at the end of a page, a step scrolls what is around it.
+        if isAtEnd == true {
+            endAnswers = showsNothingNew ? endAnswers + 1 : 1
+            guard endAnswers < ScrollStitcher.endOfPageStationaryFrames else {
+                finishCollecting(partial: nil)
+                return .finished
+            }
+        } else if isAtEnd == false, endAnswers > 0 {
+            pageGrew()
+            return .proceed
+        } else {
+            // Without an answer the one before still holds for a while: a busy app is no reason to scroll.
+            unansweredSteps += 1
+            guard endAnswers > 0, unansweredSteps < ScrollStitcher.endOfPageStationaryFrames else {
+                finishCollecting(partial: .stoppedMoving)
+                return .finished
+            }
+        }
+        awaitView(target, id: id)
+        return .skipAutoStep
     }
 
-    /// Whether the target confirms that its page is at the end. A page that does not move can also be
-    /// stalled or still loading, so without that answer the result is partial.
-    private func confirmsEnd(_ target: CaptureTarget) async -> Bool {
-        guard settings.preferences.automaticScrollingEnabled, accessibility.isTrusted else { return false }
-        return await autoScroller?.isAtEnd(target, direction: direction) == true
+    /// It was at its end and is not any more: it can be scrolled again, and gets as many tries as before.
+    private func pageGrew() {
+        (unansweredSteps, endAnswers, stillViews) = (0, 0, 0)
+    }
+
+    /// Whether the target says that its page is at the end; nil when it does not say. A page that does not
+    /// move can also be stalled or still loading, so without that answer the result is partial. So it is when
+    /// the page was scrolled to its end during a pause: what is between was never joined.
+    private func confirmsEnd(_ target: CaptureTarget) async -> Bool? {
+        guard !missedView, settings.preferences.automaticScrollingEnabled, accessibility.isTrusted else { return false }
+        return await autoScroller?.isAtEnd(target, direction: direction)
     }
 
     /// Starts a step outside the settle timer's task. A frame cancels that timer, and a step it
@@ -512,15 +548,19 @@ public final class ScrollSessionModel {
         case .scrolled:
             // A frame that is still being matched answers this step, however long the match takes.
             guard !machine.appendInFlight else { return }
-            settleTask?.cancel()
-            settleTask = Task { [weak self, clock] in
-                do { try await clock.sleep(for: Self.automaticSettleInterval) } catch { return }
-                await self?.settleElapsed(target, id: id)
-            }
+            awaitView(target, id: id)
         case .reachedEnd:
             finishCollecting(partial: nil)
         case .targetLost:
             targetLost()
+        }
+    }
+
+    private func awaitView(_ target: CaptureTarget, id: UUID) {
+        settleTask?.cancel()
+        settleTask = Task { [weak self, clock] in
+            do { try await clock.sleep(for: Self.automaticSettleInterval) } catch { return }
+            await self?.settleElapsed(target, id: id)
         }
     }
 
@@ -529,13 +569,24 @@ public final class ScrollSessionModel {
     private func settleElapsed(_ target: CaptureTarget, id: UUID) async {
         guard isCurrent(id) else { return }
         unansweredSteps += 1
-        guard unansweredSteps >= ScrollStitcher.endOfPageStationaryFrames else {
+        // Nothing waited behind the last view, so one answer is enough here.
+        guard unansweredSteps >= ScrollStitcher.endOfPageStationaryFrames || endAnswers > 0 else {
             startStep(target, id: id)
             return
         }
         let isAtEnd = await confirmsEnd(target)
         guard isCurrent(id) else { return }
-        finishCollecting(partial: isAtEnd ? nil : .stoppedMoving)
+        if isAtEnd == false, endAnswers > 0 {
+            pageGrew()
+            startStep(target, id: id)
+            return
+        }
+        guard isAtEnd == true || unansweredSteps >= ScrollStitcher.endOfPageStationaryFrames else {
+            // A busy app: ask again. A view or Pause that came meanwhile goes on by itself.
+            if !Task.isCancelled { awaitView(target, id: id) }
+            return
+        }
+        finishCollecting(partial: isAtEnd == true ? nil : .stoppedMoving)
     }
 
     /// The 2-minute limit, independent of frame arrival; paused time counts.
@@ -649,7 +700,7 @@ public final class ScrollSessionModel {
         deadlineTask = nil
         settleTask?.cancel()
         settleTask = nil
-        unansweredSteps = 0
+        (unansweredSteps, endAnswers, stillViews) = (0, 0, nil)
     }
 
     private func stopStream(shouldStopFrames: Bool) {
@@ -669,6 +720,7 @@ public final class ScrollSessionModel {
         pageEndLikely = false
         startedAt = nil
         rejectedAppendPartial = nil
+        missedView = false
     }
 
     /// The stitch's length along the scroll direction.

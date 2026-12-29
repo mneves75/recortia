@@ -1,0 +1,394 @@
+# hash[.item] CLASS mark title      (X = not counted, with the reason in the title; marks: README.md)
+b14427a9.1 STALE + automatic copy/save wrote after its setting was turned off during the render
+b14427a9.2 FILE + overwrite lost the file's permission bits
+b14427a9.3 SCRIPT + release scan skipped fat64 binaries
+b14427a9.4 SCRIPT + e2e provenance accepted a source change during the build
+8e9f9eb7.1 SCRIPT + entitlement check was a denylist
+8e9f9eb7.2 E2E + test runner could scroll a real window
+0e08d1e8 LAYOUT . labelled row of six icons did not fit in pt-BR
+dc4b89c7 MASK + stationary click on a mask handle shrank the mask
+ef23014f X caught by the existing import scan before merge (also 7c4e0d83 9bdcfd45 c3c7878c)
+7c4e0d83 X same as ef23014f
+9bdcfd45 X same as ef23014f
+c3c7878c X same as ef23014f
+beed119b LOGIC + QR reading order used a comparator that is not transitive
+1b71d29e LOGIC + launch-at-login warning stayed after approval
+7858dc12 SILENT + automatic save whose folder vanished was dropped without a message
+09cedbb9 SCRIPT + doctor printed the Swift version but never compared it
+5bc001ae SCRIPT + release.sh ran for real on a mistyped --dry-run
+c7c2033d CMD + Undo/Redo offered when they would do nothing
+0bfebfc5 LOGIC + review labelled complete with its last frame rejected
+8903b790 LOGIC + text click split an open colour adjustment into two undo steps
+7de24f7f CMD + Accept allowed before the preview and more than once
+5aa05d37 SCRIPT + freshness check wrote into the worktree it was checking
+ca0a1a5e SCRIPT + CI hard-coded an Xcode path that no longer matched the pin
+c6299b51 TIME + capture limit measured with the wall clock
+471c094c SILENT + stream failure during startup ended the session silently
+f2eff3a5 LOGIC ? Quit lost a scrolling capture waiting in review
+ef6a0b76 TIME + a notice's timer cleared the next identical notice
+adc2f35d L10N + "1 frames": counts without a singular form
+488cb67b STALE + language warning published by a superseded request
+9817ce75 PARITY + Fit Canvas ignored masks and effects
+417feee1 PARITY + hit test order differed from draw order
+e30b3d2a X wording only
+2f45d459 PARITY + straight arrow painted its overlap twice
+7d49fc0d SCRIPT + gate ran a bare swift from PATH
+943bb2b9 LAYOUT + step numeral under 4.5:1 contrast
+522792eb NUM + rectangle with an infinite far edge validated
+92c8203e BUDGET + base render refused for scratch it never uses
+ce99ab1c PARITY + size label differed from the captured pixels
+46212902 SCRIPT + tool cache keyed by version, not digest
+73c186f1 STALE + save and upload used consent read before the work
+9638f08f LOGIC + launch-at-login state stale until the pane reopened
+f83e3042 SCRIPT + freshness check compared one of three generated outputs
+44820e7d CMD + Discard allowed while an Accept was running
+5e4d74ec MASK + drag beside a mask moved the mask and exposed the secret
+3b6099c3 MASK + unchanged mask rectangle re-bound to other pixels
+bb1c5c6c CMD + shortcut ran Redo while its button was disabled
+6bdcc3f0 LAYOUT + numeral invisible on a translucent fill
+a6efad9c NUM . one overflowing arrow failed the whole render
+840d8fbd CMD + one editor's Cancel stopped another editor's export
+9fb32459 FILE + overwrite gave the folder's group read access
+83d73df7 X fixes tests-report.py, deleted since
+c5fcc85b FILE + replacement inherited the folder's ACL
+8174e63c STALE + save read the format again after its panel closed
+3066a655 SCRIPT + provenance ignored the helper app
+50704814 X wording only
+a01be8df X fixes tests-report.py, deleted since
+9403bfff SCRIPT + space probe passed with no measurement
+21f4a9d1 PARITY + export allowed while the canvas showed a stale preview
+8f2ab253 SCRIPT + entitlement check accepted any extra group
+63df57f3 STALE + upload consent not rechecked between requests
+1dcae308 E2E + opening the E2E app from Finder ran the live app
+08a17ac5 PARSE + legacy tokens read as missing
+683cd72a MASK + layer moved away from its mask
+46db15ad SILENT + invalid token reported as missing
+778eeb50 MASK + stationary click at low zoom grew a mask
+9875be52.1 PII + international number cut after ten digits
+9875be52.2 PII + git@ rule hid real addresses
+9875be52.3 PII + pattern cost grew with line length
+845b0c07 MASK + handle grabbed beyond what was drawn
+075ec365 SILENT + revoked upload reported as a failure
+edb99715 MASK + Undo during a drag also undid the redaction
+ff55f1aa SILENT = export succeeded without an arrow it could not lay out
+c7486f52.1 PII + address split by a dot not matched
+c7486f52.2 PII + unmappable match vanished instead of failing
+c7486f52.3 STALE + sweep finished after its cancellation
+12f669d2 X fixes tests-report.py, deleted since
+f3ab7a58 FILE + exFAT save renamed over another writer's file
+5c120bed.1 PII + address after a long letter run not matched
+5c120bed.2 PII + window sized in characters, not UTF-16
+f1134d6e PII + text wider than a tile overlap was cut
+ebcbae08 X fixes tests-report.py, deleted since
+37231159 X fixes tests-report.py, deleted since
+ecdda1ff PARITY + handle hit area smaller than the drawn handle
+d2f12f49 X fixes tests-report.py, deleted since
+f226bf3b PERSIST + older version could not read our settings
+c57af1db X fixes tests-report.py, deleted since
+34c70e32 SCRIPT + provenance ignored file modes
+ac23ec54 SCRIPT + space probe accepted a run from another mode
+a9dca67b.1 FILE + folder swapped between check and use
+a9dca67b.2 FILE + staged file replaced by a link before publish
+a9dca67b.3 FILE + cleanup deleted a file the save did not create
+72b7dc7e PARITY + export readiness kept apart from what was rendered
+427b5012 SCRIPT + Release gate ran on any Xcode and skipped the E2E product
+00ffbf11 CMD + Save enabled while the shared export slot was taken
+32037132 PARSE + huge token paste processed before its size check
+9858a487 PARSE + success link taken from the server's response
+4097fd09 BUILD + deprecated API warned
+474a8d91 SILENT + revoked upload still reported a lookup failure
+5380201b E2E ? malformed launch request built the live app first
+855447f5 STALE + consent checked, then awaited, then sent
+c3a92d2d MASK + moving a mask with its layer uncovered other images
+3e3ca142 MASK . Align applied deltas from an intermediate state
+da727269 MASK + hidden handles still resized a mask in Output Preview
+e5eb1eb3 MASK + mask move exposed a duplicated layer's secret
+d607b663 MASK + scrolling during a press turned a click into a drag
+03fb4d87 MASK + tolerance band selected the mask over visible pixels
+1a395cb8 FILE + plain-rename fallback was not read back
+1e1503da X fixes tests-report.py, deleted since
+75cbf979 X fixes tests-report.py, deleted since
+f3c9a51b X fixes tests-report.py, deleted since
+acaf016e SCRIPT + provenance followed a linked folder
+4c4bd78c BUDGET = fill row not counted
+507c0546 PARITY + canvas draw failure left exports enabled
+e33cf380 PERSIST + settings without one key loaded as defaults
+d211cd5d FILE + save folder refused for its spelling
+edcce3fa CMD + shortcut submitted a command its button refused
+7b61d885 SCRIPT + binary scan read a grep error as clean
+757af07e E2E + duplicate launch flags started two modes
+bb33f346 X completes the commit before it
+d743d70c FILE + bytes written twice on exFAT
+f497904c SCRIPT + space probe measured before fullscreen
+bebfb6d0 FILE + another writer's file reported as saved
+6a413109.1 FILE + bytes appended during the read-back went unnoticed
+6a413109.2 FILE + zero-byte write looped forever
+93baf92b FILE + replacing another account's file gave it access
+14a25598.1 PII + match covered only part of its token
+14a25598.2 PII - span that cannot be mapped was skipped
+a4629836 MASK + partly displaced binding released
+bd57b061 FILE + failed save left a file without naming it
+810cc47b MASK = deleting a layer uncovered its duplicate
+8cfcc9bd X reverted by 5ec9385d
+7102a6c0 MASK + Output Preview still allowed invisible edits
+c69b18e9 STALE + upload started one turn after its consent check
+ca0d9a42 SCRIPT + gate launched the E2E app beside another run
+f872ad66 X scope correction of 7102a6c0
+5ec9385d FILE + leftover sweep deleted a file kept for recovery
+f2f32805 FILE + swap used where ownership is not enforced
+14021aa6 FILE + leftover named after another writer took the name
+0e1ec802 FILE + saved file reported in another folder
+85b5ef8c FILE + owner-only fallback kept a copied ACL
+b54cee27 SILENT + cancelled upload reported as unknown
+933590af MASK + sub-pixel or mixed edit skipped mask protection
+913e0bf5 MASK + rounding released a binding
+5c1248c8 MASK + one redaction path skipped the edit funnel
+8c859126 MASK + off-canvas strip counted as covering
+798e6b7c X gate plumbing, caught by the gate
+59a03373 LOGIC + edit closure built two different documents
+a95f143e X gate plumbing, caught by the gate
+970f5f0d STALE + automatic batch read the live session after a wait
+4c32273a STALE + sweep started tiles after cancellation
+a9d84c37 CMD + Pin enabled while masking ran
+2ebfbe71 STALE = masking result of an older request accepted
+ff2f939a.1 PERSIST = one mistyped key reset every setting
+ff2f939a.2 FILE + name too long for the volume not reported
+dee5b5a7.1 PARSE = large text file named .png read whole
+dee5b5a7.2 LOGIC ? open requests before launch merged
+dcbe8659 STALE = late capture closed its successor's interval
+da1dbad1 LAYOUT + toolbar items fell into the overflow menu
+cb6868d1 E2E + preview could open a real file panel
+b8d9d84b CMD + Arrange consumed text being typed
+d12176df CMD + menu command changed another editor
+75ddba79 CMD + Arrange enabled when it would refuse
+e6c7c3d0 MASK = tolerance released a binding
+5cac1d09 STALE + quit while an Open With request was still reading
+8872574e LOGIC + counter read digits of the date
+762ba47c FILE + every fallback name checked before the first was tried
+d836d50f TIME + overdue masking result accepted
+bca3c8e4 FILE + no read-back where ownership is ignored
+2bb2d642 BUDGET = ten files held 1.5 GB of pixels
+b13269c2 FILE + rollback moved a third file into the private folder
+e602cdbb SILENT + masking count replaced by another notice
+ea39ac24 SILENT + masked capture's exports dropped as busy
+7e752911 X scope correction of e602cdbb
+459971e0 LAYOUT + disclosure ignored VoiceOver Press
+495171a9 X second attempt at 459971e0
+c7b4f37f OBSERVE . menu-bar icon did not follow its setting
+198c519a LAYOUT + panel size loop crashed the app
+269ea90e X did not compile, caught by the gate
+6b34c4f5 X did not compile, caught by the gate
+8798b227 PII = a file's own DPI claim made text too small to find
+c2e58b96 STALE + Replace overwrote another file than the one asked about
+663a316c LOGIC + shared font cache returned nothing under load
+6be5d06b STALE + Replace consent shared between editors
+09709d8d X untranslated string, caught by the gate
+87331128 X did not compile, caught by the gate
+3a084097 LOGIC = saved framing switched off the window background
+f59836de BUILD + conflict markers committed
+4ec25bfb X did not compile, caught by the gate
+a73aab94 PERSIST + new required key made old documents unreadable
+025ecde7 PERSIST + old document changed when saved again
+c638bb8b MASK + text scan read pixels under an earlier mask
+2d6ef15f TIME + old expiry cleared the document just closed
+fa8e1ec2 LOGIC + dropped permission change never reported again
+26ad6441 X did not compile, caught by the gate
+9f33680d SILENT + capture whose masking failed was kept without its warning
+1826a67f L10N + pt-BR title case in menus
+b6be3bea PERSIST ? Sparkle values in user defaults outranked the app
+0eb8e7fa TIME + closed capture came back after its ten minutes
+3c30c9d9 PARSE + HEIC with a second picture passed the export filter
+c7a984ef NUM + padding one pixel short after rounding
+c57fed6e TIME + expiry slept its full time from a late start
+968b850b.1 PARSE + repeated HEIC box hid a reference
+968b850b.2 NUM + short HEIC box trapped on an inverted range
+dab6e273 X test only
+8d1ed312 X test only
+fd54775f BUDGET + whole display kept in memory during a crop
+d119e78f SILENT + retry instruction vanished
+b5483e49 TIME + frozen selection never expired
+bf1c4a57 STALE + permission lost during a freeze not honoured
+cb634bed X test only
+812a68c2 X test only
+fc540b1c PERSIST + menu-bar default changed for old settings
+2d1b6df1 X test only
+dcab895e LAYOUT + preview not fitted to the screen
+ca5593b5 LAYOUT + preview aspect wrong on a scaled display
+269ee560 LOGIC + every panel hidden, not only quick actions
+309a5509 X test only
+12d064b1 LAYOUT + small previews too small
+b6d46152 X test only
+7931fa8f LAYOUT + section state not readable by VoiceOver
+a5daba25 PERSIST + older version could not read a new choice
+d768455f TIME + old timer dismissed the masking notice
+06cc3e9d X audit umbrella without separate records
+0442b0d0.1 OBSERVE + quit decision did not follow window changes
+0442b0d0.2 LAYOUT + file panels opened on another Space
+0442b0d0.3 STALE + update preference cached at startup
+0442b0d0.4 FILE + save refused where modes cannot change
+0442b0d0.5 FILE + long name cut into a hidden file
+0442b0d0.6 SILENT = second log file not deleted when the first failed
+ef76d432 BUILD + concurrency warning
+d5f39517 X audit umbrella without separate records
+0eae7c16 X same as 155aeadb.3
+f85c4334 X same as 51aaacd2
+4460715b NUM + non-finite display density trapped (also 84b8ba36)
+84b8ba36 X same as 4460715b
+8dc9e296.1 REVOKE + Pause left the auto scroller running
+8dc9e296.2 REVOKE + scrolling went on after its preference was turned off
+8dc9e296.3 REVOKE + sleep left scrolling running (also 208af4a2.2)
+f0fb0e46 PARSE + percent-encoded host imitated another site (also f1badaa8)
+f1badaa8 X same as f0fb0e46
+2c2b3a0c PARITY + magnifier showed pixels outside the crop (also c1d85ea0 9a0f7851)
+c1d85ea0 X same as 2c2b3a0c
+9a0f7851 X same as 2c2b3a0c
+fe120181.1 PARSE + JPEG thumbnail bytes passed the export filter (also 69353d82)
+fe120181.2 PARSE + HEIC auxiliary property passed the export filter
+69353d82 X same as fe120181
+8d481493 PARSE + internal repository read as private (also 3fdfe905)
+3fdfe905 X same as 8d481493
+36f8a679 X reverted by 0d0842b1
+0d0842b1 X revert
+56ddd81d X reverted by 9cdb9ac8
+9cdb9ac8 X revert
+7ad2c468 FILE + stage folder swapped for another folder
+208af4a2.1 REVOKE + lock left Copy Text running
+5c7ffea3 REVOKE + lock notice not delivered while inactive
+73630e64 BUDGET + unbounded Accessibility reads (also 9be6922c)
+9be6922c X same as 73630e64
+1d8e4be0 EXPORT + image view's own Copy bypassed the export pipeline
+16c76a1e PARSE + host shown decoded (also b2b22f3a)
+b2b22f3a X same as 16c76a1e
+ea555976 SILENT + notice did not name every setting it turned off
+0af8c80e X test only
+f8650378 SCRIPT + ancestry checked against a local ref (also 81827e6b)
+81827e6b X same as f8650378
+b704d496.1 CONSENT + three side-effect settings not sealed
+b704d496.2 CONSENT + stripped seal went unnoticed (also 3f9a9397)
+3f9a9397 X same as b704d496.2
+f4a6aa4a PARSE + unknown PNG chunk reached ImageIO, unbounded inflate
+ab5ceb5a PARSE + no limit on one side of an image
+51aaacd2 REVOKE + text and QR reading went on after close
+155aeadb.1 REVOKE + sleep left Quick Actions and reading alive
+155aeadb.2 TIME + freeze expiry woke early and never fired again
+155aeadb.3 TIME + capture waited forever for a hung read
+fc5a3965.1 PARSE + link policy accepted dirty hosts
+fc5a3965.2 PARSE ? update version text shown without validation
+72115355 REVOKE + cancel not forwarded to the upload (also fc5a3965)
+24c492ae REVOKE + lock left automatic exports pending
+b771b6b0 SCRIPT + unsigned or off-main tag accepted (also 31e55829)
+31e55829 X same as b771b6b0
+5d696b12 BUILD + isolation warning
+7ad38756 X did not compile, caught by the gate
+df5eabd4 STALE + canvas cache keyed by a value that repeats
+b0c17e96 BUDGET + blur scratch not counted
+9a5ece75 NUM + typed pointer bound over raw memory
+d36be960 NUM + buffer pointer outlived its owner
+fd84d0f5 NUM + compressor state moved in memory
+3c1999e0 NUM + fast path ignored a custom decode array
+70b2edcb NUM + fast path drew outside its canvas
+422ecc8a STALE + scroll step went on after Pause and Resume
+18e4f8eb PII + uniform-tile test skipped faint text
+23fd42ec SILENT + failed drag's leftover not reported (also be96a521)
+be96a521 X same as 23fd42ec
+6a28d1b8 SILENT + upload that finished after a lock not reported
+cba803aa STALE + scrolling stopped after a cancelled settle timer
+a1a3256b SILENT + upload link lost with no window to show it
+162ec5b4 LAYOUT + automatic pin took focus
+5a41973b X audit umbrella without separate records
+6c1d70f5.1 CONSENT + corrupt settings turned masking off
+6c1d70f5.2 PARSE + bytes after IEND reached ImageIO
+6c1d70f5.3 PARSE ? TIFF clipboard read before it was refused
+6c1d70f5.4 STALE + scroll preference not rechecked after a step
+6c1d70f5.5 REVOKE + sleep left automatic exports pending
+6c1d70f5.6 PARSE + Accessibility child of another app accepted
+6c1d70f5.7 SCRIPT + warm tool cache not verified again
+6c1d70f5.8 SCRIPT - DMG signature and team not checked
+2f6fcb45 CONSENT + forced masking lost at restart
+322f3d83 X website
+aefc8457 X website
+dd146e3b LAYOUT ? progress shown before capture starts (also 09a24aa6)
+09a24aa6 X same as dd146e3b
+429674f2 LAYOUT + fit placed the document under the status strip
+38db6000 LAYOUT ? keylines under 3:1 with increased contrast
+c80b23b2 LAYOUT + tall notice covered the document
+158b1813.1 STALE + Library selection lost on refresh
+158b1813.2 STALE + Undo applied to another folder
+158b1813.3 L10N + unfiled label untranslated
+373915a5 SCRIPT + release cleanup could remove another checkout
+3cd990b9.1 LAYOUT + overlay moved to the main display
+3cd990b9.2 NUM + shared display edge matched no display
+3cd990b9.3 LOGIC + hover on another display dropped a selection
+3cd990b9.4 LOGIC + Return captured the whole display
+3cd990b9.5 NUM = resize edge off by one float step
+3cd990b9.6 LAYOUT + windows restored off screen
+3cd990b9.7 STALE + rejected frame forgotten after Pause
+3cd990b9.8 LOGIC + partial Trash dropped its Undo
+3cd990b9.9 LOGIC ? text edit lost on focus change
+ae14f98b LOGIC + shortcuts dead after a menu or a failed registration
+886257f7 REVOKE + late Library writes
+df56dd6a STALE + older Library copy written after a redaction
+dc80ec4b STALE + Library permission re-read instead of held
+6b63d8b1.1 SILENT + masked capture never saved to the Library
+6b63d8b1.2 LOGIC + one press ran two commands (also b52d7167)
+b52d7167 X same as 6b63d8b1.2
+ccbcd3ee X test only
+afca0671 X website
+e8ae6574.1 STALE + frame during a scroll step stopped the capture
+e8ae6574.2 REVOKE + lock left text reading running in editors
+e8ae6574.3 REVOKE + lock did not withdraw a capture waiting for permission
+e8ae6574.4 SILENT + finished drag reported as cancelled
+e8ae6574.5 SILENT + Library copy lost when the thumbnail closed
+e8ae6574.6 FILE + empty folder left by a withdrawn save
+e8ae6574.7 STALE + new region capture kept the old selection
+0f5fe7a9.1 STALE + slow match scrolled past the join
+0f5fe7a9.2 STALE + still page during a step ended the capture
+363936a6 X test only
+ebb53a1e OBSERVE + overlay kept old accessibility look (also 89a3bde0)
+89a3bde0 X same as ebb53a1e
+13c9b05c STALE = freeze expired while its display was checked
+83993d14 SCRIPT + published app opened before its team was checked
+80c78a5a STALE + two scroll steps between two views
+42be40dc STALE + drag of the previous capture accepted
+68e7dfbe.1 REVOKE ? closed drag panel could still deliver
+68e7dfbe.2 REVOKE + action started one turn after a lock
+68e7dfbe.3 REVOKE + lock left text-line search running
+68e7dfbe.4 SILENT + failed Library copy not reported
+68e7dfbe.5 LOGIC = Library copies followed the export format
+a3acda93.1 REVOKE + panel answer acted on after a lock
+a3acda93.2 SILENT + finished drag reported as stale
+a3acda93.3 SILENT + failed write hid a file another app got
+e6b915f9 X squash of the commits above
+3efb9d03.1 PARITY + export showed pixels under a cover still being drawn
+3efb9d03.2 PII + phone with a typographic dash not matched
+3efb9d03.3 PII + address split after a dot by Vision not matched
+3efb9d03.4 STALE + capture kept after screen access was withdrawn
+3efb9d03.5 LEAK + every closed editor stayed in memory (also 0d24426e)
+3efb9d03.6 PARITY + Output Preview ignored the export scale
+3efb9d03.7 LOGIC + modifier keys ignored while the pointer rests
+3efb9d03.8 LOGIC + Escape ignored before a drag moved
+3efb9d03.9 STALE + late background image replaced a newer choice
+3efb9d03.10 SILENT + framing recipe not saved, no message
+3efb9d03.11 LAYOUT + VoiceOver not told that masking runs
+3efb9d03.12 PARITY + dark tint replaced transparent pixels
+3efb9d03.13 STALE + Library action took whatever file had that name
+3efb9d03.14 LOGIC + clean-up ignored the filter
+3efb9d03.15 LOGIC + newest captures missing in a large folder
+3efb9d03.16 REVOKE + lock left PDF and Stitch exports running
+3efb9d03.17 PARITY + join marked in the wrong place
+3efb9d03.18 REVOKE + pin drawn after a lock appeared
+3efb9d03.19 STALE + quit before an open or export finished
+3efb9d03.20 REVOKE + menu choice acted on after a lock
+3efb9d03.21 LAYOUT + no room for a message on a wide thumbnail
+0d24426e X same as 3efb9d03.5
+7085210b.1 PARITY + automatic export and Library copy under an unfinished cover
+7085210b.2 STALE + file checked by name, then read
+3a926b62.1 NUM + 256-colour image trapped the PNG encoder
+3a926b62.2 PARITY . stitch ignored image orientation
+0330454f.1 STALE + Undo looked for a file by its name
+0330454f.2 MASK + click left a cover of no size
+f82d6ced X did not compile, caught by the gate
+ff5e34ec X parallel branch, follow-up without separate record
+ea2dec3d X squash of the commits above
+d0768a0a.1 FILE + cleanup errors of a staging folder ignored
+d0768a0a.2 EXPORT + drag-out wrote with a plain path write

@@ -340,10 +340,13 @@ struct BackgroundSection: View {
             .help(String(localized: "Show exactly what Copy and Save produce, including framing", table: "Editor"))
             ButtonRow {
                 Button(String(localized: "Save as Default Framing", table: "Editor")) { model.saveDefaultFraming() }
-                    .disabled(presentation.validSavedFraming == nil || model.defaultFraming == presentation)
+                    .disabled(
+                        presentation.validSavedFraming == nil || model.defaultFraming == presentation
+                            || !model.canKeepPreferences
+                    )
                     .accessibilityIdentifier("image.saveDefaultFraming")
                 Button(String(localized: "Reset Default Framing", table: "Editor")) { model.resetDefaultFraming() }
-                    .disabled(model.defaultFraming == nil)
+                    .disabled(model.defaultFraming == nil || !model.canKeepPreferences)
                     .accessibilityIdentifier("image.resetDefaultFraming")
             }
             HStack(spacing: 6) {
@@ -751,6 +754,7 @@ struct RecognitionSection: View {
             }
             if model.recognition == .running || model.qr == .running {
                 ProgressView().controlSize(.small)
+                    .accessibilityLabel(String(localized: "Recognizing", table: "Editor"))
             }
             if let text = model.recognizedText(mode: selectedMode) {
                 Picker(

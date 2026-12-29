@@ -1017,3 +1017,19 @@ Branch `t3/liquid-glass-redesign` from `origin/main` `5d5afb6`. Spec and evidenc
   `gate:independent-acceptance`).
 - Marcus waived those 7 open release controls (`"All done? Finish work. Merge all. Remove leftovers.
   Deploy"`). The waiver covers `0.30.0` only (`expires: 2027-01-15T00:00:00Z`).
+
+## 2026-12-28 — Regression checks (PR #105)
+
+- Classified 321 historical defects through 0.29.2. General rules caught 289 of 316 eligible cases
+  (91.5%). The initial blind sample caught 9 of 30. See [method and limits](docs/specs/regression-guardrails/README.md).
+- Replayed automatic captures with changing pages, delayed frames, interruptions and missing replies.
+  The first compact sample missed a regression after the in-flight step fix. A 3,200-seed run identified
+  seeds 2400, 1086 and 766 for scrolling past a confirmed end. Seed 3144 checks a step still in flight.
+- Checked the Swift session against ScrollSession.tla. Everystate visited 100 states and rejected 13
+  planted faults. The editor failure and Library swap suites passed locally.
+- On hosted macOS 27.0.1 the layout audit crashed while reading the accessibility label of selectable
+  text in the color picker. Reading the value of static text views kept their frame checks and let both
+  color scenarios finish. Interactive controls still require accessible names.
+- At `838782f`, [CI](https://github.com/mneves75/recortia/actions/runs/52412647959) passed all five jobs
+  including 1,369 package tests. The [E2E run](https://github.com/mneves75/recortia/actions/runs/52412647998)
+  passed 79 of 79 scenarios in each of English and Brazilian Portuguese, with 266 screenshots per language.

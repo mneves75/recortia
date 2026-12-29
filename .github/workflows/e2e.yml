@@ -1,9 +1,16 @@
 name: E2E
 
 # The scenarios drive a real app in the foreground, so they need an unlocked, idle console. This
-# runs them on hosted Macs in both languages:
+# runs them on hosted Macs in both languages, for each pull request that changes what they drive: many
+# past layout and menu mistakes are visible only here, and nobody remembered to start them by hand. Also:
 #   gh workflow run e2e.yml --ref <branch> [-f only=<id>,<id>]
 on:
+  pull_request:
+    paths:
+      - RecortiaApp/**
+      - Packages/RecortiaKit/Sources/**
+      - scripts/e2e.sh
+      - .github/workflows/e2e.yml
   workflow_dispatch:
     inputs:
       only:
@@ -11,6 +18,10 @@ on:
 
 permissions:
   contents: read
+
+concurrency:
+  group: e2e-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
 
 env:
   RECORTIA_TOOLCHAIN_MODE: stable
@@ -51,3 +62,30 @@ jobs:
           path: .scratch/e2e
           include-hidden-files: true
           retention-days: 7
+      # Upload first so macOS has time to finish writing the crash report.
+      # A native crash can leave runner.log at the last scenario without a Swift exception.
+      # Log only the crashing thread's symbols from the synthetic app, never the full report.
+      - name: Show the E2E crash stack
+        if: failure()
+        shell: python3 {0}
+        run: |
+          import json, pathlib
+
+          reports = pathlib.Path.home() / "Library/Logs/DiagnosticReports"
+          for path in sorted(reports.glob("RecortiaE2E-*.ips"), reverse=True):
+              try:
+                  _, body = path.read_text().split("\n", 1)
+                  crash = json.loads(body)
+              except (OSError, ValueError):
+                  continue
+              if crash.get("procName") != "RecortiaE2E":
+                  continue
+              for thread in crash["threads"]:
+                  if thread.get("triggered"):
+                      for frame in thread["frames"][:50]:
+                          image = crash["usedImages"][frame["imageIndex"]]["name"]
+                          print(image, frame.get("symbol", "?"), frame.get("imageOffset"))
+                      break
+              break
+          else:
+              print("No RecortiaE2E crash report available")

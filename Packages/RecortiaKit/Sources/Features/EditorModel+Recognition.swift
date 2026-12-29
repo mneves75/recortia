@@ -25,6 +25,7 @@ extension EditorModel {
         let area = region ?? (document.crop != nil ? document.contentRect : nil)
         let renderer = environment.renderer
         let textRecognition = environment.textRecognition
+        let begun = noticeSerial
         let task = Task { [weak self] in
             let outcome: Result<(OCRResult, AffineMap<SourcePixelSpace, DocumentSpace>), any Error>
             var unavailable: [String]?
@@ -57,12 +58,12 @@ extension EditorModel {
             guard self.session.accepts(identity) else {
                 self.droppedResultCount += 1
                 self.recognition = .idle
-                self.post(.recognitionDiscarded)
+                self.post(.recognitionDiscarded, begun: begun)
                 return
             }
             if let unavailable {
                 self.unavailableRecognitionLanguages = unavailable
-                if !unavailable.isEmpty { self.post(.recognitionLanguagesUnavailable) }
+                if !unavailable.isEmpty { self.post(.recognitionLanguagesUnavailable, begun: begun) }
             }
             let duration = self.environment.clock.uptime() - started
             switch outcome {
@@ -71,7 +72,7 @@ extension EditorModel {
                     .textRecognitionFinished(lines: result.lines.count, duration: duration))
                 guard !result.isEmpty else {
                     self.recognition = .noText
-                    self.post(.noTextFound)
+                    self.post(.noTextFound, begun: begun)
                     return
                 }
                 self.recognizedResult = result
@@ -82,7 +83,7 @@ extension EditorModel {
             case .failure:
                 self.environment.diagnostics?.record(.textRecognitionFailed(duration: duration))
                 self.recognition = .failed
-                self.post(.recognitionFailed)
+                self.post(.recognitionFailed, begun: begun)
             }
         }
         recognitionTask = task
@@ -141,6 +142,7 @@ extension EditorModel {
         let document = session.document
         let renderer = environment.renderer
         let qrDecoder = environment.qrDecoder
+        let begun = noticeSerial
         let task = Task { [weak self] in
             let outcome: Result<[QRPayload], any Error>
             do {
@@ -166,7 +168,7 @@ extension EditorModel {
             guard self.session.accepts(identity) else {
                 self.droppedResultCount += 1
                 self.qr = .idle
-                self.post(.recognitionDiscarded)
+                self.post(.recognitionDiscarded, begun: begun)
                 return
             }
             let duration = self.environment.clock.uptime() - started
@@ -175,14 +177,14 @@ extension EditorModel {
                 self.environment.diagnostics?.record(.qrDecodingFinished(codes: payloads.count, duration: duration))
                 if payloads.isEmpty {
                     self.qr = .noCode
-                    self.post(.noQRCodeFound)
+                    self.post(.noQRCodeFound, begun: begun)
                 } else {
                     self.qr = .decoded(payloads)
                 }
             case .failure:
                 self.environment.diagnostics?.record(.qrDecodingFailed(duration: duration))
                 self.qr = .failed
-                self.post(.recognitionFailed)
+                self.post(.recognitionFailed, begun: begun)
             }
         }
         qrTask = task

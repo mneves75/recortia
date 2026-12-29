@@ -65,7 +65,7 @@
             try context.require("selection starts", harness.features.capture.state == .selecting)
             try context.require(
                 "synthetic region commits",
-                harness.features.capture.commitRegion(
+                harness.features.capture.commitRegionNow(
                     Rect(x: 0, y: 0, width: 300, height: 200), on: harness.capture.display))
             try context.require("completion creates the real controller", await E2EWait.until { controller != nil })
             let opened = try context.unwrap("the editor exists", controller)
@@ -269,7 +269,9 @@
                     + "responderMatches=\(repeatedWindow.firstResponder === repeatedWindow.selectionView); "
                     + "isActive=\(NSApp.isActive); policy=\(NSApp.activationPolicy().rawValue); "
                     + "foregroundUnchanged=\(NSWorkspace.shared.frontmostApplication?.processIdentifier == foreground)")
-            overlay.onSwitchToWindow = { harness.features.capture.switchToWindowSelection() }
+            overlay.onSwitchToWindow = {
+                harness.features.capture.switchToWindowSelection(for: harness.features.capture.requestID)
+            }
             harness.app.perform(.captureRegion)
             try sendKey(49, characters: " ", to: repeatedWindow)
             context.check("Space through AppKit switches to window selection", harness.features.capture.mode == .window)
@@ -524,7 +526,7 @@
             let before = harness.editors.controllers.count
             try context.require(
                 "second region commits",
-                harness.features.capture.commitRegion(
+                harness.features.capture.commitRegionNow(
                     Rect(x: 0, y: 0, width: 300, height: 200), on: harness.capture.display))
             context.check("the editor stays hidden while capturing", !window.isVisible)
             _ = try await E2EActions.waitForNewEditor(harness, after: before, context)

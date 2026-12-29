@@ -13,8 +13,9 @@ settings:
     SWIFT_VERSION: "6.0"
     SWIFT_STRICT_CONCURRENCY: complete
     SWIFT_APPROACHABLE_CONCURRENCY: YES
-    SWIFT_TREAT_WARNINGS_AS_ERRORS: NO
-    GCC_TREAT_WARNINGS_AS_ERRORS: NO
+    # A warning stops the build, a deprecation too: `TOOLCHAIN.json` pins the SDK that could add one.
+    SWIFT_TREAT_WARNINGS_AS_ERRORS: YES
+    GCC_TREAT_WARNINGS_AS_ERRORS: YES
     ENABLE_USER_SCRIPT_SANDBOXING: YES
     DEAD_CODE_STRIPPING: YES
     DEVELOPMENT_TEAM: Q96FUTC5G8
@@ -123,6 +124,10 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.mvneves.Recortia.E2E
         PRODUCT_NAME: RecortiaE2E
+        # Only the old accessibility calls reach SwiftUI's elements, so deprecations do not stop this target.
+        # The order counts, and Xcode puts SWIFT_TREAT_WARNINGS_AS_ERRORS after these flags.
+        SWIFT_TREAT_WARNINGS_AS_ERRORS: NO
+        OTHER_SWIFT_FLAGS: $(inherited) -warnings-as-errors -Wwarning DeprecatedDeclaration
         SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: NO

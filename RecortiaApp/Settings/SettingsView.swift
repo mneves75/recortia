@@ -13,6 +13,15 @@ extension SettingsStore {
     }
 }
 
+extension View {
+    /// Reads what System Settings, Finder or another app can change: when the view appears, and each time the
+    /// person comes back to a window. `SourceRuleTests` keeps every pane on it.
+    fileprivate func onEachVisit(perform read: @escaping () -> Void) -> some View {
+        onAppear(perform: read)
+            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in read() }
+    }
+}
+
 // MARK: - General
 
 struct GeneralSettingsTab: View {
@@ -94,11 +103,7 @@ struct GeneralSettingsTab: View {
             PinsSettingsSection(settings: settings)
         }
         .formStyle(.grouped)
-        .onAppear { loginItem?.refresh() }
-        // Approval happens in System Settings; returning to this window shows the new state.
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
-            loginItem?.refresh()
-        }
+        .onEachVisit { loginItem?.refresh() }
     }
 }
 
@@ -269,7 +274,7 @@ struct ExportSettingsTab: View {
     let folders: (any SaveFolderService)?
     var chooseFolder: () -> URL? = { nil }
     var report: (UserMessage) -> Void = { _ in }
-    var chooseLibraryFolder: () -> URL? = { LibraryFolderPanel.choose() }
+    var chooseLibraryFolder: () -> URL? = { nil }
     /// The folder's reachability lives in the file system, which SwiftUI does not observe, so it
     /// is resolved when this pane appears, when the remembered folder changes, and whenever one
     /// of this app's windows becomes key (the person may have moved or deleted it meanwhile).
@@ -324,7 +329,7 @@ struct ExportSettingsTab: View {
             Section {
                 if settings.loadIssue == .unverifiedConsent {
                     Label(
-                        "Automatic copy, save, scrolling, GitHub upload, element snapping, update checks, and diagnostics were turned off because their saved settings could not be verified. Turn them on again if you want them.",
+                        "Automatic copy, save, and scrolling, GitHub upload, the Library, element snapping, update checks, and diagnostics were turned off, and the save and Library folders were cleared, because their saved settings could not be verified. Turn them on again if you want them.",
                         systemImage: "exclamationmark.shield"
                     )
                     .font(.callout)
@@ -377,11 +382,8 @@ struct ExportSettingsTab: View {
             LocalLibrarySettingsSection(settings: settings, chooseFolder: chooseLibraryFolder, report: report)
         }
         .formStyle(.grouped)
-        .onAppear(perform: refreshFolderStatus)
+        .onEachVisit(perform: refreshFolderStatus)
         .onChange(of: settings.preferences.preferredSaveFolderBookmark, refreshFolderStatus)
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
-            refreshFolderStatus()
-        }
     }
 
     private func refreshFolderStatus() {
@@ -622,8 +624,7 @@ struct DiagnosticsSettingsSection: View {
             }
             .disabled(!fileExists)
         }
-        .task { fileExists = await diagnostics.fileExists() }
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in refresh() }
+        .onEachVisit(perform: refresh)
     }
 
     private func refresh() {
@@ -815,8 +816,7 @@ struct AccessibilitySettingsSections: View {
                 )
                 .accessibilityIdentifier("settings.automaticScrolling")
         }
-        // The permission can change in System Settings while the pane is closed.
-        .onAppear(perform: refresh)
+        .onEachVisit(perform: refresh)
         Section {
             LabeledContent("Accessibility") {
                 Group {
@@ -824,6 +824,8 @@ struct AccessibilitySettingsSections: View {
                         Text("Not available in this build.")
                     } else {
                         Text(isTrusted ? "Allowed" : "Not allowed")
+                            // A new text for each answer: macOS 27.0 goes on telling VoiceOver the old one.
+                            .id(isTrusted)
                     }
                 }
                 .accessibilityIdentifier("settings.accessibilityStatus")

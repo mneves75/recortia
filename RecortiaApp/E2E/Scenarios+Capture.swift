@@ -31,7 +31,7 @@
             var committed: (Rect<DesktopSpace>, DisplayInfo)?
             selection.onCommit = { rect, display in
                 committed = (rect, display)
-                coordinator.commitRegion(rect, on: display)
+                coordinator.commitRegionNow(rect, on: display)
             }
             let start = CGPoint(x: 180, y: 120), end = CGPoint(x: 870, y: 590)
             let before = harness.editors.controllers.count
@@ -134,7 +134,8 @@
                     windows: windows,
                     onChoose: {
                         chosenWindows.append($0)
-                        coordinator.commitSelection(.window($0))  // as `CaptureUIController` wires it
+                        // As `CaptureUIController` wires it.
+                        coordinator.commitSelection(.window($0), for: coordinator.requestID)
                     }, onCancel: { coordinator.cancel() }))
             E2ESnapshot.park(panel)
             defer { panel.close() }
@@ -204,7 +205,8 @@
             let capturesBefore = harness.capture.captures.count
             let rect = CGRect(x: 0, y: 0, width: 400, height: 300)
             try context.require(
-                "region committed", coordinator.commitRegion(E2EActions.desktopRect(rect), on: harness.capture.display))
+                "region committed",
+                coordinator.commitRegionNow(E2EActions.desktopRect(rect), on: harness.capture.display))
             context.check(
                 "the countdown starts at 3", coordinator.state == .countdown(remaining: 3), "\(coordinator.state)")
 
@@ -230,7 +232,7 @@
             harness.app.perform(.captureWithDelay)
             try context.require(
                 "a new countdown can start after Cancel",
-                coordinator.commitRegion(E2EActions.desktopRect(rect), on: harness.capture.display))
+                coordinator.commitRegionNow(E2EActions.desktopRect(rect), on: harness.capture.display))
 
             var seen: [Int] = []
             let finished = await E2EWait.until(timeout: .seconds(8), poll: .milliseconds(50)) {

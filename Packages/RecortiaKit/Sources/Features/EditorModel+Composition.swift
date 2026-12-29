@@ -42,11 +42,11 @@ extension EditorModel {
             environment.imageImporter.release(admission)
             return false
         }
-        let info: ImageAssetInfo
+        let info: ImageAssetInfo, begun = noticeSerial
         do throws(ImportFailure) {
             info = try await environment.imageImporter.importImage(admission)
         } catch {
-            post(.importFailed(error))
+            post(.importFailed(error), begun: begun)
             return false
         }
         guard !isClosed else {
@@ -303,11 +303,11 @@ extension EditorModel {
         }
         backgroundChoice += 1
         let choice = backgroundChoice
-        let info: ImageAssetInfo
+        let info: ImageAssetInfo, begun = noticeSerial
         do throws(ImportFailure) {
             info = try await environment.imageImporter.importImage(admission)
         } catch {
-            post(.importFailed(error))
+            if choice == backgroundChoice { post(.importFailed(error), begun: begun) }
             return false
         }
         // A background chosen while the image was read is the newer choice.
@@ -364,14 +364,15 @@ extension EditorModel {
     public var defaultFraming: Presentation? { environment.settings.preferences.defaultFraming }
 
     /// Saves this document's framing as the default for new captures. Not a document edit.
-    public func saveDefaultFraming() {
-        guard !isClosed, let framing = document.presentation.validSavedFraming else { return }
-        environment.settings.update { $0.defaultFraming = framing }
+    @discardableResult
+    public func saveDefaultFraming() -> Bool {
+        guard let framing = document.presentation.validSavedFraming else { return false }
+        return keep { $0.defaultFraming = framing }
     }
 
-    public func resetDefaultFraming() {
-        guard !isClosed else { return }
-        environment.settings.update { $0.defaultFraming = nil }
+    @discardableResult
+    public func resetDefaultFraming() -> Bool {
+        keep { $0.defaultFraming = nil }
     }
 
     public var framingRecipes: [FramingRecipe] { environment.settings.preferences.framingRecipes?.entries ?? [] }
@@ -403,10 +404,9 @@ extension EditorModel {
     private func changeFramingRecipes<Result>(
         _ change: (inout FramingRecipes) throws(FramingRecipes.Failure) -> Result
     ) throws(FramingRecipes.Failure) -> Result {
-        guard canKeepPreferences else { throw .notSaved }
         var recipes = environment.settings.preferences.framingRecipes ?? FramingRecipes()
         let result = try change(&recipes)
-        environment.settings.update { $0.framingRecipes = recipes }
+        guard keep({ $0.framingRecipes = recipes }) else { throw .notSaved }
         return result
     }
 

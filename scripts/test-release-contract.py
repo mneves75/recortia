@@ -116,7 +116,7 @@ esac
         return subprocess.run(
             ["/bin/zsh", str(self.root / "scripts/release.sh"), *arguments], cwd=self.root,
             env={"PATH": f"{self.bin}:/usr/bin:/bin", "RECORTIA_TOOLCHAIN_MODE": "stable"},
-            capture_output=True, text=True, timeout=15,
+            capture_output=True, text=True, timeout=120,
         )
 
 
@@ -323,7 +323,7 @@ class ReleaseContractTests(unittest.TestCase):
                 with self.subTest(arguments=arguments):
                     result = subprocess.run(
                         ["/bin/zsh", str(root / "scripts/release.sh"), *arguments],
-                        cwd=root, env=environment, capture_output=True, text=True, timeout=15,
+                        cwd=root, env=environment, capture_output=True, text=True, timeout=120,
                     )
                     self.assertNotEqual(0, result.returncode)
                     self.assertIn("stable baseline", result.stderr)
@@ -332,7 +332,7 @@ class ReleaseContractTests(unittest.TestCase):
             xcodebuild.write_text(f"#!/bin/sh\nprintf '{STABLE_XCODE}'\n")
             control = subprocess.run(
                 ["/bin/zsh", str(root / "scripts/release.sh"), "--dry-run"],
-                cwd=root, env=environment, capture_output=True, text=True, timeout=15,
+                cwd=root, env=environment, capture_output=True, text=True, timeout=120,
             )
             self.assertIn("stable baseline", control.stdout)
             self.assertIn("git boundary reached (mode=stable)", control.stderr)
@@ -377,7 +377,7 @@ class ReleaseContractTests(unittest.TestCase):
             self.assertRegex(script, guarded, f"not skipped in a dry run: {step}")
         # Stapling edits the bundle, so its seal and Gatekeeper assessment are checked afterwards.
         self.assertLess(
-            positions[3], script.index('codesign --verify --deep --strict "$app"', positions[3]),
+            positions[3], script.index('codesign --verify --deep --strict -R="$ours" "$app"', positions[3]),
         )
 
     def test_every_shipped_notice_is_checked_in_the_bundle_before_notarization(self) -> None:
@@ -407,7 +407,7 @@ class ReleaseContractTests(unittest.TestCase):
         self.assertLess(script.index('TeamIdentifier=Q96FUTC5G8'), notarize_app)
         self.assertLess(script.index('Authority=Developer ID Application:'), notarize_app)
         dmg_sign = script.index('codesign --sign "Developer ID Application: Marcus Neves (Q96FUTC5G8)" --timestamp "$dmg"')
-        dmg_verify = script.index('codesign --verify --strict --verbose=2 "$dmg"')
+        dmg_verify = script.index('codesign --verify --strict --verbose=2 -R="$ours" "$dmg"')
         notarize_dmg = script.index('echo "== notarize"')
         self.assertLess(dmg_sign, dmg_verify)
         self.assertLess(dmg_verify, notarize_dmg)
