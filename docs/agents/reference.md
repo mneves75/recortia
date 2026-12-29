@@ -206,7 +206,12 @@ Reference parity & 2026-11-30 security audit invariants (`docs/specs/reference-g
 - **2026-12-07 distinguished overhaul & security audit (`0.20.0`, `docs/specs/distinguished-overhaul-2026-12/REPORT.md`, `docs/specs/security-audit-2026-12-06/REPORT.md`):**
   `LibraryStore.loadThumbnail` and `LibraryPDFExporter.renderPDF` read library files solely through
   pinned `O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC` `openat` descriptors (`LibraryStore.readBoundedLibraryFile`)
-  and validate every image through `ImageDecoder.decode` (`SEC-43`). `LibraryPDFExporter.renderPDF`
+  and validate every image through `ImageDecoder.decode` or its streaming equivalent
+  `ImageDecoder.decodeThumbnail` (approved for `0.30.0`, sharing the exact magic-byte, container-structure,
+  `iCCP`, chunk-allowlist, animation, inflation-bomb, and `ImportLimits` validation pipeline, `SEC-43`).
+  `LibraryStitchExporter.renderPNG` pins one descriptor per file and streams one bounded read at a time
+  with `ImageHeader.canonicalPixelSize` so EXIF orientations 5–8 match decoded dimensions and peak
+  compressed memory stays bounded to a single file. `LibraryPDFExporter.renderPDF`
   enforces `maxPages == 100`, `maxTotalPixels == 200_000_000`, per-page `autoreleasepool`, and strips
   Quartz `/Info` metadata (`/Producer`, `/CreationDate`, `/ModDate`) via `PDFDocument` (`SEC-44`);
   `LibraryPDFExporter.export` writes exclusively via `POSIXFileSystem.save` (see `FileSink.swift`

@@ -200,7 +200,7 @@ struct LibraryView: View {
             }
             .labelStyle(.iconOnly)
             .help(Text("Export PDF…"))
-            .disabled(model.filteredItems.isEmpty)
+            .disabled(model.isReloading || model.filteredItems.isEmpty)
             .accessibilityIdentifier("library.exportPDF")
             Menu {
                 Button("Move Older Than 7 Days to Trash") {
@@ -214,6 +214,7 @@ struct LibraryView: View {
             }
             .labelStyle(.iconOnly)
             .help(Text("Clean Up"))
+            .disabled(model.isReloading || model.items.isEmpty)
             .accessibilityIdentifier("library.cleanup")
             Button {
                 model.undoLastTrash(in: root)
@@ -226,7 +227,7 @@ struct LibraryView: View {
             .keyboardShortcut("z", modifiers: .command)
             .accessibilityIdentifier("library.undoTrash")
             Button {
-                model.reload(root: root)
+                Task { await model.reloadOffMain(root: root) }
             } label: {
                 Label("Refresh", systemImage: "arrow.clockwise")
             }
@@ -316,6 +317,7 @@ struct LibraryView: View {
                     Image(systemName: "trash")
                 }
                 .buttonStyle(.borderless)
+                .disabled(model.isReloading)
                 .accessibilityLabel(Text("Move to Trash"))
                 .help("Move to Trash")
             }
@@ -440,6 +442,7 @@ private struct LibraryGridCard: View {
             Button("Move to Trash", role: .destructive) {
                 model.trashItems([item], in: root)
             }
+            .disabled(model.isReloading)
         }
     }
 }

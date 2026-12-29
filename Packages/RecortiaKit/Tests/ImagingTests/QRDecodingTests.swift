@@ -188,6 +188,8 @@ enum ForbiddenAPIScan {
         #"\bLSOpen\w*"#, #"\bposix_spawn\w*"#, #"\bsystem\s*\("#, #"\bimport\s+(AppKit|WebKit|SafariServices)\b"#,
         #"\bWKWebView\b"#, #"\bNetwork\.\b|\bimport\s+Network\b"#,
     ]
+    private static let appKitRegex = try! NSRegularExpression(pattern: #"\bAppKit\b"#)
+    private static let compiledPatterns = patterns.map { ($0, try! NSRegularExpression(pattern: $0)) }
 
     /// An accidental-regression guard, not a sandbox or a proof against deliberate evasion.
     static func findings(in source: String, relativePath: String? = nil) -> [String] {
@@ -197,7 +199,10 @@ enum ForbiddenAPIScan {
         let remaining = source.split(separator: "\n", omittingEmptySubsequences: false)
             .filter { permittedImports.remove(String($0)) == nil }
             .joined(separator: "\n")
-        if remaining.range(of: #"\bAppKit\b"#, options: .regularExpression) != nil { return ["AppKit"] }
+        if remaining.contains("AppKit") {
+            let range = NSRange(remaining.startIndex..<remaining.endIndex, in: remaining)
+            if appKitRegex.firstMatch(in: remaining, range: range) != nil { return ["AppKit"] }
+        }
         let code = remaining.split(separator: "\n", omittingEmptySubsequences: false)
             .map { line -> Substring in
                 guard let range = line.range(of: "//") else { return line }
@@ -205,6 +210,9 @@ enum ForbiddenAPIScan {
                 return prefix.contains("\"") ? line : prefix
             }
             .joined(separator: "\n")
-        return patterns.filter { code.range(of: $0, options: .regularExpression) != nil }
+        let codeRange = NSRange(code.startIndex..<code.endIndex, in: code)
+        return compiledPatterns.compactMap { pattern, regex in
+            regex.firstMatch(in: code, range: codeRange) != nil ? pattern : nil
+        }
     }
 }

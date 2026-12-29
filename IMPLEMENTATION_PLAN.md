@@ -1,5 +1,10 @@
 # Implementation plan and task contracts
 
+The 0.30.0 source candidate (build 49) covers window retain-cycle fixes, streaming PNG
+thumbnails and pinned-FD EXIF-aware Library stitch, off-main Library refresh, `EditorMaskingLifecycle.tla`
+and `SpecTrace.explore` conformance, seeded property tests, `EditorInspectorView` decomposition,
+and CI/script test speedups. See `docs/specs/hillclimb-2026-12-27/plan.md` and `decision.tsv`.
+
 The 0.26.0 measurements cover FR-07 lossless PNG, FR-11 color copying and ADR-015
 thumbnail reuse. See [acceptance](ACCEPTANCE_TESTS.md#performance-and-color-copying-0260).
 Recording, translation, additional upload destinations and a separate mobile app remain

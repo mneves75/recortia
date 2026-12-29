@@ -2,6 +2,7 @@
 """Run the toolchain doctor through its real entry point with deterministic tool failures."""
 
 import json
+import os
 import pathlib
 import plistlib
 import re
@@ -428,6 +429,7 @@ class DoctorTests(unittest.TestCase):
         required_major: int = 27, allow_beta_release: bool = False,
         swift_banner: str = SWIFT_BANNER,
         owner_approved: list[dict] | None = None,
+        large_output: bool = False,
     ) -> subprocess.CompletedProcess[str]:
         scratch = ROOT / ".scratch"
         scratch.mkdir(exist_ok=True)
@@ -451,15 +453,24 @@ class DoctorTests(unittest.TestCase):
             (root / "TOOLCHAIN.json").write_text(json.dumps(payload))
             binaries = root / "bin"
             binaries.mkdir()
-            scripts = {
-                "xcodebuild": f"#!/bin/sh\nprintf 'Xcode {version}\\nBuild version {build}\\n'\n",
-                "python3": "",
-                "xcrun": (
+            xcrun_script = (
+                (
                     f"#!{sys.executable}\nimport signal, sys\n"
                     "signal.signal(signal.SIGPIPE, signal.SIG_DFL)\n"
                     f"sys.stdout.write({swift_banner + chr(10)!r} + 'secondary line\\n' * 100000)\n"
                     f"sys.stdout.flush()\nsys.exit({swift_exit})\n"
-                ),
+                )
+                if large_output
+                else (
+                    "#!/bin/sh\n"
+                    f"printf '%s\\n' '{swift_banner.replace(chr(39), chr(39) + chr(92) + chr(39) + chr(39))}'\n"
+                    f"exit {swift_exit}\n"
+                )
+            )
+            scripts = {
+                "xcodebuild": f"#!/bin/sh\nprintf 'Xcode {version}\\nBuild version {build}\\n'\n",
+                "python3": "",
+                "xcrun": xcrun_script,
             }
             for name, source in scripts.items():
                 executable = binaries / name
@@ -519,6 +530,10 @@ class DoctorTests(unittest.TestCase):
     def test_swift_failure_still_fails_doctor(self) -> None:
         self.assertNotEqual(0, self.run_doctor(42).returncode)
 
+    def test_doctor_handles_sigpipe_on_large_xcrun_output(self) -> None:
+        result = self.run_doctor(large_output=True)
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+
     def test_swift_compiler_must_match_the_reviewed_major_minor(self) -> None:
         self.assertEqual(0, self.run_doctor().returncode, "control: the reviewed compiler passes")
         major, minor = SWIFT_MAJOR_MINOR.split(".")
@@ -563,4 +578,34 @@ class DoctorTests(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    if len(sys.argv) > 1:
+        unittest.main()
+    else:
+        from concurrent.futures import ThreadPoolExecutor
+
+        suite = unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__])
+
+        def flatten(node):
+            for item in node:
+                if isinstance(item, unittest.TestSuite):
+                    yield from flatten(item)
+                else:
+                    yield item
+
+        cases = list(flatten(suite))
+
+        def run_case(case):
+            result = unittest.TestResult()
+            case.run(result)
+            return case, result
+
+        workers = min(8, os.cpu_count() or 4)
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            outcomes = list(pool.map(run_case, cases))
+        failures = [item for item in outcomes if not item[1].wasSuccessful()]
+        for case, result in failures:
+            for _, tb in result.failures + result.errors:
+                print(f"FAIL {case}\n{tb}", file=sys.stderr)
+        print(f"Ran {len(cases)} tests in parallel (workers={workers}): "
+              f"{len(cases) - len(failures)} ok, {len(failures)} failed")
+        raise SystemExit(1 if failures else 0)

@@ -46,13 +46,52 @@ public final class LibraryModel {
     }
     public private(set) var undoStack: [[LibraryTrashUndoRecord]] = []
     public private(set) var lastError: LibraryErrorNotice?
+    public private(set) var isReloading = false
+    @ObservationIgnored private var activeReloadCount = 0
+
+    /// Injectable file/thumbnail operations for package tests (`LibraryConformanceTests`).
+    package struct LibraryOperations: Sendable {
+        var rootIdentity: @MainActor (URL) -> LibraryStore.RootIdentity?
+        var save:
+            @Sendable (ShareSnapshot, URL, String?, Bool, ExportLease) async -> Result<LibraryItem, LibraryStoreError>
+        var scanSync: @MainActor (URL, LibraryStore.ScanIdentities) -> Scan?
+        var scanAsync: @Sendable (URL, LibraryStore.ScanIdentities) async -> Scan?
+        var loadThumbnail: @Sendable (LibraryItem, URL) async -> CGImage?
+
+        static var live: LibraryOperations {
+            let store = LibraryStore()
+            return LibraryOperations(
+                rootIdentity: { store.rootIdentity(at: $0) },
+                save: { snapshot, root, appName, organizeByApp, lease in
+                    await LibraryModel.saveOffMain(
+                        snapshot, in: root, appName: appName, organizeByApp: organizeByApp, lease: lease)
+                },
+                scanSync: { LibraryModel.scan($0, identities: $1) },
+                scanAsync: { await LibraryModel.scanOffMain($0, identities: $1) },
+                loadThumbnail: { item, root in
+                    await Task.detached(priority: .userInitiated) {
+                        Task.isCancelled ? nil : store.loadThumbnail(for: item, in: root)
+                    }.value
+                })
+        }
+    }
 
     @ObservationIgnored private let store = LibraryStore()
+    @ObservationIgnored private let operations: LibraryOperations
+    @ObservationIgnored private let thumbnailLimit: Int
     @ObservationIgnored private var identities = LibraryStore.ScanIdentities()
     @ObservationIgnored private var rootIdentity: LibraryStore.RootIdentity?
     private static let maxUndoBatches = 20
 
-    public init() {}
+    public init() {
+        self.operations = .live
+        self.thumbnailLimit = 48
+    }
+
+    package init(operations: LibraryOperations, thumbnailLimit: Int = 48) {
+        self.operations = operations
+        self.thumbnailLimit = thumbnailLimit
+    }
 
     public private(set) var folders: [LibraryFolderSummary] = []
     public private(set) var unfiledCount = 0
@@ -96,10 +135,10 @@ public final class LibraryModel {
         selectedItems = ids.isEmpty ? [] : filteredItems.filter { ids.contains($0.id) }
     }
 
-    public var canUndoTrash: Bool { !undoStack.isEmpty }
+    public var canUndoTrash: Bool { !isReloading && !undoStack.isEmpty }
 
     public var canStitchSelection: Bool {
-        (StitchLayout.minItems...StitchLayout.maxItems).contains(selectedItems.count)
+        !isReloading && (StitchLayout.minItems...StitchLayout.maxItems).contains(selectedItems.count)
     }
 
     public func toggleSelection(_ id: UUID, extending: Bool) {
@@ -112,10 +151,38 @@ public final class LibraryModel {
         }
     }
 
+    /// Synchronous refresh used by single-turn mutations (`trashItems`, `undoLastTrash`,
+    /// `LibraryArchive.tla`'s atomic `Reload`) and tests. UI open/refresh uses `reloadOffMain`.
     public func reload(root: URL?) {
-        let identity = root.flatMap { store.rootIdentity(at: $0) }
+        let identity = root.flatMap { operations.rootIdentity($0) }
         if rootURL != root || (identity != nil && identity != rootIdentity) { adopt(root, identity) }
-        if let root { apply(Self.scan(root, identities: identities)) }
+        if let root { apply(operations.scanSync(root, identities)) }
+    }
+
+    /// Off-main directory listing for opening and refreshing the Library window (ADR-015).
+    /// Retries on stale revision and adopts a replaced folder root identity without blocking UI.
+    public func reloadOffMain(root: URL?) async {
+        let identity = root.flatMap { operations.rootIdentity($0) }
+        if rootURL != root || (identity != nil && identity != rootIdentity) { adopt(root, identity) }
+        guard let root else { return }
+        activeReloadCount += 1
+        isReloading = true
+        defer {
+            activeReloadCount -= 1
+            isReloading = activeReloadCount > 0
+        }
+        while rootURL == root {
+            let started = revision
+            let result = await operations.scanAsync(root, identities)
+            guard rootURL == root else { return }
+            guard revision == started else { continue }
+            if let result, result.root != rootIdentity {
+                adopt(root, result.root)
+                continue
+            }
+            apply(result)
+            break
+        }
     }
 
     /// Starts over on `root` with nothing listed: rows, selection and Undo belong to the old folder.
@@ -138,13 +205,12 @@ public final class LibraryModel {
         _ snapshot: ShareSnapshot, in root: URL, appName: String?, organizeByApp: Bool,
         lease: ExportLease = ExportLease()
     ) async throws(LibraryStoreError) {
-        if rootURL != root { adopt(root, store.rootIdentity(at: root)) }
-        let saved = await Self.saveOffMain(
-            snapshot, in: root, appName: appName, organizeByApp: organizeByApp, lease: lease)
+        if rootURL != root { adopt(root, operations.rootIdentity(root)) }
+        let saved = await operations.save(snapshot, root, appName, organizeByApp, lease)
         // A folder chosen during the write lists its own files.
         while rootURL == root {
             let started = revision
-            let result = await Self.scanOffMain(root, identities: identities)
+            let result = await operations.scanAsync(root, identities)
             guard revision == started else { continue }
             if let result, result.root != rootIdentity {
                 adopt(root, result.root)
@@ -160,8 +226,11 @@ public final class LibraryModel {
     /// could bring back a trashed row or replace the identity of an unchanged file
     /// (`LibraryArchive.tla`).
     @ObservationIgnored private var revision = 0
+    package var currentRevision: Int { revision }
 
-    private typealias Scan = (root: LibraryStore.RootIdentity?, items: [LibraryItem], next: LibraryStore.ScanIdentities)
+    package typealias Scan = (
+        root: LibraryStore.RootIdentity?, items: [LibraryItem], next: LibraryStore.ScanIdentities
+    )
 
     private func apply(_ scan: Scan?) {
         revision += 1
@@ -209,7 +278,28 @@ public final class LibraryModel {
     @ObservationIgnored private var rows: [UUID: LibraryItem] = [:]
     @ObservationIgnored private var thumbnails: [UUID: Thumbnail] = [:]
     @ObservationIgnored private var readyOrder: [UUID] = []
-    private static let thumbnailLimit = 48
+    @ObservationIgnored private var thumbnailGeneration = 0
+    @ObservationIgnored private var activeThumbnailLoads = 0
+    @ObservationIgnored private var thumbnailWaiters: [(id: UUID, continuation: CheckedContinuation<Bool, Never>)] = []
+    private static let maxConcurrentThumbnails = 4
+
+    public var cachedThumbnailCount: Int { thumbnails.count }
+
+    package func hasCachedThumbnail(for id: UUID) -> Bool {
+        if case .ready = thumbnails[id] { return true }
+        return false
+    }
+
+    /// Cancels in-flight thumbnail decodes and drops cached bitmaps (e.g. when the Library window
+    /// closes) while keeping the scanned rows so reopening reloads only what becomes visible.
+    public func clearThumbnails() {
+        thumbnailGeneration &+= 1
+        for state in thumbnails.values {
+            if case .loading(let task) = state { task.cancel() }
+        }
+        thumbnails.removeAll()
+        readyOrder.removeAll()
+    }
 
     private func reconcileThumbnails() {
         rows = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
@@ -221,33 +311,91 @@ public final class LibraryModel {
         }
     }
 
+    private func acquireThumbnailSlot() async -> Bool {
+        if activeThumbnailLoads < Self.maxConcurrentThumbnails {
+            activeThumbnailLoads += 1
+            return true
+        }
+        let waiterID = UUID()
+        let acquired = await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+                if Task.isCancelled {
+                    continuation.resume(returning: false)
+                } else if activeThumbnailLoads < Self.maxConcurrentThumbnails {
+                    activeThumbnailLoads += 1
+                    continuation.resume(returning: true)
+                } else {
+                    thumbnailWaiters.append((waiterID, continuation))
+                }
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                guard let self, let index = self.thumbnailWaiters.firstIndex(where: { $0.id == waiterID }) else {
+                    return
+                }
+                self.thumbnailWaiters.remove(at: index).continuation.resume(returning: false)
+            }
+        }
+        if acquired && Task.isCancelled {
+            releaseThumbnailSlot()
+            return false
+        }
+        return acquired
+    }
+
+    private func releaseThumbnailSlot() {
+        if !thumbnailWaiters.isEmpty {
+            thumbnailWaiters.removeFirst().continuation.resume(returning: true)
+        } else {
+            activeThumbnailLoads = max(0, activeThumbnailLoads - 1)
+        }
+    }
+
     public func loadThumbnail(for item: LibraryItem, in root: URL) async -> CGImage? {
         let id = item.id
+        let generation = thumbnailGeneration
         guard !Task.isCancelled, root == rootURL, rows[id] == item else { return nil }
-        switch thumbnails[id] {
+        if let existing = thumbnails[id] {
+            return await resolveThumbnailEntry(existing, id: id, generation: generation)
+        }
+        guard await acquireThumbnailSlot() else { return nil }
+        defer { releaseThumbnailSlot() }
+        guard !Task.isCancelled, thumbnailGeneration == generation, root == rootURL, rows[id] == item else {
+            return nil
+        }
+        if let existing = thumbnails[id] {
+            return await resolveThumbnailEntry(existing, id: id, generation: generation)
+        }
+        let task = Task { [operations] in
+            Task.isCancelled ? nil : await operations.loadThumbnail(item, root)
+        }
+        thumbnails[id] = .loading(task)
+        let result = await task.value
+        return storeThumbnailResult(result, id: id, generation: generation)
+    }
+
+    private func resolveThumbnailEntry(_ entry: Thumbnail, id: UUID, generation: Int) async -> CGImage? {
+        switch entry {
         case .ready(let image):
-            return image
+            return thumbnailGeneration == generation && rows[id] != nil && !Task.isCancelled ? image : nil
         case .loading(let task):
             let result = await task.value
-            return rows[id] == nil || Task.isCancelled ? nil : result
-        case nil:
-            let task = Task.detached(priority: .userInitiated) { [store] in
-                Task.isCancelled ? nil : store.loadThumbnail(for: item, in: root)
-            }
-            thumbnails[id] = .loading(task)
-            let result = await task.value
-            guard rows[id] != nil else { return nil }
-            guard let result else {
-                thumbnails[id] = nil
-                return nil
-            }
-            if readyOrder.count == Self.thumbnailLimit {
-                thumbnails[readyOrder.removeFirst()] = nil
-            }
-            readyOrder.append(id)
-            thumbnails[id] = .ready(result)
-            return Task.isCancelled ? nil : result
+            return thumbnailGeneration == generation && rows[id] != nil && !Task.isCancelled ? result : nil
         }
+    }
+
+    private func storeThumbnailResult(_ result: CGImage?, id: UUID, generation: Int) -> CGImage? {
+        guard thumbnailGeneration == generation, rows[id] != nil else { return nil }
+        guard let result else {
+            thumbnails[id] = nil
+            return nil
+        }
+        if readyOrder.count == thumbnailLimit {
+            thumbnails[readyOrder.removeFirst()] = nil
+        }
+        readyOrder.append(id)
+        thumbnails[id] = .ready(result)
+        return Task.isCancelled ? nil : result
     }
 
     // A disconnected volume can return at the same path. Retry only on the original folder.
@@ -261,7 +409,7 @@ public final class LibraryModel {
     }
 
     public func trashItems(_ targets: [LibraryItem], in root: URL) {
-        guard !targets.isEmpty, isCurrentFolder(root) else { return }
+        guard !isReloading, !targets.isEmpty, isCurrentFolder(root) else { return }
         do {
             let outcome = try store.trash(targets, in: root, listedBy: identities)
             if !outcome.records.isEmpty {
@@ -277,12 +425,13 @@ public final class LibraryModel {
 
     /// Only what the filter shows: a hidden row never enters an action.
     public func trashOlderThan(_ age: LibraryCleanupAge, in root: URL, now: Date = Date()) {
+        guard !isReloading else { return }
         let aged = LibraryStore.itemsOlderThan(age, from: filteredItems, now: now)
         trashItems(aged, in: root)
     }
 
     public func undoLastTrash(in root: URL) {
-        guard let batch = undoStack.last, isCurrentFolder(root) else { return }
+        guard !isReloading, let batch = undoStack.last, isCurrentFolder(root) else { return }
         do {
             let blocked = try store.restore(batch, in: root)
             undoStack.removeLast()
@@ -313,7 +462,7 @@ public final class LibraryModel {
     }
 
     public func exportPDF(_ targets: [LibraryItem], in root: URL, to destination: URL) async -> Bool {
-        guard !targets.isEmpty else { return false }
+        guard !isReloading, !targets.isEmpty else { return false }
         return await export { listed, lease throws(LibraryPDFExportError) in
             try LibraryPDFExporter.export(items: targets, in: root, listedBy: listed, to: destination, lease: lease)
         } describe: { error in
@@ -328,6 +477,7 @@ public final class LibraryModel {
     }
 
     public func stitchSelected(_ targets: [LibraryItem], in root: URL, to destination: URL) async -> Bool {
+        guard !isReloading else { return false }
         guard (StitchLayout.minItems...StitchLayout.maxItems).contains(targets.count) else {
             lastError = .stitchInvalidCount
             return false

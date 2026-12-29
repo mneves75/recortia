@@ -379,48 +379,65 @@ extension EditorModel {
         _ document: inout Document, item: EditorItemID, handle: EditorHandle, frame: Rect<DocumentSpace>,
         to p: Point<DocumentSpace>, modifiers: EditorModifiers
     ) throws {
-        if case .annotation(let id) = item, handle == .start || handle == .end || handle == .bend,
-            let index = document.annotations.firstIndex(where: { $0.id == id })
-        {
-            switch document.annotations[index].kind {
-            case .arrow(let start, let end, let control, let head):
-                var changed = document.annotations[index]
-                if handle == .bend {
-                    guard control != nil else { return }
-                    changed.kind = .arrow(
-                        start: start, end: end, control: ArrowCurve.control(start: start, end: end, bend: p),
-                        head: head)
-                } else {
-                    let original = handle == .start ? start : end
-                    let movedControl = control?.offset(dx: p.x / 2 - original.x / 2, dy: p.y / 2 - original.y / 2)
-                    changed.kind =
-                        handle == .start
-                        ? .arrow(start: p, end: end, control: movedControl, head: head)
-                        : .arrow(start: start, end: p, control: movedControl, head: head)
-                }
-                try Self.validateArrow(changed)
-                document.annotations[index] = changed
-                return
-            case .line(let start, let end):
-                document.annotations[index].kind =
-                    handle == .start ? .line(start: p, end: end) : .line(start: start, end: p)
-                return
-            default:
-                break
-            }
+        if try resizeEndpointIfApplicable(&document, item: item, handle: handle, to: p) {
+            return
         }
-        var keepAspect = modifiers.contains(.shift)
-        switch item {
-        case .layer: keepAspect = true
-        case .annotation(let id):
-            if let annotation = document.annotations.first(where: { $0.id == id }), case .text = annotation.kind {
-                keepAspect = true
-            }
-        default: break
-        }
+        let keepAspect = keepsAspectRatioOnResize(item, in: document, modifiers: modifiers)
         let rect = EditorGeometry.resize(
             frame, handle: handle, to: p, keepAspect: keepAspect, minimum: viewport.documentLength(4))
         try Self.setFrame(&document, item: item, to: rect)
+    }
+
+    private func resizeEndpointIfApplicable(
+        _ document: inout Document, item: EditorItemID, handle: EditorHandle, to p: Point<DocumentSpace>
+    ) throws -> Bool {
+        guard case .annotation(let id) = item, handle == .start || handle == .end || handle == .bend,
+            let index = document.annotations.firstIndex(where: { $0.id == id })
+        else { return false }
+        switch document.annotations[index].kind {
+        case .arrow:
+            try resizeArrow(&document.annotations[index], handle: handle, to: p)
+            return true
+        case .line(let start, let end):
+            document.annotations[index].kind =
+                handle == .start ? .line(start: p, end: end) : .line(start: start, end: p)
+            return true
+        default:
+            return false
+        }
+    }
+
+    private func resizeArrow(_ annotation: inout Annotation, handle: EditorHandle, to p: Point<DocumentSpace>) throws {
+        guard case .arrow(let start, let end, let control, let head) = annotation.kind else { return }
+        var changed = annotation
+        if handle == .bend {
+            guard control != nil else { return }
+            changed.kind = .arrow(
+                start: start, end: end, control: ArrowCurve.control(start: start, end: end, bend: p), head: head)
+        } else {
+            let original = handle == .start ? start : end
+            let movedControl = control?.offset(dx: p.x / 2 - original.x / 2, dy: p.y / 2 - original.y / 2)
+            changed.kind =
+                handle == .start
+                ? .arrow(start: p, end: end, control: movedControl, head: head)
+                : .arrow(start: start, end: p, control: movedControl, head: head)
+        }
+        try Self.validateArrow(changed)
+        annotation = changed
+    }
+
+    private func keepsAspectRatioOnResize(
+        _ item: EditorItemID, in document: Document, modifiers: EditorModifiers
+    ) -> Bool {
+        if modifiers.contains(.shift) { return true }
+        switch item {
+        case .layer: return true
+        case .annotation(let id):
+            guard let annotation = document.annotations.first(where: { $0.id == id }), case .text = annotation.kind
+            else { return false }
+            return true
+        default: return false
+        }
     }
 
     // MARK: Creation

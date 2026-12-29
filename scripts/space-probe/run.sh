@@ -41,7 +41,7 @@ for variant in "$@"; do
   if [[ $mode == stale ]]; then
     READY_FILE=$work/ready HOST_PID_FILE=$work/hostpid "$bin/probe" "$variant" stale >"$work/result" &
     probe=$!
-    for i in {1..40}; do [[ -f $work/ready ]] && break; sleep 0.25; done
+    for i in {1..40}; do [[ -f $work/ready ]] && break; sleep "${SPACE_PROBE_POLL_SECONDS:-0.25}"; done
   fi
   "$bin/host" &
   host=$!
@@ -50,7 +50,7 @@ for variant in "$@"; do
     HOST_PID_FILE=$work/hostpid "$bin/probe" "$variant" fresh >"$work/result" &
     probe=$!
   fi
-  for i in {1..60}; do kill -0 $probe 2>/dev/null || break; sleep 0.25; done
+  for i in {1..60}; do kill -0 $probe 2>/dev/null || break; sleep "${SPACE_PROBE_POLL_SECONDS:-0.25}"; done
   kill $probe 2>/dev/null
   wait $probe
   probe_status=$?
@@ -78,7 +78,7 @@ PY
     echo "space-probe: no valid result for $variant (probe exit $probe_status)" >&2
     rc=1
   fi
-  sleep 1.5
+  sleep "${SPACE_PROBE_SETTLE_SECONDS:-1.5}"
 done
 rm -rf "$work"
 exit $rc

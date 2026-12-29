@@ -263,80 +263,14 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
             width: max(0, Int((canvas.width * backingScale).rounded())),
             height: max(0, Int((canvas.height * backingScale).rounded())))
         let baseInterpolation: CGInterpolationQuality = model.zoomPercent >= 100 ? .none : .high
-        let privacyEpoch = model.session.privacyEpoch
-        let renderSerial = model.renderSerial
 
-        if canvas.width > 1, canvas.height > 1 {
-            // Even-odd clip guarantees the elevation shadow touches only `underPageBackgroundColor`
-            // outside `canvas`, never transparent checkerboard pixels inside the document.
-            context.saveGState()
-            let outerMask = CGMutablePath()
-            outerMask.addRect(bounds)
-            outerMask.addRect(canvas)
-            context.addPath(outerMask)
-            context.clip(using: .evenOdd)
-            context.setShadow(
-                offset: CGSize(width: 0, height: -3), blur: 14, color: NSColor.black.withAlphaComponent(0.16).cgColor)
-            NSColor.windowBackgroundColor.setFill()
-            canvas.fill()
-            context.restoreGState()
-        }
-
-        let needsCheckerboard: Bool
-        if model.showsOutputPreview {
-            needsCheckerboard =
-                model.outputPreview.map {
-                    !outputBackingCache.isOpaque($0, renderSerial: renderSerial, privacyEpoch: privacyEpoch)
-                } ?? true
-        } else {
-            needsCheckerboard =
-                model.baseImage.map {
-                    !baseBackingCache.isOpaque($0, renderSerial: renderSerial, privacyEpoch: privacyEpoch)
-                } ?? true
-        }
-        if needsCheckerboard { drawCheckerboard(in: canvas, context) }
-
-        var renderFailed = false
-        context.saveGState()
-        context.translateBy(x: viewport.offset.x, y: viewport.offset.y)
-        context.scaleBy(x: viewport.zoom, y: viewport.zoom)
-        if model.showsOutputPreview {
-            if let output = model.outputPreview {
-                let resolved = outputBackingCache.resolvedImage(
-                    for: output, renderSerial: renderSerial, privacyEpoch: privacyEpoch,
-                    targetPixelSize: targetPixelSize, interpolation: baseInterpolation)
-                context.interpolationQuality = resolved.interpolation
-                DrawingPrimitives.drawUpright(resolved.image, in: shownRect.cg, context)
-            }
-        } else {
-            var drawn = document
-            if let editing = model.textEditing?.annotationID {
-                drawn.annotations.removeAll { $0.id == editing }
-            }
-            var draftAnnotation: Annotation?
-            if case .annotation(let annotation) = model.draft { draftAnnotation = annotation }
-            let resolvedBase = model.baseImage.map {
-                baseBackingCache.resolvedImage(
-                    for: $0, renderSerial: renderSerial, privacyEpoch: privacyEpoch, targetPixelSize: targetPixelSize,
-                    interpolation: baseInterpolation)
-            }
-            do {
-                try EditorCanvasRenderer.draw(
-                    drawn, base: resolvedBase?.image, calloutBase: model.calloutBaseImage, draft: draftAnnotation,
-                    baseInterpolation: resolvedBase?.interpolation ?? baseInterpolation, in: context)
-            } catch {
-                renderFailed = true
-            }
-        }
-        context.restoreGState()
-
-        if renderFailed {
-            context.saveGState()
-            context.setBlendMode(.copy)
-            context.setFillColor(NSColor.underPageBackgroundColor.cgColor)
-            context.fill(bounds)
-            context.restoreGState()
-            model.reportCanvasRenderFailure()
+        drawCanvasShadow(around: canvas, in: context)
+        if canvasNeedsCheckerboard() { drawCheckerboard(in: canvas, context) }
+        if !drawDocumentContent(
+            document, shownRect: shownRect, viewport: viewport, targetPixelSize: targetPixelSize,
+            baseInterpolation: baseInterpolation, in: context)
+        {
+            clearFailedCanvas(in: context)
             return
         }
         if !model.showsOutputPreview { model.reportCanvasDrawSucceeded() }
@@ -371,6 +305,87 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
             drawEdgeRuler(viewport)
             drawLoupe(viewport)
         }
+    }
+
+    private func drawCanvasShadow(around canvas: CGRect, in context: CGContext) {
+        guard canvas.width > 1, canvas.height > 1 else { return }
+        // Even-odd clip guarantees the elevation shadow touches only `underPageBackgroundColor`
+        // outside `canvas`, never transparent checkerboard pixels inside the document.
+        context.saveGState()
+        let outerMask = CGMutablePath()
+        outerMask.addRect(bounds)
+        outerMask.addRect(canvas)
+        context.addPath(outerMask)
+        context.clip(using: .evenOdd)
+        context.setShadow(
+            offset: CGSize(width: 0, height: -3), blur: 14, color: NSColor.black.withAlphaComponent(0.16).cgColor)
+        NSColor.windowBackgroundColor.setFill()
+        canvas.fill()
+        context.restoreGState()
+    }
+
+    private func canvasNeedsCheckerboard() -> Bool {
+        let privacyEpoch = model.session.privacyEpoch
+        let renderSerial = model.renderSerial
+        if model.showsOutputPreview {
+            return model.outputPreview.map {
+                !outputBackingCache.isOpaque($0, renderSerial: renderSerial, privacyEpoch: privacyEpoch)
+            } ?? true
+        }
+        return model.baseImage.map {
+            !baseBackingCache.isOpaque($0, renderSerial: renderSerial, privacyEpoch: privacyEpoch)
+        } ?? true
+    }
+
+    private func drawDocumentContent(
+        _ document: Document, shownRect: Rect<DocumentSpace>, viewport: EditorViewport, targetPixelSize: PixelSize,
+        baseInterpolation: CGInterpolationQuality, in context: CGContext
+    ) -> Bool {
+        let privacyEpoch = model.session.privacyEpoch
+        let renderSerial = model.renderSerial
+        var succeeded = true
+        context.saveGState()
+        context.translateBy(x: viewport.offset.x, y: viewport.offset.y)
+        context.scaleBy(x: viewport.zoom, y: viewport.zoom)
+        if model.showsOutputPreview {
+            if let output = model.outputPreview {
+                let resolved = outputBackingCache.resolvedImage(
+                    for: output, renderSerial: renderSerial, privacyEpoch: privacyEpoch,
+                    targetPixelSize: targetPixelSize, interpolation: baseInterpolation)
+                context.interpolationQuality = resolved.interpolation
+                DrawingPrimitives.drawUpright(resolved.image, in: shownRect.cg, context)
+            }
+        } else {
+            var drawn = document
+            if let editing = model.textEditing?.annotationID {
+                drawn.annotations.removeAll { $0.id == editing }
+            }
+            var draftAnnotation: Annotation?
+            if case .annotation(let annotation) = model.draft { draftAnnotation = annotation }
+            let resolvedBase = model.baseImage.map {
+                baseBackingCache.resolvedImage(
+                    for: $0, renderSerial: renderSerial, privacyEpoch: privacyEpoch, targetPixelSize: targetPixelSize,
+                    interpolation: baseInterpolation)
+            }
+            do {
+                try EditorCanvasRenderer.draw(
+                    drawn, base: resolvedBase?.image, calloutBase: model.calloutBaseImage, draft: draftAnnotation,
+                    baseInterpolation: resolvedBase?.interpolation ?? baseInterpolation, in: context)
+            } catch {
+                succeeded = false
+            }
+        }
+        context.restoreGState()
+        return succeeded
+    }
+
+    private func clearFailedCanvas(in context: CGContext) {
+        context.saveGState()
+        context.setBlendMode(.copy)
+        context.setFillColor(NSColor.underPageBackgroundColor.cgColor)
+        context.fill(bounds)
+        context.restoreGState()
+        model.reportCanvasRenderFailure()
     }
 
     private func drawMaskingPlaceholder() {

@@ -38,8 +38,13 @@ Complete(id, ok) ==
        ELSE UNCHANGED ready
     /\ UNCHANGED live
 
+Again ==
+    /\ live = {} /\ pending = {}
+    /\ live' = Rows /\ pending' = {} /\ ready' = {}
+
 Next ==
     \/ \E id \in Rows : Request(id) \/ Retire(id) \/ (\E ok \in BOOLEAN : Complete(id, ok))
+    \/ Again
     \/ UNCHANGED vars
 Spec == Init /\ [][Next]_vars
 

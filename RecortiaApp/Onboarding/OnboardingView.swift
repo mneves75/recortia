@@ -274,7 +274,8 @@ private struct ShortcutsStep: View {
     }
 }
 
-final class OnboardingWindowController {
+@MainActor
+final class OnboardingWindowController: NSObject, NSWindowDelegate {
     static let defaultContentSize = NSSize(width: 580, height: 615)
     private var window: NSWindow?
     var isVisible: Bool { window?.isVisible == true }
@@ -285,6 +286,7 @@ final class OnboardingWindowController {
             ?? Self.makeWindow(onboarding: onboarding, shortcutStatus: shortcutStatus) { [weak self] in
                 self?.close()
             }
+        target.delegate = self
         window = target
         if target.isMiniaturized { target.deminiaturize(nil) }
         if !target.isVisible { target.center(on: ScreenChoice.screen()) }
@@ -293,6 +295,12 @@ final class OnboardingWindowController {
 
     private func close() {
         window?.close()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        guard let closed = notification.object as? NSWindow, closed === window else { return }
+        closed.contentViewController = nil
+        closed.toolbar = nil
         window = nil
     }
 

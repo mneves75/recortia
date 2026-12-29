@@ -40,14 +40,16 @@
                 }
             }
             harness.app.perform(.featureTour)
-            let window = try context.unwrap(
+            var window = try context.unwrap(
                 "the tour command shows the real onboarding window",
                 NSApp.windows.first { $0.identifier?.rawValue == "recortia.onboarding" && $0.isVisible })
             context.check("onboarding follows the active Space", window.collectionBehavior.contains(.moveToActiveSpace))
             context.check("onboarding supports fullscreen", window.collectionBehavior.contains(.fullScreenAuxiliary))
             E2ESnapshot.park(window)
-            defer { window.close() }
-            let root = try context.unwrap("onboarding window has content", window.contentView)
+            defer {
+                for w in NSApp.windows where w.identifier?.rawValue == "recortia.onboarding" { w.close() }
+            }
+            var root = try context.unwrap("onboarding window has content", window.contentView)
             await E2ESnapshot.settle(root)
             context.check(
                 "opening the tour does not note attention to shortcuts", attentionCount == 0,
@@ -78,6 +80,11 @@
             context.check("closing an unfinished tour preserves first-run status", onboarding.shouldPresent)
             harness.app.perform(.featureTour)
             context.check("reopening an unfinished tour starts at the first page", onboarding.step == .localProcessing)
+            window = try context.unwrap(
+                "reopening the tour shows a fresh onboarding window",
+                NSApp.windows.first { $0.identifier?.rawValue == "recortia.onboarding" && $0.isVisible })
+            E2ESnapshot.park(window)
+            root = try context.unwrap("reopened onboarding window has content", window.contentView)
             await E2ESnapshot.settle(root)
 
             // Five pages since T2: the recognition and composition lists merged into editing and sharing.

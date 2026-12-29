@@ -72,32 +72,20 @@ public enum AnnotationRenderer {
     }
 
     private static func draw(_ annotation: Annotation, in context: CGContext) throws(RenderError) {
-        let textLayout: TextLayout.Operation?
-        if case .text(let text) = annotation.kind {
-            do { textLayout = try TextLayout.operation(for: text, style: annotation.style) } catch {
-                throw .textLayoutFailed(error)
-            }
-        } else {
-            textLayout = nil
-        }
-        // An arrow that cannot be laid out fails the render: an export never drops it silently.
-        let arrowLayout: ArrowLayout? =
-            if case .arrow = annotation.kind { try ArrowLayout.make(for: annotation) } else { nil }
         let style = annotation.style
         let opacity = min(max(style.opacity, 0), 1)
         guard opacity > 0 else { return }
-        let strokePath: CGPath?
-        switch annotation.kind {
-        case .freehand(let points, let smoothed), .highlighter(let points, let smoothed):
-            strokePath = points.count > 1 ? StrokePath.make(points, smoothed: smoothed == true) : nil
-        default:
-            strokePath = nil
-        }
+        let textLayout = try makeTextLayout(for: annotation)
+        // An arrow that cannot be laid out fails the render: an export never drops it silently.
+        let arrowLayout: ArrowLayout? =
+            if case .arrow = annotation.kind { try ArrowLayout.make(for: annotation) } else { nil }
+        let prepared = PreparedAnnotation(
+            textLayout: textLayout, arrowLayout: arrowLayout, strokePath: makeStrokePath(for: annotation))
         context.saveGState()
         defer { context.restoreGState() }
         context.setShouldSmoothFonts(false)
         context.setShouldAntialias(true)
-        let isHighlighter: Bool =
+        let isHighlighter =
             if case .highlighter = annotation.kind { true } else { false }
         if isHighlighter {
             // Multiply blending preserves dark text contrast under translucent highlight ink (G-07).
@@ -105,20 +93,8 @@ public enum AnnotationRenderer {
         }
         let layered = opacity < 1
         if layered {
-            // One transparency layer per annotation, bounded to its ink rect so overlapping parts
-            // do not double up without allocating a full-canvas offscreen buffer.
-            context.setAlpha(opacity)
-            if let bounds = transparencyLayerBounds(
-                for: annotation, textLayout: textLayout, arrowLayout: arrowLayout, strokePath: strokePath)
-            {
-                context.beginTransparencyLayer(in: bounds, auxiliaryInfo: nil)
-            } else {
-                context.beginTransparencyLayer(auxiliaryInfo: nil)
-            }
-            if isHighlighter {
-                // Inside the transparency layer, stroke normally; the layer itself blends via multiply.
-                context.setBlendMode(.normal)
-            }
+            beginAnnotationLayer(
+                for: annotation, opacity: opacity, isHighlighter: isHighlighter, prepared: prepared, in: context)
         }
         defer { if layered { context.endTransparencyLayer() } }
         let stroke = style.stroke.cgColor
@@ -127,19 +103,63 @@ public enum AnnotationRenderer {
         context.setLineWidth(style.lineWidth)
         context.setLineCap(.round)
         context.setLineJoin(.round)
+        drawAnnotationKind(annotation, prepared: prepared, in: context)
+    }
 
+    private struct PreparedAnnotation {
+        let textLayout: TextLayout.Operation?
+        let arrowLayout: ArrowLayout?
+        let strokePath: CGPath?
+    }
+
+    private static func makeTextLayout(for annotation: Annotation) throws(RenderError) -> TextLayout.Operation? {
+        guard case .text(let text) = annotation.kind else { return nil }
+        do { return try TextLayout.operation(for: text, style: annotation.style) } catch {
+            throw .textLayoutFailed(error)
+        }
+    }
+
+    private static func makeStrokePath(for annotation: Annotation) -> CGPath? {
+        switch annotation.kind {
+        case .freehand(let points, let smoothed), .highlighter(let points, let smoothed):
+            return points.count > 1 ? StrokePath.make(points, smoothed: smoothed == true) : nil
+        default:
+            return nil
+        }
+    }
+
+    private static func beginAnnotationLayer(
+        for annotation: Annotation, opacity: Double, isHighlighter: Bool, prepared: PreparedAnnotation,
+        in context: CGContext
+    ) {
+        // One transparency layer per annotation, bounded to its ink rect so overlapping parts
+        // do not double up without allocating a full-canvas offscreen buffer.
+        context.setAlpha(opacity)
+        if let bounds = transparencyLayerBounds(for: annotation, prepared: prepared) {
+            context.beginTransparencyLayer(in: bounds, auxiliaryInfo: nil)
+        } else {
+            context.beginTransparencyLayer(auxiliaryInfo: nil)
+        }
+        if isHighlighter {
+            // Inside the transparency layer, stroke normally; the layer itself blends via multiply.
+            context.setBlendMode(.normal)
+        }
+    }
+
+    private static func drawAnnotationKind(
+        _ annotation: Annotation, prepared: PreparedAnnotation, in context: CGContext
+    ) {
+        let style = annotation.style
         switch annotation.kind {
         case .text(let text):
-            if !text.string.isEmpty, let textLayout {
+            if !text.string.isEmpty, let textLayout = prepared.textLayout {
                 drawTextBackground(text, style: style, metrics: textLayout.metrics, in: context)
                 textLayout.draw(in: context)
             }
         case .arrow:
             // One filled union, so a translucent color covers the shaft/head overlap once.
-            if let arrowLayout {
-                if style.hasContrastOutline {
-                    drawArrowHalo(arrowLayout.inkPath, style: style, in: context)
-                }
+            if let arrowLayout = prepared.arrowLayout {
+                if style.hasContrastOutline { drawArrowHalo(arrowLayout.inkPath, style: style, in: context) }
                 context.addPath(arrowLayout.inkPath)
                 context.fillPath()
             }
@@ -159,19 +179,18 @@ public enum AnnotationRenderer {
             drawShape(path, style: style, in: context)
         case .freehand(let points, _):
             drawStroke(
-                points, path: strokePath, style: style, usesHalo: style.hasContrastOutline, in: context)
+                points, path: prepared.strokePath, style: style, usesHalo: style.hasContrastOutline, in: context)
         case .highlighter(let points, _):
-            drawStroke(points, path: strokePath, style: style, usesHalo: false, in: context)
+            drawStroke(points, path: prepared.strokePath, style: style, usesHalo: false, in: context)
         case .step(let center, let number, let stepStyle):
             drawStep(
                 center: center.cg, number: number, radius: annotation.stepRadius, style: style,
                 stepStyle: stepStyle ?? .filled, in: context)
         }
-
     }
 
     private static func transparencyLayerBounds(
-        for annotation: Annotation, textLayout: TextLayout.Operation?, arrowLayout: ArrowLayout?, strokePath: CGPath?
+        for annotation: Annotation, prepared: PreparedAnnotation
     ) -> CGRect? {
         let style = annotation.style
         let haloPad = style.hasContrastOutline ? Annotation.Style.contrastHaloPadding(for: style.lineWidth) : 0
@@ -179,12 +198,12 @@ public enum AnnotationRenderer {
         let raw: CGRect
         switch annotation.kind {
         case .text(let text):
-            guard !text.string.isEmpty, let metrics = textLayout?.metrics else { return nil }
+            guard !text.string.isEmpty, let metrics = prepared.textLayout?.metrics else { return nil }
             let base = metrics.backgroundFrame.map { metrics.frame.cg.union($0.cg) } ?? metrics.frame.cg
             let pad = max(style.lineWidth, 2) + 4
             raw = base.insetBy(dx: -pad, dy: -pad)
         case .arrow:
-            guard let arrowLayout else { return nil }
+            guard let arrowLayout = prepared.arrowLayout else { return nil }
             let pad = 2 + haloPad
             raw = arrowLayout.inkPath.boundingBoxOfPath.insetBy(dx: -pad, dy: -pad)
         case .line(let start, let end):
@@ -195,7 +214,7 @@ public enum AnnotationRenderer {
         case .rectangle(let rect), .ellipse(let rect):
             raw = rect.cg.insetBy(dx: -strokePad, dy: -strokePad)
         case .freehand(let points, _), .highlighter(let points, _):
-            if let strokePath {
+            if let strokePath = prepared.strokePath {
                 raw = strokePath.boundingBoxOfPath.insetBy(dx: -strokePad, dy: -strokePad)
             } else if let first = points.first {
                 raw = CGRect(

@@ -139,4 +139,73 @@ struct LibraryStoreTests {
         let scanned = try store.scan(root: cleanRoot)
         #expect(scanned.map(\.relativePath) == ["Safari/kept.png"])
     }
+
+    @Test("Property (200 SplitMix64 seeds): consecutive scans keep unchanged IDs and mint fresh IDs on replacement")
+    func scanIdentityTracksReplacementSeparately() throws {
+        struct LocalRNG: RandomNumberGenerator {
+            var state: UInt64
+            mutating func next() -> UInt64 {
+                state &+= 0x9E37_79B9_7F4A_7C15
+                var z = state
+                z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+                z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+                return z ^ (z >> 31)
+            }
+        }
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LibraryStore()
+        var identities = LibraryStore.ScanIdentities()
+        var expectedIDs: [String: UUID] = [:]
+        var counter: UInt8 = 0
+
+        for seed in 0..<200 {
+            var rng = LocalRNG(state: UInt64(seed) &+ 0x1D57_0001)
+            let slot = Int.random(in: 0..<4, using: &rng)
+            let name = "capture-\(slot).png"
+            let url = root.appendingPathComponent(name)
+            let replaced: Bool
+            switch Int.random(in: 0...3, using: &rng) {
+            case 0:
+                // Create if absent, otherwise leave unchanged.
+                if expectedIDs[name] == nil {
+                    counter &+= 1
+                    try Data([0x89, 0x50, 0x4E, 0x47, counter]).write(to: url)
+                }
+                replaced = false
+            case 1:
+                // Unchanged rescan.
+                replaced = false
+            case 2:
+                // Atomic same-name replacement via a fresh inode.
+                counter &+= 1
+                let temp = root.appendingPathComponent("tmp-\(seed)-\(slot).png")
+                try Data([0x89, 0x50, 0x4E, 0x47, counter]).write(to: temp)
+                if FileManager.default.fileExists(atPath: url.path) {
+                    try FileManager.default.removeItem(at: url)
+                }
+                try FileManager.default.moveItem(at: temp, to: url)
+                replaced = true
+            default:
+                // Delete if present.
+                if FileManager.default.fileExists(atPath: url.path) {
+                    try FileManager.default.removeItem(at: url)
+                }
+                expectedIDs.removeValue(forKey: name)
+                replaced = false
+            }
+
+            let scanned = try store.scan(root: root, identities: &identities)
+            let byName = Dictionary(uniqueKeysWithValues: scanned.map { ($0.filename, $0.id) })
+            for (existingName, oldID) in expectedIDs {
+                if existingName == name && replaced {
+                    let newID = try #require(byName[existingName])
+                    #expect(newID != oldID, "seed \(seed): replaced \(existingName) reused old row ID")
+                } else {
+                    #expect(byName[existingName] == oldID, "seed \(seed): unchanged \(existingName) changed row ID")
+                }
+            }
+            expectedIDs = byName
+        }
+    }
 }

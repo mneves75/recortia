@@ -23,7 +23,11 @@ struct ArchitectureBoundaryScanTests {
         "RecortiaApp/App/FilePanelPresenter.swift"
     ]
 
+    private static let fileCache = LockedFileCache()
+
     static func swiftFiles(under root: String, excluding excludedPrefixes: [String] = []) throws -> [String: String] {
+        let key = "\(root)|\(excludedPrefixes.sorted().joined(separator: ","))"
+        if let cached = fileCache.get(key) { return cached }
         let base = repository.appending(path: root)
         let rootPrefix = repository.path(percentEncoded: false)
         let prefixWithSlash = rootPrefix.hasSuffix("/") ? rootPrefix : rootPrefix + "/"
@@ -35,6 +39,7 @@ struct ArchitectureBoundaryScanTests {
             if excludedPrefixes.contains(where: { relative.hasPrefix($0) }) { continue }
             files[relative] = try String(contentsOf: url, encoding: .utf8)
         }
+        fileCache.set(key, files)
         return files
     }
 
@@ -204,6 +209,20 @@ struct ArchitectureBoundaryScanTests {
     }
 }
 
+/// Thread-safe cache for loaded source trees across test methods in this suite.
+private final class LockedFileCache: @unchecked Sendable {
+    private let lock = NSLock()
+    private var entries: [String: [String: String]] = [:]
+
+    func get(_ key: String) -> [String: String]? {
+        lock.withLock { entries[key] }
+    }
+
+    func set(_ key: String, _ value: [String: String]) {
+        lock.withLock { entries[key] = value }
+    }
+}
+
 /// Lexer-aware Swift comment stripper and boundary matchers. Strips `//` and nested `/* ... */`
 /// comments while preserving string literals (including nested `\(... )` interpolations) so `//`
 /// or `/*` inside strings does not mask trailing code.
@@ -211,179 +230,211 @@ enum ArchitectureBoundaryScanner {
     static let importPattern =
         #"(?m)^\s*(?:@\w+\s+)*(?:(?:public|package|internal|fileprivate|private)\s+)?(?:@\w+\s+)*import\s+"#
         + #"(?:(?:typealias|struct|class|enum|protocol|let|var|func)\s+)?([A-Za-z_][A-Za-z0-9_]*)"#
-    static let forbiddenTokenRules: [(label: String, pattern: String)] = [
-        ("fatalError(", #"\bfatalError\s*\("#),
-        ("preconditionFailure(", #"\bpreconditionFailure\s*\("#),
-        ("try!", #"\btry!"#),
-        ("NSScreen.main", #"\bNSScreen\s*\.\s*main\b"#),
+    private static let importRegex = try! NSRegularExpression(pattern: importPattern)
+    private static let compiledForbiddenRules: [(label: String, hint: String, regex: NSRegularExpression)] = [
+        ("fatalError(", "fatalError", try! NSRegularExpression(pattern: #"\bfatalError\s*\("#)),
+        (
+            "preconditionFailure(", "preconditionFailure",
+            try! NSRegularExpression(pattern: #"\bpreconditionFailure\s*\("#)
+        ),
+        ("try!", "try!", try! NSRegularExpression(pattern: #"\btry!"#)),
+        ("NSScreen.main", "NSScreen", try! NSRegularExpression(pattern: #"\bNSScreen\s*\.\s*main\b"#)),
     ]
+    private static let bareActivateRegex = try! NSRegularExpression(
+        pattern: #"\b(?:NSApp|NSApplication\s*\.\s*shared)\s*\.\s*activate\s*\("#)
+    private static let filePanelRegex = try! NSRegularExpression(pattern: #"\b(?:NSOpenPanel|NSSavePanel)\b"#)
+    private static let runModalRegex = try! NSRegularExpression(pattern: #"\.\s*runModal\s*\(\s*\)"#)
+    private static let alertDirectRegex = try! NSRegularExpression(
+        pattern: #"\bNSAlert\s*\([^)]*\)\s*[?!]?\s*$"#)
+    private static let identSuffixRegex = try! NSRegularExpression(
+        pattern: #"([A-Za-z_][A-Za-z0-9_]*)\s*[?!]?\s*$"#)
+    private static let alertDeclRegex = try! NSRegularExpression(
+        pattern:
+            #"(?:\b(?:let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?::\s*NSAlert\b|[^=\n]*=\s*NSAlert\b)|\b([A-Za-z_][A-Za-z0-9_]*)\s*:\s*NSAlert\b)"#
+    )
+    private static let panelDeclRegex = try! NSRegularExpression(
+        pattern:
+            #"(?:\b(?:let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?::\s*(?:NSOpenPanel|NSSavePanel)\b|[^=\n]*=\s*(?:NSOpenPanel|NSSavePanel)\b)|\b([A-Za-z_][A-Za-z0-9_]*)\s*:\s*(?:NSOpenPanel|NSSavePanel)\b)"#
+    )
+
+    private static let slash: UInt8 = 0x2F
+    private static let star: UInt8 = 0x2A
+    private static let newline: UInt8 = 0x0A
+    private static let hash: UInt8 = 0x23
+    private static let quote: UInt8 = 0x22
+    private static let backslash: UInt8 = 0x5C
+    private static let lparen: UInt8 = 0x28
+    private static let rparen: UInt8 = 0x29
+    private static let space: UInt8 = 0x20
 
     static func stripComments(_ source: String) -> String {
-        let chars = Array(source)
-        let count = chars.count
-        var output: [Character] = []
+        let bytes = Array(source.utf8)
+        let count = bytes.count
+        var output: [UInt8] = []
         output.reserveCapacity(count)
         var i = 0
         var blockDepth = 0
         var inLineComment = false
 
         while i < count {
+            let b = bytes[i]
             if inLineComment {
-                if chars[i] == "\n" {
+                if b == newline {
                     inLineComment = false
-                    output.append("\n")
+                    output.append(newline)
                 }
                 i += 1
                 continue
             }
             if blockDepth > 0 {
-                if i + 1 < count, chars[i] == "/", chars[i + 1] == "*" {
+                if i + 1 < count, b == slash, bytes[i + 1] == star {
                     blockDepth += 1
                     i += 2
-                } else if i + 1 < count, chars[i] == "*", chars[i + 1] == "/" {
+                } else if i + 1 < count, b == star, bytes[i + 1] == slash {
                     blockDepth -= 1
-                    output.append(" ")
+                    output.append(space)
                     i += 2
                 } else {
-                    if chars[i] == "\n" { output.append("\n") }
+                    if b == newline { output.append(newline) }
                     i += 1
                 }
                 continue
             }
-            if i + 1 < count, chars[i] == "/", chars[i + 1] == "/" {
+            if i + 1 < count, b == slash, bytes[i + 1] == slash {
                 inLineComment = true
                 i += 2
                 continue
             }
-            if i + 1 < count, chars[i] == "/", chars[i + 1] == "*" {
+            if i + 1 < count, b == slash, bytes[i + 1] == star {
                 blockDepth = 1
                 i += 2
                 continue
             }
-            if chars[i] == "#" || chars[i] == "\"" {
-                if let next = copyStringLiteral(chars, from: i, into: &output) {
+            if b == hash || b == quote {
+                if let next = copyStringLiteral(bytes, from: i, into: &output) {
                     i = next
                     continue
                 }
             }
-            output.append(chars[i])
+            output.append(b)
             i += 1
         }
-        return String(output)
+        return String(decoding: output, as: UTF8.self)
     }
 
     private static func copyStringLiteral(
-        _ chars: [Character], from start: Int, into output: inout [Character]
+        _ bytes: [UInt8], from start: Int, into output: inout [UInt8]
     ) -> Int? {
-        let count = chars.count
+        let count = bytes.count
         var hashes = 0
         var i = start
-        while i < count, chars[i] == "#" {
+        while i < count, bytes[i] == hash {
             hashes += 1
             i += 1
         }
-        guard i < count, chars[i] == "\"" else { return nil }
-        let multiline = i + 2 < count && chars[i + 1] == "\"" && chars[i + 2] == "\""
+        guard i < count, bytes[i] == quote else { return nil }
+        let multiline = i + 2 < count && bytes[i + 1] == quote && bytes[i + 2] == quote
         let quoteLength = multiline ? 3 : 1
         let openingEnd = i + quoteLength
-        output.append(contentsOf: chars[start..<openingEnd])
+        output.append(contentsOf: bytes[start..<openingEnd])
         i = openingEnd
 
         while i < count {
-            if chars[i] == "\\" {
+            if bytes[i] == backslash {
                 let escapeEnd = i + 1 + hashes
                 if escapeEnd < count,
-                    (hashes == 0 || chars[(i + 1)..<escapeEnd].allSatisfy { $0 == "#" })
+                    (hashes == 0 || bytes[(i + 1)..<escapeEnd].allSatisfy { $0 == hash })
                 {
-                    if chars[escapeEnd] == "(" {
-                        output.append(contentsOf: chars[i...escapeEnd])
-                        i = copyInterpolation(chars, from: escapeEnd + 1, into: &output)
+                    if bytes[escapeEnd] == lparen {
+                        output.append(contentsOf: bytes[i...escapeEnd])
+                        i = copyInterpolation(bytes, from: escapeEnd + 1, into: &output)
                         continue
                     }
-                    output.append(contentsOf: chars[i...escapeEnd])
+                    output.append(contentsOf: bytes[i...escapeEnd])
                     i = escapeEnd + 1
                     continue
                 }
             }
             if i + quoteLength + hashes <= count,
-                chars[i..<(i + quoteLength)].allSatisfy({ $0 == "\"" }),
-                (hashes == 0 || chars[(i + quoteLength)..<(i + quoteLength + hashes)].allSatisfy({ $0 == "#" }))
+                bytes[i..<(i + quoteLength)].allSatisfy({ $0 == quote }),
+                (hashes == 0 || bytes[(i + quoteLength)..<(i + quoteLength + hashes)].allSatisfy { $0 == hash })
             {
                 let closeEnd = i + quoteLength + hashes
-                output.append(contentsOf: chars[i..<closeEnd])
+                output.append(contentsOf: bytes[i..<closeEnd])
                 return closeEnd
             }
-            output.append(chars[i])
+            output.append(bytes[i])
             i += 1
         }
         return i
     }
 
     private static func copyInterpolation(
-        _ chars: [Character], from start: Int, into output: inout [Character]
+        _ bytes: [UInt8], from start: Int, into output: inout [UInt8]
     ) -> Int {
-        let count = chars.count
+        let count = bytes.count
         var i = start
         var parenDepth = 1
         var blockDepth = 0
         var inLineComment = false
 
         while i < count, parenDepth > 0 {
+            let b = bytes[i]
             if inLineComment {
-                if chars[i] == "\n" {
+                if b == newline {
                     inLineComment = false
-                    output.append("\n")
+                    output.append(newline)
                 }
                 i += 1
                 continue
             }
             if blockDepth > 0 {
-                if i + 1 < count, chars[i] == "/", chars[i + 1] == "*" {
+                if i + 1 < count, b == slash, bytes[i + 1] == star {
                     blockDepth += 1
                     i += 2
-                } else if i + 1 < count, chars[i] == "*", chars[i + 1] == "/" {
+                } else if i + 1 < count, b == star, bytes[i + 1] == slash {
                     blockDepth -= 1
-                    output.append(" ")
+                    output.append(space)
                     i += 2
                 } else {
-                    if chars[i] == "\n" { output.append("\n") }
+                    if b == newline { output.append(newline) }
                     i += 1
                 }
                 continue
             }
-            if i + 1 < count, chars[i] == "/", chars[i + 1] == "/" {
+            if i + 1 < count, b == slash, bytes[i + 1] == slash {
                 inLineComment = true
                 i += 2
                 continue
             }
-            if i + 1 < count, chars[i] == "/", chars[i + 1] == "*" {
+            if i + 1 < count, b == slash, bytes[i + 1] == star {
                 blockDepth = 1
                 i += 2
                 continue
             }
-            if chars[i] == "#" || chars[i] == "\"" {
-                if let next = copyStringLiteral(chars, from: i, into: &output) {
+            if b == hash || b == quote {
+                if let next = copyStringLiteral(bytes, from: i, into: &output) {
                     i = next
                     continue
                 }
             }
-            if chars[i] == "(" {
+            if b == lparen {
                 parenDepth += 1
-            } else if chars[i] == ")" {
+            } else if b == rparen {
                 parenDepth -= 1
             }
-            output.append(chars[i])
+            output.append(b)
             i += 1
         }
         return i
     }
 
     static func forbiddenDomainImports(in source: String, allowed: Set<String>) -> [String] {
+        guard source.contains("import") else { return [] }
         let code = stripComments(source)
-        guard let regex = try? NSRegularExpression(pattern: importPattern) else { return [] }
         let range = NSRange(code.startIndex..<code.endIndex, in: code)
         var forbidden: [String] = []
-        for match in regex.matches(in: code, range: range) {
+        for match in importRegex.matches(in: code, range: range) {
             guard let moduleRange = Range(match.range(at: 1), in: code) else { continue }
             let module = String(code[moduleRange])
             if !allowed.contains(module) {
@@ -394,43 +445,46 @@ enum ArchitectureBoundaryScanner {
     }
 
     static func forbiddenProductionTokens(in source: String) -> [String] {
+        let candidates = compiledForbiddenRules.filter { source.contains($0.hint) }
+        guard !candidates.isEmpty else { return [] }
         let code = stripComments(source)
-        return forbiddenTokenRules.compactMap { rule in
-            code.range(of: rule.pattern, options: .regularExpression) != nil ? rule.label : nil
+        let range = NSRange(code.startIndex..<code.endIndex, in: code)
+        return candidates.compactMap { rule in
+            rule.regex.firstMatch(in: code, range: range) != nil ? rule.label : nil
         }
     }
 
     static func containsBareNSAppActivate(_ source: String) -> Bool {
+        guard source.contains("activate"), source.contains("NSApp") || source.contains("NSApplication") else {
+            return false
+        }
         let code = stripComments(source)
-        return code.range(
-            of: #"\b(?:NSApp|NSApplication\s*\.\s*shared)\s*\.\s*activate\s*\("#,
-            options: .regularExpression) != nil
+        let range = NSRange(code.startIndex..<code.endIndex, in: code)
+        return bareActivateRegex.firstMatch(in: code, range: range) != nil
     }
 
     static func containsBareFilePanelRunModal(_ source: String) -> Bool {
-        let code = stripComments(source)
-        let usesFilePanel =
-            code.range(of: #"\b(?:NSOpenPanel|NSSavePanel)\b"#, options: .regularExpression) != nil
-        guard usesFilePanel else { return false }
-        guard let runModalRegex = try? NSRegularExpression(pattern: #"\.\s*runModal\s*\(\s*\)"#) else {
+        guard source.contains("runModal"), source.contains("NSOpenPanel") || source.contains("NSSavePanel") else {
             return false
         }
+        let code = stripComments(source)
         let fullRange = NSRange(code.startIndex..<code.endIndex, in: code)
+        guard filePanelRegex.firstMatch(in: code, range: fullRange) != nil else { return false }
         let matches = runModalRegex.matches(in: code, range: fullRange)
         guard !matches.isEmpty else { return false }
-        let pureAlertNames = declaredIdentifiers(ofType: "NSAlert", in: code)
-            .subtracting(declaredIdentifiers(ofType: "(?:NSOpenPanel|NSSavePanel)", in: code))
+        let pureAlertNames = declaredIdentifiers(matching: alertDeclRegex, in: code)
+            .subtracting(declaredIdentifiers(matching: panelDeclRegex, in: code))
         for match in matches {
             guard let range = Range(match.range, in: code) else { continue }
             let prefix = String(code[..<range.lowerBound])
-            if prefix.range(of: #"\bNSAlert\s*\([^)]*\)\s*[?!]?\s*$"#, options: .regularExpression) != nil {
+            let prefixRange = NSRange(prefix.startIndex..<prefix.endIndex, in: prefix)
+            if alertDirectRegex.firstMatch(in: prefix, range: prefixRange) != nil {
                 continue
             }
-            if let identMatch = prefix.range(
-                of: #"([A-Za-z_][A-Za-z0-9_]*)\s*[?!]?\s*$"#, options: .regularExpression)
+            if let identMatch = identSuffixRegex.firstMatch(in: prefix, range: prefixRange),
+                let identRange = Range(identMatch.range(at: 1), in: prefix)
             {
-                let ident = String(prefix[identMatch]).trimmingCharacters(in: CharacterSet(charactersIn: "?! \t\n\r"))
-                if pureAlertNames.contains(ident) {
+                if pureAlertNames.contains(String(prefix[identRange])) {
                     continue
                 }
             }
@@ -439,12 +493,7 @@ enum ArchitectureBoundaryScanner {
         return false
     }
 
-    private static func declaredIdentifiers(ofType typePattern: String, in code: String) -> Set<String> {
-        let pattern =
-            #"(?:\b(?:let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?::\s*"# + typePattern
-            + #"\b|[^=\n]*=\s*"# + typePattern
-            + #"\b)|\b([A-Za-z_][A-Za-z0-9_]*)\s*:\s*"# + typePattern + #"\b)"#
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
+    private static func declaredIdentifiers(matching regex: NSRegularExpression, in code: String) -> Set<String> {
         let range = NSRange(code.startIndex..<code.endIndex, in: code)
         var names: Set<String> = []
         for match in regex.matches(in: code, range: range) {

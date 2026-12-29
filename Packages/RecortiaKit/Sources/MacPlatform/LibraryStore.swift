@@ -38,6 +38,13 @@ public struct LibraryStore: Sendable {
         let inode: ino_t
         let birthSeconds: Int
         let birthNanoseconds: Int
+
+        package init(device: dev_t, inode: ino_t, birthSeconds: Int, birthNanoseconds: Int) {
+            self.device = device
+            self.inode = inode
+            self.birthSeconds = birthSeconds
+            self.birthNanoseconds = birthNanoseconds
+        }
     }
 
     package func rootIdentity(at root: URL) -> RootIdentity? {
@@ -180,28 +187,14 @@ public struct LibraryStore: Sendable {
 
     /// Loads a bounded thumbnail for `item` inside `root` without following symlinks or blocking on
     /// FIFOs (ADR-015 §4). Validates format magic bytes, container structure, and `ImportLimits`
-    /// via `ImageDecoder.decode` before downscaling. Safe to call off the main actor.
+    /// via `ImageDecoder.decodeThumbnail`, streaming PNG scanlines directly into the thumbnail
+    /// raster instead of allocating a full-resolution RGBA buffer. Safe to call off the main actor.
     public func loadThumbnail(for item: LibraryItem, in root: URL, maxPixelSize: Int = 360) -> CGImage? {
         guard maxPixelSize > 0, maxPixelSize <= 1024,
             let data = try? Self.readBoundedLibraryFile(item, in: root),
-            let decoded = try? ImageDecoder.decode(data)
+            let decoded = try? ImageDecoder.decodeThumbnail(data, maxPixelSize: maxPixelSize)
         else { return nil }
-        let image = decoded.image
-        let maxSide = max(image.width, image.height)
-        guard maxSide > maxPixelSize else { return image }
-        let scale = Double(maxPixelSize) / Double(maxSide)
-        let targetWidth = max(1, Int((Double(image.width) * scale).rounded()))
-        let targetHeight = max(1, Int((Double(image.height) * scale).rounded()))
-        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
-        guard
-            let context = unsafe CGContext(
-                data: nil, width: targetWidth, height: targetHeight, bitsPerComponent: 8,
-                bytesPerRow: targetWidth * 4, space: colorSpace,
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue)
-        else { return nil }
-        context.interpolationQuality = .high
-        context.draw(image, in: CGRect(x: 0, y: 0, width: targetWidth, height: targetHeight))
-        return context.makeImage()
+        return decoded.image
     }
 
     /// Opens `root` directly with `O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC`
@@ -231,12 +224,12 @@ public struct LibraryStore: Sendable {
         return try readBoundedLibraryFile(item, inRootFD: rootFD)
     }
 
-    /// Reads one regular file relative to an already pinned `rootFD`. With `identities`, a file that is
-    /// no longer the one its row showed is `.changed`. The opened file is checked, so another one put
-    /// in its place later is never read.
-    static func readBoundedLibraryFile(
+    /// Opens one regular file relative to an already pinned `rootFD` without following symlinks
+    /// and verifies `fstat` regular-file type, optional `ScanIdentities` match (`.changed`), and
+    /// `ImportLimits.maxCompressedBytes`.
+    static func openPinnedLibraryFile(
         _ item: LibraryItem, inRootFD rootFD: Int32, listedBy identities: ScanIdentities? = nil
-    ) throws(LibraryStoreError) -> Data {
+    ) throws(LibraryStoreError) -> Int32 {
         let components = try validatedRelativeComponents(item.relativePath)
         let notThere: LibraryStoreError = identities == nil ? .unsafePath : .changed
 
@@ -261,12 +254,50 @@ public struct LibraryStore: Sendable {
 
         let leafFD = unsafe openat(dirFD, components.last!, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         guard leafFD >= 0 else { throw notThere }
-        defer { close(leafFD) }
 
         var st = stat()
-        guard unsafe fstat(leafFD, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else { throw notThere }
-        if let identities, !identities.shows(item, in: st) { throw .changed }
+        guard unsafe fstat(leafFD, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else {
+            close(leafFD)
+            throw notThere
+        }
+        if let identities, !identities.shows(item, in: st) {
+            close(leafFD)
+            throw .changed
+        }
+        guard st.st_size > 0, st.st_size <= Int64(ImportLimits.maxCompressedBytes) else {
+            close(leafFD)
+            throw .unsafePath
+        }
+        return leafFD
+    }
+
+    package struct PinnedFileStamp: Equatable, Sendable {
+        let size: Int64
+        let mtimeSeconds: Int
+        let mtimeNanoseconds: Int
+        let ctimeSeconds: Int
+        let ctimeNanoseconds: Int
+
+        init(_ st: stat) {
+            self.size = st.st_size
+            self.mtimeSeconds = st.st_mtimespec.tv_sec
+            self.mtimeNanoseconds = st.st_mtimespec.tv_nsec
+            self.ctimeSeconds = st.st_ctimespec.tv_sec
+            self.ctimeNanoseconds = st.st_ctimespec.tv_nsec
+        }
+    }
+
+    /// Rewinds and reads the exact bounded contents of an already pinned regular file descriptor,
+    /// rejecting concurrent size growth, replacement, or in-place rewrite (`size`/`mtime`/`ctime`).
+    static func readPinnedLibraryFileWithStamp(
+        _ leafFD: Int32, expectedStamp: PinnedFileStamp? = nil
+    ) throws(LibraryStoreError) -> (data: Data, stamp: PinnedFileStamp) {
+        guard lseek(leafFD, 0, SEEK_SET) == 0 else { throw .unsafePath }
+        var st = stat()
+        guard unsafe fstat(leafFD, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else { throw .unsafePath }
         guard st.st_size > 0, st.st_size <= Int64(ImportLimits.maxCompressedBytes) else { throw .unsafePath }
+        let stamp = PinnedFileStamp(st)
+        if let expectedStamp, expectedStamp != stamp { throw .unsafePath }
 
         let targetCount = Int(st.st_size)
         var data = Data(count: targetCount)
@@ -288,7 +319,28 @@ public struct LibraryStore: Sendable {
             return tail == 0
         }
         guard readOK else { throw .unsafePath }
-        return data
+        var after = stat()
+        guard unsafe fstat(leafFD, &after) == 0, (after.st_mode & S_IFMT) == S_IFREG,
+            PinnedFileStamp(after) == stamp
+        else { throw .unsafePath }
+        return (data, stamp)
+    }
+
+    /// Rewinds and reads the exact bounded contents of an already pinned regular file descriptor,
+    /// rejecting concurrent size growth or replacement.
+    static func readPinnedLibraryFile(_ leafFD: Int32) throws(LibraryStoreError) -> Data {
+        try readPinnedLibraryFileWithStamp(leafFD).data
+    }
+
+    /// Reads one regular file relative to an already pinned `rootFD`. With `identities`, a file that is
+    /// no longer the one its row showed is `.changed`. The opened file is checked, so another one put
+    /// in its place later is never read.
+    static func readBoundedLibraryFile(
+        _ item: LibraryItem, inRootFD rootFD: Int32, listedBy identities: ScanIdentities? = nil
+    ) throws(LibraryStoreError) -> Data {
+        let leafFD = try openPinnedLibraryFile(item, inRootFD: rootFD, listedBy: identities)
+        defer { close(leafFD) }
+        return try readPinnedLibraryFile(leafFD)
     }
 
     public struct TrashOutcome: Equatable, Sendable {

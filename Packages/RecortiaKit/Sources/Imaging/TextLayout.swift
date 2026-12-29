@@ -119,20 +119,7 @@ public enum TextLayout {
         // image bounds alone omit the outside stroke. Export-pixel tests cover wide strokes.
         let inkPadding = outlined ? style.lineWidth + 1 : 1
         guard percentage.isFinite, (inkPadding * 2).isFinite else { throw .invalidGeometry }
-        let font = try nativeFont(for: text.resolvedAppearance, size: text.fontSize) as CTFont
-        var attributes: [CFString: Any] = [
-            kCTFontAttributeName: font, kCTForegroundColorAttributeName: style.stroke.cgColor,
-        ]
-        if outlined {
-            // Core Text's negative percentage requests stroke plus fill; its magnitude is
-            // a percentage of font size, rather than a document-space width.
-            attributes[kCTForegroundColorAttributeName] = RGBA.white.cgColor
-            attributes[kCTStrokeColorAttributeName] = style.stroke.cgColor
-            attributes[kCTStrokeWidthAttributeName] = -percentage
-        }
-        guard let attributed = CFAttributedStringCreate(nil, text.string as CFString, attributes as CFDictionary)
-        else { throw .unmeasurableText }
-        let framesetter = CTFramesetterCreateWithAttributedString(attributed)
+        let framesetter = try makeFramesetter(for: text, style: style, outlined: outlined, percentage: percentage)
         let constraint = CGSize(
             width: text.maxWidth ?? CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         let suggested = CTFramesetterSuggestFrameSizeWithConstraints(
@@ -147,6 +134,37 @@ public enum TextLayout {
         let frame = CTFramesetterCreateFrame(framesetter, CFRange(location: 0, length: 0), path, nil)
         let visible = CTFrameGetVisibleStringRange(frame)
         guard visible.length == text.string.utf16.count else { throw .unmeasurableText }
+        var bounds = try inkBounds(for: frame, content: content, inkPadding: inkPadding)
+        let background = try textBackground(for: text, style: style, content: content, into: &bounds)
+        return Operation(
+            frame: frame,
+            metrics: TextLayoutMetrics(
+                frame: bounds, contentFrame: content, backgroundFrame: background,
+                cornerRadius: text.resolvedAppearance == .roundedBoxed ? text.fontSize * 0.2 : 0))
+    }
+
+    private static func makeFramesetter(
+        for text: Annotation.TextContent, style: Annotation.Style, outlined: Bool, percentage: Double
+    ) throws(TextLayoutError) -> CTFramesetter {
+        let font = try nativeFont(for: text.resolvedAppearance, size: text.fontSize) as CTFont
+        var attributes: [CFString: Any] = [
+            kCTFontAttributeName: font, kCTForegroundColorAttributeName: style.stroke.cgColor,
+        ]
+        if outlined {
+            // Core Text's negative percentage requests stroke plus fill; its magnitude is
+            // a percentage of font size, rather than a document-space width.
+            attributes[kCTForegroundColorAttributeName] = RGBA.white.cgColor
+            attributes[kCTStrokeColorAttributeName] = style.stroke.cgColor
+            attributes[kCTStrokeWidthAttributeName] = -percentage
+        }
+        guard let attributed = CFAttributedStringCreate(nil, text.string as CFString, attributes as CFDictionary)
+        else { throw .unmeasurableText }
+        return CTFramesetterCreateWithAttributedString(attributed)
+    }
+
+    private static func inkBounds(
+        for frame: CTFrame, content: Rect<DocumentSpace>, inkPadding: Double
+    ) throws(TextLayoutError) -> Rect<DocumentSpace> {
         guard let lines = CTFrameGetLines(frame) as? [CTLine] else { throw .unmeasurableText }
         var origins = Array(repeating: CGPoint.zero, count: lines.count)
         // Length 0 asks for every line, and `origins` has exactly one slot per line.
@@ -168,6 +186,13 @@ public enum TextLayout {
             }
             bounds = bounds.union(painted)
         }
+        return bounds
+    }
+
+    private static func textBackground(
+        for text: Annotation.TextContent, style: Annotation.Style, content: Rect<DocumentSpace>,
+        into bounds: inout Rect<DocumentSpace>
+    ) throws(TextLayoutError) -> Rect<DocumentSpace>? {
         let background: Rect<DocumentSpace>?
         if text.resolvedAppearance.isBoxed {
             let horizontal = text.fontSize * 0.25, vertical = text.fontSize * 0.16
@@ -177,19 +202,14 @@ public enum TextLayout {
         } else {
             background = style.fill == nil ? nil : content
         }
-        if let background {
-            guard background.minX.isFinite, background.minY.isFinite,
-                background.maxX.isFinite, background.maxY.isFinite
-            else { throw .unmeasurableText }
-            let antialiasedBackground = Rect<DocumentSpace>(
-                x: background.minX - 1, y: background.minY - 1,
-                width: background.width + 2, height: background.height + 2)
-            bounds = bounds.union(antialiasedBackground)
-        }
-        return Operation(
-            frame: frame,
-            metrics: TextLayoutMetrics(
-                frame: bounds, contentFrame: content, backgroundFrame: background,
-                cornerRadius: text.resolvedAppearance == .roundedBoxed ? text.fontSize * 0.2 : 0))
+        guard let background else { return nil }
+        guard background.minX.isFinite, background.minY.isFinite,
+            background.maxX.isFinite, background.maxY.isFinite
+        else { throw .unmeasurableText }
+        let antialiasedBackground = Rect<DocumentSpace>(
+            x: background.minX - 1, y: background.minY - 1,
+            width: background.width + 2, height: background.height + 2)
+        bounds = bounds.union(antialiasedBackground)
+        return background
     }
 }

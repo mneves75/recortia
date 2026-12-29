@@ -1,4 +1,5 @@
 import CoreGraphics
+import Darwin
 import Domain
 import Foundation
 import ImageIO
@@ -99,6 +100,89 @@ struct LibraryStitchExporterTests {
         let corrupt = try store.save(TestSupport.snapshot(), in: root, appName: nil, organizeByApp: false)
         #expect(throws: LibraryStitchExportError.unreadableItem) {
             _ = try LibraryStitchExporter.renderPNG(items: [item1, corrupt], in: root)
+        }
+    }
+
+    @Test("LibraryStitchExporter handles non-square JPEGs with EXIF orientations 5-8 without metadata")
+    func stitchHandlesEXIFOrientations5Through8() throws {
+        let root = try TestSupport.makeTemporaryDirectory()
+        defer { TestSupport.removeDirectory(root) }
+
+        func jpegBytes(width: Int, height: Int, orientation: Int) throws -> Data {
+            let colorSpace = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+            let ctx = try #require(
+                CGContext(
+                    data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                    space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            ctx.setFillColor(CGColor(srgbRed: 0.2, green: 0.5, blue: 0.8, alpha: 1))
+            ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+            let image = try #require(ctx.makeImage())
+            let data = NSMutableData()
+            let dest = try #require(CGImageDestinationCreateWithData(data, "public.jpeg" as CFString, 1, nil))
+            let props: [CFString: Any] = [
+                kCGImagePropertyOrientation: orientation,
+                kCGImageDestinationLossyCompressionQuality: 0.9,
+            ]
+            CGImageDestinationAddImage(dest, image, props as CFDictionary)
+            try #require(CGImageDestinationFinalize(dest))
+            return data as Data
+        }
+
+        let items = try [5, 6, 7, 8].map { orientation -> LibraryItem in
+            let name = "exif-\(orientation).jpg"
+            let bytes = try jpegBytes(width: 160, height: 80, orientation: orientation)
+            try bytes.write(to: root.appendingPathComponent(name))
+            return LibraryItem(
+                relativePath: name, filename: name, folderName: nil, createdAt: Date(),
+                byteCount: Int64(bytes.count))
+        }
+
+        let expectedPlan = try StitchLayout.arrange(
+            sizes: Array(repeating: PixelSize(width: 80, height: 160), count: 4))
+        let stitched = try LibraryStitchExporter.renderPNG(items: items, in: root)
+        let chunks = try ContainerInspector.pngChunkTypes(stitched)
+        let allowed: Set<String> = ["IHDR", "PLTE", "tRNS", "sRGB", "iCCP", "gAMA", "cHRM", "IDAT", "IEND"]
+        #expect(chunks.first == "IHDR" && chunks.last == "IEND")
+        #expect(Set(chunks).isSubset(of: allowed))
+        #expect(ContainerInspector.propertyKeys(stitched).isDisjoint(with: ["{Exif}", "{TIFF}", "{GPS}", "{IPTC}"]))
+        let source = try #require(CGImageSourceCreateWithData(stitched as CFData, nil))
+        let props = try #require(CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any])
+        #expect(props[kCGImagePropertyPixelWidth] as? Int == expectedPlan.canvasSize.width)
+        #expect(props[kCGImagePropertyPixelHeight] as? Int == expectedPlan.canvasSize.height)
+    }
+
+    @Test("readPinnedLibraryFileWithStamp accepts unchanged files and rejects same-size in-place rewrites")
+    func pinnedFileStampRejectsSameSizeRewrite() throws {
+        let root = try TestSupport.makeTemporaryDirectory()
+        defer { TestSupport.removeDirectory(root) }
+        let fileURL = root.appendingPathComponent("pinned.png")
+        try Data("abcd".utf8).write(to: fileURL)
+        let item = LibraryItem(
+            relativePath: "pinned.png", filename: "pinned.png", folderName: nil, createdAt: Date(), byteCount: 4)
+
+        let rootFD = try LibraryStore.openLibraryRoot(root)
+        defer { close(rootFD) }
+        let leafFD = try LibraryStore.openPinnedLibraryFile(item, inRootFD: rootFD)
+        defer { close(leafFD) }
+
+        let first = try LibraryStore.readPinnedLibraryFileWithStamp(leafFD)
+        #expect(first.data == Data("abcd".utf8))
+        let second = try LibraryStore.readPinnedLibraryFileWithStamp(leafFD, expectedStamp: first.stamp)
+        #expect(second.data == Data("abcd".utf8))
+
+        let writeFD = open(fileURL.path, O_WRONLY)
+        try #require(writeFD >= 0)
+        defer { close(writeFD) }
+        let replacement = Array("wxyz".utf8)
+        let written = replacement.withUnsafeBytes { raw -> Int in
+            pwrite(writeFD, raw.baseAddress, raw.count, 0)
+        }
+        try #require(written == replacement.count)
+        let future = Date().addingTimeInterval(2)
+        try FileManager.default.setAttributes([.modificationDate: future], ofItemAtPath: fileURL.path)
+
+        #expect(throws: LibraryStoreError.unsafePath) {
+            _ = try LibraryStore.readPinnedLibraryFileWithStamp(leafFD, expectedStamp: first.stamp)
         }
     }
 

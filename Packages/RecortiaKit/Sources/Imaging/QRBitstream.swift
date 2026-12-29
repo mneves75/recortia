@@ -86,50 +86,61 @@ package enum QRBitstream {
         var bytes = Data()
         while reader.remaining >= 4 {
             guard let mode = reader.read(4) else { return nil }
-            switch mode {
-            case 0b0000:
+            if mode == 0b0000 {
                 return Parse(bytes: bytes, hasStandardPadding: paddingIsStandard(&reader))
-            case 0b0001:
-                guard let count = reader.read(version.numericCountBits), decodeNumeric(count, &reader, into: &bytes)
-                else { return nil }
-            case 0b0010:
-                guard let count = reader.read(version.alphanumericCountBits),
-                    decodeAlphanumeric(count, &reader, into: &bytes)
-                else { return nil }
-            case 0b0100:
-                guard let count = reader.read(version.byteCountBits) else { return nil }
-                for _ in 0..<count {
-                    guard let byte = reader.read(8) else { return nil }
-                    bytes.append(UInt8(byte))
-                }
-            case 0b1000:
-                guard let count = reader.read(version.kanjiCountBits), decodeKanji(count, &reader, into: &bytes)
-                else { return nil }
-            case 0b0111:
-                // ECI designator (1-3 bytes). The designator selects an interpretation; the bytes
-                // themselves are the payload and are kept unchanged.
-                guard let first = reader.read(8) else { return nil }
-                if first & 0x80 == 0 { break }
-                if first & 0xC0 == 0x80 {
-                    guard reader.read(8) != nil else { return nil }
-                } else if first & 0xE0 == 0xC0 {
-                    guard reader.read(16) != nil else { return nil }
-                } else {
-                    return nil
-                }
-            case 0b0011:
-                guard reader.read(16) != nil else { return nil }  // structured append header
-            case 0b0101:
-                break  // FNC1 in first position
-            case 0b1001:
-                guard reader.read(8) != nil else { return nil }  // FNC1 application indicator
-            default:
-                return nil
             }
+            guard parseSegment(mode, version: version, &reader, into: &bytes) else { return nil }
         }
         // Stream full without a terminator: the leftover (fewer than four) bits must be zero.
         let leftover = reader.remaining
         return Parse(bytes: bytes, hasStandardPadding: reader.read(leftover) == 0)
+    }
+
+    private static func parseSegment(
+        _ mode: Int, version: VersionClass, _ reader: inout BitReader, into bytes: inout Data
+    ) -> Bool {
+        switch mode {
+        case 0b0001:
+            guard let count = reader.read(version.numericCountBits) else { return false }
+            return decodeNumeric(count, &reader, into: &bytes)
+        case 0b0010:
+            guard let count = reader.read(version.alphanumericCountBits) else { return false }
+            return decodeAlphanumeric(count, &reader, into: &bytes)
+        case 0b0100:
+            guard let count = reader.read(version.byteCountBits) else { return false }
+            return decodeBytes(count, &reader, into: &bytes)
+        case 0b1000:
+            guard let count = reader.read(version.kanjiCountBits) else { return false }
+            return decodeKanji(count, &reader, into: &bytes)
+        case 0b0111:
+            return skipECI(&reader)
+        case 0b0011:
+            return reader.read(16) != nil  // structured append header
+        case 0b0101:
+            return true  // FNC1 in first position
+        case 0b1001:
+            return reader.read(8) != nil  // FNC1 application indicator
+        default:
+            return false
+        }
+    }
+
+    private static func decodeBytes(_ count: Int, _ reader: inout BitReader, into bytes: inout Data) -> Bool {
+        for _ in 0..<count {
+            guard let byte = reader.read(8) else { return false }
+            bytes.append(UInt8(byte))
+        }
+        return true
+    }
+
+    /// ECI designator (1-3 bytes). The designator selects an interpretation; the bytes
+    /// themselves are the payload and are kept unchanged.
+    private static func skipECI(_ reader: inout BitReader) -> Bool {
+        guard let first = reader.read(8) else { return false }
+        if first & 0x80 == 0 { return true }
+        if first & 0xC0 == 0x80 { return reader.read(8) != nil }
+        if first & 0xE0 == 0xC0 { return reader.read(16) != nil }
+        return false
     }
 
     private static func paddingIsStandard(_ reader: inout BitReader) -> Bool {
