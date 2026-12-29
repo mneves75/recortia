@@ -11,8 +11,8 @@
     "date": "2026-12-28",
     "branch": "t3/4ed84bf9",
     "scope": "Window retain-cycle fixes and window-release E2E, streaming PNG thumbnails and pinned-FD EXIF-aware Library stitch (single-file streaming with size/mtime/ctime stamp validation), off-main Library refresh with reload action guards, 0.29.1 Pin Library-copy NoSilentLoss fix, EditorMaskingLifecycle.tla and SpecTrace.explore conformance drivers, 4x200-seed property tests, EditorInspectorView split, complexity refactoring, and CI/script test speedups, rebased over 0.29.2 (build 49).",
-    "status": "candidate",
-    "verification": "See progress.md (2026-12-28), docs/specs/hillclimb-2026-12-27/decision.tsv, hosted CI 52173128708 and hosted E2E 52173132151."
+    "status": "released",
+    "verification": "See progress.md (2026-12-28), docs/specs/hillclimb-2026-12-27/decision.tsv, PR #103, and https://github.com/mneves75/recortia/releases/tag/v0.30.0."
   },
   "previous_release_0_29_2": {
     "version": "0.29.2",

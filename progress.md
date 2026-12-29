@@ -1017,3 +1017,14 @@ Branch `t3/liquid-glass-redesign` from `origin/main` `5d5afb6`. Spec and evidenc
   `gate:independent-acceptance`).
 - Marcus waived those 7 open release controls (`"All done? Finish work. Merge all. Remove leftovers.
   Deploy"`). The waiver covers `0.30.0` only (`expires: 2027-01-15T00:00:00Z`).
+- Published on 2026-12-29 from `79deaf9` (#103, tag `v0.30.0`, build 50), DMG SHA-256
+  `3f93c4b7b46984152d6816e7b2adceecff9ad9d96662bc0d79236f66d5e1a7b7`. Apple accepted both the app
+  (`1ef88f06-a446-4e7f-97e0-5e01aae0cfda`) and the DMG (`fd067d1e-9008-4fce-aa25-33808d971eb2`), both
+  stapled. On `79deaf9`, hosted CI passed (run `52418138494`, after one rerun of a scheduling
+  timeout in `SensitiveTextSweepTests/cancelledSchedulerStartsNoTile()`), hosted bilingual E2E
+  passed (run `52418215348`), the local release gate passed with 1,339 package tests and 14 TLA+
+  specs, and hosted Macs with macOS 26 and 27 downloaded, verified, opened, and quit the release
+  without crash reports (run `52449055622`).
+- Installed and verified (`codesign`, `stapler`, `spctl`, launch, 0 crash reports) on both M5
+  (`/Applications/Recortia.app`, launched and quit cleanly) and `mac-mini` (running). The Homebrew
+  cask, in another repository, still offers 0.27.0.
