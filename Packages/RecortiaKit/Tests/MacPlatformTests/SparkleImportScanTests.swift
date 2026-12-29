@@ -65,11 +65,14 @@ enum SparkleScan {
         #"\bimport\s+(\w+\s+)?Sparkle\b"#, #"\bSparkle\."#, #"\bSPU[A-Z]\w*"#,
         #"\bSU(Appcast|Error|Sparkle|Updater|StandardVersionComparator|VersionComparison|VersionDisplay)\w*"#,
     ]
+    private static let compiledPatterns = patterns.map { try! NSRegularExpression(pattern: $0) }
 
     static func names(_ source: String) -> Bool {
+        guard source.contains("Sparkle") || source.contains("SPU") || source.contains("SU") else { return false }
         let code = source.split(separator: "\n", omittingEmptySubsequences: false)
-            .map { line in line.range(of: "//").map { String(line[..<$0.lowerBound]) } ?? String(line) }
+            .map { line in line.range(of: "//").map { line[..<$0.lowerBound] } ?? line }
             .joined(separator: "\n")
-        return patterns.contains { code.range(of: $0, options: .regularExpression) != nil }
+        let range = NSRange(code.startIndex..<code.endIndex, in: code)
+        return compiledPatterns.contains { $0.firstMatch(in: code, range: range) != nil }
     }
 }

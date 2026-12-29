@@ -188,16 +188,27 @@ public final class ImageImporter {
         slot = .importing
         defer { slot = .free }
         guard !Task.isCancelled else { throw .cancelled }
-        let data: Data
-        let origin: AssetOrigin
-        switch admission.source {
+        let (data, origin) = try await loadSourceData(for: admission.source)
+        if let pixelBudget {
+            try await checkDeclaredBudget(data, pixelBudget: pixelBudget)
+        }
+        guard !Task.isCancelled else { throw .cancelled }
+        let info = try await decodeAsset(data, origin: origin)
+        guard !Task.isCancelled else {
+            assets.release(info.id)
+            throw .cancelled
+        }
+        return info
+    }
+
+    private func loadSourceData(for source: ImportSource) async throws(ImportFailure) -> (Data, AssetOrigin) {
+        switch source {
         case .file(let url), .droppedFile(let url):
             do throws(ImportError) {
-                data = try await input.readFile(at: url)
+                return (try await input.readFile(at: url), .imported)
             } catch {
                 throw Task.isCancelled ? .cancelled : ImportFailure(error)
             }
-            origin = .imported
         case .pasteboard:
             let pasted: Data?
             do throws(ImportError) {
@@ -206,33 +217,28 @@ public final class ImageImporter {
                 throw Task.isCancelled ? .cancelled : ImportFailure(error)
             }
             guard let pasted else { throw .nothingToPaste }
-            data = pasted
-            origin = .pasted
+            return (pasted, .pasted)
         case .droppedData(let dropped):
-            data = dropped
-            origin = .imported
+            return (dropped, .imported)
         }
-        if let pixelBudget {
-            let size: PixelSize
-            do throws(ImportError) {
-                size = try await Self.declaredSize(data)
-            } catch {
-                throw Task.isCancelled ? .cancelled : ImportFailure(error)
-            }
-            guard let area = size.checkedArea, area <= pixelBudget else { throw .tooManyFiles }
-        }
-        guard !Task.isCancelled else { throw .cancelled }
-        let info: ImageAssetInfo
+    }
+
+    private func checkDeclaredBudget(_ data: Data, pixelBudget: Int) async throws(ImportFailure) {
+        let size: PixelSize
         do throws(ImportError) {
-            info = try await assets.importImage(data, origin: origin)
+            size = try await Self.declaredSize(data)
         } catch {
             throw Task.isCancelled ? .cancelled : ImportFailure(error)
         }
-        guard !Task.isCancelled else {
-            assets.release(info.id)
-            throw .cancelled
+        guard let area = size.checkedArea, area <= pixelBudget else { throw .tooManyFiles }
+    }
+
+    private func decodeAsset(_ data: Data, origin: AssetOrigin) async throws(ImportFailure) -> ImageAssetInfo {
+        do throws(ImportError) {
+            return try await assets.importImage(data, origin: origin)
+        } catch {
+            throw Task.isCancelled ? .cancelled : ImportFailure(error)
         }
-        return info
     }
 
     @concurrent private static func declaredSize(_ data: Data) async throws(ImportError) -> PixelSize {

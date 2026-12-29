@@ -179,19 +179,33 @@ enum RenderEngine {
         guard canvas.width.isFinite, canvas.height.isFinite, canvas.width > 0, canvas.height > 0 else {
             throw RenderError.invalidGeometry
         }
-        if presented, case .image(let assetID) = document.presentation.background {
-            guard let bgAsset = document.assets[assetID], let bgImage = sources[assetID] else {
-                throw RenderError.missingPixels
-            }
-            guard bgImage.width == bgAsset.pixelSize.width, bgImage.height == bgAsset.pixelSize.height else {
-                throw RenderError.invalidGeometry
-            }
-            // Defense-in-depth RED-01: never render a masked source asset directly as an unmasked background.
-            if document.masks.contains(where: { $0.sourceRegions[assetID] != nil }) {
-                throw RenderError.invalidGeometry
-            }
-        }
+        try validateBackground(document, sources: sources, presented: presented)
         guard document.presentation.placement.isValid else { throw RenderError.invalidGeometry }
+        try validateLayers(document, sources: sources)
+        try validateMasksAndObfuscations(document)
+        guard document.annotations.allSatisfy(AnnotationRenderer.isDrawable) else { throw RenderError.invalidGeometry }
+        if let crop = document.crop, !isFinite(crop) { throw RenderError.invalidGeometry }
+        try validatePresentation(document.presentation)
+        try validateCallouts(document.callouts)
+    }
+
+    private static func validateBackground(
+        _ document: Document, sources: [AssetID: CGImage], presented: Bool
+    ) throws(RenderError) {
+        guard presented, case .image(let assetID) = document.presentation.background else { return }
+        guard let bgAsset = document.assets[assetID], let bgImage = sources[assetID] else {
+            throw RenderError.missingPixels
+        }
+        guard bgImage.width == bgAsset.pixelSize.width, bgImage.height == bgAsset.pixelSize.height else {
+            throw RenderError.invalidGeometry
+        }
+        // Defense-in-depth RED-01: never render a masked source asset directly as an unmasked background.
+        if document.masks.contains(where: { $0.sourceRegions[assetID] != nil }) {
+            throw RenderError.invalidGeometry
+        }
+    }
+
+    private static func validateLayers(_ document: Document, sources: [AssetID: CGImage]) throws(RenderError) {
         for layer in document.layers {
             guard let asset = document.assets[layer.assetID] else { throw RenderError.unknownAsset }
             guard let image = sources[layer.assetID] else { throw RenderError.missingPixels }
@@ -208,6 +222,9 @@ enum RenderEngine {
                 else { throw RenderError.invalidGeometry }
             }
         }
+    }
+
+    private static func validateMasksAndObfuscations(_ document: Document) throws(RenderError) {
         for mask in document.masks {
             guard mask.fill.isOpaque else { throw RenderError.translucentSecureMask }
             guard isFinite(mask.outputRect), mask.sourceRegions.values.allSatisfy({ $0.allSatisfy(isSafe) }) else {
@@ -223,9 +240,9 @@ enum RenderEngine {
             }
             guard isFinite(obfuscation.rect), amount.isFinite, amount > 0 else { throw RenderError.invalidGeometry }
         }
-        guard document.annotations.allSatisfy(AnnotationRenderer.isDrawable) else { throw RenderError.invalidGeometry }
-        if let crop = document.crop, !isFinite(crop) { throw RenderError.invalidGeometry }
-        let presentation = document.presentation
+    }
+
+    private static func validatePresentation(_ presentation: Presentation) throws(RenderError) {
         guard presentation.padding.isFinite, presentation.padding >= 0, presentation.cornerRadius.isFinite,
             presentation.cornerRadius >= 0, presentation.border?.isValid != false,
             presentation.watermark?.isValid != false, presentation.inset?.isValid != false
@@ -238,7 +255,10 @@ enum RenderEngine {
         if case .linearGradient(_, _, let angle) = presentation.background, !angle.isFinite {
             throw RenderError.invalidGeometry
         }
-        for callout in document.callouts {
+    }
+
+    private static func validateCallouts(_ callouts: [Callout]) throws(RenderError) {
+        for callout in callouts {
             switch callout.kind {
             case .spotlight(let rect, let dim):
                 guard isFinite(rect), dim.isFinite else { throw RenderError.invalidGeometry }
@@ -297,50 +317,12 @@ enum RenderEngine {
         }
         add(fillRow)
         let outputBounds = PixelRect(x: 0, y: 0, width: outputSize.width, height: outputSize.height)
-        func maxEffectScratch(in bounds: PixelRect, transform: CGAffineTransform) -> Int {
-            let scaleFactor = abs(transform.a * transform.d - transform.b * transform.c).squareRoot()
-            var peak = 0
-            for obfuscation in document.obfuscations {
-                guard let area = PixelRect.outward(obfuscation.rect.cg.applying(transform), within: bounds) else {
-                    continue
-                }
-                switch obfuscation.style {
-                case .blur(let radius):
-                    let radii = RenderEffects.boxRadii(sigma: min(radius * scaleFactor, maxEffectRadius))
-                    let margin = radii.reduce(0, +)
-                    let regionWidth = min(bounds.width, area.width + 2 * margin)
-                    let regionHeight = min(bounds.height, area.height + 2 * margin)
-                    peak = max(
-                        peak,
-                        RenderEffects.blurScratchPixels(
-                            regionWidth: regionWidth, regionHeight: regionHeight, radii: radii))
-                case .pixelate:
-                    peak = max(peak, area.width * area.height)
-                case .erase:
-                    let ringPixels = (area.width + 2) * (area.height + 2)
-                    peak = max(peak, ringPixels + area.width * area.height)
-                }
-            }
-            return peak
-        }
-        var scratch = maxEffectScratch(in: outputBounds, transform: map)
-        for callout in document.callouts where drawsCallouts {
-            if case .magnifier(let source, let destination) = callout.kind,
-                let area = PixelRect.outward(destination.cg.applying(map), within: outputBounds)
-            {
-                let areaPixels = area.width * area.height
-                let magnifiedBounds = PixelRect(x: 0, y: 0, width: area.width, height: area.height)
-                let magnify = CGAffineTransform(translationX: -source.minX, y: -source.minY)
-                    .concatenating(
-                        CGAffineTransform(
-                            scaleX: destination.width / source.width, y: destination.height / source.height)
-                    )
-                    .concatenating(CGAffineTransform(translationX: destination.minX, y: destination.minY))
-                let magnifiedMap = magnify.concatenating(map)
-                    .concatenating(CGAffineTransform(translationX: -Double(area.x), y: -Double(area.y)))
-                let effectScratch = maxEffectScratch(in: magnifiedBounds, transform: magnifiedMap)
-                let (magnifierTotal, didOverflow) = areaPixels.addingReportingOverflow(effectScratch)
-                scratch = max(scratch, didOverflow ? Int.max : magnifierTotal)
+        var scratch = maxEffectScratch(for: document.obfuscations, in: outputBounds, transform: map)
+        if drawsCallouts {
+            for callout in document.callouts {
+                scratch = max(
+                    scratch,
+                    maxCalloutScratch(callout, obfuscations: document.obfuscations, in: outputBounds, transform: map))
             }
         }
         add(scratch)
@@ -348,6 +330,55 @@ enum RenderEngine {
         guard !overflow, !bytesOverflow, bytes <= limit else {
             throw RenderError.budgetExceeded(estimatedBytes: overflow || bytesOverflow ? Int.max : bytes, limit: limit)
         }
+    }
+
+    private static func maxEffectScratch(
+        for obfuscations: [CosmeticObfuscation], in bounds: PixelRect, transform: CGAffineTransform
+    ) -> Int {
+        let scaleFactor = abs(transform.a * transform.d - transform.b * transform.c).squareRoot()
+        var peak = 0
+        for obfuscation in obfuscations {
+            guard let area = PixelRect.outward(obfuscation.rect.cg.applying(transform), within: bounds) else {
+                continue
+            }
+            switch obfuscation.style {
+            case .blur(let radius):
+                let radii = RenderEffects.boxRadii(sigma: min(radius * scaleFactor, maxEffectRadius))
+                let margin = radii.reduce(0, +)
+                let regionWidth = min(bounds.width, area.width + 2 * margin)
+                let regionHeight = min(bounds.height, area.height + 2 * margin)
+                peak = max(
+                    peak,
+                    RenderEffects.blurScratchPixels(regionWidth: regionWidth, regionHeight: regionHeight, radii: radii))
+            case .pixelate:
+                peak = max(peak, area.width * area.height)
+            case .erase:
+                let ringPixels = (area.width + 2) * (area.height + 2)
+                peak = max(peak, ringPixels + area.width * area.height)
+            }
+        }
+        return peak
+    }
+
+    private static func maxCalloutScratch(
+        _ callout: Callout, obfuscations: [CosmeticObfuscation], in outputBounds: PixelRect,
+        transform map: CGAffineTransform
+    ) -> Int {
+        guard case .magnifier(let source, let destination) = callout.kind,
+            let area = PixelRect.outward(destination.cg.applying(map), within: outputBounds)
+        else { return 0 }
+        let areaPixels = area.width * area.height
+        let magnifiedBounds = PixelRect(x: 0, y: 0, width: area.width, height: area.height)
+        let magnify = CGAffineTransform(translationX: -source.minX, y: -source.minY)
+            .concatenating(
+                CGAffineTransform(scaleX: destination.width / source.width, y: destination.height / source.height)
+            )
+            .concatenating(CGAffineTransform(translationX: destination.minX, y: destination.minY))
+        let magnifiedMap = magnify.concatenating(map)
+            .concatenating(CGAffineTransform(translationX: -Double(area.x), y: -Double(area.y)))
+        let effectScratch = maxEffectScratch(for: obfuscations, in: magnifiedBounds, transform: magnifiedMap)
+        let (magnifierTotal, didOverflow) = areaPixels.addingReportingOverflow(effectScratch)
+        return didOverflow ? Int.max : magnifierTotal
     }
 
     // MARK: - Stages
@@ -359,19 +390,7 @@ enum RenderEngine {
     ) throws(RenderError) -> [CGImage] {
         var perAsset: [AssetID: CGImage] = [:]
         var result: [CGImage] = []
-        // A mask also covers, in source pixels, whatever layer lies under its output rectangle now
-        // (a layer added or moved there after the mask was drawn has no stored source regions), so
-        // those pixels are filled before any resampling can blend them into the mask's edge.
-        let underMasks: [(fill: RGBA, regions: [AssetID: [PixelRect]])]
-        if document.masks.isEmpty {
-            underMasks = []
-        } else {
-            do {
-                underMasks = try document.masks.map { ($0.fill, try document.sourceRegions(for: $0.outputRect)) }
-            } catch {
-                throw RenderError.invalidGeometry
-            }
-        }
+        let underMasks = try resolveUnderMasks(for: document)
         if presented, case .image(let assetID) = document.presentation.background {
             guard document.assets[assetID] != nil, sources[assetID] != nil else {
                 throw RenderError.missingPixels
@@ -380,45 +399,66 @@ enum RenderEngine {
         guard document.presentation.placement.isValid else { throw RenderError.invalidGeometry }
         for layer in document.layers {
             if Task.isCancelled { throw RenderError.canceled }
-            let sanitized: CGImage
-            if let cached = perAsset[layer.assetID] {
-                sanitized = cached
-            } else {
-                guard let raw = sources[layer.assetID] else { throw RenderError.missingPixels }
-                if document.masks.isEmpty {
-                    perAsset[layer.assetID] = raw
-                    sanitized = raw
-                } else {
-                    var raster = try RenderRaster(image: raw)
-                    for mask in document.masks {
-                        for region in mask.sourceRegions[layer.assetID] ?? [] { raster.fill(region, with: mask.fill) }
-                    }
-                    for mask in underMasks {
-                        for region in mask.regions[layer.assetID] ?? [] { raster.fill(region, with: mask.fill) }
-                    }
-                    guard let image = raster.makeImage() else { throw RenderError.allocationFailed }
-                    perAsset[layer.assetID] = image
-                    sanitized = image
-                }
-            }
+            let sanitized = try sanitizedAssetImage(
+                layer.assetID, document: document, sources: sources, underMasks: underMasks, cache: &perAsset)
             let full = PixelRect(x: 0, y: 0, width: sanitized.width, height: sanitized.height)
             guard let crop = layer.sourceCrop, crop != full else {
                 result.append(sanitized)
                 continue
             }
-            // A real copy, so resampling at the crop edge cannot read pixels outside the crop.
-            var cropped = try RenderRaster(width: crop.width, height: crop.height)
-            try cropped.withTopLeftContext { context in
-                context.setBlendMode(.copy)
-                context.interpolationQuality = .none
-                DrawingPrimitives.drawUpright(
-                    sanitized,
-                    in: CGRect(x: -crop.x, y: -crop.y, width: sanitized.width, height: sanitized.height), context)
-            }
-            guard let image = cropped.makeImage() else { throw RenderError.allocationFailed }
-            result.append(image)
+            result.append(try cropLayerImage(sanitized, to: crop))
         }
         return result
+    }
+
+    /// A mask also covers, in source pixels, whatever layer lies under its output rectangle now
+    /// (a layer added or moved there after the mask was drawn has no stored source regions), so
+    /// those pixels are filled before any resampling can blend them into the mask's edge.
+    private static func resolveUnderMasks(
+        for document: Document
+    ) throws(RenderError) -> [(fill: RGBA, regions: [AssetID: [PixelRect]])] {
+        guard !document.masks.isEmpty else { return [] }
+        do {
+            return try document.masks.map { ($0.fill, try document.sourceRegions(for: $0.outputRect)) }
+        } catch {
+            throw RenderError.invalidGeometry
+        }
+    }
+
+    private static func sanitizedAssetImage(
+        _ assetID: AssetID, document: Document, sources: [AssetID: CGImage],
+        underMasks: [(fill: RGBA, regions: [AssetID: [PixelRect]])], cache: inout [AssetID: CGImage]
+    ) throws(RenderError) -> CGImage {
+        if let cached = cache[assetID] { return cached }
+        guard let raw = sources[assetID] else { throw RenderError.missingPixels }
+        if document.masks.isEmpty {
+            cache[assetID] = raw
+            return raw
+        }
+        var raster = try RenderRaster(image: raw)
+        for mask in document.masks {
+            for region in mask.sourceRegions[assetID] ?? [] { raster.fill(region, with: mask.fill) }
+        }
+        for mask in underMasks {
+            for region in mask.regions[assetID] ?? [] { raster.fill(region, with: mask.fill) }
+        }
+        guard let image = raster.makeImage() else { throw RenderError.allocationFailed }
+        cache[assetID] = image
+        return image
+    }
+
+    /// A real copy, so resampling at the crop edge cannot read pixels outside the crop.
+    private static func cropLayerImage(_ sanitized: CGImage, to crop: PixelRect) throws(RenderError) -> CGImage {
+        var cropped = try RenderRaster(width: crop.width, height: crop.height)
+        try cropped.withTopLeftContext { context in
+            context.setBlendMode(.copy)
+            context.interpolationQuality = .none
+            DrawingPrimitives.drawUpright(
+                sanitized,
+                in: CGRect(x: -crop.x, y: -crop.y, width: sanitized.width, height: sanitized.height), context)
+        }
+        guard let image = cropped.makeImage() else { throw RenderError.allocationFailed }
+        return image
     }
 
     /// Sanitized layers, then cosmetic effects sampled from that composite.

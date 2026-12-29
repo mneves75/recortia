@@ -217,7 +217,9 @@ extension EditorModel {
         clearQR()
         baseImage = nil
         outputPreview = nil
+        clearTransientCaches()
         let kept = keepsDocument ? session.withoutHistory() : nil
+        session = session.withoutHistory()
         let held = kept.map { Set($0.document.assets.keys) } ?? []
         for id in knownAssets where !held.contains(id) { environment.assets.release(id) }
         knownAssets = []

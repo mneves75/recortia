@@ -5,6 +5,16 @@
   "status": "beta_implemented_awaiting_manual_validation",
   "policy": "FR-01 through FR-14 implementation was approved on 2026-09-26; FR-15 GitHub upload and local test installation on 2026-10-01. No task is complete without recorded verification; other providers, FR-16, publishing and live-data access require separate authorization.",
   "current_candidate": {
+    "version": "0.30.0",
+    "app_version": "0.30.0",
+    "build": 50,
+    "date": "2026-12-28",
+    "branch": "t3/4ed84bf9",
+    "scope": "Window retain-cycle fixes and window-release E2E, streaming PNG thumbnails and pinned-FD EXIF-aware Library stitch (single-file streaming with size/mtime/ctime stamp validation), off-main Library refresh with reload action guards, 0.29.1 Pin Library-copy NoSilentLoss fix, EditorMaskingLifecycle.tla and SpecTrace.explore conformance drivers, 4x200-seed property tests, EditorInspectorView split, complexity refactoring, and CI/script test speedups, rebased over 0.29.2 (build 49).",
+    "status": "candidate",
+    "verification": "See progress.md (2026-12-28), docs/specs/hillclimb-2026-12-27/decision.tsv, hosted CI 52173128708 and hosted E2E 52173132151."
+  },
+  "previous_release_0_29_2": {
     "version": "0.29.2",
     "app_version": "0.29.2",
     "build": 49,

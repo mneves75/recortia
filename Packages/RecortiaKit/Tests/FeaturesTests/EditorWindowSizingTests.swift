@@ -17,4 +17,30 @@ struct EditorWindowSizingTests {
             remembered: Size(width: .nan, height: 700), visibleFrame: laptop)
         #expect(corrupted == Size(width: 1100, height: 720))
     }
+
+    @Test("Property (200 SplitMix64 seeds): initialContentSize always fits visibleFrame and respects minimum")
+    func sizingClampProperty() {
+        let minSize = EditorWindowSizing.minimumContentSize
+        for seed in 0..<200 {
+            var rng = SplitMix64(seed: UInt64(seed) &+ 0x512E_0001)
+            let vw = Double.random(in: 900...6016, using: &rng)
+            let vh = Double.random(in: 600...3384, using: &rng)
+            let visible = Size<DesktopSpace>(width: vw, height: vh)
+            let remembered: Size<DesktopSpace>? =
+                switch Int.random(in: 0...4, using: &rng) {
+                case 0: nil
+                case 1: Size(width: .infinity, height: 700)
+                case 2: Size(width: -100, height: 700)
+                default:
+                    Size(
+                        width: Double.random(in: 100...8000, using: &rng),
+                        height: Double.random(in: 100...5000, using: &rng))
+                }
+            let result = EditorWindowSizing.initialContentSize(remembered: remembered, visibleFrame: visible)
+            #expect(result.width.isFinite && result.height.isFinite)
+            #expect(result.width <= vw * 0.92 + 1e-6 && result.height <= vh * 0.92 + 1e-6)
+            if vw * 0.92 >= minSize.width { #expect(result.width >= minSize.width - 1e-6) }
+            if vh * 0.92 >= minSize.height { #expect(result.height >= minSize.height - 1e-6) }
+        }
+    }
 }

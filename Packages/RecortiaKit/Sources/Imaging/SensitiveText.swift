@@ -185,50 +185,76 @@ public struct SensitiveTextMatcher: Sendable {
             var i = 0
             while i < count {
                 let b = unsafe ptr[i]
-                if b == 0x40 {
-                    hasAt = true
-                } else if b == 0x2B {
-                    hasPlus = true
-                } else if b == 0x2D {
-                    hasHyphen = true
-                } else if b == 0x5F {
-                    hasUnderscore = true
-                } else if b >= 0x30 && b <= 0x39 {
-                    asciiDigits += 1
-                } else if b >= 0xC4 {
-                    hasHighUnicode = true
-                } else if b == 0x2E {
+                switch b {
+                case 0x40: hasAt = true
+                case 0x2B: hasPlus = true
+                case 0x2D: hasHyphen = true
+                case 0x5F: hasUnderscore = true
+                case 0x30...0x39: asciiDigits += 1
+                case 0xC4...: hasHighUnicode = true
+                case 0x2E:
                     hasDot = true
-                    if !hasLostAtTail, i + 2 < count {
-                        let b1 = unsafe ptr[i + 1] | 0x20
-                        let b2 = unsafe ptr[i + 2] | 0x20
-                        if b1 == 0x6D && b2 == 0x65 {
-                            hasLostAtTail = true
-                        } else if i + 3 < count, b1 == 0x63 && b2 == 0x6F, (unsafe ptr[i + 3] | 0x20) == 0x6D {
-                            hasLostAtTail = true
-                        }
+                    unsafe scanLostAtTail(at: i, ptr: ptr, count: count)
+                case 0x65:
+                    if !hasJWTMarker, i + 2 < count, unsafe ptr[i + 1] == 0x79, unsafe ptr[i + 2] == 0x4A {
+                        hasJWTMarker = true
                     }
-                } else if b == 0x65, !hasJWTMarker, i + 2 < count {
-                    let b1 = unsafe ptr[i + 1]
-                    let b2 = unsafe ptr[i + 2]
-                    if b1 == 0x79 && b2 == 0x4A { hasJWTMarker = true }
-                } else if b == 0x41, !hasAWSMarker, i + 3 < count {
-                    let b1 = unsafe ptr[i + 1]
-                    if b1 == 0x4B || b1 == 0x53 || b1 == 0x47 || b1 == 0x49 || b1 == 0x52 || b1 == 0x4E {
-                        hasAWSMarker = true
-                    }
-                } else if (b | 0x20) == 0x62, !hasBearerMarker, i + 5 < count {
-                    let b1 = unsafe ptr[i + 1] | 0x20
-                    let b2 = unsafe ptr[i + 2] | 0x20
-                    let b3 = unsafe ptr[i + 3] | 0x20
-                    let b4 = unsafe ptr[i + 4] | 0x20
-                    let b5 = unsafe ptr[i + 5] | 0x20
-                    if b1 == 0x65 && b2 == 0x61 && b3 == 0x72 && b4 == 0x65 && b5 == 0x72 {
-                        hasBearerMarker = true
-                    }
+                case 0x41:
+                    unsafe scanAWSMarker(at: i, ptr: ptr, count: count)
+                case 0x42, 0x62:
+                    unsafe scanBearerMarker(at: i, ptr: ptr, count: count)
+                default:
+                    break
                 }
                 i += 1
             }
+        }
+
+        @inline(__always)
+        private mutating func scanLostAtTail(at i: Int, ptr: UnsafePointer<UInt8>, count: Int) {
+            guard !hasLostAtTail, i + 2 < count else { return }
+            let b1 = unsafe ptr[i + 1] | 0x20
+            let b2 = unsafe ptr[i + 2] | 0x20
+            if b1 == 0x6D && b2 == 0x65 {
+                hasLostAtTail = true
+            } else if i + 3 < count, b1 == 0x63 && b2 == 0x6F, (unsafe ptr[i + 3] | 0x20) == 0x6D {
+                hasLostAtTail = true
+            }
+        }
+
+        @inline(__always)
+        private mutating func scanAWSMarker(at i: Int, ptr: UnsafePointer<UInt8>, count: Int) {
+            guard !hasAWSMarker, i + 3 < count else { return }
+            let b1 = unsafe ptr[i + 1]
+            if b1 == 0x4B || b1 == 0x53 || b1 == 0x47 || b1 == 0x49 || b1 == 0x52 || b1 == 0x4E {
+                hasAWSMarker = true
+            }
+        }
+
+        @inline(__always)
+        private mutating func scanBearerMarker(at i: Int, ptr: UnsafePointer<UInt8>, count: Int) {
+            guard !hasBearerMarker, i + 5 < count else { return }
+            let b1 = unsafe ptr[i + 1] | 0x20
+            let b2 = unsafe ptr[i + 2] | 0x20
+            let b3 = unsafe ptr[i + 3] | 0x20
+            let b4 = unsafe ptr[i + 4] | 0x20
+            let b5 = unsafe ptr[i + 5] | 0x20
+            if b1 == 0x65 && b2 == 0x61 && b3 == 0x72 && b4 == 0x65 && b5 == 0x72 {
+                hasBearerMarker = true
+            }
+        }
+
+        @inline(__always)
+        func hasAnyCandidate(for kinds: Set<SensitiveTextKind>) -> Bool {
+            if kinds.contains(.email), hasAt || hasLostAtTail { return true }
+            if kinds.contains(.phone), hasHighUnicode || asciiDigits >= 8 { return true }
+            if kinds.contains(.paymentCard), asciiDigits >= 13 { return true }
+            if kinds.contains(.credential),
+                hasUnderscore || hasHyphen || (hasJWTMarker && hasDot) || hasBearerMarker || hasAWSMarker
+            {
+                return true
+            }
+            return false
         }
 
         @inline(__always)
@@ -254,15 +280,8 @@ public struct SensitiveTextMatcher: Sendable {
     ) -> [SensitiveTextMatch] {
         guard !kinds.isEmpty, !text.isEmpty else { return [] }
         let features = LineFeatures(scanning: text)
+        guard features.hasAnyCandidate(for: kinds) else { return [] }
         let wantEmailAt = kinds.contains(.email) && features.hasAt
-        let wantEmailLostAt = kinds.contains(.email) && features.hasLostAtTail
-        let wantPhone = kinds.contains(.phone) && (features.hasHighUnicode || features.asciiDigits >= 8)
-        let wantCard = kinds.contains(.paymentCard) && features.asciiDigits >= 13
-        let wantCredential =
-            kinds.contains(.credential)
-            && (features.hasUnderscore || features.hasHyphen || (features.hasJWTMarker && features.hasDot)
-                || features.hasBearerMarker || features.hasAWSMarker)
-        guard wantEmailAt || wantEmailLostAt || wantPhone || wantCard || wantCredential else { return [] }
         let source = text as NSString
         let bridged = source as String
         var found: [(kind: SensitiveTextKind, range: NSRange)] = []

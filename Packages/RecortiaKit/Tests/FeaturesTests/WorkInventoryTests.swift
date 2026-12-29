@@ -21,6 +21,7 @@ struct WorkInventoryTests {
         "loadThumbnail": "a Library row draws its own file (LibraryThumbnail.tla)",
         "makeCarouselSnapshots": "what exportCarouselSlices asks the exporter for",
         "openRequests": "calls openFiles for each request",
+        "reloadOffMain": "lists Library rows only while the folder and listing revision still match",
     ]
 
     /// Async service calls that no `Work` waits for.
@@ -41,7 +42,7 @@ struct WorkInventoryTests {
         "App/CaptureMenu.swift pendingChoice": .ends(by: "captureMenu.dropPendingChoice()"),
         "App/AppModel.swift heldShortcutWatch": .goesOn("only asks whether another app gave a shortcut back"),
         "Pins/PinPanels.swift hoverFade": .goesOn("fades the buttons of a pin"),
-        "Editor/EditorInspectorView.swift pending": .goesOn("draws the previews of the framing recipes"),
+        "Editor/EditorInspectorControls.swift pending": .goesOn("draws the previews of the framing recipes"),
     ]
 
     /// Functions of `AppModel` that start a task without counting it, so that Recortia can quit in between.

@@ -29,6 +29,12 @@ public enum LibraryStitchExportError: Error, Equatable, Sendable {
 /// - Renders through `StitchRenderer` (`ExportEncoder`) so the output PNG contains zero ancillary
 ///   metadata chunks and publishes via `POSIXFileSystem.save`.
 public enum LibraryStitchExporter {
+    private struct PinnedSource {
+        let fd: Int32
+        let canonicalSize: PixelSize
+        let stamp: LibraryStore.PinnedFileStamp
+    }
+
     public static let maxTotalSourcePixels = 160_000_000
 
     static func renderPNG(
@@ -44,40 +50,79 @@ public enum LibraryStitchExporter {
         }
         defer { close(rootFD) }
 
-        var images: [CGImage] = []
-        images.reserveCapacity(items.count)
+        var pinned: [PinnedSource] = []
+        pinned.reserveCapacity(items.count)
+        defer { for source in pinned { close(source.fd) } }
         var cumulativePixels = 0
 
         for item in items {
-            let bytes: Data
+            let fd: Int32
             do throws(LibraryStoreError) {
-                bytes = try LibraryStore.readBoundedLibraryFile(item, inRootFD: rootFD, listedBy: identities)
+                fd = try LibraryStore.openPinnedLibraryFile(item, inRootFD: rootFD, listedBy: identities)
             } catch {
                 throw error == .changed ? .changed : .unsafePath
             }
-
-            let decoded: DecodedImage
-            do {
-                decoded = try autoreleasepool {
-                    try ImageDecoder.decode(bytes)
+            let sizeResult: Result<(PixelSize, LibraryStore.PinnedFileStamp), LibraryStitchExportError> =
+                autoreleasepool {
+                    let read: (data: Data, stamp: LibraryStore.PinnedFileStamp)
+                    do throws(LibraryStoreError) {
+                        read = try LibraryStore.readPinnedLibraryFileWithStamp(fd)
+                    } catch {
+                        return .failure(.unsafePath)
+                    }
+                    do throws(ImportError) {
+                        return .success((try ImageHeader.canonicalPixelSize(read.data), read.stamp))
+                    } catch {
+                        return .failure(.unreadableItem)
+                    }
                 }
-            } catch {
+            let size: PixelSize
+            let stamp: LibraryStore.PinnedFileStamp
+            switch sizeResult {
+            case .success(let value):
+                (size, stamp) = value
+            case .failure(let error):
+                close(fd)
+                throw error
+            }
+
+            let (itemPixels, itemOverflow) = size.width.multipliedReportingOverflow(by: size.height)
+            guard !itemOverflow else {
+                close(fd)
                 throw .unreadableItem
             }
-
-            let (itemPixels, itemOverflow) = decoded.image.width.multipliedReportingOverflow(by: decoded.image.height)
-            guard !itemOverflow else { throw .unreadableItem }
             let (nextTotal, totalOverflow) = cumulativePixels.addingReportingOverflow(itemPixels)
-            guard !totalOverflow, nextTotal <= maxTotalSourcePixels else { throw .budgetExceeded }
+            guard !totalOverflow, nextTotal <= maxTotalSourcePixels else {
+                close(fd)
+                throw .budgetExceeded
+            }
             cumulativePixels = nextTotal
-            images.append(decoded.image)
+            pinned.append(PinnedSource(fd: fd, canonicalSize: size, stamp: stamp))
         }
 
+        var loadError: LibraryStitchExportError?
         do {
             return try autoreleasepool {
-                try StitchRenderer.renderPNG(images: images)
+                try StitchRenderer.renderPNG(sizes: pinned.map(\.canonicalSize)) { index throws(StitchRenderError) in
+                    let bytes: Data
+                    do throws(LibraryStoreError) {
+                        bytes = try LibraryStore.readPinnedLibraryFileWithStamp(
+                            pinned[index].fd, expectedStamp: pinned[index].stamp
+                        ).data
+                    } catch {
+                        loadError = .unsafePath
+                        throw .renderFailed
+                    }
+                    do throws(ImportError) {
+                        return try ImageDecoder.decode(bytes).image
+                    } catch {
+                        loadError = .unreadableItem
+                        throw .renderFailed
+                    }
+                }
             }
         } catch let error as StitchRenderError {
+            if let loadError { throw loadError }
             switch error {
             case .layout(.invalidCount): throw .invalidCount
             case .layout(.invalidSize): throw .unreadableItem

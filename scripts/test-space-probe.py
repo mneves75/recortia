@@ -26,12 +26,13 @@ if args[2] == "host.swift":
 else:
     out.write_text('''#!/bin/sh
 [ "$1" = "$PROBE_SILENT_VARIANT" ] && exit 0
+[ -n "$READY_FILE" ] && : > "$READY_FILE"
 # Like the real probe: measure only after the host's fullscreen signal; no signal is a failed control.
 i=0
 while [ ! -f "$FULLSCREEN_FILE" ]; do
   i=$((i + 1))
-  [ $i -gt 30 ] && {{ printf '{{"error":"host never entered fullscreen"}}\\\\n'; exit 3; }}
-  sleep 0.1
+  [ $i -gt 10 ] && {{ printf '{{"error":"host never entered fullscreen"}}\\\\n'; exit 3; }}
+  sleep 0.02
 done
 case "$PROBE_BEHAVIOUR" in
   report) printf '{{"hostEnteredFullScreen":true,"hostFrontBefore":true,"mode":"%s","spaceChanges":0,"variant":"%s"}}\\\\n' "$2" "$1" ;;
@@ -70,7 +71,8 @@ class SpaceProbeRunTests(unittest.TestCase):
             ["/bin/zsh", str(self.root / "scripts/space-probe/run.sh"), *arguments],
             capture_output=True, text=True, timeout=60,
             env={"PATH": f"{self.bin}:/usr/bin:/bin", "PROBE_BEHAVIOUR": behaviour,
-                 "PROBE_SILENT_VARIANT": silent, "HOST_NO_FULLSCREEN": "" if host_fullscreen else "1"},
+                 "PROBE_SILENT_VARIANT": silent, "HOST_NO_FULLSCREEN": "" if host_fullscreen else "1",
+                 "SPACE_PROBE_SETTLE_SECONDS": "0", "SPACE_PROBE_POLL_SECONDS": "0.02"},
         )
 
     def test_a_host_that_never_enters_fullscreen_fails_the_control(self) -> None:

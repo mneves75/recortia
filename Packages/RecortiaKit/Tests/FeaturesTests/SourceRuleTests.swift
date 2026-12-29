@@ -107,7 +107,7 @@ struct SourceRuleTests {
                 "App/AppServices.swift": 1, "Editor/EditorPreview.swift": 1,
                 // These only fade, dismiss or refresh something on screen. One that dismisses must check that it
                 // is still the notice it was started for: the next one can look exactly the same.
-                "Pins/PinPanels.swift": 2, "Editor/EditorInspectorView.swift": 1, "Editor/EditorRootView.swift": 1,
+                "Pins/PinPanels.swift": 2, "Editor/EditorInspectorControls.swift": 1, "Editor/EditorRootView.swift": 1,
                 // Asks again whether another app gave a shortcut back, and whether the display changed.
                 "App/AppModel.swift": 1, "MacPlatform/ScrollFrameSource.swift": 1,
             ],
@@ -119,7 +119,8 @@ struct SourceRuleTests {
                 "[weak model] or [value] in each action, and the picture behind the menu, not under it: SwiftUI never lets go of either once the menu was opened",
             pattern: #"\.contextMenu\s*(?:\{|\((?!for:))"#,
             allowed: [
-                "Editor/EditorSidebarView.swift": 1, "Editor/EditorInspectorView.swift": 1, "Pins/PinPanels.swift": 1,
+                "Editor/EditorSidebarView.swift": 1, "Editor/EditorInspectorFormatSections.swift": 1,
+                "Pins/PinPanels.swift": 1,
                 "Library/LibraryView.swift": 1,
             ],
             wrong: [".contextMenu { Button(title) { model.deleteSelection() } }"],
@@ -133,8 +134,9 @@ struct SourceRuleTests {
                 "App/AppModel.swift": 9,
                 // Asks a model that a lock and sleep stop.
                 "Capture/QuickActionsPanel.swift": 1, "Editor/EditorCanvasView.swift": 1,
-                "Editor/EditorWindowManager.swift": 7, "Editor/EditorInspectorView.swift": 4,
-                "Pins/PinPanels.swift": 2, "Library/LibraryView.swift": 3, "Scroll/ScrollUIController.swift": 2,
+                "Editor/EditorWindowManager.swift": 7, "Editor/EditorInspectorImageSections.swift": 4,
+                "Pins/PinPanels.swift": 2, "Library/LibraryView.swift": 4, "Scroll/ScrollUIController.swift": 2,
+                "Library/LibraryWindowController.swift": 1,
                 // Comes back to the main actor with an answer, or on a later turn, and looks again there.
                 "App/AppPresence.swift": 1, "App/DragChip.swift": 1, "App/FilePanelPresenter.swift": 1,
                 "App/GlobalShortcuts.swift": 1, "App/ObservationLoop.swift": 1, "App/StatusBarController.swift": 1,
@@ -183,7 +185,7 @@ struct SourceRuleTests {
                 // Without them the page is not scrolled by itself, which the session says.
                 "App/LiveScrolling.swift": 2,
                 // The model keeps the failure, and the window shows it.
-                "Library/LibraryView.swift": 3, "Editor/EditorInspectorView.swift": 2,
+                "Library/LibraryView.swift": 3, "Editor/EditorInspectorImageSections.swift": 2,
                 // Previews in Xcode.
                 "Pins/PinPanels.swift": 1, "Editor/EditorPreview.swift": 1,
             ],
@@ -260,7 +262,7 @@ struct SourceRuleTests {
                 #"\.disabled\([^\n]*\b(?:isExporting|isMaskingPending|isClosed|textEditing|showsOutputPreview|isActing|\w+ == \.running)\b"#,
             allowed: [
                 // Every field and button of the inspector while masks are drawn, and the two readers of the image.
-                "Editor/EditorInspectorView.swift": 2,
+                "Editor/EditorInspectorView.swift": 1, "Editor/EditorInspectorImageSections.swift": 1,
                 // The buttons beside the one that is acting.
                 "Capture/QuickActionsPanel.swift": 1,
             ],
@@ -421,7 +423,7 @@ struct SourceRuleTests {
             name: "Sections open through one control",
             instead: "InspectorDisclosureButton, whose title opens it and which tells VoiceOver its state",
             pattern: #"\bDisclosureGroup\b|\.rotationEffect\("#,
-            allowed: ["Editor/EditorInspectorView.swift": 1],
+            allowed: ["Editor/EditorInspectorFormatSections.swift": 1],
             wrong: ["DisclosureGroup(isExpanded: $isOpen) {}"],
             right: ["InspectorDisclosureButton(title: title, expanded: $isOpen)"]),
         Rule(

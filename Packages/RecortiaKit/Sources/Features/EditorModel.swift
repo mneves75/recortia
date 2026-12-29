@@ -193,6 +193,18 @@ public final class EditorModel {
         exportSlotWaiters.resumeAll(returning: ())
     }
 
+    func clearTransientCaches() {
+        listItemsMemo = nil
+        textMetricsMemo.removeAll()
+        curvedArrowValidityMemo.removeAll()
+        installedBaseKey = nil
+        failedBaseKey = nil
+        installedOutputKey = nil
+        failedOutputKey = nil
+        failedCanvasDraw = nil
+        automaticExportBaseline = nil
+    }
+
     public var document: Document { session.document }
     public var canUndo: Bool { admitsHistoryStep && session.canUndo }
     public var canRedo: Bool { admitsHistoryStep && session.canRedo }
@@ -1072,44 +1084,12 @@ public final class EditorModel {
     /// Places `item` into `rect` (resize handles and the inspector's x/y/width/height fields).
     /// Image layers keep their aspect ratio: the width decides the uniform scale.
     static func setFrame(_ document: inout Document, item: EditorItemID, to rect: Rect<DocumentSpace>) throws {
-        guard rect.isValid else {
-            throw DocumentError.invalidGeometry
-        }
-        if rect.width == 0 || rect.height == 0 {
-            guard rect.width > 0 || rect.height > 0, case .annotation(let id) = item,
-                let annotation = document.annotations.first(where: { $0.id == id })
-            else { throw DocumentError.invalidGeometry }
-            switch annotation.kind {
-            case .line, .arrow: break
-            default: throw DocumentError.invalidGeometry
-            }
-        }
+        try validateFrameRect(rect, in: document, for: item)
         switch item {
         case .annotation(let id):
-            guard let index = document.annotations.firstIndex(where: { $0.id == id }) else { return }
-            let annotation = document.annotations[index]
-            guard let original = EditorGeometry.frame(of: annotation) else { throw DocumentError.invalidGeometry }
-            let resized = annotation.resized(from: original, to: rect)
-            guard EditorGeometry.frame(of: resized) != nil else { throw DocumentError.invalidGeometry }
-            try validateArrow(resized)
-            if case .line(let start, let end) = resized.kind {
-                guard start.isFinite, end.isFinite, resized.bounds.isValid else {
-                    throw DocumentError.invalidGeometry
-                }
-            }
-            document.annotations[index] = resized
+            try setAnnotationFrame(&document, id: id, to: rect)
         case .layer(let id):
-            guard let index = document.layers.firstIndex(where: { $0.id == id }),
-                let asset = document.assets[document.layers[index].assetID]
-            else { return }
-            let bounds = document.layers[index].documentBounds(assetSize: asset.pixelSize)
-            guard bounds.width > 0 else { throw DocumentError.invalidGeometry }
-            let scale = document.layers[index].placement.scale * rect.width / bounds.width
-            guard scale.isFinite, scale > 0 else { throw DocumentError.invalidScale }
-            document.layers[index].placement.scale = scale
-            let resized = document.layers[index].documentBounds(assetSize: asset.pixelSize)
-            document.layers[index].placement.translation = document.layers[index].placement.translation.offset(
-                dx: rect.minX - resized.minX, dy: rect.minY - resized.minY)
+            try setLayerFrame(&document, id: id, to: rect)
         case .mask(let id):
             guard let index = document.masks.firstIndex(where: { $0.id == id }) else { return }
             try setMaskRect(&document, index: index, rect)
@@ -1117,12 +1097,61 @@ public final class EditorModel {
             guard let index = document.obfuscations.firstIndex(where: { $0.id == id }) else { return }
             document.obfuscations[index].rect = rect
         case .callout(let id):
-            guard let index = document.callouts.firstIndex(where: { $0.id == id }) else { return }
-            switch document.callouts[index].kind {
-            case .spotlight(_, let dim): document.callouts[index].kind = .spotlight(rect, dimOpacity: dim)
-            case .magnifier(let source, _):
-                document.callouts[index].kind = .magnifier(source: source, destination: rect)
+            setCalloutFrame(&document, id: id, to: rect)
+        }
+    }
+
+    private static func validateFrameRect(
+        _ rect: Rect<DocumentSpace>, in document: Document, for item: EditorItemID
+    ) throws {
+        guard rect.isValid else { throw DocumentError.invalidGeometry }
+        guard rect.width == 0 || rect.height == 0 else { return }
+        guard rect.width > 0 || rect.height > 0, case .annotation(let id) = item,
+            let annotation = document.annotations.first(where: { $0.id == id })
+        else { throw DocumentError.invalidGeometry }
+        switch annotation.kind {
+        case .line, .arrow: break
+        default: throw DocumentError.invalidGeometry
+        }
+    }
+
+    private static func setAnnotationFrame(
+        _ document: inout Document, id: AnnotationID, to rect: Rect<DocumentSpace>
+    ) throws {
+        guard let index = document.annotations.firstIndex(where: { $0.id == id }) else { return }
+        let annotation = document.annotations[index]
+        guard let original = EditorGeometry.frame(of: annotation) else { throw DocumentError.invalidGeometry }
+        let resized = annotation.resized(from: original, to: rect)
+        guard EditorGeometry.frame(of: resized) != nil else { throw DocumentError.invalidGeometry }
+        try validateArrow(resized)
+        if case .line(let start, let end) = resized.kind {
+            guard start.isFinite, end.isFinite, resized.bounds.isValid else {
+                throw DocumentError.invalidGeometry
             }
+        }
+        document.annotations[index] = resized
+    }
+
+    private static func setLayerFrame(_ document: inout Document, id: LayerID, to rect: Rect<DocumentSpace>) throws {
+        guard let index = document.layers.firstIndex(where: { $0.id == id }),
+            let asset = document.assets[document.layers[index].assetID]
+        else { return }
+        let bounds = document.layers[index].documentBounds(assetSize: asset.pixelSize)
+        guard bounds.width > 0 else { throw DocumentError.invalidGeometry }
+        let scale = document.layers[index].placement.scale * rect.width / bounds.width
+        guard scale.isFinite, scale > 0 else { throw DocumentError.invalidScale }
+        document.layers[index].placement.scale = scale
+        let resized = document.layers[index].documentBounds(assetSize: asset.pixelSize)
+        document.layers[index].placement.translation = document.layers[index].placement.translation.offset(
+            dx: rect.minX - resized.minX, dy: rect.minY - resized.minY)
+    }
+
+    private static func setCalloutFrame(_ document: inout Document, id: CalloutID, to rect: Rect<DocumentSpace>) {
+        guard let index = document.callouts.firstIndex(where: { $0.id == id }) else { return }
+        switch document.callouts[index].kind {
+        case .spotlight(_, let dim): document.callouts[index].kind = .spotlight(rect, dimOpacity: dim)
+        case .magnifier(let source, _):
+            document.callouts[index].kind = .magnifier(source: source, destination: rect)
         }
     }
 

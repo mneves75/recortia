@@ -200,6 +200,9 @@
                 id: "canvas-drop", title: "A canvas drop survives the drag pasteboard clearing",
                 run: EditorFixScenarios.dropOutlivesPasteboard),
             E2EScenario(
+                id: "window-release", title: "Closed editors, panels, Settings, and Onboarding release their memory",
+                run: WindowReleaseScenarios.windowRelease),
+            E2EScenario(
                 id: "library", title: "Local library toolbar, Light/Dark chrome, search and Undo Trash",
                 run: LibraryScenarios.library),
         ]

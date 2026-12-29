@@ -68,6 +68,41 @@ On 2026-10-16 the repository history was squashed into one commit and the releas
   `docs/specs/regression-guardrails/README.md`.
 - Stop a build on any warning, and run the app scenarios on pull requests that touch the app.
 
+## [0.30.0] - 2026-12-28
+
+Build 50.
+
+- Release closed editor, pin, Settings, Onboarding, scrolling review, and Library windows cleanly
+  instead of retaining their AppKit/SwiftUI hierarchies in memory (breaking the editor toolbar
+  retain cycle and dropping cached Library thumbnails and hosted view controllers on close). Added
+  the permanent `window-release` E2E scenario.
+- Stream PNG Library thumbnails directly via a validated single-pass box filter (cutting 5K
+  metadata-free PNG incremental footprint by 98.0%, 50.4×, and pixel buffer by 206×; 11.4× on the
+  EXIF-metadata ImageIO fallback), enforcing identical `SEC-43` container, `iCCP`, animation,
+  palette (including 256-entry indexed PNGs), and inflation-bomb checks. Bound concurrent Library
+  thumbnail decoding to 4 slots and validate generation across coalesced callers.
+- Switch Library stitch to two-pass streaming over pinned file descriptors and canonical EXIF
+  dimensions (supporting EXIF orientations 5–8, cutting 12×1440p stitch peak RAM by 28.4%, streaming
+  one pinned file at a time — ≤64 MiB read buffer, with at most one transient chunk-strip copy in
+  `DecodeContainerHeaders.decodableBytes` when withheld ancillary chunks are removed, vs. up to
+  768 MiB for 12 retained files — and checking pinned `size`/`mtime`/`ctime` across both passes).
+  Add per-page `autoreleasepool` scoping in `LibraryPDFExporter`.
+- Refresh the Library window off the main actor (`reloadOffMain`) with stale-revision retry,
+  folder-identity checks, and action guards (`isReloading`) that disable destructive and export
+  actions until the fresh scan applies.
+- Fix the `0.29.1` Library-copy silent-drop edge cases: report real copy failures whenever
+  screen-permission denial was not already shown for that capture, revoke the Library lease
+  immediately on permission loss in automatic Pin, and report permission denial once on late
+  permission loss after pinning completes.
+- Add `EditorMaskingLifecycle.tla` (independent `autoState`, `textRunning`, and `closed` state,
+  catching 4 planted bugs; 14/14 specs total) and real `SpecTrace.explore` conformance drivers for
+  `EditorMaskingLifecycle`, `LibraryThumbnail`, and `LibraryArchive` (single-writer full and
+  two-writer concurrency), plus 4×200-seed SplitMix64 property tests (`ExportLease`,
+  `RegionPrecision`, `EditorWindowSizing`, `LibraryStore`).
+- Decompose top cognitive-complexity hotspots, split `EditorInspectorView.swift` (2,105 LOC) into
+  5 cohesive section files (max 812 LOC), cache SPM checkouts in CI `package-tests`, and speed up
+  static scan tests (17.0×: 31.0 s → 1.82 s) and Python script test suites (5.9×: 86.52 s → 14.68 s).
+
 ## [0.29.2] - 2026-12-27
 
 Build 49.

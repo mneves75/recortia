@@ -27,6 +27,12 @@ public enum ImageHeader {
         case nil: throw .unsupportedFormat
         }
     }
+
+    /// Returns the display pixel size after applying EXIF orientation (swapping axes for
+    /// orientations 5–8) through the same container validation path as `ImageDecoder.decode`.
+    public static func canonicalPixelSize(_ data: Data) throws(ImportError) -> PixelSize {
+        try ImageDecoder.canonicalPixelSize(data)
+    }
 }
 
 enum DecodeFormat: Equatable {

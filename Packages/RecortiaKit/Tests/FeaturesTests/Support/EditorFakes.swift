@@ -105,7 +105,7 @@ final class FakeSensitiveText: SensitiveTextService {
 
     func sensitiveRegions(in asset: ImageAssetInfo) async throws -> [PixelRect] {
         requests.append(asset)
-        return try await answer(regions)
+        return try await answer { self.regions }
     }
 
     func textLineRegions(
@@ -113,17 +113,17 @@ final class FakeSensitiveText: SensitiveTextService {
     ) async throws -> [PixelRect] {
         lineRequests.append(area)
         hiddenRequests.append(hidden)
-        return try await answer(await reader?(asset.id, area, hidden) ?? lines)
+        return try await answer { await self.reader?(asset.id, area, hidden) ?? self.lines }
     }
 
-    private func answer(_ result: [PixelRect]) async throws -> [PixelRect] {
+    private func answer(_ result: () async -> [PixelRect]) async throws -> [PixelRect] {
         if let pending { await pending.wait() }
         if Task.isCancelled {
             observedCancellation = true
             throw CancellationError()
         }
         if let error { throw error }
-        return result
+        return await result()
     }
 }
 

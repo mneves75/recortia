@@ -53,6 +53,7 @@ jobs:
         with:
           cache: tests
           sources: ${{ hashFiles('Packages/RecortiaKit/**') }}
+          packages: .build/dd-tests/SourcePackages
       - name: Package tests
         run: scripts/test-packages.sh
 

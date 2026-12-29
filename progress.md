@@ -951,6 +951,73 @@ Branch `t3/liquid-glass-redesign` from `origin/main` `5d5afb6`. Spec and evidenc
 - Next: #103 (0.30.0) starts from `4979ded`, also says build 49 and conflicts with `main` in 16 files. It needs
   `main` merged in and build 50.
 
+## 2026-12-27 — 0.30.0 source candidate (build 50; memory, streaming imaging, formal verification, CI speedups)
+
+- Branch `t3/4ed84bf9` (originally from `4979ded`, now integrating `0.29.2` build `49` at
+  `ea2dec3` and published record `8178ba8`); full plan and measured ledger live in
+  `docs/specs/hillclimb-2026-12-27/{plan.md,decision.tsv,pruned-tests.md,rules-or-model-audit.md}`.
+- Track 1 (`0d24426`): broke editor toolbar retain cycle and released closed editor, pin, Settings,
+  Onboarding, scrolling review, and Library windows; permanent `window-release` E2E went from 15
+  leaks to 0 (`26014 ms` vs `43146 ms`).
+- Track 2 (`fb66b6e`): streaming `DecodePNGDirect.decodeThumbnailIfEligible` cut 5K metadata-free
+  PNG `phys_footprint` delta from 58.61 MiB to 1.16 MiB (50.4×; 206× pixel buffer; 377.7 ms vs
+  919.6 ms), EXIF fallback from 115.05 MiB to 10.13 MiB (11.4×), and 12×1440p stitch peak RAM from
+  530.6 MiB to 379.7 MiB (-28.4%, identical SHA-256).
+- Track 3 (`de3bf7c`): cached SPM checkouts in CI `package-tests`, sped static regex scans from
+  31.0 s to 1.82 s (17.0×), and sped the 11-suite Python script gate from 86.52 s to 14.68 s (5.9×).
+- Track 4 (`aaf1c9c`): added `EditorMaskingLifecycle.tla`, Library/masking conformance drivers,
+  `0.29.1` `LibraryCopyPermissionState` regression fix, and seeded SplitMix64 property tests.
+- Track 5 (`2d01583`): decomposed 12 complexity hotspots (`cccc` cognitive sum 9,194 → 9,064, max
+  49 → 39), split `EditorInspectorView.swift` (2,105 LOC → 5 files, max 812 LOC), audited 1,143
+  `@Test` functions via `mneves-prune-tests`, and wrote `rules-or-model-audit.md`.
+- Round 1 `gpt-6.3-astra` two-axis review fixes (`3a926b6`): eliminated the P0 `UInt8(paletteCount)`
+  trap on 256-entry PNGs, added `ImageHeader.canonicalPixelSize` + single-file pinned-FD streaming
+  in `LibraryStitchExporter` (fixing EXIF 5–8 and streaming one pinned file at a time: ≤64 MiB read
+  buffer, with at most one transient chunk-strip copy when withheld ancillary chunks are removed,
+  vs. up to 768 MiB for 12 retained files), fixed late automatic-Pin Library permission loss
+  (`NoSilentLoss`), validated thumbnail generation across coalesced callers, moved Library
+  open/refresh off-main (`reloadOffMain`) and released its hosted `contentViewController` on close,
+  upgraded `EditorMaskingLifecycle.tla` and all conformance drivers to real `SpecTrace.explore`
+  checks, upgraded `LibraryStoreTests` to a 200-seed sweep, hardened `Scenarios+WindowRelease` /
+  `Scenarios+Library` / `Scenarios+CaptureVisibility`, and corrected ledger descriptions.
+- Round 2 `gpt-6.3-astra` review fixes (`ff5e34e`): blocked stale Library destructive and export
+  actions while `reloadOffMain` is in flight (`isReloading` + `activeReloadCount` + UI disabling +
+  suspended-scan same-name replacement regression test), fixed `FakeSensitiveText.answer` lazy
+  post-suspension capture and verified exact cover-mask replacement (`coverID` removed,
+  `.textLinesCovered(1)`, selected line mask) in `EditorMaskingConformanceTests`, switched
+  `LibraryConcurrencyTests` to deterministic `waiterCount == 1` + `#require(gate.resolve(...))`,
+  added `PinnedFileStamp` (`size`/`mtime`/`ctime`) pre/post-read validation in `LibraryStore` and
+  `LibraryStitchExporter` with a same-size in-place rewrite test, asserted exact
+  `[.capture(.permissionDenied)]` in `Scenarios+Library`, and corrected memory-bound/ledger text.
+  Signed dry run on `f82d6ce` passed (`Recortia-0.30.0-dev-20261227T194152Z-3854.dmg`, SHA-256
+  `02cc392d8348562636d8d68e1d417e06ff2488b13286ca554122fa205b37ede4`; artifact trashed after recording).
+- Merge of `ea2dec3` (`0.29.2`, build `49`) into `0.30.0` (build `50`) plus fixes for the three
+  hosted regressions caught on `f82d6ce`/`ff5e34e`: nested `$0` in `LibraryConcurrencyTests`,
+  re-fetching the reopened onboarding window in `Scenarios+Shell`, and clearing
+  `contentViewController` before `toolbar` without clearing `delegate`/`self.window` inside
+  `windowWillClose` (`EditorWindowManager`, `SettingsWindowController`, `OnboardingView`,
+  `ScrollUIController`). Hosted bilingual E2E passed 76/76 in both languages on `a6daac2` (run
+  `52165284538`) and on `68eb7af` (run `52170546237`).
+- Local console was locked during verification (`CGSSessionScreenIsLocked: True`), so full
+  bilingual E2E runs on hosted Macs via `e2e.yml`. Local heavy builds were paused until 18:30
+  `-03:00` per peer coordination. Source candidate `0.30.0` (build 50) is awaiting final hosted
+  CI/E2E, local gate after pause, exact-SHA scanner logs, and Round 2 `mneves-security` gate before
+  merge or release.
+
+## 2026-12-28 — 0.30.0 release preparation (build 50)
+
+- Final candidate checks on `d4bc81b` (tree `8ea29b7d`): hosted CI `52173128708` (5/5, 1,320
+  tests, 11/11 script suites, 14/14 TLA+), hosted bilingual E2E `52173132151` (`76/76` pt-BR and
+  `76/76` en, 257 screenshots each), local `./init.sh check --unsigned` (1,339 package tests incl.
+  Vision OCR, 14/14 TLA+, 972 strings), local `scripts/check-release-build.sh` (0 test markers),
+  exact-SHA Gitleaks (0 leaks in range/diff; 2 historical synthetic fixtures reviewed), and Trivy
+  0.77.0 (0 vulns across 4 shipping `Package.resolved` files, `SEC-13` closed).
+- Round 2 `mneves-security` gate (`gpt-6.3-astra`) found 0 confirmed vulnerabilities and 7 open
+  controls (`gate:audit`, `SEC-11`, `SEC-12`, `SEC-17`, `SEC-18`, `gate:stable-os`,
+  `gate:independent-acceptance`).
+- Marcus waived those 7 open release controls (`"All done? Finish work. Merge all. Remove leftovers.
+  Deploy"`). The waiver covers `0.30.0` only (`expires: 2027-01-15T00:00:00Z`).
+
 ## 2026-12-28 — Regression checks (PR #105)
 
 - Classified 321 historical defects through 0.29.2. General rules caught 289 of 316 eligible cases
