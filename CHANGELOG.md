@@ -15,9 +15,9 @@ On 2026-10-16 the repository history was squashed into one commit and the releas
 
 ## [Unreleased]
 
-## [0.30.0] - 2026-12-27
+## [0.30.0] - 2026-12-28
 
-Source candidate; build 50.
+Build 50.
 
 - Release closed editor, pin, Settings, Onboarding, scrolling review, and Library windows cleanly
   instead of retaining their AppKit/SwiftUI hierarchies in memory (breaking the editor toolbar

@@ -1003,3 +1003,17 @@ Branch `t3/liquid-glass-redesign` from `origin/main` `5d5afb6`. Spec and evidenc
   `-03:00` per peer coordination. Source candidate `0.30.0` (build 50) is awaiting final hosted
   CI/E2E, local gate after pause, exact-SHA scanner logs, and Round 2 `mneves-security` gate before
   merge or release.
+
+## 2026-12-28 — 0.30.0 release preparation (build 50)
+
+- Final candidate checks on `d4bc81b` (tree `8ea29b7d`): hosted CI `52173128708` (5/5, 1,320
+  tests, 11/11 script suites, 14/14 TLA+), hosted bilingual E2E `52173132151` (`76/76` pt-BR and
+  `76/76` en, 257 screenshots each), local `./init.sh check --unsigned` (1,339 package tests incl.
+  Vision OCR, 14/14 TLA+, 972 strings), local `scripts/check-release-build.sh` (0 test markers),
+  exact-SHA Gitleaks (0 leaks in range/diff; 2 historical synthetic fixtures reviewed), and Trivy
+  0.77.0 (0 vulns across 4 shipping `Package.resolved` files, `SEC-13` closed).
+- Round 2 `mneves-security` gate (`gpt-6.3-astra`) found 0 confirmed vulnerabilities and 7 open
+  controls (`gate:audit`, `SEC-11`, `SEC-12`, `SEC-17`, `SEC-18`, `gate:stable-os`,
+  `gate:independent-acceptance`).
+- Marcus waived those 7 open release controls (`"All done? Finish work. Merge all. Remove leftovers.
+  Deploy"`). The waiver covers `0.30.0` only (`expires: 2027-01-15T00:00:00Z`).

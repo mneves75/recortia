@@ -4,17 +4,17 @@
   "research_date": "2026-09-26",
   "status": "beta_implemented_awaiting_manual_validation",
   "policy": "FR-01 through FR-14 implementation was approved on 2026-09-26; FR-15 GitHub upload and local test installation on 2026-10-01. No task is complete without recorded verification; other providers, FR-16, publishing and live-data access require separate authorization.",
-  "source_candidate_0_30_0": {
+  "current_candidate": {
     "version": "0.30.0",
     "app_version": "0.30.0",
     "build": 50,
-    "date": "2026-12-27",
+    "date": "2026-12-28",
     "branch": "t3/4ed84bf9",
     "scope": "Window retain-cycle fixes and window-release E2E, streaming PNG thumbnails and pinned-FD EXIF-aware Library stitch (single-file streaming with size/mtime/ctime stamp validation), off-main Library refresh with reload action guards, 0.29.1 Pin Library-copy NoSilentLoss fix, EditorMaskingLifecycle.tla and SpecTrace.explore conformance drivers, 4x200-seed property tests, EditorInspectorView split, complexity refactoring, and CI/script test speedups, rebased over 0.29.2 (build 49).",
-    "status": "source_candidate",
-    "verification": "See progress.md (2026-12-27) and docs/specs/hillclimb-2026-12-27/decision.tsv. Signed dry run passed on f82d6ce (SHA-256 02cc392d8348562636d8d68e1d417e06ff2488b13286ca554122fa205b37ede4). Integrated 0.29.2 (ea2dec3, build 49) and published record 8178ba8 into build 50; hosted bilingual E2E passed 76/76 on a6daac2 (52165284538) and 68eb7af (52170546237). Awaiting final hosted CI/E2E, local gate after pause, scanner logs, and Round 2 mneves-security gate. Published release is 0.29.2 (build 49)."
+    "status": "candidate",
+    "verification": "See progress.md (2026-12-28), docs/specs/hillclimb-2026-12-27/decision.tsv, hosted CI 52173128708 and hosted E2E 52173132151."
   },
-  "current_candidate": {
+  "previous_release_0_29_2": {
     "version": "0.29.2",
     "app_version": "0.29.2",
     "build": 49,
