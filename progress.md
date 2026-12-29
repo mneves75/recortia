@@ -959,5 +959,10 @@ Branch `t3/liquid-glass-redesign` from `origin/main` `5d5afb6`. Spec and evidenc
   The first compact sample missed a regression after the in-flight step fix. A 3,200-seed run identified
   seeds 2400, 1086 and 766 for scrolling past a confirmed end. Seed 3144 checks a step still in flight.
 - Checked the Swift session against ScrollSession.tla. Everystate visited 100 states and rejected 13
-  planted faults. The editor failure and Library swap suites passed locally. Hosted builds and both E2E
-  languages must still run on the updated PR.
+  planted faults. The editor failure and Library swap suites passed locally.
+- On hosted macOS 27.0.1 the layout audit crashed while reading the accessibility label of selectable
+  text in the color picker. Reading the value of static text views kept their frame checks and let both
+  color scenarios finish. Interactive controls still require accessible names.
+- At `838782f`, [CI](https://github.com/mneves75/recortia/actions/runs/52412647959) passed all five jobs
+  including 1,369 package tests. The [E2E run](https://github.com/mneves75/recortia/actions/runs/52412647998)
+  passed 79 of 79 scenarios in each of English and Brazilian Portuguese, with 266 screenshots per language.
