@@ -248,7 +248,7 @@
             harness.app.perform(.captureRegion)
             try context.require(
                 "the late-withdrawal region for the pin is captured",
-                capture.commitRegion(
+                capture.commitRegionNow(
                     E2EActions.desktopRect(SyntheticDesktop.notesWindow), on: harness.capture.display))
             try context.require(
                 "the late-withdrawal pin appears",
