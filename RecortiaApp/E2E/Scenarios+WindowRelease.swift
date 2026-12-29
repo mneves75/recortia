@@ -134,7 +134,7 @@
             context.check(
                 "library cached thumbnail before close",
                 loadedThumbWasNonNil && libraryModel.cachedThumbnailCount == 1)
-            weak var libraryHostRef = libraryWindow.contentViewController
+            weak let libraryHostRef = libraryWindow.contentViewController
             try context.require("library hosted view controller exists", libraryHostRef != nil)
             try? await Task.sleep(for: .milliseconds(200))
             libraryWindow.close()
