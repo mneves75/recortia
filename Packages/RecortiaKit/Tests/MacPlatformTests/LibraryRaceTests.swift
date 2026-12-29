@@ -30,15 +30,22 @@ struct LibraryRaceTests {
 
     /// Swaps the two files from before `work` starts until it returns. On a thread of its own: beside other
     /// tests, a dispatch queue can leave the swaps waiting until the work is over.
-    private static func swapping<Result>(_ a: URL, _ b: URL, while work: () throws -> Result) rethrows -> Result {
+    private static func swapping<Result>(
+        _ a: URL, _ b: URL, inBursts: Bool = false, while work: () throws -> Result
+    ) rethrows -> Result {
         let flag = Flag(), swapped = DispatchSemaphore(value: 0), ended = DispatchSemaphore(value: 0)
         let (first, second) = (a.path, b.path)
         let rival = Thread {
             let result = unsafe renamex_np(first, second, UInt32(RENAME_SWAP))
             if result != 0 { Issue.record("The initial file swap failed") }
             swapped.signal()
+            // Stitch checks ctime across two reads. An odd burst alternates which file stays
+            // put long enough for both reads, while still racing exports during the burst.
+            var swaps = 0
             while !flag.isOver.load(ordering: .relaxed) {
                 _ = unsafe renamex_np(first, second, UInt32(RENAME_SWAP))
+                swaps += 1
+                if inBursts && swaps.isMultiple(of: 63) { Thread.sleep(forTimeInterval: 0.002) }
             }
             ended.signal()
         }
@@ -64,7 +71,7 @@ struct LibraryRaceTests {
         try #require(items.count == 2)
         let expected = try LibraryStitchExporter.renderPNG(items: items, in: folder, listedBy: identities)
         var exported = 0, refused = 0
-        try Self.swapping(a, hidden) {
+        try Self.swapping(a, hidden, inBursts: true) {
             // A count of tries says nothing about how often the rival got the processor.
             let end = ContinuousClock.now + .seconds(60)
             while exported < 400 || refused < 400, ContinuousClock.now < end {

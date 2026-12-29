@@ -297,7 +297,7 @@ public struct LibraryStore: Sendable {
         guard unsafe fstat(leafFD, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else { throw .unsafePath }
         guard st.st_size > 0, st.st_size <= Int64(ImportLimits.maxCompressedBytes) else { throw .unsafePath }
         let stamp = PinnedFileStamp(st)
-        if let expectedStamp, expectedStamp != stamp { throw .unsafePath }
+        if let expectedStamp, expectedStamp != stamp { throw .changed }
 
         let targetCount = Int(st.st_size)
         var data = Data(count: targetCount)
@@ -320,9 +320,8 @@ public struct LibraryStore: Sendable {
         }
         guard readOK else { throw .unsafePath }
         var after = stat()
-        guard unsafe fstat(leafFD, &after) == 0, (after.st_mode & S_IFMT) == S_IFREG,
-            PinnedFileStamp(after) == stamp
-        else { throw .unsafePath }
+        guard unsafe fstat(leafFD, &after) == 0, (after.st_mode & S_IFMT) == S_IFREG else { throw .unsafePath }
+        guard PinnedFileStamp(after) == stamp else { throw .changed }
         return (data, stamp)
     }
 

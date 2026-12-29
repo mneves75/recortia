@@ -181,7 +181,7 @@ struct LibraryStitchExporterTests {
         let future = Date().addingTimeInterval(2)
         try FileManager.default.setAttributes([.modificationDate: future], ofItemAtPath: fileURL.path)
 
-        #expect(throws: LibraryStoreError.unsafePath) {
+        #expect(throws: LibraryStoreError.changed) {
             _ = try LibraryStore.readPinnedLibraryFileWithStamp(leafFD, expectedStamp: first.stamp)
         }
     }

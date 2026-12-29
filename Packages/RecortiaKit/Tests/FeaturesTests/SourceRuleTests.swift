@@ -55,7 +55,8 @@ struct SourceRuleTests {
             instead: "ImageDecoder, which limits the size, applies the orientation and drops the metadata",
             pattern:
                 #"\bCGImageSourceCreate\w*\(|\b(?:NSImage|CIImage)\((?:contentsOf|contentsOfFile|byReferencing|data):"#,
-            allowed: ["Imaging/DecodeImage.swift": 2, "App/DragChip.swift": 1],
+            // One validated source, one full decode and one bounded thumbnail decode.
+            allowed: ["Imaging/DecodeImage.swift": 3, "App/DragChip.swift": 1],
             wrong: ["CGImageSourceCreateWithData(data, nil)", "NSImage(contentsOf: url)"],
             right: ["ImageDecoder.decode(data)", "NSImage(cgImage: image, size: size)"]),
         Rule(

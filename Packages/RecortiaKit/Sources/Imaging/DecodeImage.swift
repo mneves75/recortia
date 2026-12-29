@@ -81,6 +81,10 @@ public enum ImageDecoder {
         }
 
         let validated = try prepareImageSource(decodable, format: format, header: header)
+        return try decodeFullImage(validated)
+    }
+
+    private static func decodeFullImage(_ validated: ValidatedImageSource) throws(ImportError) -> DecodedImage {
         let decodeOptions =
             [kCGImageSourceShouldCache: false, kCGImageSourceShouldCacheImmediately: false] as CFDictionary
         guard let image = CGImageSourceCreateImageAtIndex(validated.source, 0, decodeOptions),
@@ -118,12 +122,7 @@ public enum ImageDecoder {
 
         let validated = try prepareImageSource(decodable, format: format, header: header)
         if max(validated.width, validated.height) <= maxPixelSize {
-            let decodeOptions =
-                [kCGImageSourceShouldCache: false, kCGImageSourceShouldCacheImmediately: false] as CFDictionary
-            guard let image = CGImageSourceCreateImageAtIndex(validated.source, 0, decodeOptions),
-                image.width == validated.width, image.height == validated.height
-            else { throw ImportError.corrupt }
-            return try canonical(image, orientation: validated.orientation)
+            return try decodeFullImage(validated)
         }
 
         let thumbOptions =
