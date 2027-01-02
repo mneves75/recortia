@@ -664,7 +664,7 @@ public struct LibraryStore: Sendable {
         }
     }
 
-    private static func enumerateDirectoryFallback(
+    static func enumerateDirectoryFallback(
         fd: Int32, folderName: String?, collectSubdirs: inout [String], into found: inout [Found]
     ) throws(LibraryStoreError) {
         let dupFD = dup(fd)
@@ -675,20 +675,21 @@ public struct LibraryStore: Sendable {
         }
         defer { unsafe closedir(dir) }
         unsafe rewinddir(dir)
+        guard let dNameOffset = MemoryLayout<dirent>.offset(of: \.d_name) else { throw .invalidRoot }
         let wantSubdirs = folderName == nil
         while let entry = unsafe readdir(dir) {
             let dType = unsafe entry.pointee.d_type
             if dType == UInt8(DT_LNK) { continue }
+            let reclen = Int(unsafe entry.pointee.d_reclen)
             let nameLen = Int(unsafe entry.pointee.d_namlen)
-            guard nameLen > 0 else { continue }
-            let name: String? = withUnsafeBytes(of: unsafe entry.pointee.d_name) { raw in
-                guard let ptr = unsafe raw.baseAddress?.assumingMemoryBound(to: UInt8.self),
-                    nameLen <= raw.count, (unsafe ptr[0]) != 0x2E
-                else { return nil }
-                if dType == UInt8(DT_REG), !(unsafe hasAllowedExtension(ptr, length: nameLen)) { return nil }
-                return unsafe String(decoding: UnsafeBufferPointer(start: ptr, count: nameLen), as: UTF8.self)
-            }
-            guard let name else { continue }
+            guard nameLen > 0, dNameOffset + nameLen <= reclen else { continue }
+            // Read `d_name` in place strictly within `d_reclen`; copying `entry.pointee.d_name`
+            // by value would read all 1,024 bytes past short variable-length `dirent` records.
+            let namePtr = unsafe UnsafeRawPointer(entry).advanced(by: dNameOffset)
+                .assumingMemoryBound(to: UInt8.self)
+            guard (unsafe namePtr[0]) != 0x2E else { continue }
+            if dType == UInt8(DT_REG), !(unsafe hasAllowedExtension(namePtr, length: nameLen)) { continue }
+            let name = unsafe String(decoding: UnsafeBufferPointer(start: namePtr, count: nameLen), as: UTF8.self)
             var st = stat()
             guard unsafe fstatat(fd, name, &st, AT_SYMLINK_NOFOLLOW) == 0 else { continue }
             let kind = st.st_mode & S_IFMT

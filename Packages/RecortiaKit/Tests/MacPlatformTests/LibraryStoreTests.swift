@@ -341,4 +341,30 @@ struct LibraryStoreTests {
             #expect(outcome == .needsFallback)
         }
     }
+
+    @Test("Fallback readdir enumeration reads d_name in place without OOB and matches scan output")
+    func fallbackEnumerationMatchesScanWithoutOOB() throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let sub = root.appendingPathComponent("Safari", isDirectory: true)
+        try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
+        let payload = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+        for i in 0..<200 {
+            try payload.write(to: root.appendingPathComponent("a\(i).png"))
+        }
+        try Data("skip".utf8).write(to: root.appendingPathComponent("readme.txt"))
+        try payload.write(to: root.appendingPathComponent(".hidden.png"))
+        try FileManager.default.createSymbolicLink(
+            at: root.appendingPathComponent("sym.png"), withDestinationURL: root.appendingPathComponent("a0.png"))
+
+        let rootFD = try LibraryStore.openLibraryRoot(root)
+        defer { close(rootFD) }
+        var subdirs: [String] = []
+        var found: [LibraryStore.Found] = []
+        try LibraryStore.enumerateDirectoryFallback(
+            fd: rootFD, folderName: nil, collectSubdirs: &subdirs, into: &found)
+        #expect(subdirs == ["Safari"])
+        #expect(found.count == 200)
+        #expect(Set(found.map(\.filename)) == Set((0..<200).map { "a\($0).png" }))
+    }
 }
