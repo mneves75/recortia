@@ -1,7 +1,9 @@
+import Darwin
 import Domain
 import Foundation
-import MacPlatform
 import Testing
+
+@testable import MacPlatform
 
 @Suite("Opt-in sanitized local library store (ADR-015)")
 struct LibraryStoreTests {
@@ -207,5 +209,162 @@ struct LibraryStoreTests {
             }
             expectedIDs = byName
         }
+    }
+
+    @Test("getattrlistbulk scan pins exact ScanIdentities for openPinnedLibraryFile and trash")
+    func getattrlistbulkMatchesStatAndFiltersExtensions() throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let sub = root.appendingPathComponent("Xcode", isDirectory: true)
+        try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
+
+        let payload = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+        try payload.write(to: root.appendingPathComponent("shot.PNG"))
+        try payload.write(to: root.appendingPathComponent("photo.JpEg"))
+        try payload.write(to: sub.appendingPathComponent("nested.heic"))
+        try Data("ignore me".utf8).write(to: root.appendingPathComponent("notes.txt"))
+        try payload.write(to: root.appendingPathComponent(".dot.png"))
+
+        let store = LibraryStore()
+        var identities = LibraryStore.ScanIdentities()
+        let items = try store.scan(root: root, identities: &identities)
+        #expect(Set(items.map(\.relativePath)) == ["shot.PNG", "photo.JpEg", "Xcode/nested.heic"])
+
+        // Every scanned item's getattrlistbulk identity (dev/ino/size/mtime/ctime) must match fstat in openPinnedLibraryFile.
+        let rootFD = try LibraryStore.openLibraryRoot(root)
+        defer { close(rootFD) }
+        for item in items {
+            let fd = try LibraryStore.openPinnedLibraryFile(item, inRootFD: rootFD, listedBy: identities)
+            close(fd)
+        }
+
+        // Replacing one file on disk must fail closed with `.changed` under the prior ScanIdentities.
+        let target = try #require(items.first(where: { $0.relativePath == "shot.PNG" }))
+        let replaced = payload + Data([0x01, 0x02])
+        try replaced.write(to: root.appendingPathComponent("shot.PNG"), options: .atomic)
+        #expect(throws: LibraryStoreError.changed) {
+            let fd = try LibraryStore.openPinnedLibraryFile(target, inRootFD: rootFD, listedBy: identities)
+            close(fd)
+        }
+        let trashChanged = try store.trash([target], in: root, listedBy: identities)
+        #expect(trashChanged.error == .changed)
+        #expect(trashChanged.records.isEmpty)
+    }
+
+    @Test("getattrlistbulk parser triggers fallback on omitted attributes, ATTR_CMN_ERROR, or truncated records")
+    func parseBulkRecordFailsClosedToFallback() {
+        func makeRecord(commonattr: UInt32, fileattr: UInt32, truncateTo: Int? = nil) -> [UInt8] {
+            var bytes = [UInt8]()
+            func append<T>(_ value: T) {
+                var v = value
+                withUnsafeBytes(of: &v) { bytes.append(contentsOf: $0) }
+            }
+            let nameBytes = Array("shot.png\0".utf8)
+            append(UInt32(0))  // length placeholder
+            var aset = attribute_set_t()
+            aset.commonattr = commonattr
+            aset.fileattr = fileattr
+            append(aset)
+            let nameRefPos = bytes.count
+            let fixedAfterNameRef =
+                MemoryLayout<attrreference_t>.size + MemoryLayout<dev_t>.size + MemoryLayout<fsobj_type_t>.size
+                + MemoryLayout<timespec>.size + MemoryLayout<timespec>.size + MemoryLayout<UInt64>.size
+                + MemoryLayout<off_t>.size
+            append(attrreference_t(attr_dataoffset: Int32(fixedAfterNameRef), attr_length: UInt32(nameBytes.count)))
+            append(dev_t(1))
+            append(fsobj_type_t(VREG.rawValue))
+            append(timespec(tv_sec: 1_790_000_000, tv_nsec: 0))
+            append(timespec(tv_sec: 1_790_000_000, tv_nsec: 0))
+            append(UInt64(42))
+            append(off_t(128))
+            _ = nameRefPos
+            bytes.append(contentsOf: nameBytes)
+            let finalLen = truncateTo ?? bytes.count
+            if finalLen < bytes.count { bytes = Array(bytes.prefix(finalLen)) }
+            var len32 = UInt32(bytes.count)
+            withUnsafeBytes(of: &len32) { raw in
+                for i in 0..<4 { bytes[i] = raw[i] }
+            }
+            return bytes
+        }
+
+        // Valid complete record parses as `.file`.
+        let valid = makeRecord(
+            commonattr: LibraryStore.bulkRequiredCommon, fileattr: LibraryStore.bulkRequiredFile)
+        valid.withUnsafeBytes { raw in
+            var found: LibraryStore.Found?
+            let (_, outcome) = unsafe LibraryStore.parseBulkRecord(
+                in: raw, at: 0, folderName: nil, wantSubdirs: true, foundOut: &found)
+            #expect(outcome == .file(relativePath: "shot.png", filename: "shot.png"))
+            #expect(found?.meta.size == 128)
+        }
+
+        // Missing ATTR_CMN_CHGTIME must return `.needsFallback` rather than silently dropping the file.
+        let missingCtime = makeRecord(
+            commonattr: LibraryStore.bulkRequiredCommon & ~UInt32(ATTR_CMN_CHGTIME),
+            fileattr: LibraryStore.bulkRequiredFile)
+        missingCtime.withUnsafeBytes { raw in
+            var found: LibraryStore.Found?
+            let (_, outcome) = unsafe LibraryStore.parseBulkRecord(
+                in: raw, at: 0, folderName: nil, wantSubdirs: true, foundOut: &found)
+            #expect(outcome == .needsFallback)
+        }
+
+        // Missing ATTR_FILE_DATALENGTH on VREG must return `.needsFallback`.
+        let missingSize = makeRecord(commonattr: LibraryStore.bulkRequiredCommon, fileattr: 0)
+        missingSize.withUnsafeBytes { raw in
+            var found: LibraryStore.Found?
+            let (_, outcome) = unsafe LibraryStore.parseBulkRecord(
+                in: raw, at: 0, folderName: nil, wantSubdirs: true, foundOut: &found)
+            #expect(outcome == .needsFallback)
+        }
+
+        // Per-entry ATTR_CMN_ERROR must return `.needsFallback`.
+        let entryErr = makeRecord(
+            commonattr: LibraryStore.bulkRequiredCommon | UInt32(ATTR_CMN_ERROR),
+            fileattr: LibraryStore.bulkRequiredFile)
+        entryErr.withUnsafeBytes { raw in
+            var found: LibraryStore.Found?
+            let (_, outcome) = unsafe LibraryStore.parseBulkRecord(
+                in: raw, at: 0, folderName: nil, wantSubdirs: true, foundOut: &found)
+            #expect(outcome == .needsFallback)
+        }
+
+        // Truncated fixed-width common section must return `.needsFallback` without reading past recEndOffset.
+        let truncated = makeRecord(
+            commonattr: LibraryStore.bulkRequiredCommon, fileattr: LibraryStore.bulkRequiredFile,
+            truncateTo: 4 + MemoryLayout<attribute_set_t>.size + 8)
+        truncated.withUnsafeBytes { raw in
+            var found: LibraryStore.Found?
+            let (_, outcome) = unsafe LibraryStore.parseBulkRecord(
+                in: raw, at: 0, folderName: nil, wantSubdirs: true, foundOut: &found)
+            #expect(outcome == .needsFallback)
+        }
+    }
+
+    @Test("Fallback readdir enumeration reads d_name in place without OOB and matches scan output")
+    func fallbackEnumerationMatchesScanWithoutOOB() throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let sub = root.appendingPathComponent("Safari", isDirectory: true)
+        try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
+        let payload = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+        for i in 0..<200 {
+            try payload.write(to: root.appendingPathComponent("a\(i).png"))
+        }
+        try Data("skip".utf8).write(to: root.appendingPathComponent("readme.txt"))
+        try payload.write(to: root.appendingPathComponent(".hidden.png"))
+        try FileManager.default.createSymbolicLink(
+            at: root.appendingPathComponent("sym.png"), withDestinationURL: root.appendingPathComponent("a0.png"))
+
+        let rootFD = try LibraryStore.openLibraryRoot(root)
+        defer { close(rootFD) }
+        var subdirs: [String] = []
+        var found: [LibraryStore.Found] = []
+        try LibraryStore.enumerateDirectoryFallback(
+            fd: rootFD, folderName: nil, collectSubdirs: &subdirs, into: &found)
+        #expect(subdirs == ["Safari"])
+        #expect(found.count == 200)
+        #expect(Set(found.map(\.filename)) == Set((0..<200).map { "a\($0).png" }))
     }
 }

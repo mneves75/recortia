@@ -405,24 +405,27 @@ public struct ScrollStitcher: Sendable {
                         let base = y * width
                         var x = 0
                         while x + 4 <= width {
-                            let idx = base + x
-                            let vc = SIMD4<Float>(
-                                unsafe cur[idx], unsafe cur[idx + 1], unsafe cur[idx + 2], unsafe cur[idx + 3])
-                            let vp = SIMD4<Float>(
-                                unsafe prev[idx], unsafe prev[idx + 1], unsafe prev[idx + 2], unsafe prev[idx + 3])
+                            let idx = base &+ x
+                            let vc = unsafe UnsafeRawPointer(cur.advanced(by: idx)).loadUnaligned(as: SIMD4<Float>.self)
+                            let vp = unsafe UnsafeRawPointer(prev.advanced(by: idx)).loadUnaligned(
+                                as: SIMD4<Float>.self)
                             let d = vc - vp
                             let inc = zeros.replacing(with: ones, where: (d .>= tolVec) .| (d .<= negTolVec))
-                            unsafe cnt[x] &+= inc[0]
-                            unsafe cnt[x + 1] &+= inc[1]
-                            unsafe cnt[x + 2] &+= inc[2]
-                            unsafe cnt[x + 3] &+= inc[3]
-                            x += 4
+                            let curCnt = unsafe UnsafeRawPointer(cnt.advanced(by: x))
+                                .loadUnaligned(as: SIMD4<Int32>.self)
+                            let nextCnt = curCnt &+ inc
+                            withUnsafeBytes(of: nextCnt) { raw in
+                                if let b = raw.baseAddress {
+                                    _ = unsafe memcpy(cnt.advanced(by: x), b, 16)
+                                }
+                            }
+                            x &+= 4
                         }
                         while x < width {
-                            let idx = base + x
+                            let idx = base &+ x
                             let diff = unsafe (cur[idx] - prev[idx])
                             if abs(diff) >= tolerance { unsafe cnt[x] &+= 1 }
-                            x += 1
+                            x &+= 1
                         }
                     }
                 }

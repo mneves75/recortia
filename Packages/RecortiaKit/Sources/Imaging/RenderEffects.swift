@@ -108,34 +108,35 @@ enum RenderEffects {
         raster.replace(target, from: pixelsIsCurrent ? pixels : scratch, regionRect: region)
     }
 
-    /// Replaces each `blockSize` square (aligned to `rect`'s origin, clipped to it) with its mean.
+    /// Replaces each `blockSize` square (aligned to `rect`'s origin, clipped to it) with its mean,
+    /// operating directly in-place on `raster` without copying the region out and back.
     static func pixelate(_ raster: inout RenderRaster, rect: PixelRect, blockSize: Int) {
         guard let target = rect.clipped(to: raster.bounds), blockSize > 1 else { return }
-        var pixels = raster.pixels(in: target)
-        let w = target.width
-        let h = target.height
-        let rowBytes = w * 4
-        // Invariant: `pixels` holds `w * h * 4` bytes; every block lies inside `0..<w, 0..<h`.
-        pixels.withUnsafeMutableBytes { buffer in
+        let rowBytes = raster.width * 4
+        let xStart = target.x, yStart = target.y
+        let xEnd = target.maxX, yEnd = target.maxY
+        // Invariant: `target` is clipped to `raster.bounds`, so every byte lies inside `raster.bytes`.
+        unsafe raster.withMutableBytes { buffer in
             guard let base = buffer.baseAddress else { return }
             let bytes = unsafe base.assumingMemoryBound(to: UInt8.self)
-            var y0 = 0
-            while y0 < h {
-                let y1 = min(y0 + blockSize, h)
-                var x0 = 0
-                while x0 < w {
-                    let x1 = min(x0 + blockSize, w)
-                    var sum = SIMD4<Int32>.zero
+            var y0 = yStart
+            while y0 < yEnd {
+                let y1 = min(y0 + blockSize, yEnd)
+                var x0 = xStart
+                while x0 < xEnd {
+                    let x1 = min(x0 + blockSize, xEnd)
+                    var sum = SIMD4<Int64>.zero
                     for y in y0..<y1 {
                         var offset = y * rowBytes + x0 * 4
-                        for _ in x0..<x1 {
-                            sum &+= unsafe SIMD4<Int32>(
-                                Int32(bytes[offset]), Int32(bytes[offset &+ 1]),
-                                Int32(bytes[offset &+ 2]), Int32(bytes[offset &+ 3]))
+                        let rowLimit = y * rowBytes + x1 * 4
+                        while offset < rowLimit {
+                            sum &+= unsafe SIMD4<Int64>(
+                                Int64(bytes[offset]), Int64(bytes[offset &+ 1]),
+                                Int64(bytes[offset &+ 2]), Int64(bytes[offset &+ 3]))
                             offset &+= 4
                         }
                     }
-                    let count = Int32((x1 - x0) * (y1 - y0))
+                    let count = Int64((x1 - x0) * (y1 - y0))
                     let half = count / 2
                     var mean: (UInt8, UInt8, UInt8, UInt8) = (
                         UInt8(truncatingIfNeeded: (sum[0] &+ half) / count),
@@ -154,26 +155,24 @@ enum RenderEffects {
                 y0 = y1
             }
         }
-        raster.replace(target, from: pixels, regionRect: target)
     }
 
     /// Background-matched cosmetic erase (G-02, never secure): fills `rect` by smooth inverse-distance
-    /// bilinear interpolation of the sanitized pixels immediately bordering `rect`.
+    /// bilinear interpolation of the sanitized pixels immediately bordering `rect`, reading only the
+    /// 4 one-pixel border strips and writing directly into `raster` with precomputed reciprocals.
     static func erase(_ raster: inout RenderRaster, rect: PixelRect) {
         guard let target = rect.clipped(to: raster.bounds) else { return }
+        let rw = raster.width
+        let rh = raster.height
         let hasLeft = target.x > 0
-        let hasRight = target.maxX < raster.width
+        let hasRight = target.maxX < rw
         let hasTop = target.y > 0
-        let hasBottom = target.maxY < raster.height
+        let hasBottom = target.maxY < rh
         if !(hasLeft || hasRight || hasTop || hasBottom) {
             // Full-canvas erase has no outer perimeter to sample; fill with the sanitized 4-corner average
             // so the effect is never a silent no-op while preserving RED-01 (raster is already sanitized).
             let bytes = raster.bytes
-            let rw = raster.width
-            let rh = raster.height
-            let corners = [
-                (0, 0), (rw - 1, 0), (0, rh - 1), (rw - 1, rh - 1),
-            ]
+            let corners = [(0, 0), (rw - 1, 0), (0, rh - 1), (rw - 1, rh - 1)]
             var r = 0, g = 0, b = 0, a = 0
             for (cx, cy) in corners {
                 let i = (cy * rw + cx) * 4
@@ -188,68 +187,117 @@ enum RenderEffects {
             return
         }
 
-        let expanded = PixelRect(
-            x: hasLeft ? target.x - 1 : target.x,
-            y: hasTop ? target.y - 1 : target.y,
-            width: target.width + (hasLeft ? 1 : 0) + (hasRight ? 1 : 0),
-            height: target.height + (hasTop ? 1 : 0) + (hasBottom ? 1 : 0))
-        let ring = raster.pixels(in: expanded)
-        let ringW = expanded.width
-        let ox = hasLeft ? 1 : 0
-        let oy = hasTop ? 1 : 0
-
         let w = target.width
         let h = target.height
-        var out = [UInt8](repeating: 0, count: w * h * 4)
+        let rowBytes = rw * 4
 
-        ring.withUnsafeBufferPointer { rBuf in
-            out.withUnsafeMutableBufferPointer { oBuf in
-                guard let s = rBuf.baseAddress, let d = oBuf.baseAddress else { return }
-                @inline(__always)
-                func sample(_ rx: Int, _ ry: Int) -> SIMD4<Double> {
-                    let i = (ry * ringW + rx) * 4
-                    return unsafe SIMD4<Double>(Double(s[i]), Double(s[i + 1]), Double(s[i + 2]), Double(s[i + 3]))
-                }
-                for y in 0..<h {
-                    let ry = y + oy
-                    let leftColor = hasLeft ? sample(0, ry) : .zero
-                    let rightColor = hasRight ? sample(ox + w, ry) : .zero
-                    let dTop = Double(y + 1)
-                    let dBottom = Double(h - y)
-                    for x in 0..<w {
-                        let rx = x + ox
-                        var acc = SIMD4<Double>.zero
-                        var weightSum = 0.0
-                        if hasLeft {
-                            let wt = 1.0 / Double(x + 1)
-                            acc += leftColor * wt
-                            weightSum += wt
+        // Extract only the four 1-pixel perimeter strips (O(w + h)) before writing `target` in place.
+        var topStrip = [SIMD4<Double>]()
+        var bottomStrip = [SIMD4<Double>]()
+        var leftStrip = [SIMD4<Double>]()
+        var rightStrip = [SIMD4<Double>]()
+        if hasTop { topStrip = [SIMD4<Double>](repeating: .zero, count: w) }
+        if hasBottom { bottomStrip = [SIMD4<Double>](repeating: .zero, count: w) }
+        if hasLeft { leftStrip = [SIMD4<Double>](repeating: .zero, count: h) }
+        if hasRight { rightStrip = [SIMD4<Double>](repeating: .zero, count: h) }
+
+        unsafe raster.bytes.withUnsafeBytes { raw in
+            guard let ptr = unsafe raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
+            @inline(__always)
+            func loadPixel(_ x: Int, _ y: Int) -> SIMD4<Double> {
+                let i = y * rowBytes + x * 4
+                return unsafe SIMD4<Double>(
+                    Double(ptr[i]), Double(ptr[i &+ 1]), Double(ptr[i &+ 2]), Double(ptr[i &+ 3]))
+            }
+            if hasTop {
+                let ty = target.y - 1
+                for x in 0..<w { topStrip[x] = loadPixel(target.x + x, ty) }
+            }
+            if hasBottom {
+                let by = target.maxY
+                for x in 0..<w { bottomStrip[x] = loadPixel(target.x + x, by) }
+            }
+            if hasLeft {
+                let lx = target.x - 1
+                for y in 0..<h { leftStrip[y] = loadPixel(lx, target.y + y) }
+            }
+            if hasRight {
+                let rx = target.maxX
+                for y in 0..<h { rightStrip[y] = loadPixel(rx, target.y + y) }
+            }
+        }
+
+        // Precompute horizontal reciprocals once per erase (eliminating 2 divisions per pixel).
+        let invLeft = hasLeft ? (0..<w).map { 1.0 / Double($0 + 1) } : []
+        let invRight = hasRight ? (0..<w).map { 1.0 / Double(w - $0) } : []
+        let horizWeight = (0..<w).map { (hasLeft ? invLeft[$0] : 0.0) + (hasRight ? invRight[$0] : 0.0) }
+        let allFourEdges = hasLeft && hasRight && hasTop && hasBottom
+
+        unsafe raster.withMutableBytes { outBuf in
+            guard let d = unsafe outBuf.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
+            topStrip.withUnsafeBufferPointer { topBuf in
+                bottomStrip.withUnsafeBufferPointer { botBuf in
+                    invLeft.withUnsafeBufferPointer { invLBuf in
+                        invRight.withUnsafeBufferPointer { invRBuf in
+                            horizWeight.withUnsafeBufferPointer { hWBuf in
+                                guard let hWPtr = hWBuf.baseAddress else { return }
+                                if allFourEdges, let topPtr = topBuf.baseAddress, let botPtr = botBuf.baseAddress,
+                                    let invLPtr = invLBuf.baseAddress, let invRPtr = invRBuf.baseAddress
+                                {
+                                    for y in 0..<h {
+                                        let leftColor = leftStrip[y]
+                                        let rightColor = rightStrip[y]
+                                        let wTop = 1.0 / Double(y + 1)
+                                        let wBottom = 1.0 / Double(h - y)
+                                        let vertWeight = wTop + wBottom
+                                        let dstRow = (target.y + y) * rowBytes + target.x * 4
+                                        for x in 0..<w {
+                                            let acc =
+                                                leftColor * (unsafe invLPtr[x])
+                                                + rightColor * (unsafe invRPtr[x])
+                                                + (unsafe topPtr[x]) * wTop
+                                                + (unsafe botPtr[x]) * wBottom
+                                            let inv = 1.0 / ((unsafe hWPtr[x]) + vertWeight)
+                                            let dst = dstRow + x &* 4
+                                            unsafe d[dst] = UInt8(min(max((acc[0] * inv).rounded(), 0), 255))
+                                            unsafe d[dst &+ 1] = UInt8(min(max((acc[1] * inv).rounded(), 0), 255))
+                                            unsafe d[dst &+ 2] = UInt8(min(max((acc[2] * inv).rounded(), 0), 255))
+                                            unsafe d[dst &+ 3] = UInt8(min(max((acc[3] * inv).rounded(), 0), 255))
+                                        }
+                                    }
+                                    return
+                                }
+                                let topPtr = hasTop ? topBuf.baseAddress : nil
+                                let botPtr = hasBottom ? botBuf.baseAddress : nil
+                                let invLPtr = hasLeft ? invLBuf.baseAddress : nil
+                                let invRPtr = hasRight ? invRBuf.baseAddress : nil
+                                for y in 0..<h {
+                                    let leftColor = hasLeft ? leftStrip[y] : .zero
+                                    let rightColor = hasRight ? rightStrip[y] : .zero
+                                    let wTop = hasTop ? 1.0 / Double(y + 1) : 0.0
+                                    let wBottom = hasBottom ? 1.0 / Double(h - y) : 0.0
+                                    let vertWeight = wTop + wBottom
+                                    let dstRow = (target.y + y) * rowBytes + target.x * 4
+                                    for x in 0..<w {
+                                        var acc = SIMD4<Double>.zero
+                                        if hasLeft, let p = unsafe invLPtr { acc += leftColor * (unsafe p[x]) }
+                                        if hasRight, let p = unsafe invRPtr { acc += rightColor * (unsafe p[x]) }
+                                        if hasTop, let p = unsafe topPtr { acc += (unsafe p[x]) * wTop }
+                                        if hasBottom, let p = unsafe botPtr { acc += (unsafe p[x]) * wBottom }
+                                        let weightSum = (unsafe hWPtr[x]) + vertWeight
+                                        let inv = weightSum > 0 ? 1.0 / weightSum : 0
+                                        let dst = dstRow + x &* 4
+                                        unsafe d[dst] = UInt8(min(max((acc[0] * inv).rounded(), 0), 255))
+                                        unsafe d[dst &+ 1] = UInt8(min(max((acc[1] * inv).rounded(), 0), 255))
+                                        unsafe d[dst &+ 2] = UInt8(min(max((acc[2] * inv).rounded(), 0), 255))
+                                        unsafe d[dst &+ 3] = UInt8(min(max((acc[3] * inv).rounded(), 0), 255))
+                                    }
+                                }
+                            }
                         }
-                        if hasRight {
-                            let wt = 1.0 / Double(w - x)
-                            acc += rightColor * wt
-                            weightSum += wt
-                        }
-                        if hasTop {
-                            let wt = 1.0 / dTop
-                            acc += sample(rx, 0) * wt
-                            weightSum += wt
-                        }
-                        if hasBottom {
-                            let wt = 1.0 / dBottom
-                            acc += sample(rx, oy + h) * wt
-                            weightSum += wt
-                        }
-                        let inv = weightSum > 0 ? 1.0 / weightSum : 0
-                        let dst = (y * w + x) * 4
-                        unsafe d[dst] = UInt8(min(max((acc[0] * inv).rounded(), 0), 255))
-                        unsafe d[dst + 1] = UInt8(min(max((acc[1] * inv).rounded(), 0), 255))
-                        unsafe d[dst + 2] = UInt8(min(max((acc[2] * inv).rounded(), 0), 255))
-                        unsafe d[dst + 3] = UInt8(min(max((acc[3] * inv).rounded(), 0), 255))
                     }
                 }
             }
         }
-        raster.replace(target, from: out, regionRect: target)
     }
 }

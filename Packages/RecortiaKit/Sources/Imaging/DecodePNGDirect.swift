@@ -158,7 +158,7 @@ enum DecodePNGDirect {
 
         let srcRowBytes = width * bpp
         let stride = 1 + srcRowBytes
-        let stripCap = max(stride, min(expected, 256 * 1024))
+        let stripCap = max(stride, min(expected, 1024 * 1024))
         let context = DecodeStreamContext(
             colorType: layout.colorType, width: width, height: height, bpp: bpp,
             srcRowBytes: srcRowBytes, stride: stride, stripCap: stripCap, expected: expected,
@@ -244,83 +244,109 @@ enum DecodePNGDirect {
         private mutating func accumulate(
             _ payload: UnsafePointer<UInt8>, colorType: Int, paletteCount: Int, lut: UnsafePointer<UInt32>
         ) -> Bool {
-            var xStart = 0
-            switch colorType {
-            case 2:
-                for tx in 0..<targetWidth {
-                    let sourceColumnEnd = xEnd[tx]
-                    var r: UInt64 = 0
-                    var g: UInt64 = 0
-                    var b: UInt64 = 0
-                    for x in xStart..<sourceColumnEnd {
-                        let off = x * 3
-                        r &+= UInt64(unsafe payload[off])
-                        g &+= UInt64(unsafe payload[off + 1])
-                        b &+= UInt64(unsafe payload[off + 2])
-                    }
-                    let base = tx * 4
-                    rowAccum[base] &+= r
-                    rowAccum[base + 1] &+= g
-                    rowAccum[base + 2] &+= b
-                    rowAccum[base + 3] &+= UInt64(sourceColumnEnd - xStart) * 255
-                    xStart = sourceColumnEnd
+            if colorType == 3, paletteCount < 256 {
+                let limit = UInt8(paletteCount)
+                let limitVec = SIMD16<UInt8>(repeating: limit)
+                var i = 0
+                while i + 16 <= srcWidth {
+                    let vec = unsafe UnsafeRawPointer(payload + i).loadUnaligned(as: SIMD16<UInt8>.self)
+                    if any(vec .>= limitVec) { return false }
+                    i &+= 16
                 }
-                return true
-            case 3:
-                let checksBounds = paletteCount < 256
-                for tx in 0..<targetWidth {
-                    let sourceColumnEnd = xEnd[tx]
-                    var r: UInt64 = 0
-                    var g: UInt64 = 0
-                    var b: UInt64 = 0
-                    for x in xStart..<sourceColumnEnd {
-                        let idx = unsafe payload[x]
-                        if checksBounds && Int(idx) >= paletteCount { return false }
-                        let px = unsafe lut[Int(idx)]
-                        r &+= UInt64(px & 0xFF)
-                        g &+= UInt64((px >> 8) & 0xFF)
-                        b &+= UInt64((px >> 16) & 0xFF)
-                    }
-                    let base = tx * 4
-                    rowAccum[base] &+= r
-                    rowAccum[base + 1] &+= g
-                    rowAccum[base + 2] &+= b
-                    rowAccum[base + 3] &+= UInt64(sourceColumnEnd - xStart) * 255
-                    xStart = sourceColumnEnd
+                while i < srcWidth {
+                    if unsafe payload[i] >= limit { return false }
+                    i &+= 1
                 }
-                return true
-            case 6:
-                for tx in 0..<targetWidth {
-                    let sourceColumnEnd = xEnd[tx]
-                    var r: UInt64 = 0
-                    var g: UInt64 = 0
-                    var b: UInt64 = 0
-                    var aSum: UInt64 = 0
-                    for x in xStart..<sourceColumnEnd {
-                        let off = x * 4
-                        let a = Int(unsafe payload[off + 3])
-                        if a == 255 {
-                            r &+= UInt64(unsafe payload[off])
-                            g &+= UInt64(unsafe payload[off + 1])
-                            b &+= UInt64(unsafe payload[off + 2])
-                            aSum &+= 255
-                        } else if a > 0 {
-                            r &+= UInt64((Int(unsafe payload[off]) * a + 127) / 255)
-                            g &+= UInt64((Int(unsafe payload[off + 1]) * a + 127) / 255)
-                            b &+= UInt64((Int(unsafe payload[off + 2]) * a + 127) / 255)
-                            aSum &+= UInt64(a)
+            }
+            let targetWidth = self.targetWidth
+            return xEnd.withUnsafeBufferPointer { xEndBuf in
+                rowAccum.withUnsafeMutableBufferPointer { accBuf in
+                    guard let xEndPtr = xEndBuf.baseAddress, let accPtr = accBuf.baseAddress else { return false }
+                    var xStart = 0
+                    switch colorType {
+                    case 2:
+                        for tx in 0..<targetWidth {
+                            let sourceColumnEnd = unsafe xEndPtr[tx]
+                            var r: UInt32 = 0
+                            var g: UInt32 = 0
+                            var b: UInt32 = 0
+                            var off = xStart &* 3
+                            let endOff = sourceColumnEnd &* 3
+                            while off < endOff {
+                                r &+= UInt32(unsafe payload[off])
+                                g &+= UInt32(unsafe payload[off &+ 1])
+                                b &+= UInt32(unsafe payload[off &+ 2])
+                                off &+= 3
+                            }
+                            let base = tx &* 4
+                            unsafe accPtr[base] &+= UInt64(r)
+                            unsafe accPtr[base &+ 1] &+= UInt64(g)
+                            unsafe accPtr[base &+ 2] &+= UInt64(b)
+                            unsafe accPtr[base &+ 3] &+= UInt64(sourceColumnEnd - xStart) &* 255
+                            xStart = sourceColumnEnd
                         }
+                        return true
+                    case 3:
+                        for tx in 0..<targetWidth {
+                            let sourceColumnEnd = unsafe xEndPtr[tx]
+                            var r: UInt32 = 0
+                            var g: UInt32 = 0
+                            var b: UInt32 = 0
+                            var x = xStart
+                            while x < sourceColumnEnd {
+                                let px = unsafe lut[Int(payload[x])]
+                                r &+= px & 0xFF
+                                g &+= (px &>> 8) & 0xFF
+                                b &+= (px &>> 16) & 0xFF
+                                x &+= 1
+                            }
+                            let base = tx &* 4
+                            unsafe accPtr[base] &+= UInt64(r)
+                            unsafe accPtr[base &+ 1] &+= UInt64(g)
+                            unsafe accPtr[base &+ 2] &+= UInt64(b)
+                            unsafe accPtr[base &+ 3] &+= UInt64(sourceColumnEnd - xStart) &* 255
+                            xStart = sourceColumnEnd
+                        }
+                        return true
+                    case 6:
+                        for tx in 0..<targetWidth {
+                            let sourceColumnEnd = unsafe xEndPtr[tx]
+                            var r: UInt32 = 0
+                            var g: UInt32 = 0
+                            var b: UInt32 = 0
+                            var aSum: UInt32 = 0
+                            var off = xStart &* 4
+                            let endOff = sourceColumnEnd &* 4
+                            while off < endOff {
+                                let a = UInt32(unsafe payload[off &+ 3])
+                                if a == 255 {
+                                    r &+= UInt32(unsafe payload[off])
+                                    g &+= UInt32(unsafe payload[off &+ 1])
+                                    b &+= UInt32(unsafe payload[off &+ 2])
+                                    aSum &+= 255
+                                } else if a > 0 {
+                                    let tr = UInt32(unsafe payload[off]) &* a &+ 128
+                                    let tg = UInt32(unsafe payload[off &+ 1]) &* a &+ 128
+                                    let tb = UInt32(unsafe payload[off &+ 2]) &* a &+ 128
+                                    r &+= (tr &+ (tr &>> 8)) &>> 8
+                                    g &+= (tg &+ (tg &>> 8)) &>> 8
+                                    b &+= (tb &+ (tb &>> 8)) &>> 8
+                                    aSum &+= a
+                                }
+                                off &+= 4
+                            }
+                            let base = tx &* 4
+                            unsafe accPtr[base] &+= UInt64(r)
+                            unsafe accPtr[base &+ 1] &+= UInt64(g)
+                            unsafe accPtr[base &+ 2] &+= UInt64(b)
+                            unsafe accPtr[base &+ 3] &+= UInt64(aSum)
+                            xStart = sourceColumnEnd
+                        }
+                        return true
+                    default:
+                        return false
                     }
-                    let base = tx * 4
-                    rowAccum[base] &+= r
-                    rowAccum[base + 1] &+= g
-                    rowAccum[base + 2] &+= b
-                    rowAccum[base + 3] &+= aSum
-                    xStart = sourceColumnEnd
                 }
-                return true
-            default:
-                return false
             }
         }
     }
@@ -438,6 +464,49 @@ enum DecodePNGDirect {
         pBase: UnsafeMutablePointer<UInt8>, lutPtr: UnsafePointer<UInt32>, sink: RowSink,
         progress: inout DecodeStreamProgress
     ) throws(ImportError) {
+        let readyRows = progress.buffered / context.stride
+        guard readyRows > 0 else { return }
+        guard progress.rowIndex + readyRows <= context.height else { throw ImportError.corrupt }
+
+        // Batch RGB24 full-decode rows through one multi-row `vImageConvert_RGB888toRGBA8888` call.
+        if case .full(let outBase) = unsafe sink, context.colorType == 2 {
+            var currentPrev = unsafe pBase
+            for r in 0..<readyRows {
+                let rowStart = unsafe stripBase + r * context.stride
+                let filter = unsafe rowStart[0]
+                let payload = unsafe rowStart + 1
+                guard
+                    unsafe unfilterRow(
+                        filter: filter, row: payload, prev: currentPrev,
+                        byteCount: context.srcRowBytes, bpp: context.bpp)
+                else { throw ImportError.corrupt }
+                unsafe currentPrev = payload
+            }
+            let dstStart = unsafe outBase + progress.rowIndex * context.width * 4
+            var srcBuf = unsafe vImage_Buffer(
+                data: stripBase + 1, height: vImagePixelCount(readyRows),
+                width: vImagePixelCount(context.width), rowBytes: context.stride)
+            var dstBuf = unsafe vImage_Buffer(
+                data: dstStart, height: vImagePixelCount(readyRows),
+                width: vImagePixelCount(context.width), rowBytes: context.width * 4)
+            let err = unsafe vImageConvert_RGB888toRGBA8888(
+                &srcBuf, nil, 255, &dstBuf, false, vImage_Flags(kvImageNoFlags))
+            if err != kvImageNoError {
+                for r in 0..<readyRows {
+                    unsafe expandRGB24Row(
+                        stripBase + r * context.stride + 1, width: context.width,
+                        into: dstStart + r * context.width * 4)
+                }
+            }
+            let consumed = readyRows * context.stride
+            _ = unsafe memcpy(pBase, currentPrev, context.srcRowBytes)
+            let remaining = progress.buffered - consumed
+            if remaining > 0 { _ = unsafe memmove(stripBase, stripBase + consumed, remaining) }
+            progress.buffered = remaining
+            progress.rowIndex += readyRows
+            return
+        }
+
         var consumed = 0
         var currentPrev = unsafe pBase
         while progress.buffered - consumed >= context.stride {
@@ -592,18 +661,38 @@ enum DecodePNGDirect {
             unsafe row[i] = unsafe row[i] &+ (prev[i] >> 1)
         }
         if bpp == 4 {
-            var a0 = Int(unsafe row[0]), a1 = Int(unsafe row[1]), a2 = Int(unsafe row[2]), a3 = Int(unsafe row[3])
+            var a = SIMD4<UInt16>(
+                UInt16(unsafe row[0]), UInt16(unsafe row[1]), UInt16(unsafe row[2]), UInt16(unsafe row[3]))
             var i = 4
             while i < byteCount {
-                a0 = Int(unsafe row[i] &+ UInt8(truncatingIfNeeded: (a0 &+ Int(unsafe prev[i])) >> 1))
-                a1 = Int(unsafe row[i + 1] &+ UInt8(truncatingIfNeeded: (a1 &+ Int(unsafe prev[i + 1])) >> 1))
-                a2 = Int(unsafe row[i + 2] &+ UInt8(truncatingIfNeeded: (a2 &+ Int(unsafe prev[i + 2])) >> 1))
-                a3 = Int(unsafe row[i + 3] &+ UInt8(truncatingIfNeeded: (a3 &+ Int(unsafe prev[i + 3])) >> 1))
-                unsafe row[i] = UInt8(truncatingIfNeeded: a0)
-                unsafe row[i + 1] = UInt8(truncatingIfNeeded: a1)
-                unsafe row[i + 2] = UInt8(truncatingIfNeeded: a2)
-                unsafe row[i + 3] = UInt8(truncatingIfNeeded: a3)
+                let b = SIMD4<UInt16>(
+                    UInt16(unsafe prev[i]), UInt16(unsafe prev[i &+ 1]),
+                    UInt16(unsafe prev[i &+ 2]), UInt16(unsafe prev[i &+ 3]))
+                let x = SIMD4<UInt16>(
+                    UInt16(unsafe row[i]), UInt16(unsafe row[i &+ 1]),
+                    UInt16(unsafe row[i &+ 2]), UInt16(unsafe row[i &+ 3]))
+                a = (x &+ ((a &+ b) &>> 1)) & 0xFF
+                unsafe row[i] = UInt8(truncatingIfNeeded: a[0])
+                unsafe row[i &+ 1] = UInt8(truncatingIfNeeded: a[1])
+                unsafe row[i &+ 2] = UInt8(truncatingIfNeeded: a[2])
+                unsafe row[i &+ 3] = UInt8(truncatingIfNeeded: a[3])
                 i &+= 4
+            }
+            return
+        }
+        if bpp == 3 {
+            var a = SIMD4<UInt16>(UInt16(unsafe row[0]), UInt16(unsafe row[1]), UInt16(unsafe row[2]), 0)
+            var i = 3
+            while i < byteCount {
+                let b = SIMD4<UInt16>(
+                    UInt16(unsafe prev[i]), UInt16(unsafe prev[i &+ 1]), UInt16(unsafe prev[i &+ 2]), 0)
+                let x = SIMD4<UInt16>(
+                    UInt16(unsafe row[i]), UInt16(unsafe row[i &+ 1]), UInt16(unsafe row[i &+ 2]), 0)
+                a = (x &+ ((a &+ b) &>> 1)) & 0xFF
+                unsafe row[i] = UInt8(truncatingIfNeeded: a[0])
+                unsafe row[i &+ 1] = UInt8(truncatingIfNeeded: a[1])
+                unsafe row[i &+ 2] = UInt8(truncatingIfNeeded: a[2])
+                i &+= 3
             }
             return
         }
@@ -624,6 +713,21 @@ enum DecodePNGDirect {
     }
 
     @inline(__always)
+    private static func simdAbs(_ v: SIMD4<Int16>) -> SIMD4<Int16> {
+        let sign = v &>> 15
+        return (v ^ sign) &- sign
+    }
+
+    @inline(__always)
+    private static func paethSIMD4(_ a: SIMD4<Int16>, _ b: SIMD4<Int16>, _ c: SIMD4<Int16>) -> SIMD4<Int16> {
+        let pa = simdAbs(b &- c)
+        let pb = simdAbs(a &- c)
+        let pc = simdAbs((a &+ b) &- (c &+ c))
+        let pickBC = b.replacing(with: c, where: pc .< pb)
+        return pickBC.replacing(with: a, where: (pa .<= pb) .& (pa .<= pc))
+    }
+
+    @inline(__always)
     private static func unfilterPaeth(
         _ row: UnsafeMutablePointer<UInt8>, prev: UnsafePointer<UInt8>, byteCount: Int, bpp: Int
     ) {
@@ -631,23 +735,45 @@ enum DecodePNGDirect {
             unsafe row[i] = unsafe row[i] &+ prev[i]
         }
         if bpp == 4 {
-            var a0 = Int(unsafe row[0]), a1 = Int(unsafe row[1]), a2 = Int(unsafe row[2]), a3 = Int(unsafe row[3])
-            var c0 = Int(unsafe prev[0]), c1 = Int(unsafe prev[1]), c2 = Int(unsafe prev[2]), c3 = Int(unsafe prev[3])
+            var a = SIMD4<Int16>(
+                Int16(unsafe row[0]), Int16(unsafe row[1]), Int16(unsafe row[2]), Int16(unsafe row[3]))
+            var c = SIMD4<Int16>(
+                Int16(unsafe prev[0]), Int16(unsafe prev[1]), Int16(unsafe prev[2]), Int16(unsafe prev[3]))
             var i = 4
             while i < byteCount {
-                let b0 = Int(unsafe prev[i]), b1 = Int(unsafe prev[i + 1]),
-                    b2 = Int(unsafe prev[i + 2]), b3 = Int(unsafe prev[i + 3])
-                let r0 = unsafe row[i] &+ paethPredictor(a0, b0, c0)
-                let r1 = unsafe row[i + 1] &+ paethPredictor(a1, b1, c1)
-                let r2 = unsafe row[i + 2] &+ paethPredictor(a2, b2, c2)
-                let r3 = unsafe row[i + 3] &+ paethPredictor(a3, b3, c3)
-                unsafe row[i] = r0
-                unsafe row[i + 1] = r1
-                unsafe row[i + 2] = r2
-                unsafe row[i + 3] = r3
-                a0 = Int(r0); a1 = Int(r1); a2 = Int(r2); a3 = Int(r3)
-                c0 = b0; c1 = b1; c2 = b2; c3 = b3
+                let b = SIMD4<Int16>(
+                    Int16(unsafe prev[i]), Int16(unsafe prev[i &+ 1]),
+                    Int16(unsafe prev[i &+ 2]), Int16(unsafe prev[i &+ 3]))
+                let x = SIMD4<Int16>(
+                    Int16(unsafe row[i]), Int16(unsafe row[i &+ 1]),
+                    Int16(unsafe row[i &+ 2]), Int16(unsafe row[i &+ 3]))
+                let r = (x &+ paethSIMD4(a, b, c)) & 0xFF
+                unsafe row[i] = UInt8(truncatingIfNeeded: r[0])
+                unsafe row[i &+ 1] = UInt8(truncatingIfNeeded: r[1])
+                unsafe row[i &+ 2] = UInt8(truncatingIfNeeded: r[2])
+                unsafe row[i &+ 3] = UInt8(truncatingIfNeeded: r[3])
+                a = r
+                c = b
                 i &+= 4
+            }
+            return
+        }
+        if bpp == 3 {
+            var a = SIMD4<Int16>(Int16(unsafe row[0]), Int16(unsafe row[1]), Int16(unsafe row[2]), 0)
+            var c = SIMD4<Int16>(Int16(unsafe prev[0]), Int16(unsafe prev[1]), Int16(unsafe prev[2]), 0)
+            var i = 3
+            while i < byteCount {
+                let b = SIMD4<Int16>(
+                    Int16(unsafe prev[i]), Int16(unsafe prev[i &+ 1]), Int16(unsafe prev[i &+ 2]), 0)
+                let x = SIMD4<Int16>(
+                    Int16(unsafe row[i]), Int16(unsafe row[i &+ 1]), Int16(unsafe row[i &+ 2]), 0)
+                let r = (x &+ paethSIMD4(a, b, c)) & 0xFF
+                unsafe row[i] = UInt8(truncatingIfNeeded: r[0])
+                unsafe row[i &+ 1] = UInt8(truncatingIfNeeded: r[1])
+                unsafe row[i &+ 2] = UInt8(truncatingIfNeeded: r[2])
+                a = r
+                c = b
+                i &+= 3
             }
             return
         }
@@ -758,10 +884,13 @@ enum DecodePNGDirect {
                 unsafe dst[off + 2] = 0
                 unsafe dst[off + 3] = 0
             } else {
-                unsafe dst[off] = UInt8((Int(unsafe rgba[off]) * a + 127) / 255)
-                unsafe dst[off + 1] = UInt8((Int(unsafe rgba[off + 1]) * a + 127) / 255)
-                unsafe dst[off + 2] = UInt8((Int(unsafe rgba[off + 2]) * a + 127) / 255)
-                unsafe dst[off + 3] = UInt8(a)
+                let tr = UInt32(unsafe rgba[off]) &* UInt32(a) &+ 128
+                let tg = UInt32(unsafe rgba[off &+ 1]) &* UInt32(a) &+ 128
+                let tb = UInt32(unsafe rgba[off &+ 2]) &* UInt32(a) &+ 128
+                unsafe dst[off] = UInt8(truncatingIfNeeded: (tr &+ (tr &>> 8)) &>> 8)
+                unsafe dst[off &+ 1] = UInt8(truncatingIfNeeded: (tg &+ (tg &>> 8)) &>> 8)
+                unsafe dst[off &+ 2] = UInt8(truncatingIfNeeded: (tb &+ (tb &>> 8)) &>> 8)
+                unsafe dst[off &+ 3] = UInt8(a)
             }
         }
     }

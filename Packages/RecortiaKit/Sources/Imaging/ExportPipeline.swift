@@ -1,4 +1,5 @@
 import CoreGraphics
+import Darwin
 import Domain
 import Foundation
 
@@ -40,8 +41,9 @@ public struct ExportPipeline: Sendable {
         try Self.validate(options)
         let document = session.document
         let image: CGImage
+        let isOpaque: Bool
         do {
-            image = try await renderer.render(document, scale: options.scale)
+            (image, isOpaque) = try await renderer.renderForExport(document, scale: options.scale)
         } catch {
             throw ExportError.render(error)
         }
@@ -58,22 +60,59 @@ public struct ExportPipeline: Sendable {
             sliceOptions.automaticFormat = false
             sliceOptions.format = .png
         }
+        let knownOpaque: Bool? = isOpaque ? true : nil
+        // Encode slices sequentially while each slice's PNG encoder saturates cores across bands,
+        // avoiding nested N-slice × M-band thread contention and keeping peak RAM bounded.
         var snapshots: [ShareSnapshot] = []
         snapshots.reserveCapacity(plan.slices.count)
         for (index, rect) in plan.slices.enumerated() {
-            let cropRect = CGRect(x: rect.x, y: rect.y, width: rect.width, height: rect.height)
-            guard let cropped = image.cropping(to: cropRect) else {
-                throw ExportError.render(.allocationFailed)
-            }
-            // Materialize into a tightly packed canonical image so subimage provider offsets never
-            // alias Slice 1 bytes or mis-check alpha (SEC-34 / Adversarial Finding #1).
-            let materialized = try ExportEncoder.redraw(cropped)
+            let materialized = try Self.materializeSlice(rect, from: image)
             snapshots.append(
                 try Self.encode(
                     materialized, documentID: document.id, revision: session.revision,
-                    privacyEpoch: session.privacyEpoch, options: sliceOptions, date: date, sliceIndex: index + 1))
+                    privacyEpoch: session.privacyEpoch, options: sliceOptions, date: date,
+                    sliceIndex: index + 1, knownOpaque: knownOpaque))
         }
         return snapshots
+    }
+
+    /// Materializes `rect` into a tightly packed canonical image so subimage provider offsets never
+    /// alias Slice 1 bytes or mis-check alpha (SEC-34). Copies rows directly when `image` is
+    /// canonical sRGB RGBA8, avoiding a `CGContext` redraw per slice.
+    private static func materializeSlice(_ rect: PixelRect, from image: CGImage) throws(ExportError) -> CGImage {
+        if rect.x >= 0, rect.y >= 0, rect.maxX <= image.width, rect.maxY <= image.height,
+            let direct = unsafe RenderRaster.withCanonicalBytes(
+                in: image,
+                { srcPtr, srcRowBytes, _, opaque -> CGImage? in
+                    guard let totalBytes = RenderRaster.byteCount(width: rect.width, height: rect.height),
+                        let raw = unsafe malloc(totalBytes),
+                        let space = RenderRaster.colorSpace
+                    else { return nil }
+                    let dstRowBytes = rect.width * 4
+                    for y in 0..<rect.height {
+                        _ = unsafe memcpy(
+                            raw.advanced(by: y * dstRowBytes),
+                            srcPtr.advanced(by: (rect.y + y) * srcRowBytes + rect.x * 4), dstRowBytes)
+                    }
+                    let data = unsafe Data(bytesNoCopy: raw, count: totalBytes, deallocator: .free)
+                    guard let provider = CGDataProvider(data: data as CFData) else { return nil }
+                    let alpha =
+                        opaque ? CGImageAlphaInfo.noneSkipLast.rawValue : CGImageAlphaInfo.premultipliedLast.rawValue
+                    return unsafe CGImage(
+                        width: rect.width, height: rect.height, bitsPerComponent: 8, bitsPerPixel: 32,
+                        bytesPerRow: dstRowBytes, space: space,
+                        bitmapInfo: CGBitmapInfo(rawValue: alpha | CGBitmapInfo.byteOrder32Big.rawValue),
+                        provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+                }),
+            let materialized = direct
+        {
+            return materialized
+        }
+        let cropRect = CGRect(x: rect.x, y: rect.y, width: rect.width, height: rect.height)
+        guard let cropped = image.cropping(to: cropRect) else {
+            throw ExportError.render(.allocationFailed)
+        }
+        return try ExportEncoder.redraw(cropped)
     }
 
     private static func numberedSliceFilename(_ filename: String, index: Int) -> String {
