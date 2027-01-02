@@ -120,10 +120,10 @@ public struct LibraryStore: Sendable {
             let modified: timespec
             let changed: timespec
 
-            init(id: UUID, _ info: stat) {
+            init(id: UUID, device: dev_t, inode: ino_t, size: off_t, modified: timespec, changed: timespec) {
                 self.id = id
-                (device, inode, size) = (info.st_dev, info.st_ino, info.st_size)
-                (modified, changed) = (info.st_mtimespec, info.st_ctimespec)
+                (self.device, self.inode, self.size) = (device, inode, size)
+                (self.modified, self.changed) = (modified, changed)
             }
 
             /// The same file with the same contents. Its attributes may differ: opening a file in
@@ -133,9 +133,10 @@ public struct LibraryStore: Sendable {
                     && modified.tv_sec == info.st_mtimespec.tv_sec && modified.tv_nsec == info.st_mtimespec.tv_nsec
             }
 
-            func isUntouched(_ info: stat) -> Bool {
-                holds(info) && changed.tv_sec == info.st_ctimespec.tv_sec
-                    && changed.tv_nsec == info.st_ctimespec.tv_nsec
+            func isUntouched(_ file: FoundMeta) -> Bool {
+                device == file.device && inode == file.inode && size == file.size
+                    && modified.tv_sec == file.modified.tv_sec && modified.tv_nsec == file.modified.tv_nsec
+                    && changed.tv_sec == file.changed.tv_sec && changed.tv_nsec == file.changed.tv_nsec
             }
         }
 
@@ -151,35 +152,43 @@ public struct LibraryStore: Sendable {
     }
 
     package func scan(root: URL, identities: inout ScanIdentities) throws(LibraryStoreError) -> [LibraryItem] {
-        let canonicalRoot = try validatedDirectory(root)
+        let rootFD = try Self.openLibraryRoot(root)
+        defer { close(rootFD) }
         var found: [Found] = []
-        guard let topEntries = try? FileManager.default.contentsOfDirectory(atPath: canonicalRoot.path).sorted()
-        else { throw .invalidRoot }
-        scanDirectory(canonicalRoot, names: topEntries, folderName: nil, into: &found)
-        for entry in topEntries {
-            guard !entry.hasPrefix("."), entry != ".", entry != ".." else { continue }
-            let sub = canonicalRoot.appendingPathComponent(entry, isDirectory: true)
-            // Skip symbolic-link or unsanitized entries so one hostile folder cannot hide valid captures.
-            guard LibraryFolderNameSanitizer.sanitize(entry) == entry,
-                let safeSub = try? validatedDirectory(sub, inside: canonicalRoot)
-            else { continue }
-            guard let names = try? FileManager.default.contentsOfDirectory(atPath: safeSub.path) else { continue }
-            scanDirectory(safeSub, names: names.sorted(), folderName: entry, into: &found)
+        var subdirs: [String] = []
+        try Self.enumerateDirectory(fd: rootFD, folderName: nil, collectSubdirs: &subdirs, into: &found)
+        for entry in subdirs {
+            guard LibraryFolderNameSanitizer.sanitize(entry) == entry else { continue }
+            let subFD = unsafe openat(
+                rootFD, entry, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+            guard subFD >= 0 else { continue }
+            defer { close(subFD) }
+            var subStat = stat()
+            guard unsafe fstat(subFD, &subStat) == 0, (subStat.st_mode & S_IFMT) == S_IFDIR else { continue }
+            var ignoredSubdirs: [String] = []
+            try? Self.enumerateDirectory(fd: subFD, folderName: entry, collectSubdirs: &ignoredSubdirs, into: &found)
         }
-        // The newest come first, so a folder over the limit hides its oldest captures.
+        // The newest come first (tie-broken by relativePath for determinism), so a folder over the
+        // limit hides its oldest captures.
         found.sort {
-            ($0.info.st_mtimespec.tv_sec, $0.info.st_mtimespec.tv_nsec)
-                > ($1.info.st_mtimespec.tv_sec, $1.info.st_mtimespec.tv_nsec)
+            let a = $0.meta.modified
+            let b = $1.meta.modified
+            if a.tv_sec != b.tv_sec { return a.tv_sec > b.tv_sec }
+            if a.tv_nsec != b.tv_nsec { return a.tv_nsec > b.tv_nsec }
+            return $0.relativePath < $1.relativePath
         }
         var next = ScanIdentities()
+        next.rows.reserveCapacity(min(found.count, Self.maxItems))
         let items = found.prefix(Self.maxItems).map { file in
             let previous = identities.rows[file.relativePath]
-            let id = previous.flatMap { $0.isUntouched(file.info) ? $0.id : nil } ?? UUID()
-            next.rows[file.relativePath] = .init(id: id, file.info)
+            let id = previous.flatMap { $0.isUntouched(file.meta) ? $0.id : nil } ?? UUID()
+            next.rows[file.relativePath] = .init(
+                id: id, device: file.meta.device, inode: file.meta.inode, size: file.meta.size,
+                modified: file.meta.modified, changed: file.meta.changed)
             return LibraryItem(
                 id: id, relativePath: file.relativePath, filename: file.filename, folderName: file.folderName,
-                createdAt: Date(timeIntervalSince1970: TimeInterval(file.info.st_mtimespec.tv_sec)),
-                byteCount: file.info.st_size)
+                createdAt: Date(timeIntervalSince1970: TimeInterval(file.meta.modified.tv_sec)),
+                byteCount: file.meta.size)
         }
         identities = next
         return items
@@ -448,26 +457,218 @@ public struct LibraryStore: Sendable {
 
     // MARK: - Descriptor & containment checks
 
+    fileprivate struct FoundMeta {
+        let device: dev_t
+        let inode: ino_t
+        let size: off_t
+        let modified: timespec
+        let changed: timespec
+
+        init(_ info: stat) {
+            self.device = info.st_dev
+            self.inode = info.st_ino
+            self.size = info.st_size
+            self.modified = info.st_mtimespec
+            self.changed = info.st_ctimespec
+        }
+
+        init(device: dev_t, inode: ino_t, size: off_t, modified: timespec, changed: timespec) {
+            self.device = device
+            self.inode = inode
+            self.size = size
+            self.modified = modified
+            self.changed = changed
+        }
+    }
+
     private struct Found {
         let relativePath: String
         let filename: String
         let folderName: String?
-        let info: stat
+        let meta: FoundMeta
     }
 
-    private func scanDirectory(_ dir: URL, names: [String], folderName: String?, into found: inout [Found]) {
-        let path = dir.path
-        for name in names {
-            guard !name.hasPrefix("."), name != ".", name != ".." else { continue }
-            let ext = (name as NSString).pathExtension.lowercased()
-            guard Self.allowedExtensions.contains(ext) else { continue }
+    /// Checks whether a UTF-8 filename ends with an allowed image extension (`png`, `jpg`, `jpeg`, `heic`)
+    /// case-insensitively without bridging to `NSString`.
+    private static func hasAllowedExtension(_ name: UnsafePointer<UInt8>, length: Int) -> Bool {
+        var dot = length - 1
+        while dot >= 0, unsafe name[dot] != 0x2E { dot -= 1 }
+        guard dot > 0 else { return false }
+        let extLen = length - dot - 1
+        let e = unsafe name.advanced(by: dot + 1)
+        switch extLen {
+        case 3:
+            let c0 = unsafe e[0] | 0x20, c1 = unsafe e[1] | 0x20, c2 = unsafe e[2] | 0x20
+            return (c0 == 0x70 && c1 == 0x6E && c2 == 0x67)  // png
+                || (c0 == 0x6A && c1 == 0x70 && c2 == 0x67)  // jpg
+        case 4:
+            let c0 = unsafe e[0] | 0x20, c1 = unsafe e[1] | 0x20, c2 = unsafe e[2] | 0x20, c3 = unsafe e[3] | 0x20
+            return (c0 == 0x6A && c1 == 0x70 && c2 == 0x65 && c3 == 0x67)  // jpeg
+                || (c0 == 0x68 && c1 == 0x65 && c2 == 0x69 && c3 == 0x63)  // heic
+        default:
+            return false
+        }
+    }
+
+    /// Enumerates one pinned directory FD via `getattrlistbulk` (fetching names, object types,
+    /// device/inode/size/timestamps for ~500 entries per syscall without following symlinks),
+    /// falling back to `fdopendir` + `fstatat(AT_SYMLINK_NOFOLLOW)` on filesystems where
+    /// `getattrlistbulk` is unsupported.
+    private static func enumerateDirectory(
+        fd: Int32, folderName: String?, collectSubdirs: inout [String], into found: inout [Found]
+    ) throws(LibraryStoreError) {
+        var al = attrlist()
+        al.bitmapcount = UInt16(ATTR_BIT_MAP_COUNT)
+        al.commonattr =
+            UInt32(bitPattern: Int32(bitPattern: UInt32(ATTR_CMN_RETURNED_ATTRS)))
+            | UInt32(ATTR_CMN_NAME) | UInt32(ATTR_CMN_DEVID) | UInt32(ATTR_CMN_OBJTYPE)
+            | UInt32(ATTR_CMN_MODTIME) | UInt32(ATTR_CMN_CHGTIME) | UInt32(ATTR_CMN_FILEID)
+        al.fileattr = UInt32(ATTR_FILE_DATALENGTH)
+
+        let reqCommon =
+            UInt32(ATTR_CMN_NAME) | UInt32(ATTR_CMN_DEVID) | UInt32(ATTR_CMN_OBJTYPE)
+            | UInt32(ATTR_CMN_MODTIME) | UInt32(ATTR_CMN_CHGTIME) | UInt32(ATTR_CMN_FILEID)
+        let reqFile = UInt32(ATTR_FILE_DATALENGTH)
+
+        var buf = [UInt8](repeating: 0, count: 65_536)
+        let wantSubdirs = folderName == nil
+        let initialFoundCount = found.count
+        let initialSubdirsCount = collectSubdirs.count
+        var unsupported = false
+
+        while true {
+            let count = buf.withUnsafeMutableBytes { raw -> Int32 in
+                guard let base = raw.baseAddress else { return -1 }
+                return unsafe getattrlistbulk(fd, &al, base, raw.count, 0)
+            }
+            if count == 0 { break }
+            if count < 0 {
+                let err = errno
+                if err == EINTR { continue }
+                if err == ENOTSUP || err == ENOSYS || err == EINVAL {
+                    unsupported = true
+                    break
+                }
+                throw .invalidRoot
+            }
+            buf.withUnsafeBytes { raw in
+                guard let base = raw.baseAddress else { return }
+                var entryOffset = 0
+                for _ in 0..<Int(count) {
+                    guard entryOffset + 4 <= raw.count else { break }
+                    let recLen = Int(unsafe base.loadUnaligned(fromByteOffset: entryOffset, as: UInt32.self))
+                    guard recLen >= 4 + MemoryLayout<attribute_set_t>.size, entryOffset + recLen <= raw.count else {
+                        break
+                    }
+                    let recStartOffset = entryOffset
+                    let recEndOffset = entryOffset + recLen
+                    entryOffset = recEndOffset
+
+                    var cur = recStartOffset + 4
+                    let ret = unsafe base.loadUnaligned(fromByteOffset: cur, as: attribute_set_t.self)
+                    cur += MemoryLayout<attribute_set_t>.size
+                    // Skip entries with per-entry errors or missing required attributes.
+                    if (ret.commonattr & UInt32(ATTR_CMN_ERROR)) != 0 { continue }
+                    guard (ret.commonattr & reqCommon) == reqCommon else { continue }
+
+                    let nameRefPos = cur
+                    let nameRef = unsafe base.loadUnaligned(fromByteOffset: cur, as: attrreference_t.self)
+                    cur += MemoryLayout<attrreference_t>.size
+                    let dev = unsafe base.loadUnaligned(fromByteOffset: cur, as: dev_t.self)
+                    cur += MemoryLayout<dev_t>.size
+                    let objType = unsafe base.loadUnaligned(fromByteOffset: cur, as: fsobj_type_t.self)
+                    cur += MemoryLayout<fsobj_type_t>.size
+                    let mtime = unsafe base.loadUnaligned(fromByteOffset: cur, as: timespec.self)
+                    cur += MemoryLayout<timespec>.size
+                    let ctime = unsafe base.loadUnaligned(fromByteOffset: cur, as: timespec.self)
+                    cur += MemoryLayout<timespec>.size
+                    let fileID = unsafe base.loadUnaligned(fromByteOffset: cur, as: UInt64.self)
+                    cur += MemoryLayout<UInt64>.size
+
+                    let nameStartOffset = nameRefPos + Int(nameRef.attr_dataoffset)
+                    let nameMaxLen = Int(nameRef.attr_length)
+                    guard nameMaxLen > 0, nameStartOffset >= recStartOffset,
+                        nameStartOffset + nameMaxLen <= recEndOffset
+                    else { continue }
+                    let u8Name = unsafe base.advanced(by: nameStartOffset).assumingMemoryBound(to: UInt8.self)
+                    // `attr_length` includes the trailing NUL byte; locate actual NUL length safely.
+                    var nameLen = 0
+                    while nameLen < nameMaxLen && (unsafe u8Name[nameLen]) != 0 { nameLen += 1 }
+                    guard nameLen > 0, (unsafe u8Name[0]) != 0x2E else { continue }  // ignore dotfiles, `.`, `..`
+
+                    if objType == fsobj_type_t(VREG.rawValue) {
+                        guard (ret.fileattr & reqFile) == reqFile,
+                            cur + MemoryLayout<off_t>.size <= recEndOffset,
+                            unsafe hasAllowedExtension(u8Name, length: nameLen)
+                        else { continue }
+                        let dataLen = unsafe base.loadUnaligned(fromByteOffset: cur, as: off_t.self)
+                        let name = unsafe String(
+                            decoding: UnsafeBufferPointer(start: u8Name, count: nameLen), as: UTF8.self)
+                        found.append(
+                            Found(
+                                relativePath: folderName.map { "\($0)/\(name)" } ?? name, filename: name,
+                                folderName: folderName,
+                                meta: FoundMeta(
+                                    device: dev, inode: ino_t(fileID), size: dataLen, modified: mtime, changed: ctime)))
+                    } else if wantSubdirs && objType == fsobj_type_t(VDIR.rawValue) {
+                        let name = unsafe String(
+                            decoding: UnsafeBufferPointer(start: u8Name, count: nameLen), as: UTF8.self)
+                        collectSubdirs.append(name)
+                    }
+                }
+            }
+        }
+
+        if unsupported {
+            found.removeSubrange(initialFoundCount...)
+            collectSubdirs.removeSubrange(initialSubdirsCount...)
+            try enumerateDirectoryFallback(
+                fd: fd, folderName: folderName, collectSubdirs: &collectSubdirs, into: &found)
+        }
+    }
+
+    private static func enumerateDirectoryFallback(
+        fd: Int32, folderName: String?, collectSubdirs: inout [String], into found: inout [Found]
+    ) throws(LibraryStoreError) {
+        let dupFD = dup(fd)
+        guard dupFD >= 0 else { throw .invalidRoot }
+        guard let dir = unsafe fdopendir(dupFD) else {
+            close(dupFD)
+            throw .invalidRoot
+        }
+        defer { unsafe closedir(dir) }
+        unsafe rewinddir(dir)
+        let wantSubdirs = folderName == nil
+        while let entry = unsafe readdir(dir) {
+            let dType = unsafe entry.pointee.d_type
+            if dType == UInt8(DT_LNK) { continue }
+            let nameLen = Int(unsafe entry.pointee.d_namlen)
+            guard nameLen > 0 else { continue }
+            let name: String? = withUnsafeBytes(of: unsafe entry.pointee.d_name) { raw in
+                guard let ptr = unsafe raw.baseAddress?.assumingMemoryBound(to: UInt8.self),
+                    nameLen <= raw.count, (unsafe ptr[0]) != 0x2E
+                else { return nil }
+                if dType == UInt8(DT_REG), !(unsafe hasAllowedExtension(ptr, length: nameLen)) { return nil }
+                return unsafe String(decoding: UnsafeBufferPointer(start: ptr, count: nameLen), as: UTF8.self)
+            }
+            guard let name else { continue }
             var st = stat()
-            // Joined, not a URL per file: that took half the time of a long listing.
-            guard unsafe lstat("\(path)/\(name)", &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else { continue }
-            found.append(
-                Found(
-                    relativePath: folderName.map { "\($0)/\(name)" } ?? name, filename: name, folderName: folderName,
-                    info: st))
+            guard unsafe fstatat(fd, name, &st, AT_SYMLINK_NOFOLLOW) == 0 else { continue }
+            let kind = st.st_mode & S_IFMT
+            if kind == S_IFREG {
+                guard
+                    name.utf8.withContiguousStorageIfAvailable({
+                        guard let p = $0.baseAddress else { return false }
+                        return unsafe hasAllowedExtension(p, length: $0.count)
+                    }) ?? Self.allowedExtensions.contains((name as NSString).pathExtension.lowercased())
+                else { continue }
+                found.append(
+                    Found(
+                        relativePath: folderName.map { "\($0)/\(name)" } ?? name, filename: name,
+                        folderName: folderName, meta: FoundMeta(st)))
+            } else if wantSubdirs && kind == S_IFDIR {
+                collectSubdirs.append(name)
+            }
         }
     }
 

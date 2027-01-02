@@ -73,7 +73,9 @@ struct DecodeByteReader {
     func uint16(_ offset: Int) -> Int { Int(byte(offset)) << 8 | Int(byte(offset + 1)) }
 
     func uint32(_ offset: Int) -> UInt32 {
-        (0..<4).reduce(UInt32(0)) { $0 << 8 | UInt32(byte(offset + $1)) }
+        let idx = data.startIndex + offset
+        return (UInt32(data[idx]) << 24) | (UInt32(data[idx &+ 1]) << 16)
+            | (UInt32(data[idx &+ 2]) << 8) | UInt32(data[idx &+ 3])
     }
 
     func slice(_ range: Range<Int>) -> Data {
@@ -147,14 +149,35 @@ enum DecodePNGStructure {
     /// Ancillary chunks allowed to reach ImageIO for color, transparency, bit-depth, or orientation.
     /// Every other ancillary chunk (`zTXt`, `iTXt`, `tEXt`, `iDOT`, `pHYs`, `bKGD`, `tIME`, `sPLT`,
     /// etc.) is withheld so ImageIO cannot inflate untrusted compressed metadata.
-    private static let allowedAncillaryChunks: Set<String> = [
-        "tRNS", "sRGB", "gAMA", "cHRM", "cICP", "mDCV", "cLLI", "sBIT", "eXIf", "iCCP",
+    private static let tagIHDR: UInt32 = 0x4948_4452
+    private static let tagPLTE: UInt32 = 0x504C_5445
+    private static let tagIDAT: UInt32 = 0x4944_4154
+    private static let tagIEND: UInt32 = 0x4945_4E44
+    private static let tagSRGB: UInt32 = 0x7352_4742
+    private static let tagEXIF: UInt32 = 0x6558_4966
+    private static let tagICCP: UInt32 = 0x6943_4350
+    private static let tagACTL: UInt32 = 0x6163_544C
+    private static let tagFCTL: UInt32 = 0x6663_544C
+    private static let tagFDAT: UInt32 = 0x6664_4154
+
+    private static let allowedAncillaryTags: Set<UInt32> = [
+        0x7452_4E53,  // tRNS
+        0x7352_4742,  // sRGB
+        0x6741_4D41,  // gAMA
+        0x6348_524D,  // cHRM
+        0x6349_4350,  // cICP
+        0x6D44_4356,  // mDCV
+        0x634C_4C49,  // cLLI
+        0x7342_4954,  // sBIT
+        0x6558_4966,  // eXIf
+        0x6943_4350,  // iCCP
     ]
 
     private struct PNGParseState {
         var sawPalette = false
         var sawICCP = false
         var sawSRGB = false
+        var sawEXIF = false
         var sawEnd = false
         var idatClosed = false
         var nonImageDataChunks = 0
@@ -172,22 +195,22 @@ enum DecodePNGStructure {
             let (end, overflow) = (offset + 12).addingReportingOverflow(length)
             guard length <= 0x7FFF_FFFF, !overflow, end <= reader.count else { throw ImportError.corrupt }
             try verifyCRC(reader, chunkAt: offset, length: length)
-            let type = String(decoding: reader.slice((offset + 4)..<(offset + 8)), as: UTF8.self)
-            if type == "IEND" {
+            let tag = reader.uint32(offset + 4)
+            if tag == tagIEND {
                 guard length == 0 else { throw ImportError.corrupt }
                 state.sawEnd = true
                 layout.endOffset = end
                 break  // bytes after IEND are truncated before ImageIO sees them
             }
-            if type == "IDAT" {
+            if tag == tagIDAT {
                 guard !state.idatClosed, layout.imageData.count < maxImageDataChunks else { throw ImportError.corrupt }
                 layout.imageData.append((offset + 8)..<(offset + 8 + length))
             } else {
                 try consumeNonIDATChunk(
-                    type: type, reader: reader, offset: offset, length: length, end: end,
+                    tag: tag, reader: reader, offset: offset, length: length, end: end,
                     layout: &layout, state: &state)
             }
-            if !layout.imageData.isEmpty, type != "IDAT" { state.idatClosed = true }
+            if !layout.imageData.isEmpty, tag != tagIDAT { state.idatClosed = true }
             offset = end
         }
         guard state.sawEnd, !layout.imageData.isEmpty, layout.colorType != 3 || state.sawPalette else {
@@ -197,7 +220,7 @@ enum DecodePNGStructure {
     }
 
     private static func parseIHDR(_ reader: DecodeByteReader) throws(ImportError) -> Layout {
-        guard reader.count >= 8 + 25, String(decoding: reader.slice(12..<16), as: UTF8.self) == "IHDR",
+        guard reader.count >= 8 + 25, reader.uint32(12) == tagIHDR,
             reader.uint32(8) == 13
         else { throw ImportError.corrupt }
         try verifyCRC(reader, chunkAt: 8, length: 13)
@@ -219,16 +242,16 @@ enum DecodePNGStructure {
     }
 
     private static func consumeNonIDATChunk(
-        type: String, reader: DecodeByteReader, offset: Int, length: Int, end: Int,
+        tag: UInt32, reader: DecodeByteReader, offset: Int, length: Int, end: Int,
         layout: inout Layout, state: inout PNGParseState
     ) throws(ImportError) {
         state.nonImageDataChunks += 1
         guard state.nonImageDataChunks <= maxNonImageDataChunks else { throw ImportError.corrupt }
-        switch type {
-        case "acTL", "fcTL", "fdAT":
+        switch tag {
+        case tagACTL, tagFCTL, tagFDAT:
             layout.header.isAnimated = true
             layout.withheldChunks.append(offset..<end)
-        case "PLTE":
+        case tagPLTE:
             let maxEntries = layout.colorType == 3 ? (1 << layout.bitDepth) : 256
             guard !state.sawPalette, layout.imageData.isEmpty, length > 0, length % 3 == 0,
                 length / 3 <= maxEntries,
@@ -236,16 +259,26 @@ enum DecodePNGStructure {
             else { throw ImportError.corrupt }
             layout.palettePayload = (offset + 8)..<(offset + 8 + length)
             state.sawPalette = true
-        case "IHDR":
+        case tagIHDR:
             throw ImportError.corrupt
-        case "iCCP":
+        case tagICCP:
             guard !state.sawICCP else { throw ImportError.corrupt }
             state.sawICCP = true
             layout.hasColorOrTransparencyOverride = true
             try verifyICCProfile(reader, payload: (offset + 8)..<(offset + 8 + length))
+        case tagEXIF:
+            // macOS/ImageIO PNGs routinely attach an `eXIf` chunk with Orientation == 1 (or no
+            // orientation tag). Only non-identity orientations (2...8), duplicate `eXIf` chunks,
+            // or malformed TIFF payloads require falling back to ImageIO.
+            if !state.sawEXIF, Self.exifIsIdentityOrientation(reader, payload: (offset + 8)..<(offset + 8 + length)) {
+                state.sawEXIF = true
+            } else {
+                state.sawEXIF = true
+                layout.hasColorOrTransparencyOverride = true
+            }
         default:
-            if allowedAncillaryChunks.contains(type) {
-                if type == "sRGB", !state.sawSRGB, layout.imageData.isEmpty, length == 1,
+            if allowedAncillaryTags.contains(tag) {
+                if tag == tagSRGB, !state.sawSRGB, layout.imageData.isEmpty, length == 1,
                     reader.byte(offset + 8) <= 3
                 {
                     state.sawSRGB = true
@@ -258,6 +291,59 @@ enum DecodePNGStructure {
                 layout.withheldChunks.append(offset..<end)
             }
         }
+    }
+
+    /// Parses TIFF IFD0 inside a PNG `eXIf` payload and returns true only when the TIFF header is
+    /// well-formed and tag `0x0112` (Orientation) is absent or equals 1 (`.up`). Anything ambiguous,
+    /// truncated, or rotated returns false so the caller falls back to ImageIO fail-closed.
+    private static func exifIsIdentityOrientation(_ reader: DecodeByteReader, payload: Range<Int>) -> Bool {
+        let count = payload.count
+        guard count >= 8 else { return false }
+        let base = payload.lowerBound
+        let b0 = reader.byte(base), b1 = reader.byte(base + 1)
+        let littleEndian: Bool
+        if b0 == 0x49 && b1 == 0x49 {
+            littleEndian = true
+        } else if b0 == 0x4D && b1 == 0x4D {
+            littleEndian = false
+        } else {
+            return false
+        }
+        @inline(__always)
+        func u16(_ rel: Int) -> UInt16 {
+            let lo = UInt16(reader.byte(base + rel))
+            let hi = UInt16(reader.byte(base + rel + 1))
+            return littleEndian ? (lo | (hi << 8)) : ((lo << 8) | hi)
+        }
+        @inline(__always)
+        func u32(_ rel: Int) -> UInt32 {
+            let a = UInt32(reader.byte(base + rel))
+            let b = UInt32(reader.byte(base + rel + 1))
+            let c = UInt32(reader.byte(base + rel + 2))
+            let d = UInt32(reader.byte(base + rel + 3))
+            return littleEndian ? (a | (b << 8) | (c << 16) | (d << 24)) : ((a << 24) | (b << 16) | (c << 8) | d)
+        }
+        guard u16(2) == 42 else { return false }
+        let ifdOffset = Int(u32(4))
+        guard ifdOffset >= 8, ifdOffset + 2 <= count else { return false }
+        let entryCount = Int(u16(ifdOffset))
+        guard entryCount <= 256, ifdOffset + 2 + entryCount * 12 <= count else { return false }
+        var sawOrientation = false
+        for idx in 0..<entryCount {
+            let entry = ifdOffset + 2 + idx * 12
+            let tag = u16(entry)
+            if tag == 0x0112 {
+                // Duplicate orientation tags are ambiguous -> fail closed to ImageIO.
+                guard !sawOrientation else { return false }
+                sawOrientation = true
+                let fieldType = u16(entry + 2)
+                let fieldCount = u32(entry + 4)
+                guard fieldType == 3, fieldCount == 1 else { return false }
+                let value = u16(entry + 8)
+                guard value == 1 else { return false }
+            }
+        }
+        return true
     }
 
     private static func verifyICCProfile(_ reader: DecodeByteReader, payload: Range<Int>) throws(ImportError) {
@@ -278,9 +364,12 @@ enum DecodePNGStructure {
 
     private static func verifyCRC(_ reader: DecodeByteReader, chunkAt offset: Int, length: Int) throws(ImportError) {
         let stored = reader.uint32(offset + 8 + length)
-        guard DecodeCRC32.checksum(reader.slice((offset + 4)..<(offset + 8 + length))) == stored else {
-            throw ImportError.corrupt
+        let computed: UInt32 = unsafe reader.data.withUnsafeBytes { raw in
+            guard let base = raw.baseAddress else { return 0 }
+            let ptr = unsafe base.advanced(by: offset + 4).assumingMemoryBound(to: UInt8.self)
+            return UInt32(truncatingIfNeeded: unsafe crc32_z(0, ptr, length + 4))
         }
+        guard computed == stored else { throw ImportError.corrupt }
     }
 
     /// Filtered scanline bytes the image data must inflate to (Adam7 passes when interlaced).

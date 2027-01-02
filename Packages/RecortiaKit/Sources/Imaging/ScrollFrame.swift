@@ -98,10 +98,11 @@ package struct ScrollFrame: Sendable {
                                     gAcc &+= gU
                                     bAcc &+= bU
                                     let ly = (wR * SIMD4<Float>(rU) + wG * SIMD4<Float>(gU)) + wB * SIMD4<Float>(bU)
-                                    unsafe lumaPtr[idx] = ly[0]
-                                    unsafe lumaPtr[idx &+ 1] = ly[1]
-                                    unsafe lumaPtr[idx &+ 2] = ly[2]
-                                    unsafe lumaPtr[idx &+ 3] = ly[3]
+                                    withUnsafeBytes(of: ly) { raw in
+                                        if let b = raw.baseAddress {
+                                            _ = unsafe memcpy(lumaPtr.advanced(by: idx), b, 16)
+                                        }
+                                    }
                                     sigSum = (((sigSum + ly[0]) + ly[1]) + ly[2]) + ly[3]
                                     x &+= 4
                                 }
@@ -293,15 +294,41 @@ package struct ScrollFrame: Sendable {
         }
     }
 
-    /// The canonical pixels with the axes swapped. The decoded copy is released when this returns,
-    /// before the luma plane is allocated.
+    /// The canonical pixels with the axes swapped. Transposes directly from canonical sRGB backing
+    /// bytes when available, avoiding a redundant full-frame intermediate copy.
     private static func transposedRGBA(_ image: CGImage) -> [UInt8]? {
+        let width = image.width, height = image.height
+        if let direct = unsafe RenderRaster.withCanonicalBytes(
+            in: image,
+            { srcPtr, _, totalBytes, forceOpaque -> [UInt8] in
+                unsafe [UInt8](unsafeUninitializedCapacity: totalBytes) { dst, initializedCount in
+                    guard let d = dst.baseAddress else { return }
+                    unsafe transposeRaw(
+                        srcPtr, width: width, height: height, into: d, destinationWidth: height)
+                    if forceOpaque {
+                        let raw = unsafe UnsafeMutableRawBufferPointer(start: d, count: totalBytes)
+                        let mask: UInt64 = 0xFF00_0000_FF00_0000
+                        var i = 0
+                        while i + 8 <= totalBytes {
+                            let w = UInt64(
+                                littleEndian: unsafe raw.loadUnaligned(fromByteOffset: i, as: UInt64.self))
+                            unsafe raw.storeBytes(of: (w | mask).littleEndian, toByteOffset: i, as: UInt64.self)
+                            i &+= 8
+                        }
+                        if i + 3 < totalBytes { unsafe raw[i + 3] = 255 }
+                    }
+                    initializedCount = totalBytes
+                }
+            })
+        {
+            return direct
+        }
         guard let source = rgba(image) else { return nil }
         return unsafe [UInt8](unsafeUninitializedCapacity: source.count) { dst, initializedCount in
             source.withUnsafeBytes { src in
                 guard let s = src.baseAddress, let d = dst.baseAddress else { return }
                 unsafe transposeRaw(
-                    s, width: image.width, height: image.height, into: d, destinationWidth: image.height)
+                    s, width: width, height: height, into: d, destinationWidth: height)
             }
             initializedCount = source.count
         }

@@ -1,7 +1,8 @@
 import Domain
 import Foundation
-import MacPlatform
 import Testing
+
+@testable import MacPlatform
 
 @Suite("Opt-in sanitized local library store (ADR-015)")
 struct LibraryStoreTests {
@@ -207,5 +208,45 @@ struct LibraryStoreTests {
             }
             expectedIDs = byName
         }
+    }
+
+    @Test("getattrlistbulk scan pins exact ScanIdentities for openPinnedLibraryFile and trash")
+    func getattrlistbulkMatchesStatAndFiltersExtensions() throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let sub = root.appendingPathComponent("Xcode", isDirectory: true)
+        try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
+
+        let payload = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+        try payload.write(to: root.appendingPathComponent("shot.PNG"))
+        try payload.write(to: root.appendingPathComponent("photo.JpEg"))
+        try payload.write(to: sub.appendingPathComponent("nested.heic"))
+        try Data("ignore me".utf8).write(to: root.appendingPathComponent("notes.txt"))
+        try payload.write(to: root.appendingPathComponent(".dot.png"))
+
+        let store = LibraryStore()
+        var identities = LibraryStore.ScanIdentities()
+        let items = try store.scan(root: root, identities: &identities)
+        #expect(Set(items.map(\.relativePath)) == ["shot.PNG", "photo.JpEg", "Xcode/nested.heic"])
+
+        // Every scanned item's getattrlistbulk identity (dev/ino/size/mtime/ctime) must match fstat in openPinnedLibraryFile.
+        let rootFD = try LibraryStore.openLibraryRoot(root)
+        defer { close(rootFD) }
+        for item in items {
+            let fd = try LibraryStore.openPinnedLibraryFile(item, inRootFD: rootFD, listedBy: identities)
+            close(fd)
+        }
+
+        // Replacing one file on disk must fail closed with `.changed` under the prior ScanIdentities.
+        let target = try #require(items.first(where: { $0.relativePath == "shot.PNG" }))
+        let replaced = payload + Data([0x01, 0x02])
+        try replaced.write(to: root.appendingPathComponent("shot.PNG"), options: .atomic)
+        #expect(throws: LibraryStoreError.changed) {
+            let fd = try LibraryStore.openPinnedLibraryFile(target, inRootFD: rootFD, listedBy: identities)
+            close(fd)
+        }
+        let trashChanged = try store.trash([target], in: root, listedBy: identities)
+        #expect(trashChanged.error == .changed)
+        #expect(trashChanged.records.isEmpty)
     }
 }

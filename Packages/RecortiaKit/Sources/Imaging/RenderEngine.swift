@@ -80,12 +80,15 @@ enum RenderEngine {
             if case .image(let assetID) = framing.background { sources[assetID] } else { nil }
         // Balance moves the finished, sanitized content as a whole, so it cannot uncover anything.
         let shift = document.presentation.centresOpaqueContent ? balanceShift(raster, content: contentBounds) : (0, 0)
-        var final =
-            presented
-            ? try present(
+        var final: RenderRaster
+        if presented {
+            let contentOpaque = raster.isOpaque(in: contentBounds)
+            final = try present(
                 &raster, framing, contentRect: contentPixels, scale: s, shift: shift,
-                backgroundImage: backgroundImage)
-            : raster
+                backgroundImage: backgroundImage, contentIsOpaque: contentOpaque)
+        } else {
+            final = raster
+        }
         try decorate(&final, with: document.presentation, scale: s)
         let isOpaque = final.normalizeTransparentPixels()
         guard let image = final.makeImage() else { throw RenderError.allocationFailed }
@@ -730,7 +733,7 @@ enum RenderEngine {
     /// card, the content moved by `shift` whole pixels.
     static func present(
         _ content: inout RenderRaster, _ presentation: Presentation, contentRect unshifted: CGRect, scale: Double,
-        shift: (dx: Int, dy: Int) = (0, 0), backgroundImage: CGImage? = nil
+        shift: (dx: Int, dy: Int) = (0, 0), backgroundImage: CGImage? = nil, contentIsOpaque: Bool = false
     ) throws(RenderError) -> RenderRaster {
         guard let contentImage = content.makeImage() else { throw RenderError.allocationFailed }
         let bounds = content.bounds
@@ -800,8 +803,8 @@ enum RenderEngine {
             }
         let cornerBoxes: [PixelRect]
         let interiorMask: CGPath?
-        if let shadow = presentation.shadow, shadow.opacity > 0, radius > 0,
-            cardRect.minX >= 0, cardRect.minY >= 0, cardRect.maxX <= CGFloat(width), cardRect.maxY <= CGFloat(height),
+        let integralCard: (x0: Int, y0: Int, x1: Int, y1: Int, r: Int, ix0: Int, iy0: Int, ix1: Int, iy1: Int)?
+        if cardRect.minX >= 0, cardRect.minY >= 0, cardRect.maxX <= CGFloat(width), cardRect.maxY <= CGFloat(height),
             cardRect.minX == cardRect.minX.rounded(), cardRect.minY == cardRect.minY.rounded(),
             cardRect.maxX == cardRect.maxX.rounded(), cardRect.maxY == cardRect.maxY.rounded()
         {
@@ -817,108 +820,403 @@ enum RenderEngine {
             if ix1 > ix0 && iy1 > iy0 && !pOverflow && !bOverflow && cornerBytes <= maxCornerSnapshotBytes {
                 let mask = CGMutablePath()
                 mask.addRect(full)
-                mask.addRect(CGRect(x: ix0, y: y0, width: ix1 - ix0, height: r))
+                if r > 0 {
+                    mask.addRect(CGRect(x: ix0, y: y0, width: ix1 - ix0, height: r))
+                    mask.addRect(CGRect(x: ix0, y: iy1, width: ix1 - ix0, height: r))
+                }
                 mask.addRect(CGRect(x: x0, y: iy0, width: x1 - x0, height: iy1 - iy0))
-                mask.addRect(CGRect(x: ix0, y: iy1, width: ix1 - ix0, height: r))
                 interiorMask = mask
-                cornerBoxes = [
-                    PixelRect(x: x0, y: y0, width: r, height: r),
-                    PixelRect(x: ix1, y: y0, width: r, height: r),
-                    PixelRect(x: x0, y: iy1, width: r, height: r),
-                    PixelRect(x: ix1, y: iy1, width: r, height: r),
-                ]
+                cornerBoxes =
+                    r > 0
+                    ? [
+                        PixelRect(x: x0, y: y0, width: r, height: r),
+                        PixelRect(x: ix1, y: y0, width: r, height: r),
+                        PixelRect(x: x0, y: iy1, width: r, height: r),
+                        PixelRect(x: ix1, y: iy1, width: r, height: r),
+                    ]
+                    : []
+                integralCard = (x0, y0, x1, y1, r, ix0, iy0, ix1, iy1)
             } else {
                 interiorMask = nil
                 cornerBoxes = []
+                integralCard = nil
             }
         } else {
             interiorMask = nil
             cornerBoxes = []
+            integralCard = nil
         }
+
+        let canSkipInteriorBackground =
+            contentIsOpaque && placement.isCentered && placement.scale == 1 && insetPx == 0 && interiorMask != nil
+
+        var savedCorners: [(rect: CGRect, image: CGImage)] = []
+        var usedNineSliceShadow = false
 
         try output.withTopLeftContext { (context: CGContext) throws(RenderError) in
             if opaqueSolid == nil {
-                try drawBackground(
-                    presentation.background, backgroundImage: backgroundImage, sanitizedContent: contentImage,
-                    in: full, context)
-            }
-            if let shadow = presentation.shadow, shadow.opacity > 0 {
-                var savedCorners: [(rect: CGRect, image: CGImage)] = []
-                if !cornerBoxes.isEmpty, let space = RenderRaster.colorSpace {
-                    // Snapshot only the 4 small r×r corner boxes (~10 KB) from the finished background
-                    // so Step 3 restores exact gradient/dithered pixels under the rounded corners.
-                    let rowBytes = context.bytesPerRow
-                    if let buf = unsafe context.data {
-                        for box in cornerBoxes {
-                            let byteCount = box.width * box.height * 4
-                            var bytes = Data(count: byteCount)
-                            unsafe bytes.withUnsafeMutableBytes { dst in
-                                guard let dBase = dst.baseAddress else { return }
-                                for row in 0..<box.height {
-                                    _ = unsafe memcpy(
-                                        dBase.advanced(by: row * box.width * 4),
-                                        buf.advanced(by: (box.y + row) * rowBytes + box.x * 4),
-                                        box.width * 4)
-                                }
-                            }
-                            if let provider = CGDataProvider(data: bytes as CFData),
-                                // `decode: nil` passes no pointer.
-                                let img = unsafe CGImage(
-                                    width: box.width, height: box.height, bitsPerComponent: 8, bitsPerPixel: 32,
-                                    bytesPerRow: box.width * 4, space: space,
-                                    bitmapInfo: CGBitmapInfo(rawValue: RenderRaster.bitmapInfo), provider: provider,
-                                    decode: nil, shouldInterpolate: false, intent: .defaultIntent)
-                            {
-                                savedCorners.append(
-                                    (CGRect(x: box.x, y: box.y, width: box.width, height: box.height), img))
-                            }
+                if canSkipInteriorBackground, let cardInfo = integralCard {
+                    // Clip each outer border strip and tiny corner box individually so CoreGraphics'
+                    // clip bounding box excludes the opaque card interior (~93% of pixels on 5K).
+                    let borderRects = Self.outerBorderRects(fullWidth: width, fullHeight: height, card: cardInfo)
+                    let preblurred: CGImage? =
+                        if case .blurredCapture = presentation.background {
+                            try makeBlurredCaptureImage(contentImage)
+                        } else {
+                            nil
                         }
-                    }
-                }
-                let far = full.width + full.height + 64
-                context.saveGState()
-                if let interiorMask, savedCorners.count == cornerBoxes.count {
-                    context.addPath(interiorMask)
-                    context.clip(using: .evenOdd)
-                }
-                context.setShadow(
-                    offset: CGSize(width: -far, height: -shadow.offsetY * scale), blur: shadow.radius * scale,
-                    color: CGColor(srgbRed: 0, green: 0, blue: 0, alpha: min(max(shadow.opacity, 0), 1)))
-                context.translateBy(x: far, y: 0)
-                context.addPath(card)
-                context.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1))
-                context.fillPath()
-                context.restoreGState()
-
-                // Keep the shadow from showing through transparent content inside the card.
-                context.saveGState()
-                context.addPath(card)
-                context.clip()
-                context.setBlendMode(.copy)
-                if interiorMask != nil, savedCorners.count == cornerBoxes.count {
-                    context.interpolationQuality = .none
-                    for corner in savedCorners {
-                        DrawingPrimitives.drawUpright(corner.image, in: corner.rect, context)
+                    for strip in borderRects {
+                        context.saveGState()
+                        context.clip(to: strip)
+                        if let preblurred {
+                            drawPreblurredCaptureBackdrop(preblurred, in: full, context)
+                        } else {
+                            try drawBackground(
+                                presentation.background, backgroundImage: backgroundImage,
+                                sanitizedContent: contentImage, in: full, context)
+                        }
+                        context.restoreGState()
                     }
                 } else {
                     try drawBackground(
                         presentation.background, backgroundImage: backgroundImage, sanitizedContent: contentImage,
                         in: full, context)
                 }
+            }
+            if let shadow = presentation.shadow, shadow.opacity > 0 {
+                if !cornerBoxes.isEmpty, let space = RenderRaster.colorSpace, let buf = unsafe context.data {
+                    // Snapshot only the 4 small r×r corner boxes (~10 KB) from the finished background
+                    // so Step 3 restores exact gradient/dithered pixels under the rounded corners.
+                    let rowBytes = context.bytesPerRow
+                    for box in cornerBoxes {
+                        let byteCount = box.width * box.height * 4
+                        var bytes = Data(count: byteCount)
+                        unsafe bytes.withUnsafeMutableBytes { dst in
+                            guard let dBase = dst.baseAddress else { return }
+                            for row in 0..<box.height {
+                                _ = unsafe memcpy(
+                                    dBase.advanced(by: row * box.width * 4),
+                                    buf.advanced(by: (box.y + row) * rowBytes + box.x * 4),
+                                    box.width * 4)
+                            }
+                        }
+                        if let provider = CGDataProvider(data: bytes as CFData),
+                            // `decode: nil` passes no pointer.
+                            let img = unsafe CGImage(
+                                width: box.width, height: box.height, bitsPerComponent: 8, bitsPerPixel: 32,
+                                bytesPerRow: box.width * 4, space: space,
+                                bitmapInfo: CGBitmapInfo(rawValue: RenderRaster.bitmapInfo), provider: provider,
+                                decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+                        {
+                            savedCorners.append(
+                                (CGRect(x: box.x, y: box.y, width: box.width, height: box.height), img))
+                        }
+                    }
+                }
+                if let cardInfo = integralCard, savedCorners.count == cornerBoxes.count,
+                    let buf = unsafe context.data,
+                    unsafe Self.applyNineSliceShadow(
+                        onto: buf, width: width, height: height, rowBytes: context.bytesPerRow,
+                        card: cardInfo, cornerRadius: radius, shadow: shadow, scale: scale)
+                {
+                    usedNineSliceShadow = true
+                }
+                if !usedNineSliceShadow {
+                    let far = full.width + full.height + 64
+                    context.saveGState()
+                    if let interiorMask, savedCorners.count == cornerBoxes.count {
+                        context.addPath(interiorMask)
+                        context.clip(using: .evenOdd)
+                    }
+                    context.setShadow(
+                        offset: CGSize(width: -far, height: -shadow.offsetY * scale), blur: shadow.radius * scale,
+                        color: CGColor(srgbRed: 0, green: 0, blue: 0, alpha: min(max(shadow.opacity, 0), 1)))
+                    context.translateBy(x: far, y: 0)
+                    context.addPath(card)
+                    context.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1))
+                    context.fillPath()
+                    context.restoreGState()
+                }
+
+                // Keep the shadow from showing through transparent content inside the card.
+                if !canSkipInteriorBackground || !cornerBoxes.isEmpty {
+                    context.saveGState()
+                    context.addPath(card)
+                    context.clip()
+                    context.setBlendMode(.copy)
+                    if interiorMask != nil, savedCorners.count == cornerBoxes.count {
+                        context.interpolationQuality = .none
+                        for corner in savedCorners {
+                            DrawingPrimitives.drawUpright(corner.image, in: corner.rect, context)
+                        }
+                    } else {
+                        try drawBackground(
+                            presentation.background, backgroundImage: backgroundImage, sanitizedContent: contentImage,
+                            in: full, context)
+                    }
+                    context.restoreGState()
+                }
+            }
+            if canSkipInteriorBackground, let cardInfo = integralCard,
+                let dstBuf = unsafe context.data,
+                cardInfo.x0 - shift.dx >= 0, cardInfo.y0 - shift.dy >= 0,
+                cardInfo.x1 - shift.dx <= contentImage.width, cardInfo.y1 - shift.dy <= contentImage.height,
+                unsafe Self.copyCardInterior(
+                    from: contentImage, into: dstBuf, dstRowBytes: context.bytesPerRow,
+                    card: cardInfo, shift: shift)
+            {
+                if !cornerBoxes.isEmpty {
+                    context.saveGState()
+                    context.addPath(card)
+                    context.clip()
+                    context.interpolationQuality = .none
+                    for box in cornerBoxes {
+                        context.saveGState()
+                        context.clip(to: CGRect(x: box.x, y: box.y, width: box.width, height: box.height))
+                        DrawingPrimitives.drawUpright(contentImage, in: drawFullRect, context)
+                        context.restoreGState()
+                    }
+                    context.restoreGState()
+                }
+            } else {
+                context.saveGState()
+                context.addPath(card)
+                context.clip()
+                if let insetFill {
+                    context.setFillColor(insetFill.cgColor)
+                    context.fill(cardRect)
+                }
+                context.interpolationQuality = placement.scale == 1 ? .none : .high
+                DrawingPrimitives.drawUpright(contentImage, in: drawFullRect, context)
                 context.restoreGState()
             }
-            context.saveGState()
-            context.addPath(card)
-            context.clip()
-            if let insetFill {
-                context.setFillColor(insetFill.cgColor)
-                context.fill(cardRect)
-            }
-            context.interpolationQuality = placement.scale == 1 ? .none : .high
-            DrawingPrimitives.drawUpright(contentImage, in: drawFullRect, context)
-            context.restoreGState()
         }
         return output
+    }
+
+    /// Disjoint rectangles covering `full` minus the three cross-shaped interior rectangles of
+    /// `card` (at most 4 outer border strips + 4 small `r × r` rounded corner boxes).
+    private static func outerBorderRects(
+        fullWidth width: Int, fullHeight height: Int,
+        card: (x0: Int, y0: Int, x1: Int, y1: Int, r: Int, ix0: Int, iy0: Int, ix1: Int, iy1: Int)
+    ) -> [CGRect] {
+        var rects: [CGRect] = []
+        rects.reserveCapacity(8)
+        if card.y0 > 0 { rects.append(CGRect(x: 0, y: 0, width: width, height: card.y0)) }
+        if card.y1 < height { rects.append(CGRect(x: 0, y: card.y1, width: width, height: height - card.y1)) }
+        let midH = card.y1 - card.y0
+        if midH > 0 {
+            if card.x0 > 0 { rects.append(CGRect(x: 0, y: card.y0, width: card.x0, height: midH)) }
+            if card.x1 < width { rects.append(CGRect(x: card.x1, y: card.y0, width: width - card.x1, height: midH)) }
+        }
+        if card.r > 0 {
+            rects.append(CGRect(x: card.x0, y: card.y0, width: card.r, height: card.r))
+            rects.append(CGRect(x: card.ix1, y: card.y0, width: card.r, height: card.r))
+            rects.append(CGRect(x: card.x0, y: card.iy1, width: card.r, height: card.r))
+            rects.append(CGRect(x: card.ix1, y: card.iy1, width: card.r, height: card.r))
+        }
+        return rects
+    }
+
+    /// Copies the three cross-shaped interior rectangles of an integral rounded card directly from
+    /// canonical `contentImage` into `dstBuf`, avoiding a full-frame `CGContext.draw` under a path clip.
+    private static func copyCardInterior(
+        from contentImage: CGImage, into dstBuf: UnsafeMutableRawPointer, dstRowBytes: Int,
+        card: (x0: Int, y0: Int, x1: Int, y1: Int, r: Int, ix0: Int, iy0: Int, ix1: Int, iy1: Int),
+        shift: (dx: Int, dy: Int)
+    ) -> Bool {
+        unsafe RenderRaster.withCanonicalBytes(in: contentImage) { srcPtr, srcRowBytes, _, _ in
+            func copyRect(x0: Int, y0: Int, x1: Int, y1: Int) {
+                let copyBytes = (x1 - x0) * 4
+                guard copyBytes > 0 else { return }
+                let sx0 = (x0 - shift.dx) * 4
+                for y in y0..<y1 {
+                    _ = unsafe memcpy(
+                        dstBuf.advanced(by: y * dstRowBytes + x0 * 4),
+                        srcPtr.advanced(by: (y - shift.dy) * srcRowBytes + sx0),
+                        copyBytes)
+                }
+            }
+            if card.r > 0 {
+                copyRect(x0: card.ix0, y0: card.y0, x1: card.ix1, y1: card.iy0)
+                copyRect(x0: card.ix0, y0: card.iy1, x1: card.ix1, y1: card.y1)
+            }
+            copyRect(x0: card.x0, y0: card.iy0, x1: card.x1, y1: card.iy1)
+            return true
+        } ?? false
+    }
+
+    /// Renders a drop shadow for a large rounded rectangle by translation invariance of convolution:
+    /// blurs one small canonical 9-slice patch (`~(2*(r+pad)+2)²`) with CoreGraphics' exact
+    /// `setShadow`, then composites the 4 corners and constant-profile edge spans onto `dstBuf`
+    /// strictly outside the cross-shaped interior of `card`.
+    private static func applyNineSliceShadow(
+        onto dstBuf: UnsafeMutableRawPointer, width: Int, height: Int, rowBytes: Int,
+        card: (x0: Int, y0: Int, x1: Int, y1: Int, r: Int, ix0: Int, iy0: Int, ix1: Int, iy1: Int),
+        cornerRadius: CGFloat, shadow: Presentation.Shadow, scale: Double
+    ) -> Bool {
+        let blurPx = shadow.radius * scale
+        let offsetY = shadow.offsetY * scale
+        let alpha = min(max(shadow.opacity, 0), 1)
+        let maxOffset = Double(max(width, height) + 512)
+        guard blurPx.isFinite, blurPx >= 0, blurPx <= 100, offsetY.isFinite, abs(offsetY) <= maxOffset, alpha > 0
+        else { return false }
+        let pad = max(8, Int(ceil(blurPx * 2.5)) + 6)
+        guard pad <= 256, card.r <= 128 else { return false }
+        let cardW = card.x1 - card.x0
+        let cardH = card.y1 - card.y0
+        let core = card.r + pad + 2
+        guard cardW >= 2 * core + 2, cardH >= 2 * core + 2 else { return false }
+
+        let patchCardW = 2 * core
+        let patchCardH = 2 * core
+        let patchW = patchCardW + 2 * pad
+        let patchH = patchCardH + 2 * pad
+        let offsetYFloor = floor(offsetY)
+        let offsetYInt = Int(offsetYFloor)
+        let offsetYFrac = offsetY - offsetYFloor
+
+        guard let space = RenderRaster.colorSpace else { return false }
+        var patchBytes = [UInt8](repeating: 0, count: patchW * patchH * 4)
+        let rendered: Bool = patchBytes.withUnsafeMutableBytes { raw in
+            guard let base = raw.baseAddress,
+                let ctx = unsafe CGContext(
+                    data: base, width: patchW, height: patchH, bitsPerComponent: 8, bytesPerRow: patchW * 4,
+                    space: space, bitmapInfo: RenderRaster.bitmapInfo)
+            else { return false }
+            ctx.translateBy(x: 0, y: CGFloat(patchH))
+            ctx.scaleBy(x: 1, y: -1)
+            let far = CGFloat(patchW + patchH + 64)
+            let patchCard = CGMutablePath()
+            patchCard.addRoundedRect(
+                in: CGRect(x: pad, y: pad, width: patchCardW, height: patchCardH),
+                cornerWidth: cornerRadius, cornerHeight: cornerRadius)
+            ctx.setShadow(
+                offset: CGSize(width: -far, height: -offsetYFrac), blur: blurPx,
+                color: CGColor(srgbRed: 0, green: 0, blue: 0, alpha: alpha))
+            ctx.translateBy(x: far, y: 0)
+            ctx.addPath(patchCard)
+            ctx.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1))
+            ctx.fillPath()
+            return true
+        }
+        guard rendered else { return false }
+
+        let shadowMinY = max(0, card.y0 + offsetYInt - pad)
+        let shadowMaxY = min(height, card.y1 + offsetYInt + pad)
+        let shadowMinX = max(0, card.x0 - pad)
+        let shadowMaxX = min(width, card.x1 + pad)
+        guard shadowMinY < shadowMaxY, shadowMinX < shadowMaxX else { return true }
+
+        let midXStart = card.x0 + core
+        let midXEnd = card.x1 - core
+        let midPx = pad + core
+        let rightBase = patchW - pad - cardW
+        let bottomBase = patchH - pad - cardH
+        let dst = unsafe dstBuf.assumingMemoryBound(to: UInt8.self)
+
+        @inline(__always)
+        func compositeBlack(_ ptr: UnsafeMutablePointer<UInt8>, alpha s: UInt32) {
+            let inv = 255 &- s
+            let r = UInt32(unsafe ptr[0]) &* inv &+ 128
+            let g = UInt32(unsafe ptr[1]) &* inv &+ 128
+            let b = UInt32(unsafe ptr[2]) &* inv &+ 128
+            let a = UInt32(unsafe ptr[3]) &* inv &+ 128
+            unsafe ptr[0] = UInt8(truncatingIfNeeded: (r &+ (r &>> 8)) &>> 8)
+            unsafe ptr[1] = UInt8(truncatingIfNeeded: (g &+ (g &>> 8)) &>> 8)
+            unsafe ptr[2] = UInt8(truncatingIfNeeded: (b &+ (b &>> 8)) &>> 8)
+            unsafe ptr[3] = UInt8(truncatingIfNeeded: s &+ ((a &+ (a &>> 8)) &>> 8))
+        }
+
+        @inline(__always)
+        func compositeConstantSpan(
+            _ rowDst: UnsafeMutablePointer<UInt8>, from xStart: Int, to xEnd: Int, alpha s: UInt32
+        ) {
+            guard s > 0, xStart < xEnd else { return }
+            let inv = SIMD8<UInt16>(repeating: UInt16(255 &- s))
+            let round = SIMD8<UInt16>(repeating: 128)
+            let addAlpha = SIMD8<UInt16>(0, 0, 0, UInt16(s), 0, 0, 0, UInt16(s))
+            var x = xStart
+            while x + 2 <= xEnd {
+                let off = x &* 4
+                let src8 = unsafe UnsafeRawPointer(rowDst + off).loadUnaligned(as: SIMD8<UInt8>.self)
+                let src16 = SIMD8<UInt16>(truncatingIfNeeded: src8)
+                let prod = src16 &* inv &+ round
+                let res = ((prod &+ (prod &>> 8)) &>> 8) &+ addAlpha
+                let out8 = SIMD8<UInt8>(truncatingIfNeeded: res)
+                withUnsafeBytes(of: out8) { raw in
+                    if let base = raw.baseAddress { _ = unsafe memcpy(rowDst + off, base, 8) }
+                }
+                x &+= 2
+            }
+            while x < xEnd {
+                unsafe compositeBlack(rowDst + x &* 4, alpha: s)
+                x &+= 1
+            }
+        }
+
+        patchBytes.withUnsafeBufferPointer { pBuf in
+            guard let pBase = pBuf.baseAddress else { return }
+            for y in shadowMinY..<shadowMaxY {
+                let sy = y - (card.y0 + offsetYInt)
+                let py: Int
+                if sy < core {
+                    py = sy + pad
+                } else if sy >= cardH - core {
+                    py = bottomBase + sy
+                } else {
+                    py = midPx
+                }
+                let pRowAlpha = unsafe pBase + py * patchW * 4 + 3
+                let rowDst = unsafe dst + y * rowBytes
+
+                // Interior skip interval for this scanline.
+                let skipStart: Int
+                let skipEnd: Int
+                if y >= card.iy0 && y < card.iy1 {
+                    skipStart = card.x0
+                    skipEnd = card.x1
+                } else if y >= card.y0 && y < card.y1 {
+                    skipStart = card.ix0
+                    skipEnd = card.ix1
+                } else {
+                    skipStart = shadowMaxX
+                    skipEnd = shadowMaxX
+                }
+
+                @inline(__always)
+                func paintSpan(_ fromX: Int, _ toX: Int) {
+                    guard fromX < toX else { return }
+                    let leftEnd = min(toX, midXStart)
+                    var x = fromX
+                    while x < leftEnd {
+                        let s = UInt32(unsafe pRowAlpha[(x - card.x0 + pad) &* 4])
+                        if s > 0 { unsafe compositeBlack(rowDst + x &* 4, alpha: s) }
+                        x &+= 1
+                    }
+                    let midStart = max(x, midXStart)
+                    let midEnd = min(toX, midXEnd)
+                    if midStart < midEnd {
+                        let s = UInt32(unsafe pRowAlpha[midPx &* 4])
+                        unsafe compositeConstantSpan(rowDst, from: midStart, to: midEnd, alpha: s)
+                        x = midEnd
+                    }
+                    while x < toX {
+                        let s = UInt32(unsafe pRowAlpha[(rightBase + (x - card.x0)) &* 4])
+                        if s > 0 { unsafe compositeBlack(rowDst + x &* 4, alpha: s) }
+                        x &+= 1
+                    }
+                }
+
+                if skipStart < skipEnd {
+                    paintSpan(shadowMinX, min(shadowMaxX, skipStart))
+                    paintSpan(max(shadowMinX, skipEnd), shadowMaxX)
+                } else {
+                    paintSpan(shadowMinX, shadowMaxX)
+                }
+            }
+        }
+        return true
     }
 
     private static func decorate(
@@ -1053,12 +1351,7 @@ enum RenderEngine {
         }
     }
 
-    /// Ambient blurred backdrop computed strictly from the post-mask sanitized `contentImage`
-    /// (`RED-01` safe): downscales to <= 64 px wide, runs a 3-pass box blur, draws aspect-fill
-    /// with high-quality interpolation, and applies a subtle dark scrim so light captures pop.
-    private static func drawBlurredCaptureBackdrop(
-        _ sanitizedContent: CGImage, in rect: CGRect, _ context: CGContext
-    ) throws(RenderError) {
+    private static func makeBlurredCaptureImage(_ sanitizedContent: CGImage) throws(RenderError) -> CGImage {
         let srcW = sanitizedContent.width
         let srcH = sanitizedContent.height
         guard srcW > 0, srcH > 0 else { throw RenderError.missingPixels }
@@ -1072,6 +1365,10 @@ enum RenderEngine {
         }
         RenderEffects.blur(&ambient, rect: ambient.bounds, radius: 5)
         guard let blurred = ambient.makeImage() else { throw RenderError.allocationFailed }
+        return blurred
+    }
+
+    private static func drawPreblurredCaptureBackdrop(_ blurred: CGImage, in rect: CGRect, _ context: CGContext) {
         let imgW = CGFloat(blurred.width)
         let imgH = CGFloat(blurred.height)
         let fillScale = max(rect.width / imgW, rect.height / imgH)
@@ -1088,6 +1385,16 @@ enum RenderEngine {
         context.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.14))
         context.fill(rect)
         context.restoreGState()
+    }
+
+    /// Ambient blurred backdrop computed strictly from the post-mask sanitized `contentImage`
+    /// (`RED-01` safe): downscales to <= 64 px wide, runs a 3-pass box blur, draws aspect-fill
+    /// with high-quality interpolation, and applies a subtle dark scrim so light captures pop.
+    private static func drawBlurredCaptureBackdrop(
+        _ sanitizedContent: CGImage, in rect: CGRect, _ context: CGContext
+    ) throws(RenderError) {
+        let blurred = try makeBlurredCaptureImage(sanitizedContent)
+        drawPreblurredCaptureBackdrop(blurred, in: rect, context)
     }
 }
 

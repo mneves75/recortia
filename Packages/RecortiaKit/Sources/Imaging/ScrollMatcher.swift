@@ -120,7 +120,11 @@ package enum ScrollMatcher {
         else { return .pause(.lowConfidence) }
         let minimumRegion = minimumRegionHeight(regionHeight: region.count, width: current.width)
         guard region.count >= minimumRegion else { return .pause(.lowConfidence) }
-        let global = coarseCandidates(previous: previous, current: current, rows: region, region: region)
+        var workspace = CoarseWorkspace(previous: previous, current: current, region: region)
+        var global: [Int] = []
+        appendCoarseCandidates(
+            previous: previous, current: current, rows: region, region: region,
+            workspace: &workspace, into: &global)
 
         // Stationary: nothing moved beyond noise and no displacement explains the frame better.
         let still = error(
@@ -141,7 +145,8 @@ package enum ScrollMatcher {
         }
 
         let reports = stripReports(
-            previous: previous, current: current, region: region, globalCandidates: global, thresholds: thresholds)
+            previous: previous, current: current, region: region, globalCandidates: global,
+            workspace: &workspace, thresholds: thresholds)
         var votes: [Int: (count: Int, bestError: Double, worstError: Double)] = [:]
         var repetitiveStrips = 0
         for report in reports {
@@ -173,14 +178,17 @@ package enum ScrollMatcher {
         }
 
         // Rigid-shift consistency: every strip that overlaps at the winner, and the whole
-        // overlap, must match there. A reflow or a moving element fails this.
+        // overlap, must match there. A reflow or a moving element fails this. Reuse the strip's
+        // already-evaluated candidate error for `winner` whenever present.
         for report in reports {
             let rows = report.rows
             let shifted = (rows.lowerBound + winner)..<(rows.upperBound + winner)
             guard shifted.lowerBound >= region.lowerBound, shifted.upperBound <= region.upperBound else { continue }
-            let e = error(
-                previous: previous, current: current, rows: rows, displacement: winner,
-                tolerance: thresholds.pixelTolerance)
+            let e =
+                report.candidates.first(where: { $0.displacement == winner })?.error
+                ?? error(
+                    previous: previous, current: current, rows: rows, displacement: winner,
+                    tolerance: thresholds.pixelTolerance)
             if e > thresholds.maximumMatchError { return .pause(.ambiguousMatch) }
         }
         let overlapRows = overlap(region: region, displacement: winner)
@@ -275,11 +283,27 @@ package enum ScrollMatcher {
         previous: ScrollFrame, current: ScrollFrame, region: Range<Int>, globalCandidates: [Int]? = nil,
         thresholds: Thresholds = .calibrated
     ) -> [StripReport] {
-        let global =
-            globalCandidates ?? coarseCandidates(previous: previous, current: current, rows: region, region: region)
+        var workspace = CoarseWorkspace(previous: previous, current: current, region: region)
+        return stripReports(
+            previous: previous, current: current, region: region, globalCandidates: globalCandidates,
+            workspace: &workspace, thresholds: thresholds)
+    }
+
+    private static func stripReports(
+        previous: ScrollFrame, current: ScrollFrame, region: Range<Int>, globalCandidates: [Int]?,
+        workspace: inout CoarseWorkspace, thresholds: Thresholds
+    ) -> [StripReport] {
+        let global: [Int]
+        if let globalCandidates {
+            global = globalCandidates
+        } else {
+            var computed: [Int] = []
+            appendCoarseCandidates(
+                previous: previous, current: current, rows: region, region: region,
+                workspace: &workspace, into: &computed)
+            global = computed
+        }
         let strips = stripLayout(region: region, width: current.width, leading: global.first)
-        var costsBuf: [(d: Int, cost: Float)] = []
-        var minimaBuf: [(d: Int, cost: Float)] = []
         var proposals: [Int] = []
         var displacements: [Int] = []
         proposals.reserveCapacity(global.count + maximumTiedCandidates + coarseCandidatesPerSearch)
@@ -289,7 +313,7 @@ package enum ScrollMatcher {
             proposals.removeAll(keepingCapacity: true)
             appendCoarseCandidates(
                 previous: previous, current: current, rows: rows, region: region,
-                costs: &costsBuf, minima: &minimaBuf, into: &proposals)
+                workspace: &workspace, into: &proposals)
             proposals.append(contentsOf: global)
             displacements.removeAll(keepingCapacity: true)
             for d in proposals {
@@ -339,24 +363,86 @@ package enum ScrollMatcher {
 
     // MARK: Coarse search
 
+    /// Reusable per-frame coarse search workspace: computes row-norm prefix sums and transposed
+    /// `previous` signature once per `(previous, current, region)` and reuses scratch across global
+    /// + all 12 strips with bounded `<= 256 KiB` tile storage.
+    private struct CoarseWorkspace {
+        let regLo: Int
+        let regCount: Int
+        let blocks: Int
+        let curNormPrefix: [Double]
+        let prevNormPrefix: [Double]
+        let prevTransposed: [Float]
+        var dotTile: [Float] = []
+        var crossSums: [Double] = []
+        var costs: [(d: Int, cost: Float)] = []
+        var minima: [(d: Int, cost: Float)] = []
+
+        init(previous: ScrollFrame, current: ScrollFrame, region: Range<Int>) {
+            let regLo = region.lowerBound
+            let regCount = region.count
+            let blocks = current.blockCount
+            self.regLo = regLo
+            self.regCount = regCount
+            self.blocks = blocks
+            guard blocks >= 4, regCount >= 16 else {
+                self.curNormPrefix = []
+                self.prevNormPrefix = []
+                self.prevTransposed = []
+                return
+            }
+            var curPrefix = [Double](repeating: 0, count: regCount + 1)
+            var prevPrefix = [Double](repeating: 0, count: regCount + 1)
+            var prevT = [Float](repeating: 0, count: blocks * regCount)
+            current.signature.withUnsafeBufferPointer { curBuf in
+                previous.signature.withUnsafeBufferPointer { prevBuf in
+                    guard let curBase = curBuf.baseAddress, let prevBase = prevBuf.baseAddress else { return }
+                    var cSum = 0.0
+                    var pSum = 0.0
+                    for i in 0..<regCount {
+                        let off = (regLo + i) * blocks
+                        var cDot: Float = 0
+                        var pDot: Float = 0
+                        unsafe vDSP_dotpr(
+                            curBase.advanced(by: off), 1, curBase.advanced(by: off), 1, &cDot, vDSP_Length(blocks))
+                        unsafe vDSP_dotpr(
+                            prevBase.advanced(by: off), 1, prevBase.advanced(by: off), 1, &pDot, vDSP_Length(blocks))
+                        cSum += Double(cDot)
+                        pSum += Double(pDot)
+                        curPrefix[i + 1] = cSum
+                        prevPrefix[i + 1] = pSum
+                    }
+                    let prevMat = unsafe prevBase.advanced(by: regLo * blocks)
+                    prevT.withUnsafeMutableBufferPointer { prevTBuf in
+                        guard let prevTPtr = prevTBuf.baseAddress else { return }
+                        unsafe vDSP_mtrans(
+                            prevMat, 1, prevTPtr, 1, vDSP_Length(blocks), vDSP_Length(regCount))
+                    }
+                }
+            }
+            self.curNormPrefix = curPrefix
+            self.prevNormPrefix = prevPrefix
+            self.prevTransposed = prevT
+        }
+    }
+
     /// Local minima of the mean squared signature distance over every displacement that keeps
     /// `rows` inside `region`: the best few plus every near-tie (so repeated content surfaces as
     /// several candidates instead of one arbitrary pick).
     static func coarseCandidates(previous: ScrollFrame, current: ScrollFrame, rows: Range<Int>, region: Range<Int>)
         -> [Int]
     {
-        var costs: [(d: Int, cost: Float)] = []
-        var minima: [(d: Int, cost: Float)] = []
+        var workspace = CoarseWorkspace(previous: previous, current: current, region: region)
         var chosen: [Int] = []
         appendCoarseCandidates(
             previous: previous, current: current, rows: rows, region: region,
-            costs: &costs, minima: &minima, into: &chosen)
+            workspace: &workspace, into: &chosen)
         return chosen
     }
 
     private static func appendCoarseCandidates(
         previous: ScrollFrame, current: ScrollFrame, rows: Range<Int>, region: Range<Int>,
-        costs: inout [(d: Int, cost: Float)], minima: inout [(d: Int, cost: Float)], into output: inout [Int]
+        workspace: inout CoarseWorkspace, into output: inout [Int]
     ) {
         let minimumRows = max(1, stripHeight(regionHeight: region.count, width: current.width))
         let span = region.count - minimumRows
@@ -366,9 +452,9 @@ package enum ScrollMatcher {
         let maxD = min(span, region.upperBound - rows.lowerBound - minRequired)
         guard minD <= maxD else { return }
 
-        costs.removeAll(keepingCapacity: true)
+        workspace.costs.removeAll(keepingCapacity: true)
         let needed = maxD - minD + 1
-        if costs.capacity < needed { costs.reserveCapacity(needed) }
+        if workspace.costs.capacity < needed { workspace.costs.reserveCapacity(needed) }
 
         let blocks = current.blockCount
         let rowLo = rows.lowerBound
@@ -376,6 +462,118 @@ package enum ScrollMatcher {
         let regLo = region.lowerBound
         let regHi = region.upperBound
 
+        // Chunked BLAS `vDSP_mmul` cross-correlation (`<= 256 KiB` scratch): computes all row dot
+        // products `<cur[y], prev[y+d]>` via Apple AMX and combines with precomputed row-norm prefixes.
+        let regCount = regHi - regLo
+        if !workspace.prevTransposed.isEmpty, rows.count >= 8, regCount >= 16, needed >= 16,
+            rowLo >= regLo, rowHi <= regHi
+        {
+            Self.computeCoarseCostsBLAS(
+                current: current, rowLo: rowLo, rowHi: rowHi,
+                regLo: regLo, regHi: regHi, blocks: blocks, minD: minD, maxD: maxD, workspace: &workspace)
+        } else {
+            Self.computeCoarseCostsScalar(
+                previous: previous, current: current, rowLo: rowLo, rowHi: rowHi,
+                regLo: regLo, regHi: regHi, blocks: blocks, minD: minD, maxD: maxD, into: &workspace.costs)
+        }
+        guard !workspace.costs.isEmpty else { return }
+        workspace.minima.removeAll(keepingCapacity: true)
+        for i in workspace.costs.indices {
+            let left = i > workspace.costs.startIndex ? workspace.costs[i - 1].cost : .infinity
+            let right = i < workspace.costs.count - 1 ? workspace.costs[i + 1].cost : .infinity
+            if workspace.costs[i].cost <= left && workspace.costs[i].cost <= right {
+                workspace.minima.append(workspace.costs[i])
+            }
+        }
+        workspace.minima.sort { $0.cost < $1.cost }
+        guard let best = workspace.minima.first?.cost else { return }
+        let tieBound = best * 1.1 + 0.5
+        let head = min(coarseCandidatesPerSearch, workspace.minima.count)
+        for i in 0..<head { output.append(workspace.minima[i].d) }
+        var ties = 0
+        var idx = head
+        while idx < workspace.minima.count && ties < maximumTiedCandidates {
+            if workspace.minima[idx].cost <= tieBound {
+                output.append(workspace.minima[idx].d)
+                ties += 1
+            }
+            idx += 1
+        }
+    }
+
+    private static func computeCoarseCostsBLAS(
+        current: ScrollFrame, rowLo: Int, rowHi: Int,
+        regLo: Int, regHi: Int, blocks: Int, minD: Int, maxD: Int,
+        workspace: inout CoarseWorkspace
+    ) {
+        let rowCount = rowHi - rowLo
+        let regCount = regHi - regLo
+        let numD = maxD - minD + 1
+        if workspace.crossSums.count < numD {
+            workspace.crossSums = [Double](repeating: 0, count: numD)
+        } else {
+            for i in 0..<numD { workspace.crossSums[i] = 0 }
+        }
+
+        // Bound the dot-product tile matrix to <= 65,536 floats (256 KiB) for any viewport height.
+        let tileRows = max(1, min(rowCount, 65_536 / max(1, regCount)))
+        let tileNeeded = tileRows * regCount
+        if workspace.dotTile.count < tileNeeded {
+            workspace.dotTile = [Float](repeating: 0, count: tileNeeded)
+        }
+
+        current.signature.withUnsafeBufferPointer { curBuf in
+            workspace.prevTransposed.withUnsafeBufferPointer { prevTBuf in
+                workspace.dotTile.withUnsafeMutableBufferPointer { tileBuf in
+                    workspace.crossSums.withUnsafeMutableBufferPointer { crossBuf in
+                        guard let curBase = curBuf.baseAddress, let prevTPtr = prevTBuf.baseAddress,
+                            let tilePtr = tileBuf.baseAddress, let crossPtr = crossBuf.baseAddress
+                        else { return }
+                        var r0 = 0
+                        while r0 < rowCount {
+                            let m = min(tileRows, rowCount - r0)
+                            let curMat = unsafe curBase.advanced(by: (rowLo + r0) * blocks)
+                            // tile[i, j] = <cur[rowLo + r0 + i], prev[regLo + j]>
+                            unsafe vDSP_mmul(
+                                curMat, 1, prevTPtr, 1, tilePtr, 1,
+                                vDSP_Length(m), vDSP_Length(regCount), vDSP_Length(blocks))
+                            for i in 0..<m {
+                                let y = rowLo + r0 + i
+                                // d = (regLo + j) - y  =>  j = y + d - regLo
+                                let jMin = max(0, y + minD - regLo)
+                                let jMax = min(regCount - 1, y + maxD - regLo)
+                                guard jMin <= jMax else { continue }
+                                let tRow = unsafe tilePtr.advanced(by: i * regCount)
+                                let dBase = regLo - y - minD
+                                var j = jMin
+                                while j <= jMax {
+                                    unsafe crossPtr[dBase &+ j] += Double(unsafe tRow[j])
+                                    j &+= 1
+                                }
+                            }
+                            r0 += m
+                        }
+                    }
+                }
+            }
+        }
+
+        for idx in 0..<numD {
+            let d = minD + idx
+            let l = max(rowLo, regLo - d)
+            let u = min(rowHi, regHi - d)
+            let normA = workspace.curNormPrefix[u - regLo] - workspace.curNormPrefix[l - regLo]
+            let normB = workspace.prevNormPrefix[u + d - regLo] - workspace.prevNormPrefix[l + d - regLo]
+            let sq = max(0.0, normA + normB - 2.0 * workspace.crossSums[idx])
+            workspace.costs.append((d, Float(sq) / Float((u - l) * blocks)))
+        }
+    }
+
+    private static func computeCoarseCostsScalar(
+        previous: ScrollFrame, current: ScrollFrame, rowLo: Int, rowHi: Int,
+        regLo: Int, regHi: Int, blocks: Int, minD: Int, maxD: Int,
+        into costs: inout [(d: Int, cost: Float)]
+    ) {
         current.signature.withUnsafeBufferPointer { curBuf in
             previous.signature.withUnsafeBufferPointer { prevBuf in
                 guard let curBase = curBuf.baseAddress, let prevBase = prevBuf.baseAddress else { return }
@@ -428,94 +626,6 @@ package enum ScrollMatcher {
                 }
 
                 var d = minD
-                while d + 3 <= maxD {
-                    let l0 = max(rowLo, regLo - d)
-                    let u0 = min(rowHi, regHi - d)
-                    let l1 = max(rowLo, regLo - (d + 1))
-                    let u1 = min(rowHi, regHi - (d + 1))
-                    let l2 = max(rowLo, regLo - (d + 2))
-                    let u2 = min(rowHi, regHi - (d + 2))
-                    let l3 = max(rowLo, regLo - (d + 3))
-                    let u3 = min(rowHi, regHi - (d + 3))
-                    let commonLo = l0
-                    let commonHi = u3
-                    if commonLo < commonHi {
-                        var acc0 = SIMD4<Float>.zero
-                        var acc1 = SIMD4<Float>.zero
-                        var acc2 = SIMD4<Float>.zero
-                        var acc3 = SIMD4<Float>.zero
-                        var tail0: Float = 0
-                        var tail1: Float = 0
-                        var tail2: Float = 0
-                        var tail3: Float = 0
-                        let prevStride0 = d * blocks
-                        let prevStride1 = (d + 1) * blocks
-                        let prevStride2 = (d + 2) * blocks
-                        let prevStride3 = (d + 3) * blocks
-                        for y in commonLo..<commonHi {
-                            let rowOff = y * blocks
-                            let curRow = unsafe curBase.advanced(by: rowOff)
-                            let p0 = unsafe prevBase.advanced(by: rowOff + prevStride0)
-                            let p1 = unsafe prevBase.advanced(by: rowOff + prevStride1)
-                            let p2 = unsafe prevBase.advanced(by: rowOff + prevStride2)
-                            let p3 = unsafe prevBase.advanced(by: rowOff + prevStride3)
-                            var k = 0
-                            while k + 4 <= blocks {
-                                let vc = unsafe UnsafeRawPointer(curRow.advanced(by: k))
-                                    .loadUnaligned(as: SIMD4<Float>.self)
-                                let v0 = unsafe UnsafeRawPointer(p0.advanced(by: k))
-                                    .loadUnaligned(as: SIMD4<Float>.self)
-                                let v1 = unsafe UnsafeRawPointer(p1.advanced(by: k))
-                                    .loadUnaligned(as: SIMD4<Float>.self)
-                                let v2 = unsafe UnsafeRawPointer(p2.advanced(by: k))
-                                    .loadUnaligned(as: SIMD4<Float>.self)
-                                let v3 = unsafe UnsafeRawPointer(p3.advanced(by: k))
-                                    .loadUnaligned(as: SIMD4<Float>.self)
-                                let d0 = vc - v0
-                                let d1 = vc - v1
-                                let d2 = vc - v2
-                                let d3 = vc - v3
-                                acc0 += d0 * d0
-                                acc1 += d1 * d1
-                                acc2 += d2 * d2
-                                acc3 += d3 * d3
-                                k &+= 4
-                            }
-                            while k < blocks {
-                                let vc = unsafe curRow[k]
-                                let diff0 = vc - (unsafe p0[k])
-                                let diff1 = vc - (unsafe p1[k])
-                                let diff2 = vc - (unsafe p2[k])
-                                let diff3 = vc - (unsafe p3[k])
-                                tail0 += diff0 * diff0
-                                tail1 += diff1 * diff1
-                                tail2 += diff2 * diff2
-                                tail3 += diff3 * diff3
-                                k &+= 1
-                            }
-                        }
-                        var s0 = ((acc0[0] + acc0[1]) + (acc0[2] + acc0[3])) + tail0
-                        var s1 = ((acc1[0] + acc1[1]) + (acc1[2] + acc1[3])) + tail1
-                        var s2 = ((acc2[0] + acc2[1]) + (acc2[2] + acc2[3])) + tail2
-                        var s3 = ((acc3[0] + acc3[1]) + (acc3[2] + acc3[3])) + tail3
-                        if u0 > commonHi { s0 += sumSqSingle(commonHi, u0, d) }
-                        if l1 < commonLo { s1 += sumSqSingle(l1, commonLo, d + 1) }
-                        if u1 > commonHi { s1 += sumSqSingle(commonHi, u1, d + 1) }
-                        if l2 < commonLo { s2 += sumSqSingle(l2, commonLo, d + 2) }
-                        if u2 > commonHi { s2 += sumSqSingle(commonHi, u2, d + 2) }
-                        if l3 < commonLo { s3 += sumSqSingle(l3, commonLo, d + 3) }
-                        costs.append((d, s0 / Float((u0 - l0) * blocks)))
-                        costs.append((d + 1, s1 / Float((u1 - l1) * blocks)))
-                        costs.append((d + 2, s2 / Float((u2 - l2) * blocks)))
-                        costs.append((d + 3, s3 / Float((u3 - l3) * blocks)))
-                    } else {
-                        costs.append((d, sumSqSingle(l0, u0, d) / Float((u0 - l0) * blocks)))
-                        costs.append((d + 1, sumSqSingle(l1, u1, d + 1) / Float((u1 - l1) * blocks)))
-                        costs.append((d + 2, sumSqSingle(l2, u2, d + 2) / Float((u2 - l2) * blocks)))
-                        costs.append((d + 3, sumSqSingle(l3, u3, d + 3) / Float((u3 - l3) * blocks)))
-                    }
-                    d += 4
-                }
                 while d <= maxD {
                     let lower = max(rowLo, regLo - d)
                     let upper = min(rowHi, regHi - d)
@@ -524,27 +634,6 @@ package enum ScrollMatcher {
                     d += 1
                 }
             }
-        }
-        guard !costs.isEmpty else { return }
-        minima.removeAll(keepingCapacity: true)
-        for i in costs.indices {
-            let left = i > costs.startIndex ? costs[i - 1].cost : .infinity
-            let right = i < costs.count - 1 ? costs[i + 1].cost : .infinity
-            if costs[i].cost <= left && costs[i].cost <= right { minima.append(costs[i]) }
-        }
-        minima.sort { $0.cost < $1.cost }
-        guard let best = minima.first?.cost else { return }
-        let tieBound = best * 1.1 + 0.5
-        let head = min(coarseCandidatesPerSearch, minima.count)
-        for i in 0..<head { output.append(minima[i].d) }
-        var ties = 0
-        var idx = head
-        while idx < minima.count && ties < maximumTiedCandidates {
-            if minima[idx].cost <= tieBound {
-                output.append(minima[idx].d)
-                ties += 1
-            }
-            idx += 1
         }
     }
 

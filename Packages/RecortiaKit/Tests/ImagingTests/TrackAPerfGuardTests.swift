@@ -321,4 +321,335 @@ struct TrackAPerfGuardTests {
         let cropFrame = try #require(ScrollFrame(image: cropped, transposed: false))
         #expect(cropFrame.pixels[0] == 10 && cropFrame.pixels[1] == 220 && cropFrame.pixels[2] == 30)
     }
+
+    private static func makeExifTIFF(littleEndian: Bool, orientation: UInt16?) -> [UInt8] {
+        func w16(_ v: UInt16) -> [UInt8] {
+            littleEndian ? [UInt8(v & 0xFF), UInt8(v >> 8)] : [UInt8(v >> 8), UInt8(v & 0xFF)]
+        }
+        func w32(_ v: UInt32) -> [UInt8] {
+            littleEndian
+                ? [UInt8(v & 0xFF), UInt8((v >> 8) & 0xFF), UInt8((v >> 16) & 0xFF), UInt8(v >> 24)]
+                : [UInt8(v >> 24), UInt8((v >> 16) & 0xFF), UInt8((v >> 8) & 0xFF), UInt8(v & 0xFF)]
+        }
+        var out: [UInt8] = littleEndian ? [0x49, 0x49] : [0x4D, 0x4D]
+        out += w16(42) + w32(8)
+        if let orientation {
+            out += w16(1)
+            out += w16(0x0112) + w16(3) + w32(1) + w16(orientation) + w16(0)
+        } else {
+            out += w16(0)
+        }
+        out += w32(0)
+        return out
+    }
+
+    @Test("PNG eXIf identity orientation stays on direct path while rotated/duplicate/malformed fail closed to ImageIO")
+    func pngExifOrientationRouting() throws {
+        let width = 12, height = 8
+        var rgb = [UInt8](repeating: 0, count: width * height * 3)
+        for y in 0..<height {
+            for x in 0..<width {
+                let i = (y * width + x) * 3
+                rgb[i] = UInt8((x * 19 + 5) & 0xFF)
+                rgb[i + 1] = UInt8((y * 29 + 11) & 0xFF)
+                rgb[i + 2] = UInt8(((x + y) * 13) & 0xFF)
+            }
+        }
+        let filtered = Self.filterRows(raw: rgb, width: width, height: height, bpp: 3)
+        let stream = try Self.zlibCompress(Data(filtered))
+        let ihdr = ContainerCrafting.pngChunk(
+            "IHDR",
+            ContainerCrafting.bigEndian32(UInt32(width)) + ContainerCrafting.bigEndian32(UInt32(height))
+                + [8, 2, 0, 0, 0])
+        let srgb = ContainerCrafting.pngChunk("sRGB", [0])
+        let idat = ContainerCrafting.pngChunk("IDAT", stream)
+        let iend = ContainerCrafting.pngChunk("IEND", [])
+
+        // Identity orientation (LE & BE) and absent orientation tag stay eligible for direct decode.
+        for (le, orient) in [(true, UInt16?(1)), (false, UInt16?(1)), (true, nil)] {
+            let exif = ContainerCrafting.pngChunk("eXIf", Self.makeExifTIFF(littleEndian: le, orientation: orient))
+            let png = Data(ContainerCrafting.pngSignature + ihdr + srgb + exif + idat + iend)
+            let layout = try DecodePNGStructure.layout(png)
+            #expect(!layout.hasColorOrTransparencyOverride)
+            let direct = try ImageDecoder.decode(png)
+            #expect(try pixels(direct.image).bytes == Self.imageIOCanonicalPixels(png))
+            let thumb = try ImageDecoder.decodeThumbnail(png, maxPixelSize: 6)
+            #expect(thumb.image.width == 6 && thumb.image.height == 4)
+        }
+
+        // Rotated orientation (6 = 90° CW) must set override flag and swap output dimensions via ImageIO.
+        let exifRot = ContainerCrafting.pngChunk("eXIf", Self.makeExifTIFF(littleEndian: false, orientation: 6))
+        let rotPNG = Data(ContainerCrafting.pngSignature + ihdr + srgb + exifRot + idat + iend)
+        let rotLayout = try DecodePNGStructure.layout(rotPNG)
+        #expect(rotLayout.hasColorOrTransparencyOverride)
+        let rotDecoded = try ImageDecoder.decode(rotPNG)
+        #expect(rotDecoded.image.width == height && rotDecoded.image.height == width)
+
+        // Duplicate eXIf or truncated TIFF payload must fail closed to override=true.
+        let exif1 = ContainerCrafting.pngChunk("eXIf", Self.makeExifTIFF(littleEndian: true, orientation: 1))
+        let dupPNG = Data(ContainerCrafting.pngSignature + ihdr + srgb + exif1 + exifRot + idat + iend)
+        #expect(try DecodePNGStructure.layout(dupPNG).hasColorOrTransparencyOverride)
+
+        let badExif = ContainerCrafting.pngChunk("eXIf", [0x45, 0x78, 0x69, 0x66, 0x00, 0x00])
+        let badPNG = Data(ContainerCrafting.pngSignature + ihdr + srgb + badExif + idat + iend)
+        #expect(try DecodePNGStructure.layout(badPNG).hasColorOrTransparencyOverride)
+    }
+
+    @Test("Parallel DirectPNGEncoder (RGB24 and translucent RGBA32) round-trips bit-exact with RED-02 zeroing")
+    func parallelDirectPNGEncoderRoundTripAndRED02() throws {
+        // Large enough (>= 262,144 pixels & >= 512 rows) to exercise multi-band parallel deflate + adler32/crc32 combine.
+        let width = 640, height = 520
+
+        // 1) Opaque photo-like and interface-like images (colorType 2).
+        var opaqueRaster = try RenderRaster(width: width, height: height)
+        opaqueRaster.withMutableBytes { raw in
+            guard let ptr = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
+            for y in 0..<height {
+                for x in 0..<width {
+                    let i = (y * width + x) * 4
+                    ptr[i] = UInt8((x &* 17 ^ y &* 31) & 0xFF)
+                    ptr[i + 1] = UInt8((x &* 13 &+ y &* 7) & 0xFF)
+                    ptr[i + 2] = UInt8((x ^ (y &* 23)) & 0xFF)
+                    ptr[i + 3] = 255
+                }
+            }
+        }
+        let opaqueImg = try #require(opaqueRaster.makeImage())
+        let opaquePNG = try #require(
+            DirectPNGEncoder.encodeOpaqueRGBX(opaqueRaster.bytes, width: width, height: height, bytesPerRow: width * 4))
+        #expect(try ExportContainerFilter.png(opaquePNG) == opaquePNG)
+        let decodedOpaque = try ImageDecoder.decode(opaquePNG)
+        #expect(try pixels(decodedOpaque.image).bytes == pixels(opaqueImg).bytes)
+        // Cross-check with ImageIO directly to guarantee RFC 1950 zlib / Adler-32 / CRC-32 compliance.
+        #expect(try Self.imageIOCanonicalPixels(opaquePNG) == pixels(opaqueImg).bytes)
+
+        // 2) Translucent RGBA32 with alpha==0 carrying dirty RGB bytes (must be zeroed per RED-02).
+        var transRaster = try RenderRaster(width: width, height: height)
+        transRaster.withMutableBytes { raw in
+            guard let ptr = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
+            for y in 0..<height {
+                for x in 0..<width {
+                    let i = (y * width + x) * 4
+                    if (x + y) % 7 == 0 {
+                        // Intentionally plant nonzero RGB under alpha == 0 to verify RED-02 scrubbing.
+                        ptr[i] = 200; ptr[i + 1] = 150; ptr[i + 2] = 100; ptr[i + 3] = 0
+                    } else if (x + y) % 3 == 0 {
+                        // Premultiplied 50% translucent pixel.
+                        ptr[i] = 60; ptr[i + 1] = 40; ptr[i + 2] = 20; ptr[i + 3] = 128
+                    } else {
+                        ptr[i] = UInt8(x & 0xFF); ptr[i + 1] = UInt8(y & 0xFF); ptr[i + 2] = 90; ptr[i + 3] = 255
+                    }
+                }
+            }
+        }
+        let transImg = try #require(transRaster.makeImage())
+        let transPNG = try #require(DirectPNGEncoder.encodeTranslucentCanonical(transImg))
+        #expect(try ExportContainerFilter.png(transPNG) == transPNG)
+        let decodedTrans = try pixels(try ImageDecoder.decode(transPNG).image).bytes
+        let imageIOTrans = try Self.imageIOCanonicalPixels(transPNG)
+        #expect(decodedTrans == imageIOTrans)
+        // Every alpha==0 pixel in the decoded PNG must have RGB == (0, 0, 0).
+        for idx in stride(from: 0, to: decodedTrans.count, by: 4) where decodedTrans[idx + 3] == 0 {
+            #expect(decodedTrans[idx] == 0 && decodedTrans[idx + 1] == 0 && decodedTrans[idx + 2] == 0)
+        }
+    }
+
+    @Test(
+        "9-slice shadow and outer-border gradient clipping match full CoreGraphics rendering and handle extreme values")
+    func nineSliceShadowAndOuterBorderParity() async throws {
+        let harness = ImagingHarness()
+        let img = try ChartFixture.geometryChart(width: 240, height: 180)
+        let asset = try await harness.add(img)
+
+        let cases: [Presentation] = [
+            Presentation(
+                background: .linearGradient(
+                    from: RGBA(r: 99, g: 99, b: 102), to: RGBA(r: 44, g: 44, b: 46), angleDegrees: 135),
+                padding: 32, cornerRadius: 16, shadow: .init(radius: 12, offsetY: 6.4, opacity: 0.45)),
+            Presentation(
+                background: .radialGradient(center: RGBA(r: 40, g: 80, b: 200), edge: RGBA(r: 10, g: 20, b: 40)),
+                padding: 28, cornerRadius: 12, shadow: .init(radius: 10, offsetY: -4.3, opacity: 0.5)),
+            Presentation(
+                background: .blurredCapture,
+                padding: 24, cornerRadius: 0, shadow: .init(radius: 8, offsetY: 4, opacity: 0.4)),
+        ]
+        for pres in cases {
+            var doc = Document(asset: asset)
+            doc.presentation = pres
+            let fast = try pixels(try await harness.renderer.render(doc, scale: 1))
+            let repeatRender = try pixels(try await harness.renderer.render(doc, scale: 1))
+            #expect(fast.bytes == repeatRender.bytes)
+            // Verify the card interior copied intact at (padding + 40, padding + 40).
+            let pad = Int(pres.padding)
+            let srcPix = try pixels(img)
+            #expect(fast.pixel(x: pad + 40, y: pad + 40) == srcPix.pixel(x: 40, y: 40))
+        }
+
+        // Direct pixel-parity check: compare fast path (9-slice shadow + outerBorderRects + memcpy interior)
+        // against the exact original CoreGraphics algorithm (full drawBackground, full setShadow,
+        // restore background clipped to card with .copy, then drawUpright clipped to card).
+        for shadowOpt in [nil, Presentation.Shadow(radius: 12, offsetY: 6.4, opacity: 0.45)] as [Presentation.Shadow?] {
+            let pad = 32
+            let radius = 16.0
+            let fromColor = RGBA(r: 99, g: 99, b: 102)
+            let toColor = RGBA(r: 44, g: 44, b: 46)
+            var doc = Document(asset: asset)
+            doc.presentation = Presentation(
+                background: .linearGradient(from: fromColor, to: toColor, angleDegrees: 135),
+                padding: Double(pad), cornerRadius: radius, shadow: shadowOpt)
+            let fastOut = try pixels(try await harness.renderer.render(doc, scale: 1))
+
+            let outW = fastOut.width, outH = fastOut.height
+            var refRaster = try RenderRaster(width: outW, height: outH)
+            let full = CGRect(x: 0, y: 0, width: outW, height: outH)
+            let cardRect = CGRect(x: pad, y: pad, width: img.width, height: img.height)
+            let cardPath = CGMutablePath()
+            cardPath.addRoundedRect(in: cardRect, cornerWidth: radius, cornerHeight: radius)
+            let drawGrad: (CGContext) -> Void = { ctx in
+                let space = RenderRaster.colorSpace!
+                let grad = unsafe CGGradient(
+                    colorsSpace: space, colors: [fromColor.cgColor, toColor.cgColor] as CFArray, locations: [0, 1])!
+                let rad = 135.0 * .pi / 180.0
+                let dx = cos(rad), dy = sin(rad)
+                let half = (abs(full.width * dx) + abs(full.height * dy)) / 2
+                ctx.drawLinearGradient(
+                    grad, start: CGPoint(x: full.midX - dx * half, y: full.midY - dy * half),
+                    end: CGPoint(x: full.midX + dx * half, y: full.midY + dy * half),
+                    options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+            }
+            try refRaster.withTopLeftContext { ctx in
+                drawGrad(ctx)
+                if let shadow = shadowOpt {
+                    let far = full.width + full.height + 64
+                    ctx.saveGState()
+                    ctx.setShadow(
+                        offset: CGSize(width: -far, height: -shadow.offsetY), blur: shadow.radius,
+                        color: CGColor(srgbRed: 0, green: 0, blue: 0, alpha: shadow.opacity))
+                    ctx.translateBy(x: far, y: 0)
+                    ctx.addPath(cardPath)
+                    ctx.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1))
+                    ctx.fillPath()
+                    ctx.restoreGState()
+                    ctx.saveGState()
+                    ctx.addPath(cardPath)
+                    ctx.clip()
+                    ctx.setBlendMode(.copy)
+                    drawGrad(ctx)
+                    ctx.restoreGState()
+                }
+                ctx.saveGState()
+                ctx.addPath(cardPath)
+                ctx.clip()
+                ctx.interpolationQuality = .none
+                DrawingPrimitives.drawUpright(img, in: cardRect, ctx)
+                ctx.restoreGState()
+            }
+            let refOut = try pixels(try #require(refRaster.makeImage()))
+            var maxDiff = 0
+            var worst = (0, 0, color(0, 0, 0, 0), color(0, 0, 0, 0))
+            for y in 0..<outH {
+                for x in 0..<outW {
+                    let fp = fastOut.pixel(x: x, y: y)
+                    let rp = refOut.pixel(x: x, y: y)
+                    let d = max(
+                        abs(Int(fp.r) - Int(rp.r)), abs(Int(fp.g) - Int(rp.g)),
+                        abs(Int(fp.b) - Int(rp.b)), abs(Int(fp.a) - Int(rp.a)))
+                    if d > maxDiff {
+                        maxDiff = d
+                        worst = (x, y, fp, rp)
+                    }
+                }
+            }
+            #expect(
+                maxDiff <= 1,
+                "shadow=\(shadowOpt != nil) drifted by \(maxDiff)/255 at (\(worst.0),\(worst.1)) fast=\(worst.2) ref=\(worst.3)"
+            )
+        }
+
+        // Extreme finite shadow parameters must not trap in Int(...) conversion (fail back cleanly to CG).
+        var extreme = Document(asset: asset)
+        extreme.presentation = Presentation(
+            background: .solid(RGBA(r: 20, g: 30, b: 40)), padding: 16, cornerRadius: 8,
+            shadow: .init(radius: 1e30, offsetY: 1e30, opacity: 0.5))
+        let extremeRendered = try await harness.renderer.render(extreme, scale: 1)
+        #expect(extremeRendered.width == 272 && extremeRendered.height == 212)
+    }
+
+    @Test("AutoCrop zero-copy canonical path matches non-canonical images")
+    func autoCropZeroCopyParity() throws {
+        var raster = try RenderRaster(width: 80, height: 60)
+        raster.fill(raster.bounds, with: RGBA(r: 240, g: 240, b: 240, a: 255))
+        raster.fill(PixelRect(x: 15, y: 12, width: 30, height: 20), with: RGBA(r: 20, g: 90, b: 180, a: 255))
+        let canonical = try #require(raster.makeImage())
+        let expected = PixelRect(x: 15, y: 12, width: 30, height: 20)
+        #expect(AutoCrop.trimmedRect(of: canonical) == expected)
+
+        // Build non-canonical BGRA image with identical visual content.
+        let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+        var bgra = [UInt8](repeating: 0, count: 80 * 60 * 4)
+        for i in stride(from: 0, to: bgra.count, by: 4) {
+            bgra[i] = raster.bytes[i + 2]
+            bgra[i + 1] = raster.bytes[i + 1]
+            bgra[i + 2] = raster.bytes[i]
+            bgra[i + 3] = raster.bytes[i + 3]
+        }
+        let provider = try #require(CGDataProvider(data: Data(bgra) as CFData))
+        let nonCanonical = try #require(
+            unsafe CGImage(
+                width: 80, height: 60, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 80 * 4, space: space,
+                bitmapInfo: CGBitmapInfo(
+                    rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue),
+                provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent))
+        #expect(AutoCrop.trimmedRect(of: nonCanonical) == expected)
+    }
+
+    @Test("In-place pixelate and erase modify only target pixels and handle all edge configurations")
+    func inPlacePixelateAndEraseBounds() throws {
+        var base = try RenderRaster(width: 40, height: 30)
+        base.withMutableBytes { raw in
+            guard let ptr = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
+            for y in 0..<30 {
+                for x in 0..<40 {
+                    let i = (y * 40 + x) * 4
+                    ptr[i] = UInt8((x * 6) & 0xFF)
+                    ptr[i + 1] = UInt8((y * 8) & 0xFF)
+                    ptr[i + 2] = 120
+                    ptr[i + 3] = 255
+                }
+            }
+        }
+        let original = base.bytes
+
+        var pix = base
+        let pixTarget = PixelRect(x: 8, y: 6, width: 16, height: 12)
+        RenderEffects.pixelate(&pix, rect: pixTarget, blockSize: 4)
+        for y in 0..<30 {
+            for x in 0..<40 where !pixTarget.contains(x: x, y: y) {
+                let i = (y * 40 + x) * 4
+                #expect(pix.bytes[i..<(i + 4)] == original[i..<(i + 4)])
+            }
+        }
+
+        // Test 4-edge interior, corner (2-edge), and full-canvas (0-edge) erase.
+        for rect in [
+            PixelRect(x: 6, y: 5, width: 12, height: 10),
+            PixelRect(x: 0, y: 0, width: 10, height: 10),
+            PixelRect(x: 0, y: 0, width: 40, height: 30),
+        ] {
+            var erased = base
+            RenderEffects.erase(&erased, rect: rect)
+            for y in 0..<30 {
+                for x in 0..<40 where !rect.contains(x: x, y: y) {
+                    let i = (y * 40 + x) * 4
+                    #expect(erased.bytes[i..<(i + 4)] == original[i..<(i + 4)])
+                }
+            }
+        }
+    }
+}
+
+private extension PixelRect {
+    func contains(x: Int, y: Int) -> Bool {
+        x >= self.x && x < maxX && y >= self.y && y < maxY
+    }
 }

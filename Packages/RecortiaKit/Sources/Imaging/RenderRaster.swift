@@ -185,6 +185,11 @@ struct RenderRaster {
         } ?? false
     }
 
+    /// Runs `body` with mutable access to the canonical RGBA8 pixel buffer.
+    mutating func withMutableBytes<R>(_ body: (UnsafeMutableRawBufferPointer) -> R) -> R {
+        unsafe bytes.withUnsafeMutableBytes(body)
+    }
+
     /// Runs `body` with a bitmap context over this raster (Core Graphics default: y up, pixel units).
     mutating func withContext(_ body: (CGContext) throws(RenderError) -> Void) throws(RenderError) {
         let (w, h) = (width, height)
@@ -295,6 +300,35 @@ struct RenderRaster {
         if (cleaned & highAlphaMask) == 0 { cleaned &= ~highRGBMask }
         if cleaned != word {
             unsafe buffer.storeBytes(of: cleaned.littleEndian, toByteOffset: offset, as: UInt64.self)
+        }
+    }
+
+    /// Whether every pixel inside `rect` (clipped to `bounds`) has alpha 255.
+    func isOpaque(in rect: PixelRect) -> Bool {
+        guard let clipped = rect.clipped(to: bounds) else { return true }
+        if clipped == bounds { return isOpaque }
+        let rowBytes = width * 4
+        let copyBytes = clipped.width * 4
+        return unsafe bytes.withUnsafeBytes { buffer in
+            for y in clipped.y..<clipped.maxY {
+                var i = y * rowBytes + clipped.x * 4
+                let end = i + copyBytes
+                while i + 32 <= end {
+                    let w0 = UInt64(littleEndian: unsafe buffer.loadUnaligned(fromByteOffset: i, as: UInt64.self))
+                    let w1 = UInt64(littleEndian: unsafe buffer.loadUnaligned(fromByteOffset: i + 8, as: UInt64.self))
+                    let w2 = UInt64(littleEndian: unsafe buffer.loadUnaligned(fromByteOffset: i + 16, as: UInt64.self))
+                    let w3 = UInt64(littleEndian: unsafe buffer.loadUnaligned(fromByteOffset: i + 24, as: UInt64.self))
+                    if ((w0 & w1 & w2 & w3) & Self.bothOpaqueMask) != Self.bothOpaqueMask { return false }
+                    i += 32
+                }
+                while i + 8 <= end {
+                    let w = UInt64(littleEndian: unsafe buffer.loadUnaligned(fromByteOffset: i, as: UInt64.self))
+                    if (w & Self.bothOpaqueMask) != Self.bothOpaqueMask { return false }
+                    i += 8
+                }
+                if i + 3 < end, unsafe buffer[i + 3] != 255 { return false }
+            }
+            return true
         }
     }
 
