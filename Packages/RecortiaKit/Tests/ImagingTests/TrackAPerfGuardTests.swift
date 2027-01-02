@@ -393,6 +393,13 @@ struct TrackAPerfGuardTests {
         let badExif = ContainerCrafting.pngChunk("eXIf", [0x45, 0x78, 0x69, 0x66, 0x00, 0x00])
         let badPNG = Data(ContainerCrafting.pngSignature + ihdr + srgb + badExif + idat + iend)
         #expect(try DecodePNGStructure.layout(badPNG).hasColorOrTransparencyOverride)
+
+        // TIFF 6.0 §2: truncating the trailing 4-byte next-IFD offset must fail closed to ImageIO.
+        let fullIdentityTIFF = Self.makeExifTIFF(littleEndian: true, orientation: 1)
+        let truncatedTIFF = Array(fullIdentityTIFF.dropLast(4))
+        let truncExif = ContainerCrafting.pngChunk("eXIf", truncatedTIFF)
+        let truncPNG = Data(ContainerCrafting.pngSignature + ihdr + srgb + truncExif + idat + iend)
+        #expect(try DecodePNGStructure.layout(truncPNG).hasColorOrTransparencyOverride)
     }
 
     @Test("Parallel DirectPNGEncoder (RGB24 and translucent RGBA32) round-trips bit-exact with RED-02 zeroing")
@@ -448,10 +455,46 @@ struct TrackAPerfGuardTests {
         let decodedTrans = try pixels(try ImageDecoder.decode(transPNG).image).bytes
         let imageIOTrans = try Self.imageIOCanonicalPixels(transPNG)
         #expect(decodedTrans == imageIOTrans)
-        // Every alpha==0 pixel in the decoded PNG must have RGB == (0, 0, 0).
-        for idx in stride(from: 0, to: decodedTrans.count, by: 4) where decodedTrans[idx + 3] == 0 {
-            #expect(decodedTrans[idx] == 0 && decodedTrans[idx + 1] == 0 && decodedTrans[idx + 2] == 0)
+
+        // Inspect raw straight-alpha PNG bytes BEFORE canonicalization (RED-02: canonicalization
+        // clears RGB under alpha==0, so only raw straight-alpha proves the encoder scrubbed them).
+        let straight = try #require(ContainerInspector.straightRGBAIfAvailable(transPNG))
+        var transparentCount = 0
+        var expectedTransparent = 0
+        for y in 0..<height {
+            for x in 0..<width where (x + y) % 7 == 0 { expectedTransparent += 1 }
         }
+        for idx in stride(from: 0, to: straight.bytes.count, by: 4) where straight.bytes[idx + 3] == 0 {
+            transparentCount += 1
+            #expect(
+                straight.bytes[idx] == 0 && straight.bytes[idx + 1] == 0 && straight.bytes[idx + 2] == 0,
+                "straight-alpha PNG leaked nonzero RGB under alpha==0 at byte \(idx)")
+        }
+        #expect(transparentCount == expectedTransparent && transparentCount > 0)
+
+        // 3) Periodic non-adjacent translucent pattern classified as `.photographic` must retry with
+        // LZ77 (`.mixed`) when Huffman-only exceeds `maxHuffmanBytes`, shrinking drastically.
+        var periodicRaster = try RenderRaster(width: 512, height: 512)
+        periodicRaster.withMutableBytes { raw in
+            guard let ptr = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
+            for y in 0..<512 {
+                for x in 0..<512 {
+                    let i = (y * 512 + x) * 4
+                    let v = UInt8((y % 2 == 0 ? x : 2 * x) & 0xFF)
+                    let a: UInt8 = x == 0 ? 0 : 255
+                    ptr[i] = a == 0 ? 0 : v
+                    ptr[i + 1] = a == 0 ? 0 : v
+                    ptr[i + 2] = a == 0 ? 0 : v
+                    ptr[i + 3] = a
+                }
+            }
+        }
+        let periodicImg = try #require(periodicRaster.makeImage())
+        let huffOnly = try #require(DirectPNGEncoder.encodeTranslucentCanonical(periodicImg, maxHuffmanBytes: Int.max))
+        let retriedLZ77 = try #require(
+            DirectPNGEncoder.encodeTranslucentCanonical(periodicImg, maxHuffmanBytes: 65_536))
+        #expect(retriedLZ77.count * 4 < huffOnly.count, "LZ77 retry should shrink periodic pattern substantially")
+        #expect(try pixels(try ImageDecoder.decode(retriedLZ77).image).bytes == pixels(periodicImg).bytes)
     }
 
     @Test(
@@ -630,11 +673,41 @@ struct TrackAPerfGuardTests {
             }
         }
 
-        // Test 4-edge interior, corner (2-edge), and full-canvas (0-edge) erase.
+        // Test 4-edge interior, corner (2-edge), 1-edge, 3-edge, and full-canvas (0-edge) erase,
+        // verifying BOTH outer pixel preservation AND interior parity against a scalar reference.
+        func scalarReferenceErase(_ src: RenderRaster, rect: PixelRect) -> Data {
+            var out = src.bytes
+            let rw = src.width, rh = src.height
+            let hasLeft = rect.x > 0, hasRight = rect.maxX < rw
+            let hasTop = rect.y > 0, hasBottom = rect.maxY < rh
+            guard hasLeft || hasRight || hasTop || hasBottom else { return out }
+            for y in 0..<rect.height {
+                for x in 0..<rect.width {
+                    var acc = [0.0, 0.0, 0.0, 0.0]
+                    var wSum = 0.0
+                    func add(_ sx: Int, _ sy: Int, _ w: Double) {
+                        let si = (sy * rw + sx) * 4
+                        for c in 0..<4 { acc[c] += Double(src.bytes[si + c]) * w }
+                        wSum += w
+                    }
+                    if hasLeft { add(rect.x - 1, rect.y + y, 1.0 / Double(x + 1)) }
+                    if hasRight { add(rect.maxX, rect.y + y, 1.0 / Double(rect.width - x)) }
+                    if hasTop { add(rect.x + x, rect.y - 1, 1.0 / Double(y + 1)) }
+                    if hasBottom { add(rect.x + x, rect.maxY, 1.0 / Double(rect.height - y)) }
+                    let di = ((rect.y + y) * rw + (rect.x + x)) * 4
+                    for c in 0..<4 { out[di + c] = UInt8(min(max((acc[c] / wSum).rounded(), 0), 255)) }
+                }
+            }
+            return out
+        }
+
         for rect in [
-            PixelRect(x: 6, y: 5, width: 12, height: 10),
-            PixelRect(x: 0, y: 0, width: 10, height: 10),
-            PixelRect(x: 0, y: 0, width: 40, height: 30),
+            PixelRect(x: 6, y: 5, width: 12, height: 10),  // 4-edge interior
+            PixelRect(x: 0, y: 0, width: 10, height: 10),  // 2-edge top-left corner
+            PixelRect(x: 30, y: 20, width: 10, height: 10),  // 2-edge bottom-right corner
+            PixelRect(x: 0, y: 0, width: 40, height: 10),  // 1-edge bottom only
+            PixelRect(x: 0, y: 5, width: 15, height: 12),  // 3-edge missing left
+            PixelRect(x: 0, y: 0, width: 40, height: 30),  // 0-edge full canvas
         ] {
             var erased = base
             RenderEffects.erase(&erased, rect: rect)
@@ -644,7 +717,24 @@ struct TrackAPerfGuardTests {
                     #expect(erased.bytes[i..<(i + 4)] == original[i..<(i + 4)])
                 }
             }
+            if rect.width < 40 || rect.height < 30 {
+                let ref = scalarReferenceErase(base, rect: rect)
+                for y in rect.y..<rect.maxY {
+                    for x in rect.x..<rect.maxX {
+                        let i = (y * 40 + x) * 4
+                        for c in 0..<4 {
+                            #expect(abs(Int(erased.bytes[i + c]) - Int(ref[i + c])) <= 1)
+                        }
+                    }
+                }
+            }
         }
+
+        // Large 3000x3000 white pixelate block must not overflow the channel sum accumulator.
+        var big = try RenderRaster(width: 3_000, height: 3_000)
+        big.fill(big.bounds, with: .white)
+        RenderEffects.pixelate(&big, rect: big.bounds, blockSize: 3_000)
+        #expect(big.bytes[0] == 255 && big.bytes[1] == 255 && big.bytes[2] == 255 && big.bytes[3] == 255)
     }
 }
 

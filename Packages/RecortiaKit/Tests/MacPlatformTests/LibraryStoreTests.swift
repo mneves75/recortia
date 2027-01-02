@@ -1,3 +1,4 @@
+import Darwin
 import Domain
 import Foundation
 import Testing
@@ -248,5 +249,96 @@ struct LibraryStoreTests {
         let trashChanged = try store.trash([target], in: root, listedBy: identities)
         #expect(trashChanged.error == .changed)
         #expect(trashChanged.records.isEmpty)
+    }
+
+    @Test("getattrlistbulk parser triggers fallback on omitted attributes, ATTR_CMN_ERROR, or truncated records")
+    func parseBulkRecordFailsClosedToFallback() {
+        func makeRecord(commonattr: UInt32, fileattr: UInt32, truncateTo: Int? = nil) -> [UInt8] {
+            var bytes = [UInt8]()
+            func append<T>(_ value: T) {
+                var v = value
+                withUnsafeBytes(of: &v) { bytes.append(contentsOf: $0) }
+            }
+            let nameBytes = Array("shot.png\0".utf8)
+            append(UInt32(0))  // length placeholder
+            var aset = attribute_set_t()
+            aset.commonattr = commonattr
+            aset.fileattr = fileattr
+            append(aset)
+            let nameRefPos = bytes.count
+            let fixedAfterNameRef =
+                MemoryLayout<attrreference_t>.size + MemoryLayout<dev_t>.size + MemoryLayout<fsobj_type_t>.size
+                + MemoryLayout<timespec>.size + MemoryLayout<timespec>.size + MemoryLayout<UInt64>.size
+                + MemoryLayout<off_t>.size
+            append(attrreference_t(attr_dataoffset: Int32(fixedAfterNameRef), attr_length: UInt32(nameBytes.count)))
+            append(dev_t(1))
+            append(fsobj_type_t(VREG.rawValue))
+            append(timespec(tv_sec: 1_790_000_000, tv_nsec: 0))
+            append(timespec(tv_sec: 1_790_000_000, tv_nsec: 0))
+            append(UInt64(42))
+            append(off_t(128))
+            _ = nameRefPos
+            bytes.append(contentsOf: nameBytes)
+            let finalLen = truncateTo ?? bytes.count
+            if finalLen < bytes.count { bytes = Array(bytes.prefix(finalLen)) }
+            var len32 = UInt32(bytes.count)
+            withUnsafeBytes(of: &len32) { raw in
+                for i in 0..<4 { bytes[i] = raw[i] }
+            }
+            return bytes
+        }
+
+        // Valid complete record parses as `.file`.
+        let valid = makeRecord(
+            commonattr: LibraryStore.bulkRequiredCommon, fileattr: LibraryStore.bulkRequiredFile)
+        valid.withUnsafeBytes { raw in
+            var found: LibraryStore.Found?
+            let (_, outcome) = unsafe LibraryStore.parseBulkRecord(
+                in: raw, at: 0, folderName: nil, wantSubdirs: true, foundOut: &found)
+            #expect(outcome == .file(relativePath: "shot.png", filename: "shot.png"))
+            #expect(found?.meta.size == 128)
+        }
+
+        // Missing ATTR_CMN_CHGTIME must return `.needsFallback` rather than silently dropping the file.
+        let missingCtime = makeRecord(
+            commonattr: LibraryStore.bulkRequiredCommon & ~UInt32(ATTR_CMN_CHGTIME),
+            fileattr: LibraryStore.bulkRequiredFile)
+        missingCtime.withUnsafeBytes { raw in
+            var found: LibraryStore.Found?
+            let (_, outcome) = unsafe LibraryStore.parseBulkRecord(
+                in: raw, at: 0, folderName: nil, wantSubdirs: true, foundOut: &found)
+            #expect(outcome == .needsFallback)
+        }
+
+        // Missing ATTR_FILE_DATALENGTH on VREG must return `.needsFallback`.
+        let missingSize = makeRecord(commonattr: LibraryStore.bulkRequiredCommon, fileattr: 0)
+        missingSize.withUnsafeBytes { raw in
+            var found: LibraryStore.Found?
+            let (_, outcome) = unsafe LibraryStore.parseBulkRecord(
+                in: raw, at: 0, folderName: nil, wantSubdirs: true, foundOut: &found)
+            #expect(outcome == .needsFallback)
+        }
+
+        // Per-entry ATTR_CMN_ERROR must return `.needsFallback`.
+        let entryErr = makeRecord(
+            commonattr: LibraryStore.bulkRequiredCommon | UInt32(ATTR_CMN_ERROR),
+            fileattr: LibraryStore.bulkRequiredFile)
+        entryErr.withUnsafeBytes { raw in
+            var found: LibraryStore.Found?
+            let (_, outcome) = unsafe LibraryStore.parseBulkRecord(
+                in: raw, at: 0, folderName: nil, wantSubdirs: true, foundOut: &found)
+            #expect(outcome == .needsFallback)
+        }
+
+        // Truncated fixed-width common section must return `.needsFallback` without reading past recEndOffset.
+        let truncated = makeRecord(
+            commonattr: LibraryStore.bulkRequiredCommon, fileattr: LibraryStore.bulkRequiredFile,
+            truncateTo: 4 + MemoryLayout<attribute_set_t>.size + 8)
+        truncated.withUnsafeBytes { raw in
+            var found: LibraryStore.Found?
+            let (_, outcome) = unsafe LibraryStore.parseBulkRecord(
+                in: raw, at: 0, folderName: nil, wantSubdirs: true, foundOut: &found)
+            #expect(outcome == .needsFallback)
+        }
     }
 }

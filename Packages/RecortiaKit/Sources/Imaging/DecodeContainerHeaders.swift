@@ -327,7 +327,8 @@ enum DecodePNGStructure {
         let ifdOffset = Int(u32(4))
         guard ifdOffset >= 8, ifdOffset + 2 <= count else { return false }
         let entryCount = Int(u16(ifdOffset))
-        guard entryCount <= 256, ifdOffset + 2 + entryCount * 12 <= count else { return false }
+        // TIFF 6.0 §2 requires a 4-byte next-IFD offset immediately following the directory entries.
+        guard entryCount <= 256, ifdOffset + 2 + entryCount * 12 + 4 <= count else { return false }
         var sawOrientation = false
         for idx in 0..<entryCount {
             let entry = ifdOffset + 2 + idx * 12

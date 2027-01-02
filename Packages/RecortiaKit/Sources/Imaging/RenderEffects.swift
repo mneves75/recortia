@@ -125,18 +125,18 @@ enum RenderEffects {
                 var x0 = xStart
                 while x0 < xEnd {
                     let x1 = min(x0 + blockSize, xEnd)
-                    var sum = SIMD4<Int32>.zero
+                    var sum = SIMD4<Int64>.zero
                     for y in y0..<y1 {
                         var offset = y * rowBytes + x0 * 4
                         let rowLimit = y * rowBytes + x1 * 4
                         while offset < rowLimit {
-                            sum &+= unsafe SIMD4<Int32>(
-                                Int32(bytes[offset]), Int32(bytes[offset &+ 1]),
-                                Int32(bytes[offset &+ 2]), Int32(bytes[offset &+ 3]))
+                            sum &+= unsafe SIMD4<Int64>(
+                                Int64(bytes[offset]), Int64(bytes[offset &+ 1]),
+                                Int64(bytes[offset &+ 2]), Int64(bytes[offset &+ 3]))
                             offset &+= 4
                         }
                     }
-                    let count = Int32((x1 - x0) * (y1 - y0))
+                    let count = Int64((x1 - x0) * (y1 - y0))
                     let half = count / 2
                     var mean: (UInt8, UInt8, UInt8, UInt8) = (
                         UInt8(truncatingIfNeeded: (sum[0] &+ half) / count),
@@ -267,10 +267,10 @@ enum RenderEffects {
                                     }
                                     return
                                 }
-                                let topPtr = topBuf.baseAddress
-                                let botPtr = botBuf.baseAddress
-                                let invLPtr = invLBuf.baseAddress
-                                let invRPtr = invRBuf.baseAddress
+                                let topPtr = hasTop ? topBuf.baseAddress : nil
+                                let botPtr = hasBottom ? botBuf.baseAddress : nil
+                                let invLPtr = hasLeft ? invLBuf.baseAddress : nil
+                                let invRPtr = hasRight ? invRBuf.baseAddress : nil
                                 for y in 0..<h {
                                     let leftColor = hasLeft ? leftStrip[y] : .zero
                                     let rightColor = hasRight ? rightStrip[y] : .zero
@@ -280,10 +280,10 @@ enum RenderEffects {
                                     let dstRow = (target.y + y) * rowBytes + target.x * 4
                                     for x in 0..<w {
                                         var acc = SIMD4<Double>.zero
-                                        if let p = unsafe invLPtr { acc += leftColor * (unsafe p[x]) }
-                                        if let p = unsafe invRPtr { acc += rightColor * (unsafe p[x]) }
-                                        if let p = unsafe topPtr { acc += (unsafe p[x]) * wTop }
-                                        if let p = unsafe botPtr { acc += (unsafe p[x]) * wBottom }
+                                        if hasLeft, let p = unsafe invLPtr { acc += leftColor * (unsafe p[x]) }
+                                        if hasRight, let p = unsafe invRPtr { acc += rightColor * (unsafe p[x]) }
+                                        if hasTop, let p = unsafe topPtr { acc += (unsafe p[x]) * wTop }
+                                        if hasBottom, let p = unsafe botPtr { acc += (unsafe p[x]) * wBottom }
                                         let weightSum = (unsafe hWPtr[x]) + vertWeight
                                         let inv = weightSum > 0 ? 1.0 / weightSum : 0
                                         let dst = dstRow + x &* 4

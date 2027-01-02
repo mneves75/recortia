@@ -457,7 +457,7 @@ public struct LibraryStore: Sendable {
 
     // MARK: - Descriptor & containment checks
 
-    fileprivate struct FoundMeta {
+    struct FoundMeta {
         let device: dev_t
         let inode: ino_t
         let size: off_t
@@ -481,12 +481,27 @@ public struct LibraryStore: Sendable {
         }
     }
 
-    private struct Found {
+    struct Found {
         let relativePath: String
         let filename: String
         let folderName: String?
         let meta: FoundMeta
     }
+
+    enum BulkRecordOutcome: Equatable {
+        case file(relativePath: String, filename: String)
+        case subdir(String)
+        case skip
+        case needsFallback
+    }
+
+    static let bulkRequiredCommon =
+        UInt32(ATTR_CMN_NAME) | UInt32(ATTR_CMN_DEVID) | UInt32(ATTR_CMN_OBJTYPE)
+        | UInt32(ATTR_CMN_MODTIME) | UInt32(ATTR_CMN_CHGTIME) | UInt32(ATTR_CMN_FILEID)
+    static let bulkRequiredFile = UInt32(ATTR_FILE_DATALENGTH)
+    private static let bulkFixedCommonSize =
+        MemoryLayout<attrreference_t>.size + MemoryLayout<dev_t>.size + MemoryLayout<fsobj_type_t>.size
+        + MemoryLayout<timespec>.size + MemoryLayout<timespec>.size + MemoryLayout<UInt64>.size
 
     /// Checks whether a UTF-8 filename ends with an allowed image extension (`png`, `jpg`, `jpeg`, `heic`)
     /// case-insensitively without bridging to `NSString`.
@@ -510,25 +525,92 @@ public struct LibraryStore: Sendable {
         }
     }
 
+    /// Parses one `getattrlistbulk` record starting at `recStartOffset` in `raw`.
+    /// Returns `.needsFallback` whenever any required attribute is omitted, an entry error flag is
+    /// set, or the record is truncated so the caller falls back to `fdopendir` + `fstatat` without
+    /// silently losing valid files.
+    static func parseBulkRecord(
+        in raw: UnsafeRawBufferPointer, at recStartOffset: Int, folderName: String?, wantSubdirs: Bool,
+        foundOut: inout Found?
+    ) -> (nextOffset: Int, outcome: BulkRecordOutcome) {
+        guard recStartOffset + 4 <= raw.count, let base = raw.baseAddress else {
+            return (raw.count, .needsFallback)
+        }
+        let recLen = Int(unsafe base.loadUnaligned(fromByteOffset: recStartOffset, as: UInt32.self))
+        guard recLen >= 4 + MemoryLayout<attribute_set_t>.size, recStartOffset + recLen <= raw.count else {
+            return (raw.count, .needsFallback)
+        }
+        let recEndOffset = recStartOffset + recLen
+        var cur = recStartOffset + 4
+        let ret = unsafe base.loadUnaligned(fromByteOffset: cur, as: attribute_set_t.self)
+        cur += MemoryLayout<attribute_set_t>.size
+
+        // Per-entry error or omitted required common attribute -> fail closed to fstatat fallback.
+        if (ret.commonattr & UInt32(ATTR_CMN_ERROR)) != 0 { return (recEndOffset, .needsFallback) }
+        guard (ret.commonattr & bulkRequiredCommon) == bulkRequiredCommon,
+            cur + bulkFixedCommonSize <= recEndOffset
+        else { return (recEndOffset, .needsFallback) }
+
+        let nameRefPos = cur
+        let nameRef = unsafe base.loadUnaligned(fromByteOffset: cur, as: attrreference_t.self)
+        cur += MemoryLayout<attrreference_t>.size
+        let dev = unsafe base.loadUnaligned(fromByteOffset: cur, as: dev_t.self)
+        cur += MemoryLayout<dev_t>.size
+        let objType = unsafe base.loadUnaligned(fromByteOffset: cur, as: fsobj_type_t.self)
+        cur += MemoryLayout<fsobj_type_t>.size
+        let mtime = unsafe base.loadUnaligned(fromByteOffset: cur, as: timespec.self)
+        cur += MemoryLayout<timespec>.size
+        let ctime = unsafe base.loadUnaligned(fromByteOffset: cur, as: timespec.self)
+        cur += MemoryLayout<timespec>.size
+        let fileID = unsafe base.loadUnaligned(fromByteOffset: cur, as: UInt64.self)
+        cur += MemoryLayout<UInt64>.size
+
+        let nameStartOffset = nameRefPos + Int(nameRef.attr_dataoffset)
+        let nameMaxLen = Int(nameRef.attr_length)
+        guard nameMaxLen > 0, nameStartOffset >= recStartOffset,
+            nameStartOffset + nameMaxLen <= recEndOffset
+        else { return (recEndOffset, .needsFallback) }
+        let u8Name = unsafe base.advanced(by: nameStartOffset).assumingMemoryBound(to: UInt8.self)
+        // `attr_length` includes the trailing NUL byte; locate actual NUL length safely.
+        var nameLen = 0
+        while nameLen < nameMaxLen && (unsafe u8Name[nameLen]) != 0 { nameLen += 1 }
+        guard nameLen > 0, (unsafe u8Name[0]) != 0x2E else { return (recEndOffset, .skip) }  // dotfiles, `.`, `..`
+
+        if objType == fsobj_type_t(VREG.rawValue) {
+            guard unsafe hasAllowedExtension(u8Name, length: nameLen) else { return (recEndOffset, .skip) }
+            guard (ret.fileattr & bulkRequiredFile) == bulkRequiredFile,
+                cur + MemoryLayout<off_t>.size <= recEndOffset
+            else { return (recEndOffset, .needsFallback) }
+            let dataLen = unsafe base.loadUnaligned(fromByteOffset: cur, as: off_t.self)
+            let name = unsafe String(
+                decoding: UnsafeBufferPointer(start: u8Name, count: nameLen), as: UTF8.self)
+            let relPath = folderName.map { "\($0)/\(name)" } ?? name
+            foundOut = Found(
+                relativePath: relPath, filename: name, folderName: folderName,
+                meta: FoundMeta(
+                    device: dev, inode: ino_t(fileID), size: dataLen, modified: mtime, changed: ctime))
+            return (recEndOffset, .file(relativePath: relPath, filename: name))
+        }
+        if wantSubdirs && objType == fsobj_type_t(VDIR.rawValue) {
+            let name = unsafe String(
+                decoding: UnsafeBufferPointer(start: u8Name, count: nameLen), as: UTF8.self)
+            return (recEndOffset, .subdir(name))
+        }
+        return (recEndOffset, .skip)
+    }
+
     /// Enumerates one pinned directory FD via `getattrlistbulk` (fetching names, object types,
     /// device/inode/size/timestamps for ~500 entries per syscall without following symlinks),
-    /// falling back to `fdopendir` + `fstatat(AT_SYMLINK_NOFOLLOW)` on filesystems where
-    /// `getattrlistbulk` is unsupported.
+    /// falling back to `fdopendir` + `fstatat(AT_SYMLINK_NOFOLLOW)` whenever `getattrlistbulk`
+    /// is unsupported or returns an incomplete attribute set.
     private static func enumerateDirectory(
         fd: Int32, folderName: String?, collectSubdirs: inout [String], into found: inout [Found]
     ) throws(LibraryStoreError) {
         var al = attrlist()
         al.bitmapcount = UInt16(ATTR_BIT_MAP_COUNT)
         al.commonattr =
-            UInt32(bitPattern: Int32(bitPattern: UInt32(ATTR_CMN_RETURNED_ATTRS)))
-            | UInt32(ATTR_CMN_NAME) | UInt32(ATTR_CMN_DEVID) | UInt32(ATTR_CMN_OBJTYPE)
-            | UInt32(ATTR_CMN_MODTIME) | UInt32(ATTR_CMN_CHGTIME) | UInt32(ATTR_CMN_FILEID)
-        al.fileattr = UInt32(ATTR_FILE_DATALENGTH)
-
-        let reqCommon =
-            UInt32(ATTR_CMN_NAME) | UInt32(ATTR_CMN_DEVID) | UInt32(ATTR_CMN_OBJTYPE)
-            | UInt32(ATTR_CMN_MODTIME) | UInt32(ATTR_CMN_CHGTIME) | UInt32(ATTR_CMN_FILEID)
-        let reqFile = UInt32(ATTR_FILE_DATALENGTH)
+            UInt32(bitPattern: Int32(bitPattern: UInt32(ATTR_CMN_RETURNED_ATTRS))) | bulkRequiredCommon
+        al.fileattr = bulkRequiredFile
 
         var buf = [UInt8](repeating: 0, count: 65_536)
         let wantSubdirs = folderName == nil
@@ -536,7 +618,7 @@ public struct LibraryStore: Sendable {
         let initialSubdirsCount = collectSubdirs.count
         var unsupported = false
 
-        while true {
+        while !unsupported {
             let count = buf.withUnsafeMutableBytes { raw -> Int32 in
                 guard let base = raw.baseAddress else { return -1 }
                 return unsafe getattrlistbulk(fd, &al, base, raw.count, 0)
@@ -552,68 +634,23 @@ public struct LibraryStore: Sendable {
                 throw .invalidRoot
             }
             buf.withUnsafeBytes { raw in
-                guard let base = raw.baseAddress else { return }
                 var entryOffset = 0
                 for _ in 0..<Int(count) {
-                    guard entryOffset + 4 <= raw.count else { break }
-                    let recLen = Int(unsafe base.loadUnaligned(fromByteOffset: entryOffset, as: UInt32.self))
-                    guard recLen >= 4 + MemoryLayout<attribute_set_t>.size, entryOffset + recLen <= raw.count else {
-                        break
-                    }
-                    let recStartOffset = entryOffset
-                    let recEndOffset = entryOffset + recLen
-                    entryOffset = recEndOffset
-
-                    var cur = recStartOffset + 4
-                    let ret = unsafe base.loadUnaligned(fromByteOffset: cur, as: attribute_set_t.self)
-                    cur += MemoryLayout<attribute_set_t>.size
-                    // Skip entries with per-entry errors or missing required attributes.
-                    if (ret.commonattr & UInt32(ATTR_CMN_ERROR)) != 0 { continue }
-                    guard (ret.commonattr & reqCommon) == reqCommon else { continue }
-
-                    let nameRefPos = cur
-                    let nameRef = unsafe base.loadUnaligned(fromByteOffset: cur, as: attrreference_t.self)
-                    cur += MemoryLayout<attrreference_t>.size
-                    let dev = unsafe base.loadUnaligned(fromByteOffset: cur, as: dev_t.self)
-                    cur += MemoryLayout<dev_t>.size
-                    let objType = unsafe base.loadUnaligned(fromByteOffset: cur, as: fsobj_type_t.self)
-                    cur += MemoryLayout<fsobj_type_t>.size
-                    let mtime = unsafe base.loadUnaligned(fromByteOffset: cur, as: timespec.self)
-                    cur += MemoryLayout<timespec>.size
-                    let ctime = unsafe base.loadUnaligned(fromByteOffset: cur, as: timespec.self)
-                    cur += MemoryLayout<timespec>.size
-                    let fileID = unsafe base.loadUnaligned(fromByteOffset: cur, as: UInt64.self)
-                    cur += MemoryLayout<UInt64>.size
-
-                    let nameStartOffset = nameRefPos + Int(nameRef.attr_dataoffset)
-                    let nameMaxLen = Int(nameRef.attr_length)
-                    guard nameMaxLen > 0, nameStartOffset >= recStartOffset,
-                        nameStartOffset + nameMaxLen <= recEndOffset
-                    else { continue }
-                    let u8Name = unsafe base.advanced(by: nameStartOffset).assumingMemoryBound(to: UInt8.self)
-                    // `attr_length` includes the trailing NUL byte; locate actual NUL length safely.
-                    var nameLen = 0
-                    while nameLen < nameMaxLen && (unsafe u8Name[nameLen]) != 0 { nameLen += 1 }
-                    guard nameLen > 0, (unsafe u8Name[0]) != 0x2E else { continue }  // ignore dotfiles, `.`, `..`
-
-                    if objType == fsobj_type_t(VREG.rawValue) {
-                        guard (ret.fileattr & reqFile) == reqFile,
-                            cur + MemoryLayout<off_t>.size <= recEndOffset,
-                            unsafe hasAllowedExtension(u8Name, length: nameLen)
-                        else { continue }
-                        let dataLen = unsafe base.loadUnaligned(fromByteOffset: cur, as: off_t.self)
-                        let name = unsafe String(
-                            decoding: UnsafeBufferPointer(start: u8Name, count: nameLen), as: UTF8.self)
-                        found.append(
-                            Found(
-                                relativePath: folderName.map { "\($0)/\(name)" } ?? name, filename: name,
-                                folderName: folderName,
-                                meta: FoundMeta(
-                                    device: dev, inode: ino_t(fileID), size: dataLen, modified: mtime, changed: ctime)))
-                    } else if wantSubdirs && objType == fsobj_type_t(VDIR.rawValue) {
-                        let name = unsafe String(
-                            decoding: UnsafeBufferPointer(start: u8Name, count: nameLen), as: UTF8.self)
+                    var parsed: Found?
+                    let (nextOffset, outcome) = unsafe parseBulkRecord(
+                        in: raw, at: entryOffset, folderName: folderName, wantSubdirs: wantSubdirs,
+                        foundOut: &parsed)
+                    entryOffset = nextOffset
+                    switch outcome {
+                    case .file:
+                        if let parsed { found.append(parsed) }
+                    case .subdir(let name):
                         collectSubdirs.append(name)
+                    case .skip:
+                        break
+                    case .needsFallback:
+                        unsupported = true
+                        return
                     }
                 }
             }

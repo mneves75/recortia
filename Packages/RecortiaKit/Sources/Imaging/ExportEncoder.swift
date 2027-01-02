@@ -624,7 +624,12 @@ enum DirectPNGEncoder {
     /// Encodes a translucent canonical premultiplied sRGB RGBA8 raster directly as a color-type-6
     /// PNG (straight alpha per PNG spec, with RGB == 0 wherever alpha == 0 for RED-02), writing
     /// strictly allowlisted chunks (`IHDR`, `sRGB`, `IDAT`, `IEND`).
-    static func encodeTranslucentCanonical(_ image: CGImage) -> Data? {
+    /// If `Z_HUFFMAN_ONLY` (`.photographic`) produces a PNG larger than `maxHuffmanBytes` (default
+    /// `ImportLimits.maxCompressedBytes`), retries with LZ77 (`.mixed`) so periodic images stay
+    /// readable by `LibraryStore` and `ImageDecoder`.
+    static func encodeTranslucentCanonical(
+        _ image: CGImage, maxHuffmanBytes: Int = ImportLimits.maxCompressedBytes
+    ) -> Data? {
         guard image.width > 0, image.height > 0,
             image.width <= 0x7FFF_FFFF, image.height <= 0x7FFF_FFFF,
             image.alphaInfo == .premultipliedLast,
@@ -635,11 +640,21 @@ enum DirectPNGEncoder {
             let data = unsafe Data(
                 bytesNoCopy: UnsafeMutableRawPointer(mutating: ptr), count: totalBytes, deallocator: .none)
             let profile = PNGRowFilter.classify(data, width: w, height: h, bytesPerRow: rowBytes)
-            return unsafe encodeRGBA32(ptr, width: w, height: h, profile: profile)
+            guard let encoded = unsafe encodeRGBA32(ptr, width: w, height: h, profile: profile) else { return nil }
+            if profile == .photographic, encoded.count > maxHuffmanBytes,
+                let lz77 = unsafe encodeRGBA32(ptr, width: w, height: h, profile: .mixed),
+                lz77.count < encoded.count
+            {
+                return lz77
+            }
+            return encoded
         } ?? nil
     }
 
-    static func encodeOpaqueRGBX(_ bytes: Data, width: Int, height: Int, bytesPerRow: Int) -> Data? {
+    static func encodeOpaqueRGBX(
+        _ bytes: Data, width: Int, height: Int, bytesPerRow: Int,
+        maxHuffmanBytes: Int = ImportLimits.maxCompressedBytes
+    ) -> Data? {
         let (rowBytes4, r4Overflow) = width.multipliedReportingOverflow(by: 4)
         let (pixelCount, pOverflow) = width.multipliedReportingOverflow(by: height)
         let (expectedBytes, eOverflow) = pixelCount.multipliedReportingOverflow(by: 4)
@@ -654,7 +669,14 @@ enum DirectPNGEncoder {
         {
             return palette
         }
-        return encodeRGB24(bytes, width: width, height: height, profile: profile)
+        guard let encoded = encodeRGB24(bytes, width: width, height: height, profile: profile) else { return nil }
+        if profile == .photographic, encoded.count > maxHuffmanBytes,
+            let lz77 = encodeRGB24(bytes, width: width, height: height, profile: .mixed),
+            lz77.count < encoded.count
+        {
+            return lz77
+        }
+        return encoded
     }
 
     /// Encodes as color-type-3 indexed PNG when the raster uses at most 256 distinct opaque colors.
